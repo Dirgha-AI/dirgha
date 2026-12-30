@@ -1950,13 +1950,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           content: repeatNudges.join("\n\n"),
         };
         history.push(nudgeMessage);
-        if (cfg.session) {
-          void cfg.session.append({
-            type: "message",
-            ts: runtime.iso(),
-            message: nudgeMessage,
-          });
-        }
+        persistMessage({
+          type: "message",
+          ts: runtime.iso(),
+          message: nudgeMessage,
+        });
       }
 
       const postToolBudgetHit = checkBudget();
