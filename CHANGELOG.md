@@ -328,6 +328,18 @@
 
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
+
+- **Gateway audit and wire policy: direct tests for the 6 untested Gateway modules (D-GW-001, 002, 004, 005, 006, 013).**
+  Covers `audit-chain` (ledger hashing, signed tips, high-water persistence,
+  ledger inspection), `audit-keypair` (workspace Ed25519 creation/reuse, seed
+  decoding), `audit-lock` (exclusive workspace lock, timeout refusal, stale
+  recovery, process identity), `audit-storage` (path rules, workspace id,
+  public-key normalisation), `audit-windows` (identity parts, read flags,
+  handle-identity assertions) and `wire-policy` (route resolution, credential
+  selection, upstream failure mapping, response-injection policy). Tests:
+  `src/gateway/__tests__/audit-chain.test.ts`, `audit-keypair.test.ts`,
+  `audit-lock.test.ts`, `audit-storage.test.ts`, `audit-windows.test.ts`,
+  `wire-policy.test.ts`.
 ### Changed
 
 - **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
