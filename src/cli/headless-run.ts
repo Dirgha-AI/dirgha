@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import type { AgentResult, Message, Provider, StopReason, UsageTotal } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
@@ -633,6 +634,7 @@ export async function runHeadless(
   try {
     result = await runAgentLoop({
       sessionId,
+      drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
       model,
       messages,
       tools: sanitized.definitions,

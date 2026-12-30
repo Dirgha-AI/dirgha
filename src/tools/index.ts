@@ -10,6 +10,7 @@ import { fsWriteTool } from "./fs-write.js";
 import { fsEditTool } from "./fs-edit.js";
 import { fsLsTool } from "./fs-ls.js";
 import { shellTool } from "./shell.js";
+import { shellBgTool, shellBgStatusTool, shellBgStopTool } from "./shell-bg.js";
 import { searchGrepTool } from "./search-grep.js";
 import { searchGlobTool } from "./search-glob.js";
 import { gitTool } from "./git.js";
@@ -71,6 +72,9 @@ export const builtInTools: Tool[] = [
   fsEditTool,
   fsLsTool,
   shellTool,
+  shellBgTool,
+  shellBgStatusTool,
+  shellBgStopTool,
   searchGrepTool,
   searchGlobTool,
   gitTool,
@@ -99,6 +103,11 @@ export const builtInTools: Tool[] = [
   speechToTextTool,
 ];
 
+export {
+  shellBgTool,
+  shellBgStatusTool,
+  shellBgStopTool,
+} from "./shell-bg.js";
 export {
   fsReadTool,
   fsWriteTool,

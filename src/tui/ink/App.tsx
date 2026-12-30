@@ -15,6 +15,7 @@
  */
 
 import * as React from "react";
+import { drainBackgroundShellNotifications } from "../../tools/shell-bg.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { randomUUID } from "node:crypto";
 import { Static } from "ink";
@@ -1329,6 +1330,8 @@ export function App(props: AppProps): React.JSX.Element {
       const prevHistoryLen = historyRef.current.length;
       const result = await runAgentLoop({
         sessionId: sessionIdRef.current,
+        drainBackgroundShellNotifications: () =>
+          drainBackgroundShellNotifications(sessionIdRef.current),
         model: currentModel,
         messages: historyRef.current,
         tools: sanitized.definitions,

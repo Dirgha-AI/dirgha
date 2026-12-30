@@ -9,6 +9,7 @@
  */
 
 import { argv, cwd, exit, stdin, stdout } from "node:process";
+import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { randomUUID } from "node:crypto";
 import { statSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1349,6 +1350,7 @@ if (flags.otel === true) {
   const ledger = createCostLedger({ path: defaultCostLedgerPath() });
   const agentRun = runAgentLoop({
     sessionId,
+    drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
     model: activeModel,
     messages,
     tools: sanitized.definitions,

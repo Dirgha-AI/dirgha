@@ -140,6 +140,12 @@ export interface AgentLoopConfig {
    * (`off` | `observe`) overrides the default when this is unset.
    */
   repeatGuard?: RepeatGuardMode | boolean;
+  /**
+   * Background shell completion notices drained at the start of each turn
+   * (state projection: terminal && !delivered && !consumed). The caller
+   * wires the per-session shell registry.
+   */
+  drainBackgroundShellNotifications?: () => string[];
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
   /**
@@ -982,6 +988,29 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             : "repeated_tool_call";
         await stopForLoop(legacyPattern, loopReason);
         break;
+      }
+
+      // Background shell completions are a state projection: any terminal task
+      // not yet delivered or consumed is announced at this turn boundary, so a
+      // missed injection self-heals on the next turn.
+      if (cfg.drainBackgroundShellNotifications) {
+        let notices: string[] = [];
+        try {
+          notices = cfg.drainBackgroundShellNotifications();
+        } catch {
+          /* a failing drain must not break the turn */
+        }
+        if (notices.length > 0) {
+          const noticeMessage: Message = { role: "user", content: notices.join("\n") };
+          history.push(noticeMessage);
+          if (cfg.session) {
+            void cfg.session.append({
+              type: "message",
+              ts: runtime.iso(),
+              message: noticeMessage,
+            });
+          }
+        }
       }
 
       // Self-healing: if the model has been blacklisted after too many

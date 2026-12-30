@@ -65,6 +65,17 @@
 
 ### Added
 
+- **Background shell tools (Ling-Harness port, P0).** `shell_bg` starts a
+  detached process-group command and returns a task id and output file;
+  `shell_bg_status` reports state (`running` / `lingering` / `done` /
+  `failed` / `stopped`) plus an incremental output tail; `shell_bg_stop`
+  kills the whole group. A task stays `lingering` until its process group is
+  empty; completions arrive as state-projection notices injected at the next
+  turn boundary (with the output-file pointer), the concurrency cap is 32
+  active tasks and output files older than 24 h are swept per session.
+  Same gate and approval path as `shell`; foreground `shell` is unchanged.
+  Clean-room port (inclusionAI/Ling-Harness@de6a149, MIT).
+
 - **Cross-turn repeat guard.** A model stuck re-issuing the same call now gets
   a steer nudge after the third identical output, has the fourth duplicate
   call blocked before it runs, and the run fuses after eight blocked calls; a
