@@ -14,6 +14,15 @@
 ## [Unreleased]
 
 ### Added
+- **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
+  Every routed request passes through `enforceDefaultDeny` before its handler.
+  Only routes declared `public` or HMAC `webhook` in the typed contract (plus
+  the self-authenticated `/scim/v2/` prefix) are reachable without a
+  credential; every other route, including any undeclared one, requires a
+  resolved session or API-token identity and answers `401 unauthenticated`.
+  Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
+  flows, billing and automation webhooks, public artifact view, pilot intake
+  and share links.
 - **Swarm increment 1 acceptance suite (`packages/orchestrator/tests/dag/test_swarm_acceptance.py`).**
   Covers the six roadmap acceptance items end to end: a 20-node DAG completed on one host with
   20 attempt receipts and a verified export bundle, two workers refused an overlapping lease
@@ -65,6 +74,18 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **REPL prompt after close no longer throws an unhandled rejection.**
+  `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
+  which skips `rl.prompt()` when the readline interface closed between the end
+  of a turn and the next prompt (the flaky error in the offline unit run).
+
+
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
 
 - **Headless and resume runs pass the error classifier into the agent
   loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
@@ -120,6 +141,41 @@
   parked until a Turn transition that may never arrive.
 
 ### Added
+
+- **`dirgha fleet merge` goes through the merge car when DAG-scheduled.** With
+  `--dag-state-dir <dir> --root <id> --repo <r> --base <sha> --git-dir <dir>`
+  (and `--node <id>` or the target) the fleet merge acquires the rail owner and
+  builds a merge car for the node instead of applying the diff straight back.
+  The car refuses a node without an eligible exact-head review approval and
+  evidence (`approval_missing`), a wrong base or a stale rail epoch, and the
+  refusal is reported with its DAG code. Naming `--dag-state-dir` without
+  `--root` is refused rather than falling back to a direct apply; single-node
+  merges default to `--admission rehearsal`.
+
+- **Remote fleet dispatch: `dirgha fleet launch --host <instabox>`.** Subtasks
+  are spread round-robin across the named boxes and dispatched through the
+  existing host-dispatch contract (`InstaboxHostClient`): a box the policy does
+  not name is refused, a stopped box is terminal (`HOST-UNREACHABLE`) and never
+  relocated. Each remote worker is claimed under a DAG lease with its own
+  Ed25519 did:key; the dispatched command carries the lease id, fence token and
+  worker did and fails closed (`FLEET-LEASE-MISSING`) without them. Before the
+  dispatch, the box's free disk is measured over the transport (`df` on the
+  box's `/data`) and recorded as a `dag host preflight` against the 10 GiB
+  floor (`--free-bytes`, recording the box-side path with `device=remote`
+  instead of statting this host's filesystem), so a box below the floor is
+  refused at claim time. After the worker returns, the
+  coordinator seals the worker evidence and releases the lease under the same
+  fence token. A refused lease release fails the worker; a failed heartbeat
+  renewal aborts the running worker (the local agent loop and the remote
+  `instabox exec` child both carry an abort signal). `--host` (CLI or `FleetConfig.hosts`) is
+  refused without a DAG state dir, and the InstaBox
+  transport only grants boxes named explicitly by `--host` — programmatic
+  host-bound subtasks keep the `DIRGHA_FLEET_HOST_POLICY` environment client.
+  A stopped box is terminal (`lost`) and its lease is released to `failed`,
+  never re-queued; one stopped box does not abort the launch — it is skipped at
+  preflight and its worker goes `lost` without a claim. A remote host whose
+  transport cannot measure its disk is refused rather than admitted on the
+  coordinator's stats. The remote dispatch honours `--timeout-ms`.
 
 - **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
   Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet

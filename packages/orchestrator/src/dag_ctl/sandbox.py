@@ -178,7 +178,7 @@ def _check_free_bytes(value, code, label):
     return value
 
 
-def record_preflight(conn, *, box_id, filesystem, require_bytes=DISK_FLOOR_BYTES, probe_free_bytes=None, ttl_s=PREFLIGHT_TTL_S):
+def record_preflight(conn, *, box_id, filesystem, require_bytes=DISK_FLOOR_BYTES, probe_free_bytes=None, ttl_s=PREFLIGHT_TTL_S, measured_free_bytes=None):
     if not isinstance(box_id, str) or not BOX_RE.match(box_id):
         fail("invalid_box_id", "box id must match ^[a-z0-9][a-z0-9._-]{0,63}$", box_id=box_id)
     if isinstance(require_bytes, bool) or not isinstance(require_bytes, int) or require_bytes < DISK_FLOOR_BYTES:
@@ -188,13 +188,20 @@ def record_preflight(conn, *, box_id, filesystem, require_bytes=DISK_FLOOR_BYTES
     fs = Path(filesystem)
     if not fs.is_absolute():
         fail("invalid_filesystem", "filesystem path must be absolute", filesystem=filesystem)
-    if not fs.is_dir():
-        fail("filesystem_not_found", f"filesystem path is not a directory: {filesystem}")
-    device = str(os.stat(str(fs)).st_dev)
+    if measured_free_bytes is not None:
+        # The path is on the remote box, measured there; this host never stats it.
+        device = "remote"
+    else:
+        if not fs.is_dir():
+            fail("filesystem_not_found", f"filesystem path is not a directory: {filesystem}")
+        device = str(os.stat(str(fs)).st_dev)
     if probe_free_bytes is not None:
         if not _fixtures_allowed():
             fail("fixture_probe_disabled", "--probe-free-bytes requires DAG_FIXTURE_PROBES=1 and is for deterministic tests only")
         free, source = _check_free_bytes(probe_free_bytes, "invalid_probe", "probe_free_bytes"), "fixture"
+    elif measured_free_bytes is not None:
+        # Measured on the box itself (df/statvfs) and reported over the transport.
+        free, source = _check_free_bytes(measured_free_bytes, "invalid_free_bytes", "measured_free_bytes"), "statvfs"
     else:
         free, source = int(shutil.disk_usage(str(fs)).free), "statvfs"
     now = now_ms(conn)

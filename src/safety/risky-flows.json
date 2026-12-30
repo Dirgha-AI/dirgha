@@ -281,6 +281,15 @@
       }
     },
     {
+      "file": "src/fleet/instabox-host.ts",
+      "category": "dispatch",
+      "entryPoint": "fleet InstaBox host transport",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated."
+      }
+    },
+    {
       "file": "src/fleet/host-client.ts",
       "category": "dispatch",
       "entryPoint": "fleet host dispatch client",
