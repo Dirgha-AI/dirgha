@@ -55,6 +55,10 @@ that a deterministic offline test cannot provide hermetically.
 | `submit-paper` with no doi | 1, usage on stdout | `src/cli/main.ts:220-224` | executed — `exit-codes.test.ts` |
 | `run` usage errors (missing prompt, bad `--output-format`/`--mode`/`--max-turns`/`--cwd`, unknown flag) | 2, usage on stderr | `src/cli/subcommands/run.ts` | executed — `run-headless.test.ts` (in-process) |
 | `run` success / provider failure / max turns / fail-closed hook | 0 / 3 / 75 / 4 | `src/cli/headless-run.ts` | executed — `run-headless.test.ts` with deterministic mock providers and fixture hooks |
+| `models default [id] --json` | 0 success (one envelope on stdout) / 2 ambiguous id (`INVALID_ARGUMENT` envelope) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+| `models refresh --json` | 0 fetched (one `ok(cache)` envelope) / 1 no provider keys (`AUTH_REQUIRED`) or every provider failed (`ENGINE_UNAVAILABLE`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+| `models cache --json` | 0 cache read (`ok({...cache, fresh})`) / 1 no cache (`NOT_FOUND`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+
 | `ask` usage errors (missing prompt, unknown flag, invalid `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms`) | 2, usage on stderr | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts`, `headless-loop-guard.test.ts` |
 | `ask` provider setup failure (e.g. missing API key) | 2, `[ask] <message>` on stderr; with `--json` also an `error` event (`reason: "provider"`) on stdout | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts` |
 | `ask` run ends `stopReason: "error"` | 2 | `src/cli/subcommands/ask.ts` | source-audited — needs a provider |
@@ -101,7 +105,8 @@ that a deterministic offline test cannot provide hermetically.
 
 1. **Branch on 0 vs non-zero first.** That split is stable everywhere.
 2. **For `--json` output, the envelope is the reason; the exit code is the
-   coarse class.** `status`, `doctor`, `models list|info`, and `keys list`
+   coarse class.** `status`, `doctor`, `models list|info|default|refresh|cache`
+   (and `models route`), and `keys list`
    emit `{ "ok": true, "data": … }` or
    `{ "ok": false, "error": { "code", "message", "hint?" } }`. The launcher's
    `doctor --json` fast path uses the same envelope around its diagnostic
