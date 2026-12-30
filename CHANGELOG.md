@@ -14,6 +14,14 @@
 ## [Unreleased]
 
 ### Added
+- **Two-arm eval harness for the CLI verbs (`bench/agent-evals/`).** A short
+  offline harness following the moskito methodology: `verbs` vs `baseline`
+  arms over three tasks (`call --fresh`, `review <patch>`, `db plan`), hidden
+  graders validated against known-good and known-bad answers before scoring,
+  and token accounting from each trial's `transcript.json`. Grader validation
+  runs with no agent and no network: `python3 bench/agent-evals/harness.py
+  --validate-graders`.
+
 - **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
   `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
   with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
