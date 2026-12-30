@@ -21,8 +21,14 @@
   credential; every other route, including any undeclared one, requires a
   resolved session or API-token identity and answers `401 unauthenticated`.
   Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
-  flows, billing and automation webhooks, public artifact view and pilot
-  intake. Observability aggregate tests authenticate as a seeded member.
+  flows, billing and automation webhooks, public artifact view, pilot intake
+  and share links.
+
+- **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
+  `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
+  with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
+  slot, executes `write`/`exec`/`sleep` actions through the edit gate, sends notifies through the
+  message router, and completes nodes with attempt receipts carrying route and replica.
 
 - **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
   `extractContract` merges the live router table with per-route declarations
@@ -61,6 +67,13 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
 
 - **Headless and resume runs pass the error classifier into the agent
   loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
@@ -117,6 +130,40 @@
 
 ### Added
 
+- **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
+  Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
+  launch import one DAG node per subtask after preflighting the box's disk
+  floor, claim a path lease per worker under its did:key before the agent
+  runs, renew the lease on a heartbeat while the worker runs (a failed
+  renewal fails the worker), seal a signed evidence bundle for the worker's
+  output, release the lease under the same fence token — to `review` when
+  complete, `failed` when the host was lost, `queued` on a transient failure —
+  and verify the receipt chain at the end (an empty chain does not count as
+  verified). A refused claim fails the worker closed instead of running
+  unleased. The result carries the DAG root, node map, evidence ids and
+  receipt verification. `dirgha fleet status --dag-state-dir <dir> [--root <id>]`
+  prints each fleet node's state and active lease and verifies the root's
+  receipt chain.
+
+- **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
+  front end to the `dag_ctl` control plane: it imports a node per subtask,
+  claims a path lease under a per-worker Ed25519 did:key, seals a signed
+  evidence bundle, releases leases, verifies receipt chains and reads DAG node
+  state. Calls run `dag_ctl --state-dir <dir> --json` and fail closed with the
+  DAG's own error code (`DagCommandError`).
+
+- **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
+  `packages/orchestrator` gains the worker-facing commands a fleet run needs to
+  be lease-driven and receipted: `dag lease renew` heartbeats an active lease
+  under its current fence token and `dag lease release` releases it to `review`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
+  recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
+  one root or all roots and fails closed on a broken chain; `dag evidence
+  seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
+  per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
+  digest and signature, and `dag evidence list` reads the envelopes for a root.
+  Stale fence tokens, expired leases and tampered evidence are refused.
+
 - **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
   a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
   provider timeout/stall retry, session append order), two real long-horizon
@@ -153,6 +200,25 @@
   per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
   `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
 
+- **GitHub sync for work items (SANC-681 D2/D3).** `dirgha work sync` adds
+  event-driven PR status automation (`--pr <n>`: draft -> `in_progress`, open
+  or approved -> `in_review`, changes requested -> `in_progress`, merged ->
+  base-branch rule with defaults `main -> done` and `staging -> in_review`
+  overridable with `--rule <base>:<status>` or
+  `.dirgha/work/sync-rules.json`, closed unmerged keeps status and records the
+  closure once unless `--rule closed:<status>`; `--rule` is PR-only),
+  records the PR review decision, checks summary and preview URL (first https
+  URL with preview/deploy context in the PR body, else in the newest
+  preview/deploy comment) on the item, stores `completedAt` from the PR's
+  `mergedAt`, and closes linked open PRs with `gh pr close` when the item is
+  canceled. `--issues` pulls GitHub issues into `.dirgha/work/items.json`
+  keyed by `externalId`/`source: github` with `externalUpdatedAt` idempotency,
+  and `--direction two-way` pushes local status, label and comment changes
+  back through `gh issue edit/comment/close` only with `--apply` (status
+  labels round-trip, and closed issues map to `done` unless canceled).
+  Dry-run by default, `--json` output, pure planners in
+  `src/work/github-sync.ts`.
+
 - **Swarm message log with atomic send budgets and bounded reads.** The
   `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
   append-only `swarm_messages` table with per-root send and read budgets in
@@ -169,6 +235,73 @@
   lease with a monotonic token, expire overdue leases into reassignment or orphaned nodes,
   and mint an `swarm_attempt_completed` receipt on completion. CLI subcommands:
   `dag swarm store init|claim|renew|reap|status`.
+- **Swarm per-route in-flight caps and stable replica assignment.**
+  `packages/orchestrator` gains `swarm_routes` (migration
+  `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
+  Each route registers its model, provider, cost ceiling, `max_in_flight` and
+  `replicas`; `acquire_slot` expires stale slots, refuses the next concurrent
+  slot with `route_cap_exceeded`, and assigns a replica with
+  `sha256("<route>:<attempt_id>") % replicas`; `release_slot` frees the slot
+  idempotently. `select_route` walks a role's route list in order, enforces the
+  role's model allowlist (`model_not_allowed`), and `route_status` reports
+  active and available slots per route.
+
+- **Workflow tools on `dirgha mcp serve` (closes C12).** The MCP stdio server
+  now exposes eight Linear-parity workflow tools alongside the built-in coding
+  tools: `dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+  `dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+  `dirgha_receipt_verify` and `dirgha_merge_check`. The work tools read and
+  write the local provider (`.dirgha/work/items.json`), `dirgha_work_decide`
+  records a signed decision receipt in the workspace evidence ledger with the
+  workspace audit key, `dirgha_receipt_verify` verifies receipt JSON/JSONL
+  files offline with the same verifiers as `dirgha receipt verify`, and
+  `dirgha_merge_check` evaluates the deterministic merge gate read-only (it
+  never merges and refuses `apply`). Every tool validates its arguments,
+  returns JSON text content and fails closed with `isError: true`.
+
+- **`dirgha work metrics` — Dirgha loop metrics from receipts.** Computes
+  issue-to-PR time, PR cycle time, receipt coverage, findings fixed, cost per
+  merged PR, weekly throughput and current WIP from local work items
+  (`.dirgha/work/items.json`), the activity log
+  (`.dirgha/work/activity.jsonl`) and signed `pr.review` /
+  `pr.merge.decision` / `pr.dossier` receipts read from the workspace evidence
+  ledger, `.dirgha/receipts/*.json` and repeatable `--receipts <file|dir>`
+  paths (files written by `pr review --receipt-out`, `merge check --out` and
+  `pr receipt create --out`). Receipts are deduplicated by `payload_sha256`.
+  Supports `--since <ISO date>` and `--json` (`{ window, totals, items }`),
+  prints a compact text table by default, and degrades to zeros on missing or
+  malformed files without throwing.
+
+- **Linear Agent OAuth (`actor=app`) and proactive session creation.**
+  `src/integrations/linear-oauth.ts` (re-exported from
+  `src/integrations/linear-agent.ts`) adds `buildLinearAuthorizeUrl`
+  (`https://linear.app/oauth/authorize`, `response_type=code`, `actor=app`,
+  default scopes `read,write,app:assignable,app:mentionable`),
+  `createLinearOAuthState` / timing-safe `verifyLinearOAuthState`,
+  `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
+  `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
+  missing `access_token` or invalid JSON) and `buildLinearAppManifest`
+  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
+  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  `Authorization: Bearer <token>` (API keys stay raw) and adds
+  `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
+  `createSessionOnComment` (`agentSessionCreateOnComment`) with the
+  `$input: AgentSessionCreateOnIssue!` /
+  `AgentSessionCreateOnComment!` wrapper (variables
+  `{ input: { issueId | commentId, externalUrls? } }`), id validation and
+  GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
+  [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
+  [--expected-state] [--json]` prints the authorize URL, scopes, state and
+  manifest (dry-run, no network) or verifies `--expected-state` against
+  `--state` and exchanges `--code`, printing redacted token metadata;
+  `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
+  `dirgha linear-agent session create (--issue <id> | --comment <id>)
+  [--apply] [--json]` prints the mutation and variables by default and calls
+  Linear only with `--apply`. New flags are registered in
+  `src/cli/flags.ts`; docs in `docs/linear-agent.md`. Tests:
+  `src/integrations/__tests__/linear-oauth.test.ts`,
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
 
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to

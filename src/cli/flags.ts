@@ -73,6 +73,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "keep-open",
   "no-branch",
   "no-color",
+  // Work GitHub sync (SANC-681 D2/D3): pull issues instead of syncing a PR.
+  "issues",
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
@@ -117,6 +119,11 @@ const VALUE_FLAGS = new Set<string>([
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",
+  // dirgha work metrics: reporting window start (ISO date).
+  "since",
+  // dirgha work sync: issue sync direction and PR base-branch status rules.
+  "direction",
+  "rule",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
@@ -383,6 +390,15 @@ const VALUE_FLAGS = new Set<string>([
   "provider-id",
   "price",
   "terms-url",
+  // dirgha linear-agent: OAuth actor=app and proactive session creation.
+  "client-id",
+  "redirect-uri",
+  "scopes",
+  "state",
+  "client-secret-env",
+  "code",
+  "expected-state",
+  "issue",
   "region",
 ]);
 /**

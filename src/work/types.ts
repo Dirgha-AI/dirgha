@@ -69,6 +69,18 @@ export interface WorkItem {
   estimate?: number;
   createdAt?: string;
   completedAt?: string;
+  /** Linked GitHub PR numbers recorded by `work link` / `work sync`. */
+  linkedPrs?: number[];
+  /** Preview/deploy URL extracted from the linked PR (D2). */
+  previewUrl?: string;
+  /** Last external `updatedAt` observed during GitHub issue sync (D3). */
+  externalUpdatedAt?: string;
+  /** When the item was last synced with its external tracker. */
+  lastSyncedAt?: string;
+  /** Status at the last sync, used to detect local edits for two-way push. */
+  lastSyncedStatus?: WorkItemStatus;
+  /** Labels at the last sync, used to detect local label edits for two-way push. */
+  lastSyncedLabels?: string[];
 }
 
 export interface WorkItemCreateInput {
@@ -107,6 +119,12 @@ export interface WorkItemUpdateInput {
   relations?: WorkRelation[];
   addRelations?: WorkRelation[];
   removeRelations?: WorkRelation[];
+  /** Linked GitHub PR numbers (deduplicated, sorted). */
+  linkedPrs?: number[];
+  /** Preview/deploy URL from the linked PR. */
+  previewUrl?: string;
+  /** Explicit completion timestamp (e.g. a merged PR's mergedAt) when moving to done/canceled. */
+  completedAt?: string;
 }
 
 export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status';
