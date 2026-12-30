@@ -14,6 +14,12 @@
 ## [Unreleased]
 
 ### Added
+- **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
+  `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
+  with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
+  slot, executes `write`/`exec`/`sleep` actions through the edit gate, sends notifies through the
+  message router, and completes nodes with attempt receipts carrying route and replica.
+
 - **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
   `extractContract` merges the live router table with per-route declarations
   (auth mode, request/response fields, error codes, effects); undeclared routes
