@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import {
   MemoryLedgerError,
   MEMORY_ENTRY_SCHEMA,
   MEMORY_GENESIS_HASH,
+  verifyStoredLedger,
 } from "../memory-ledger.js";
 
 async function ledgerFile(): Promise<string> {
@@ -131,10 +132,14 @@ describe("explicit memory ledger", () => {
     expect(verified.records).toBe(3);
     expect(new MemoryLedger({ filePath }).verify()).toEqual(verified);
 
+    const live = new MemoryLedger({ filePath });
     const raw = readFileSync(filePath, "utf8");
     const tampered = raw.replace("second", "changed");
     writeFileSync(filePath, tampered, "utf8");
     expect(() => new MemoryLedger({ filePath })).toThrow(/hash mismatch/);
+    const broken = live.verify();
+    expect(broken.valid).toBe(false);
+    expect(broken.error).toContain("hash mismatch");
 
     const badPath = await ledgerFile();
     writeFileSync(badPath, "{not json\n", "utf8");
@@ -210,5 +215,51 @@ describe("explicit memory ledger", () => {
       ledger.forget("token", { actor: "a1", reason: FAKE_OPENAI_KEY }),
     ).toThrow(/secret/);
     expect(new MemoryLedger({ filePath }).verify().valid).toBe(true);
+  });
+  it("refuses secret-shaped provenance and treats redaction collisions as different content", async () => {
+    const filePath = await ledgerFile();
+    const ledger = new MemoryLedger({ filePath });
+    expect(() =>
+      ledger.remember(FAKE_OPENAI_KEY, "value", { actor: "a1" }),
+    ).toThrow(/secret/);
+    expect(() =>
+      ledger.remember("good-key", "value", { actor: FAKE_GITHUB_TOKEN }),
+    ).toThrow(/secret/);
+    expect(() =>
+      ledger.remember("good-key", "value", { actor: "a1", workspace: FAKE_OPENAI_KEY }),
+    ).toThrow(/secret/);
+
+    const first = ledger.remember("contact-a", "reach ada@example.com", { actor: "a1" });
+    expect(first.entry.text).toContain("[REDACTED]");
+    const secondEmail = ["grace", "example.com"].join("@");
+    expect(() =>
+      ledger.remember("contact-a", `reach ${secondEmail}`, { actor: "a1" }),
+    ).toThrow(/already exists/);
+    expect(
+      ledger.remember("contact-a", "reach ada@example.com", { actor: "a1" }).deduplicated,
+    ).toBe(true);
+  });
+
+  it("identifies the ledger state through the structured verify result and reclaims stale locks", async () => {
+    const filePath = await ledgerFile();
+    const ledger = new MemoryLedger({ filePath });
+    ledger.remember("kept", "value", { actor: "a1" });
+    expect(ledger.verify()).toMatchObject({ valid: true, records: 1 });
+
+    // A slow process left its lock behind: a later writer reclaims it and succeeds.
+    const lockPath = `${filePath}.lock`;
+    writeFileSync(lockPath, "deadbeef-0\n0\n", "utf8");
+    const stale = new Date(Date.now() - 60_000);
+    utimesSync(lockPath, stale, stale);
+    const reclaimed = new MemoryLedger({ filePath, lockStaleMs: 10, lockTimeoutMs: 500 });
+    expect(reclaimed.remember("after-stale", "value", { actor: "a1" }).deduplicated).toBe(false);
+    expect(existsSync(lockPath)).toBe(false);
+
+    const verified = verifyStoredLedger(filePath);
+    expect(verified).toMatchObject({ valid: true, records: 2 });
+    writeFileSync(filePath, readFileSync(filePath, "utf8").replace("after-stale", "tampered"), "utf8");
+    const broken = verifyStoredLedger(filePath);
+    expect(broken.valid).toBe(false);
+    expect(broken.error).toContain("hash mismatch");
   });
 });

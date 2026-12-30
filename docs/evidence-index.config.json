@@ -97,6 +97,14 @@
     {
       "glob": "docs/AGENT-INTEGRATION.md",
       "reason": "integrator quickstart guide"
+    },
+    {
+      "glob": "docs/security/CRYPTO-AGILITY.md",
+      "reason": "security reference page (algorithm ids, rotation, PQC timeline), not a shipped feature"
+    },
+    {
+      "glob": "docs/PQC-HYBRID-KEM-PLAN.md",
+      "reason": "planning note for a future hybrid KEM suite, not a shipped feature"
     }
   ]
 }

@@ -8,16 +8,17 @@
  *  - every entry carries provenance: actor, scope (`user` | `project`),
  *    optional workspace, source (`cli` | `turn` | ...), createdAt and seq;
  *  - text is passed through the shared memory redactor; secret-shaped values
- *    (private keys, common API token prefixes) are refused outright;
+ *    (private keys, common API token prefixes) are refused outright in every
+ *    persisted field (key, text, actor, workspace and tombstone reason);
  *  - a repeated remember of the same key with identical content is idempotent;
  *    different content under a live key is refused rather than overwritten;
  *  - `forget` appends a tombstone with actor and reason; the key never
  *    resurrects (a later remember is refused) and recall never returns it;
  *  - every line records the previous line's hash, so `verify()` recomputes the
- *    chain offline after a restart and reports the first broken record;
- *  - writes take an interprocess lock file, reload the ledger under the lock,
- *    and append from the reloaded head, so concurrent processes never fork
- *    the hash chain or lose a record;
+ *    chain from disk and reports the first broken record;
+ *  - writes take a token-owned interprocess lock file, reload the ledger under
+ *    the lock, and append from the reloaded head, so concurrent processes
+ *    never fork the hash chain or lose a record;
  *  - every line is validated for full record shape, field types, sequence
  *    continuity and chain integrity on load; anything else fails closed.
  *
@@ -26,15 +27,16 @@
 
 import {
   appendFileSync,
-  closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
-  openSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { redactMemoryText } from "./memory-policy.js";
@@ -65,6 +67,7 @@ export interface MemoryLedgerEntry {
   key: string;
   text: string;
   redacted: boolean;
+  contentDigest?: string;
   actor: string;
   scope: MemoryScope;
   workspace?: string;
@@ -230,10 +233,91 @@ function validateRecordShape(parsed: unknown, lineNumber: number): MemoryLedgerR
     if (typeof record.redacted !== "boolean") {
       throw new MemoryLedgerError(`${where} has an invalid redacted flag`);
     }
+    if (
+      record.contentDigest !== undefined &&
+      (typeof record.contentDigest !== "string" || !HEX64_PATTERN.test(record.contentDigest))
+    ) {
+      throw new MemoryLedgerError(`${where} has an invalid contentDigest`);
+    }
   } else {
     requireString("reason");
   }
   return record as unknown as MemoryLedgerRecord;
+}
+
+type LedgerReadResult =
+  | { records: MemoryLedgerRecord[]; head: string }
+  | { error: string; records: number; head: string };
+
+function readLedgerRecords(filePath: string): LedgerReadResult {
+  const raw = readFileSync(filePath, "utf8");
+  const lines = raw.split("\n").filter((line) => line.trim() !== "");
+  const records: MemoryLedgerRecord[] = [];
+  let prev = MEMORY_GENESIS_HASH;
+  for (const [index, line] of lines.entries()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return {
+        error: `memory ledger line ${index + 1} is not valid JSON`,
+        records: lines.length,
+        head: prev,
+      };
+    }
+    let record: MemoryLedgerRecord;
+    try {
+      record = validateRecordShape(parsed, index + 1);
+    } catch (error) {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+        records: lines.length,
+        head: prev,
+      };
+    }
+    if (record.seq !== index + 1) {
+      return {
+        error: `memory ledger line ${index + 1}: seq ${record.seq} breaks sequence continuity`,
+        records: lines.length,
+        head: prev,
+      };
+    }
+    if (record.prev !== prev) {
+      return { error: `memory ledger line ${index + 1}: prev mismatch`, records: lines.length, head: prev };
+    }
+    const { hash, ...body } = record;
+    if (hash !== recordHash(body as Omit<MemoryLedgerRecord, "hash">)) {
+      return { error: `memory ledger line ${index + 1}: hash mismatch`, records: lines.length, head: prev };
+    }
+    records.push(record);
+    prev = hash;
+  }
+  return { records, head: prev };
+}
+
+/**
+ * Read the ledger from disk and report the first broken record through the
+ * structured result instead of throwing; used by `dirgha memory verify`.
+ */
+export function verifyStoredLedger(filePath: string = memoryLedgerPath()): MemoryLedgerVerifyResult {
+  if (!existsSync(filePath)) {
+    return { valid: true, records: 0, head: MEMORY_GENESIS_HASH };
+  }
+  let result: LedgerReadResult;
+  try {
+    result = readLedgerRecords(filePath);
+  } catch (error) {
+    return {
+      valid: false,
+      records: 0,
+      head: MEMORY_GENESIS_HASH,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if ("error" in result) {
+    return { valid: false, records: result.records, head: result.head, error: result.error };
+  }
+  return { valid: true, records: result.records.length, head: result.head };
 }
 
 export class MemoryLedger {
@@ -262,34 +346,9 @@ export class MemoryLedger {
       this.records = [];
       return;
     }
-    const raw = readFileSync(this.filePath, "utf8");
-    const lines = raw.split("\n").filter((line) => line.trim() !== "");
-    const records: MemoryLedgerRecord[] = [];
-    let prev = MEMORY_GENESIS_HASH;
-    for (const [index, line] of lines.entries()) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        throw new MemoryLedgerError(`memory ledger line ${index + 1} is not valid JSON`);
-      }
-      const record = validateRecordShape(parsed, index + 1);
-      if (record.seq !== index + 1) {
-        throw new MemoryLedgerError(
-          `memory ledger line ${index + 1}: seq ${record.seq} breaks sequence continuity`,
-        );
-      }
-      if (record.prev !== prev) {
-        throw new MemoryLedgerError(`memory ledger line ${index + 1}: prev mismatch`);
-      }
-      const { hash, ...body } = record;
-      if (hash !== recordHash(body as Omit<MemoryLedgerRecord, "hash">)) {
-        throw new MemoryLedgerError(`memory ledger line ${index + 1}: hash mismatch`);
-      }
-      records.push(record);
-      prev = hash;
-    }
-    this.records = records;
+    const result = readLedgerRecords(this.filePath);
+    if ("error" in result) throw new MemoryLedgerError(result.error);
+    this.records = result.records;
   }
 
   private sleepSync(ms: number): void {
@@ -298,53 +357,74 @@ export class MemoryLedger {
   }
 
   /**
-   * Run a read-modify-append cycle under an interprocess lock file. The ledger
+   * Run a read-modify-append cycle under a token-owned interprocess lock. The
+   * lock file is created with a hard link (atomic, fails if it exists), stale
+   * locks are stolen by an atomic rename (only one waiter wins), and release
+   * only removes the file when it still carries this owner's token. The ledger
    * is reloaded inside the lock so the next seq and prev hash come from the
    * current file, never from this instance's possibly stale snapshot.
    */
   private withWriteLock<T>(fn: () => T): T {
     mkdirSync(dirname(this.filePath), { recursive: true });
     const lockPath = `${this.filePath}.lock`;
+    const token = `${process.pid}-${randomUUID()}`;
+    const tmpPath = `${lockPath}.${token}.tmp`;
     const deadline = Date.now() + this.lockTimeoutMs;
-    let fd: number | undefined;
-    for (;;) {
-      try {
-        fd = openSync(lockPath, "wx");
-        writeFileSync(fd, `${process.pid}\n${Date.now()}\n`);
-        break;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST") throw error;
-        try {
-          const stat = statSync(lockPath);
-          if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
-            unlinkSync(lockPath);
-            continue;
-          }
-        } catch {
-          // The lock disappeared between open and stat; retry immediately.
-        }
-        if (Date.now() >= deadline) {
-          throw new MemoryLedgerError(
-            `timed out waiting for the memory ledger lock (${lockPath})`,
-          );
-        }
-        this.sleepSync(5 + Math.floor(Math.random() * 10));
-      }
-    }
+    writeFileSync(tmpPath, `${token}\n${Date.now()}\n`, { encoding: "utf8", flag: "wx" });
+    let acquired = false;
     try {
+      for (;;) {
+        try {
+          linkSync(tmpPath, lockPath);
+          acquired = true;
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "EEXIST") throw error;
+          try {
+            const stat = statSync(lockPath);
+            if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+              const stolen = `${lockPath}.stale.${token}`;
+              try {
+                renameSync(lockPath, stolen);
+                unlinkSync(stolen);
+              } catch {
+                // Another waiter reclaimed it first; retry the acquire.
+              }
+              continue;
+            }
+          } catch {
+            // The lock vanished between link and stat; retry immediately.
+          }
+          if (Date.now() >= deadline) {
+            throw new MemoryLedgerError(
+              `timed out waiting for the memory ledger lock (${lockPath})`,
+            );
+          }
+          this.sleepSync(5 + Math.floor(Math.random() * 10));
+        }
+      }
       this.load();
       return fn();
     } finally {
-      try {
-        closeSync(fd);
-      } catch {
-        // Already closed.
+      if (acquired) {
+        try {
+          const current = readFileSync(lockPath, "utf8").split("\n")[0];
+          if (current === token) {
+            const released = `${lockPath}.released.${token}`;
+            renameSync(lockPath, released);
+            const moved = readFileSync(released, "utf8").split("\n")[0];
+            if (moved === token) unlinkSync(released);
+            else renameSync(released, lockPath);
+          }
+        } catch {
+          // Lock already removed or reclaimed by another process.
+        }
       }
       try {
-        unlinkSync(lockPath);
+        unlinkSync(tmpPath);
       } catch {
-        // Lock already removed as stale.
+        // Already cleaned up.
       }
     }
   }
@@ -399,17 +479,23 @@ export class MemoryLedger {
         "memory key must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}",
       );
     }
+    assertNoSecretMaterial("key", key);
     const trimmed = text?.trim() ?? "";
     if (trimmed === "") throw new MemoryLedgerError("memory text is required");
-    const actor = provenance.actor?.trim();
-    if (!actor) throw new MemoryLedgerError("actor is required for a memory write");
+    const rawActor = provenance.actor?.trim();
+    if (!rawActor) throw new MemoryLedgerError("actor is required for a memory write");
+    assertNoSecretMaterial("actor", rawActor);
+    const actor = redactMemoryText(rawActor);
     const scope = normalizeScope(provenance.scope);
-    const workspace = provenance.workspace?.trim() || undefined;
+    const rawWorkspace = provenance.workspace?.trim() || undefined;
+    if (rawWorkspace !== undefined) assertNoSecretMaterial("workspace", rawWorkspace);
+    const workspace = rawWorkspace !== undefined ? redactMemoryText(rawWorkspace) : undefined;
     const source = normalizeSource(provenance.source);
 
     assertNoSecretMaterial("text", trimmed);
     const redactedText = redactMemoryText(trimmed);
     const wasRedacted = redactedText !== trimmed;
+    const contentDigest = sha256Hex(trimmed);
 
     return this.withWriteLock(() => {
       const identity = identityOf(scope, workspace, key);
@@ -417,7 +503,11 @@ export class MemoryLedger {
         (entry) => identityOf(entry.scope, entry.workspace, entry.key) === identity,
       );
       if (existing) {
-        if (existing.text === redactedText) return { entry: existing, deduplicated: true };
+        const sameContent =
+          existing.contentDigest !== undefined
+            ? existing.contentDigest === contentDigest
+            : existing.text === redactedText;
+        if (sameContent) return { entry: existing, deduplicated: true };
         throw new MemoryLedgerError(
           `memory key "${key}" already exists in ${scope} scope with different content; forget it first`,
         );
@@ -436,6 +526,7 @@ export class MemoryLedger {
         key,
         text: redactedText,
         redacted: wasRedacted,
+        contentDigest,
         actor,
         scope,
         ...(workspace !== undefined ? { workspace } : {}),
@@ -498,12 +589,17 @@ export class MemoryLedger {
         "memory key must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}",
       );
     }
-    const actor = tombstone.actor?.trim();
+    assertNoSecretMaterial("key", key);
+    const rawActor = tombstone.actor?.trim();
     const reason = tombstone.reason?.trim();
-    if (!actor) throw new MemoryLedgerError("actor is required to forget a memory");
+    if (!rawActor) throw new MemoryLedgerError("actor is required to forget a memory");
     if (!reason) throw new MemoryLedgerError("reason is required to forget a memory");
+    assertNoSecretMaterial("actor", rawActor);
+    const actor = redactMemoryText(rawActor);
     const scope = normalizeScope(tombstone.scope);
-    const workspace = tombstone.workspace?.trim() || undefined;
+    const rawWorkspace = tombstone.workspace?.trim() || undefined;
+    if (rawWorkspace !== undefined) assertNoSecretMaterial("workspace", rawWorkspace);
+    const workspace = rawWorkspace !== undefined ? redactMemoryText(rawWorkspace) : undefined;
     assertNoSecretMaterial("reason", reason);
     const redactedReason = redactMemoryText(reason);
 
@@ -531,30 +627,8 @@ export class MemoryLedger {
     });
   }
 
-  /** Recompute the hash chain offline and report the first broken record. */
+  /** Re-read the ledger from disk, recompute the hash chain, and report the first broken record. */
   verify(): MemoryLedgerVerifyResult {
-    let prev = MEMORY_GENESIS_HASH;
-    for (const [index, record] of this.records.entries()) {
-      if (record.prev !== prev) {
-        return {
-          valid: false,
-          records: this.records.length,
-          head: prev,
-          error: `record ${index + 1}: prev mismatch`,
-        };
-      }
-      const { hash, ...body } = record;
-      const expected = recordHash(body as Omit<MemoryLedgerRecord, "hash">);
-      if (hash !== expected) {
-        return {
-          valid: false,
-          records: this.records.length,
-          head: prev,
-          error: `record ${index + 1}: hash mismatch`,
-        };
-      }
-      prev = hash;
-    }
-    return { valid: true, records: this.records.length, head: prev };
+    return verifyStoredLedger(this.filePath);
   }
 }

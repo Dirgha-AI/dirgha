@@ -34,6 +34,7 @@ import type { Subcommand } from './index.js';
 import {
   MemoryLedger,
   MemoryLedgerError,
+  verifyStoredLedger,
   type MemoryScope,
   type MemorySource,
 } from '../../context/memory-ledger.js';
@@ -186,21 +187,38 @@ const LEDGER_VALUE_FLAGS = new Set([
 function parseLedgerArgs(args: string[]): {
   positionals: string[];
   flags: Record<string, string | boolean>;
+  error?: string;
 } {
   const positionals: string[] = [];
   const flags: Record<string, string | boolean> = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--json') {
-      flags.json = true;
-    } else if (arg.startsWith('--')) {
-      const eq = arg.indexOf('=');
-      const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
-      if (eq > 0) flags[name] = arg.slice(eq + 1);
-      else if (LEDGER_VALUE_FLAGS.has(name) && args[i + 1] !== undefined) flags[name] = args[++i]!;
-      else flags[name] = true;
-    } else {
+    if (!arg.startsWith('--')) {
       positionals.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf('=');
+    const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+    if (name === 'json') {
+      if (eq > 0) {
+        const raw = arg.slice(eq + 1);
+        if (raw !== 'true' && raw !== 'false') {
+          return { positionals, flags, error: `--json must be true or false (got "${raw}")` };
+        }
+        flags.json = raw === 'true';
+      } else {
+        flags.json = true;
+      }
+    } else if (LEDGER_VALUE_FLAGS.has(name)) {
+      let value: string | undefined;
+      if (eq > 0) value = arg.slice(eq + 1);
+      else if (args[i + 1] !== undefined && !args[i + 1]!.startsWith('--')) value = args[++i]!;
+      if (value === undefined || value === '') {
+        return { positionals, flags, error: `--${name} requires a value` };
+      }
+      flags[name] = value;
+    } else {
+      return { positionals, flags, error: `unknown option --${name}` };
     }
   }
   return { positionals, flags };
@@ -233,7 +251,7 @@ function parseLedgerSource(
 }
 
 function runMemoryLedger(op: string, args: string[]): number {
-  const { positionals, flags } = parseLedgerArgs(args);
+  const { positionals, flags, error: argError } = parseLedgerArgs(args);
   const asJson = flags.json === true;
   const emit = (data: unknown, text: string): number => {
     if (asJson) emitJson(ok(data));
@@ -245,6 +263,13 @@ function runMemoryLedger(op: string, args: string[]): number {
     else stderr.write(message + '\n' + (usage ? HELP + '\n' : ''));
     return usage ? 2 : 1;
   };
+  if (argError !== undefined) return failWith(argError, true);
+  if (op === 'verify') {
+    const result = verifyStoredLedger();
+    return asJson
+      ? (emitJson(ok(result)), result.valid ? 0 : 1)
+      : (stdout.write(result.valid ? `Memory ledger valid (${result.records} records, head ${result.head})\n` : `Memory ledger INVALID: ${result.error}\n`), result.valid ? 0 : 1);
+  }
   if (op === 'remember' || op === 'forget') {
     const scope = parseLedgerScope(flags);
     if ('error' in scope) return failWith(scope.error, true);
@@ -325,12 +350,6 @@ function runMemoryLedger(op: string, args: string[]): number {
         workspace: ledgerFlag(flags, 'workspace'),
       });
       return emit({ tombstone }, `Tombstoned ${tombstone.key} (seq ${tombstone.seq})`);
-    }
-    if (op === 'verify') {
-      const result = ledger.verify();
-      return asJson
-        ? (emitJson(ok(result)), result.valid ? 0 : 1)
-        : (stdout.write(result.valid ? `Memory ledger valid (${result.records} records, head ${result.head})\n` : `Memory ledger INVALID: ${result.error}\n`), result.valid ? 0 : 1);
     }
     return failWith(`Unknown memory command: ${op}`, true);
   } catch (error) {
