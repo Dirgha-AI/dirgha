@@ -91,6 +91,12 @@
 
 ### Added
 
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
 - **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
   `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
   document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
