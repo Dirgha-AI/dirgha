@@ -103,12 +103,11 @@ export interface DirghaConfig {
   /**
    * When true, the Ink TUI enters the terminal alternate buffer
    * (`\\x1b[?1049h`) on startup and exits (`\\x1b[?1049l`) on quit —
-   * giving a clean exit (terminal looks like dirgha never ran) at the
-   * cost of breaking native terminal scrollback, mouse-wheel selection,
-   * and copy. Default is now false (matches gemini-cli, claude-code,
-   * bash/zsh) so wheel-scroll, copy/paste and scrollback work natively.
-   * Set to true if you prefer the clean-exit experience and accept the
-   * trade-off.
+   * giving a clean exit (terminal looks like dirgha never ran) and keeping
+   * frame repaints isolated from the user's shell scrollback.
+   * Default is true: the TUI paints its own frame region and needs a
+   * buffer it can diff in place. Set to false to stay in the main screen
+   * buffer (native terminal scrollback).
    */
   alternateBuffer?: boolean;
   /**
@@ -384,7 +383,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   kbAutoInject: true,
   autoMemory: false,
   animations: true,
-  alternateBuffer: false,
+  alternateBuffer: true,
   screenReaderMode: false,
   reducedMotion: false,
   sandbox: "off",

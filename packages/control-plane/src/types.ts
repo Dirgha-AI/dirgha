@@ -736,7 +736,23 @@ export interface PairedDeviceRow {
   revokedAt: string | null;
 }
 
-// ── ENT-INTEGRATIONS: SIEM export and workspace retention/purge ───────────
+// ── ENT-INTEGRATIONS: key versions, SIEM, retention ───────────────────────
+
+/** One version of a workspace signing key. Only public material leaves the server. */
+export interface WorkspaceKeyVersionRow {
+  id: string;
+  workspaceId: string;
+  version: number;
+  publicKeyPem: string;
+  privateKeyCiphertext: string;
+  keyFingerprint: string;
+  algorithm: string;
+  custody: string;
+  status: "active" | "retired" | "revoked";
+  createdAt: string;
+  retiredAt: string | null;
+  revokedAt: string | null;
+}
 
 /** One workspace's SIEM sink configuration. The secret is stored sealed. */
 export interface SiemConfigRow {

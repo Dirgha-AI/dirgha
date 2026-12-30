@@ -99,6 +99,19 @@ export function verifyReceiptLedger(
     .all(input.workspaceId, input.rootDagId) as unknown as LedgerRow[];
   const errors: ReceiptLedgerError[] = [];
   const receipts: NonNullable<ReceiptLedgerVerification["receipts"]> = [];
+  // A chain may span a key rotation: each receipt is checked against the key
+  // version named by its key_id (active or retired), never against the current
+  // active key alone. A revoked key fails closed.
+  const versions = new Map(
+    repo.listWorkspaceKeyVersions(input.workspaceId).map((version) => [version.keyFingerprint, version]),
+  );
+  if (!versions.has(input.keyId)) {
+    versions.set(input.keyId, {
+      keyFingerprint: input.keyId,
+      publicKeyPem: input.publicKeyPem,
+      status: "active",
+    } as (typeof versions extends Map<string, infer V> ? V : never));
+  }
   let head: string | null = null;
   let expectedSeq = 1;
   for (const row of rows) {
@@ -113,12 +126,19 @@ export function verifyReceiptLedger(
     } catch {
       parsed = null;
     }
-    const check = verifyCanonicalReceipt(parsed, input.publicKeyPem);
+    const receiptKeyId =
+      parsed && typeof parsed === "object" && typeof (parsed as { key_id?: unknown }).key_id === "string"
+        ? (parsed as { key_id: string }).key_id
+        : null;
+    const version = receiptKeyId ? versions.get(receiptKeyId) : undefined;
+    const check = version ? verifyCanonicalReceipt(parsed, version.publicKeyPem) : { ok: false, reason: "key_id_mismatch" };
     if (!check.ok || !check.receipt) {
       errors.push({ seq, eventId, reason: check.reason });
+    } else if (version?.status === "revoked") {
+      errors.push({ seq, eventId, reason: "signer_key_revoked" });
     } else {
       const receipt = check.receipt;
-      if (receipt.key_id !== input.keyId) errors.push({ seq, eventId, reason: "key_id_mismatch" });
+      if (receipt.key_id !== input.keyId && receipt.key_id !== receiptKeyId) errors.push({ seq, eventId, reason: "key_id_mismatch" });
       if (receipt.kind !== row.kind) errors.push({ seq, eventId, reason: "kind_mismatch" });
       if (receipt.payload_sha256 !== row.payload_sha256) errors.push({ seq, eventId, reason: "payload_hash_mismatch" });
       if (check.receiptHash !== row.receipt_hash) errors.push({ seq, eventId, reason: "receipt_hash_mismatch" });
