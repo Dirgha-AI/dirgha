@@ -170,6 +170,19 @@
   role's model allowlist (`model_not_allowed`), and `route_status` reports
   active and available slots per route.
 
+- **Workflow tools on `dirgha mcp serve` (closes C12).** The MCP stdio server
+  now exposes eight Linear-parity workflow tools alongside the built-in coding
+  tools: `dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+  `dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+  `dirgha_receipt_verify` and `dirgha_merge_check`. The work tools read and
+  write the local provider (`.dirgha/work/items.json`), `dirgha_work_decide`
+  records a signed decision receipt in the workspace evidence ledger with the
+  workspace audit key, `dirgha_receipt_verify` verifies receipt JSON/JSONL
+  files offline with the same verifiers as `dirgha receipt verify`, and
+  `dirgha_merge_check` evaluates the deterministic merge gate read-only (it
+  never merges and refuses `apply`). Every tool validates its arguments,
+  returns JSON text content and fails closed with `isError: true`.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
