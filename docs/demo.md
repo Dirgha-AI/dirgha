@@ -78,14 +78,14 @@ from the bundled fixtures and the pinned Lokahi gate module.
 [2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:53abe0b44076918a  matches
 [3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW  tool fs_read executed (749 bytes sha256:d4ff0c001102d693)
 [4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE  tool shell not executed
-[5/7] Receipt             receipt.json  7 entries  chain head c6bcb55100cdba14
+[5/7] Receipt             receipt.json  7 entries  chain head 5ce4bb7a263c8ebf
 [6/7] Verify receipt      PASS  chainValid=yes signatureValid=yes pinnedKeyValid=yes verdict=PASS  chain 7/7, signature valid (ed25519, pinned key d4e8844655c5)
 [7/7] Tamper check        PASS
       edited copy        refused: chain_broken_at_entry_6
       rehashed copy      refused: signature_invalid:ed25519_verification_failed
 
 RESULT PASS  7/7 checks
-receipt digest sha256:c510762b53f1d76746a4c5afabbf79a099d04ffd85d3b76b0cf1c77a856c8071
+receipt digest sha256:f67df0db4514b63461174a89d2b752f88f8dd239bbc97fac9fc7894720db860f
 
 What this proves
   The pinned gate refused the destructive shell call and allowed the read. The
