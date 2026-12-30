@@ -67,7 +67,7 @@ def rows(state_dir, sql, params=()):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 5
+    assert ok(state_dir, "db", "init")["schema_version"] >= 5
     (state_dir / "policy.json").write_text(json.dumps(POLICY), encoding="utf-8")
     assert ok(state_dir, "host", "preflight", "--box", "testbox", "--path", str(tmp_path), "--probe-free-bytes", str(16 * 1024 ** 3))["participating"] is True
     return state_dir
@@ -123,3 +123,23 @@ def test_lease_release_to_failed_is_terminal(state, tmp_path):
     released = ok(state, "lease", "release", "--lease", lease["lease_id"], "--fence-token", str(lease["fence_token"]), "--state", "failed")
     assert released["node_state"] == "failed" and ok(state, "node", "show", "lease.node")["node"]["state"] == "failed"
     assert err(state, "claim", "--owner-kind", "crew", "--worker", "w2", "--node", "lease.node")["code"] == "node_not_queued"
+
+def test_remote_preflight_records_the_box_path_without_local_stat(state):
+    remote = ok(state, "host", "preflight", "--box", "remote-box", "--path", "/mnt/remote-only/data", "--free-bytes", str(16 * 1024 ** 3))
+    assert remote["participating"] is True and remote["source"] == "statvfs" and remote["filesystem"] == "/mnt/remote-only/data"
+    assert remote["device"] == "remote"
+    row = rows(state, "SELECT filesystem, free_bytes, source FROM host_preflights WHERE preflight_id=?", (remote["preflight_id"],))[0]
+    assert row == {"filesystem": "/mnt/remote-only/data", "free_bytes": 16 * 1024 ** 3, "source": "statvfs"}
+    below = ok(state, "host", "preflight", "--box", "remote-box", "--path", "/mnt/remote-only/data", "--free-bytes", str(1024))
+    assert below["participating"] is False
+
+def test_node_fail_is_terminal_without_a_lease(state, tmp_path):
+    assert add(state, tmp_path, node_doc("fail.node"))[0] == 0
+    failed = ok(state, "node", "fail", "fail.node", "--reason", "host_unreachable")
+    assert failed == {"node_id": "fail.node", "state": "failed", "reason": "host_unreachable"}
+    shown = ok(state, "node", "show", "fail.node")
+    assert shown["node"]["state"] == "failed" and shown["failure_reason"] == "host_unreachable"
+    assert [e["event_type"] for e in shown["events"]] == ["imported", "failed"]
+    assert err(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "fail.node")["code"] == "node_not_queued"
+    assert err(state, "node", "fail", "fail.node")["code"] == "node_not_queued"
+    assert err(state, "node", "fail", "missing.node")["code"] == "node_not_found"

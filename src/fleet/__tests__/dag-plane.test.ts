@@ -52,6 +52,26 @@ describe("fleet dag plane", () => {
     expect(() => ensureWorkerIdentity("Bad/Worker", dir)).toThrow(DagCommandError);
   });
 
+  it("acquires the rail owner and builds the merge car, surfacing the gate refusal", async () => {
+    const seen: string[][] = [];
+    const exec: DagExec = async (argv) => {
+      seen.push(argv);
+      const command = argv.slice(3).join(" ");
+      if (command.startsWith("rail acquire")) return ok({ fencing_epoch: 1 });
+      if (command.startsWith("merge-car build")) return fail("approval_missing", "node n1 v1 has no eligible exact-head approval");
+      return fail("unknown_command", command);
+    };
+    const plane = new DagPlane({ stateDir: "/tmp/dag", exec });
+    expect(await plane.acquireRailOwner({ root: "r", repo: "o/r", owner: "fleet:merge" })).toMatchObject({ fencing_epoch: 1 });
+    await expect(
+      plane.buildMergeCar({ root: "r", repo: "o/r", base: "a".repeat(40), expectedOldMain: "a".repeat(40), nodes: ["n1"], owner: "fleet:merge", gitDir: "/g", epoch: 1 }),
+    ).rejects.toMatchObject({ code: "approval_missing" });
+    const build = seen.find((a) => a.includes("merge-car"))!;
+    expect(build).toContain("--nodes");
+    expect(build).toContain("--epoch");
+    expect(build).toContain("1");
+  });
+
   it("parses the success payload and surfaces the DAG error code on refusal", async () => {
     const exec: DagExec = async (argv) => {
       const command = argv.slice(3).join(" ");

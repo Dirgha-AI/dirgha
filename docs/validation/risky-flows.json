@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 260,
-    "riskyFlows": 142,
+    "scannedFiles": 263,
+    "riskyFlows": 144,
     "dryRunCovered": 12,
-    "acceptedRisk": 130,
-    "acceptedRiskFromDefaults": 108,
+    "acceptedRisk": 132,
+    "acceptedRiskFromDefaults": 109,
     "unclassified": 0
   },
   "flows": [
@@ -97,6 +97,19 @@
         "mutation"
       ],
       "entryPoint": "browser-qa.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:call",
+      "file": "src/cli/subcommands/call.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "call.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -997,6 +1010,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:instabox-host",
+      "file": "src/fleet/instabox-host.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "fleet InstaBox host transport",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated."
       },
       "classificationSource": "registry-entry"
     },
