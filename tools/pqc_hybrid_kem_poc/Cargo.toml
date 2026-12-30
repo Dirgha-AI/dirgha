@@ -1,0 +1,16 @@
+[package]
+name = "pqc-hybrid-kem-poc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Proof of concept: X25519 + ML-KEM-768 hybrid KEM for the dirgha-channel Noise HFS path (not shipped)"
+
+[dependencies]
+ml-kem = "=0.2.3"
+x25519-dalek = { version = "=2.0.1", features = ["static_secrets"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+
+[workspace]
