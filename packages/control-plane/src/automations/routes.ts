@@ -770,6 +770,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     }
     const nowIso = request.now().toISOString();
     const outcome = request.repo.transaction(() => {
+      enforceAutomationRunQuota(request.repo, trigger.workspaceId, nowIso);
       const inserted = recordEventDelivery(request.repo, {
         id: newId("aed"),
         triggerId: trigger.id,

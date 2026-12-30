@@ -485,3 +485,74 @@ test("the scheduler skips an over-allowance run, advances the schedule and leave
     .get() as { total: number };
   assert.equal(healthyRuns.total, 1, "another workspace's due run is still queued");
 });
+
+test("connector event-triggered runs refuse over-limit events without consuming the delivery", async () => {
+  const fx = await fixture("community");
+  const created = await api<{ automation: { id: string } }>(
+    server.baseUrl,
+    "POST",
+    `/api/v1/workspaces/${fx.workspaceId}/automations`,
+    {
+      body: { name: "Event quota routine", prompt: "Handle the event", triggerType: "webhook" },
+      cookie: fx.owner.cookie,
+      csrf: fx.owner.csrfToken,
+    },
+  );
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const automationId = created.body.automation.id;
+  const trigger = await api<{ trigger: { id: string }; signingSecret: string }>(
+    server.baseUrl,
+    "POST",
+    `/api/v1/workspaces/${fx.workspaceId}/automations/${automationId}/event-triggers`,
+    {
+      body: { provider: "gitlab", eventTypes: ["merge_request.opened"] },
+      cookie: fx.owner.cookie,
+      csrf: fx.owner.csrfToken,
+    },
+  );
+  assert.equal(trigger.status, 201, JSON.stringify(trigger.body));
+
+  const limits = planQuotaLimitsForPlan("community");
+  seedUsageFor(fx, "runsPerDay", limits.runsPerDay);
+
+  const refused = await api<{ error: { code: string; details: { dimension: string } } }>(
+    server.baseUrl,
+    "POST",
+    `/api/v1/connectors/gitlab/events/${trigger.body.trigger.id}`,
+    {
+      body: {
+        object_kind: "merge_request",
+        user: { id: 3, name: "Riya Rao", username: "riya" },
+        project: { id: 42, name: "widgets" },
+        object_attributes: {
+          id: 101,
+          iid: 7,
+          action: "open",
+          title: "Add connector adapters",
+          url: "https://gitlab.example/acme/widgets/-/merge_requests/7",
+          updated_at: "2026-12-19T10:00:00Z",
+        },
+      },
+      headers: {
+        "x-gitlab-event": "Merge Request Hook",
+        "x-gitlab-event-uuid": "evt-quota-gitlab-mr-1",
+        "x-gitlab-token": trigger.body.signingSecret,
+      },
+    },
+  );
+  assert.equal(refused.status, 429, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code, "plan_quota_exceeded");
+  assert.equal(refused.body.error.details.dimension, "runsPerDay");
+
+  const queued = server.repo.db
+    .prepare(
+      `SELECT COUNT(*) AS total FROM automation_runs
+        WHERE automation_id = ? AND "trigger" = 'webhook'`,
+    )
+    .get(automationId) as { total: number };
+  assert.equal(queued.total, 0, "a refused event must not queue a run");
+  const deliveries = server.repo.db
+    .prepare("SELECT COUNT(*) AS total FROM automation_event_deliveries WHERE trigger_id = ?")
+    .get(trigger.body.trigger.id) as { total: number };
+  assert.equal(deliveries.total, 0, "a refused event must not be consumed as a delivery");
+});

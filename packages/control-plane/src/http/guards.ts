@@ -30,7 +30,12 @@ export function safeEqualHex(a: string, b: string): boolean {
  * A customer who is being refused must be able to read why, and an operator
  * probe must not spend the allowance it is measuring. Everything else counts.
  */
-const QUOTA_EXEMPT_PREFIXES = ["/api/v1/billing/status", "/api/v1/chat/quota", "/api/v1/health"];
+const QUOTA_EXEMPT_PREFIXES = [
+  "/api/v1/billing/status",
+  "/api/v1/chat/quota",
+  "/api/v1/health",
+  "/api/health",
+];
 
 /** Request contexts already counted, so a re-attribution cannot spend twice. */
 const quotaAccounted = new WeakSet<RequestContext>();

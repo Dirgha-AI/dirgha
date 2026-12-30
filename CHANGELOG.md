@@ -12,14 +12,14 @@
   concurrency and storage levels. Requests are metered in a durable
   `workspace_request_usage` table (one row per workspace per UTC day);
   `attributeRequestWorkspace` spends one unit before the route handler (billing
-  status, chat quota and health routes are exempt), automation trigger and
-  webhook admission refuse before queueing, the scheduler skips a due
-  occurrence and advances `next_run_at`, and artifact publish refuses when the
-  incoming bytes would cross `storageBytes`. `GET /api/v1/billing/status`
-  reports limits, usage, remaining amounts and exhausted dimensions. The
-  placeholder limits are documented as not-yet-decided policy in
-  `packages/control-plane/src/workspaces/quotas.ts` and
-  `docs/security/TENANCY.md`. Tests:
+  status, chat quota and health routes are exempt), automation trigger, webhook
+  hook and connector event admission refuse before queueing, the scheduler skips
+  a due occurrence and advances `next_run_at`, and artifact publish refuses
+  when the incoming bytes would cross `storageBytes`. `GET /api/v1/billing/status`
+  reports limits, usage, remaining amounts and exhausted dimensions. Limits are
+  stated per plan in `packages/control-plane/src/workspaces/quotas.ts` and
+  documented in `docs/security/TENANCY.md`; every tier is finite and an unknown
+  plan falls back to the community numbers. Tests:
   `packages/control-plane/test/plan-quotas.test.ts`.
 
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
