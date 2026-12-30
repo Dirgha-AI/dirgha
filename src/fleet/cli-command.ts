@@ -459,6 +459,8 @@ async function doList(opts: FleetCommandOptions): Promise<number> {
   return 0;
 }
 
+const MERGE_BOOLEAN_FLAGS = new Set(["json", "verbose", "auto-merge", "help"]);
+
 async function doMerge(
   argv: string[],
   opts: FleetCommandOptions,
@@ -474,12 +476,13 @@ async function doMerge(
       const idx = a.indexOf("=");
       flag.set(a.slice(2, idx), a.slice(idx + 1));
     } else if (a.startsWith("--")) {
+      const name = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("-")) {
-        flag.set(a.slice(2), next);
+      if (!MERGE_BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith("-")) {
+        flag.set(name, next);
         i++;
       } else {
-        flag.set(a.slice(2), "");
+        flag.set(name, "");
       }
     } else {
       positional.push(a);

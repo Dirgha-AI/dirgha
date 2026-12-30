@@ -428,6 +428,12 @@ export async function prepareFleetDag(args: {
     await plane.addNode(file);
     nodes.set(sub.id, nodeId);
   }
+  for (const sub of args.subtasks) {
+    if (sub.host && unreachableBoxes.has(sub.host)) {
+      const nodeId = nodes.get(sub.id);
+      if (nodeId) await plane.failNode(nodeId, "host_unreachable");
+    }
+  }
   return {
     plane,
     rootId: args.dag.rootId ?? fleetRootId(args.goalSlug, args.runId),
