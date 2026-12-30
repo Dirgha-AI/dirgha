@@ -65,6 +65,12 @@
 
 ### Added
 
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
 - **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and
   `blocks`; dependency references are validated (unknown ids, self-dependencies
