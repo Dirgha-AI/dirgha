@@ -71,29 +71,29 @@ class BindingDirectory(ABC):
 
 
 class InMemoryBindingDirectory(BindingDirectory):
-    """Explicit test/dev directory. Values keyed by issuer|kind|subject.
+    """Explicit test/dev directory with tuple-valued principal keys.
 
+    Keys are ``(issuer, kind, subject)`` or ``(issuer, kind, subject, tenant)``.
+    There is deliberately no delimiter parser: valid identifier characters may
+    not be used to confuse one principal, subject, or tenant with another.
     Production deployments should use SQLite or implement ``BindingDirectory``
     against the shared organization directory. No claim-derived key is accepted.
     """
 
-    def __init__(self, values: Mapping[str, RoleBinding]) -> None:
+    def __init__(self, values: Mapping[
+        tuple[str, str, str] | tuple[str, str, str, str], RoleBinding,
+    ]) -> None:
         seen: set[tuple[str, str, str, str, str]] = set()
         self._bindings: dict[tuple[str, str, str, str | None], RoleBinding] = {}
         for key, value in values.items():
-            parts = key.split("|")
-            if len(parts) not in (3, 4) or parts[1] not in ("user", "service"):
-                raise ValueError("Binding key must be issuer|kind|subject[|tenant]")
-            if any(not part for part in parts):
-                raise ValueError("Binding key fields must be nonempty")
-            tenant = parts[3] if len(parts) == 4 else value.tenant_id
-            selector = (parts[0], parts[1], parts[2], tenant, value.root_dag_id)
+            if len(key) not in (3, 4) or key[1] not in ("user", "service") or any(not part for part in key):
+                raise ValueError("Binding key must be (issuer, kind, subject[, tenant]) tuples")
+            tenant = key[3] if len(key) == 4 else value.tenant_id
+            selector = (key[0], key[1], key[2], tenant, value.root_dag_id)
             if tenant != value.tenant_id or selector in seen:
                 raise ValueError("A principal has conflicting bindings for this root")
             seen.add(selector)
-            # Parsed fields, never a delimiter-joined lookup: arbitrary OIDC
-            # subject/issuer text must not alias another principal's grant.
-            self._bindings[(parts[0], parts[1], parts[2], parts[3] if len(parts) == 4 else None)] = value
+            self._bindings[(key[0], key[1], key[2], key[3] if len(key) == 4 else None)] = value
         self.revocations: set[tuple[str, str, str]] = set()
 
     def resolve(self, principal: Principal, request: RequestContext, now: int) -> RoleBinding:

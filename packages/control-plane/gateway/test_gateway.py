@@ -32,6 +32,7 @@ from dirgha_gateway import (
     SqliteBindingDirectory,
     StaticTransport,
 )
+from dirgha_gateway.oidc import HttpsJsonTransport
 from dirgha_gateway.wsgi import AuthorizedRequest, WsgiApplication, call
 
 ISSUER = "https://id.example.com"
@@ -155,7 +156,7 @@ def gateway(
         profile="oidc",
         authenticator=OidcAuthenticator([provider()]),
         directory=directory or InMemoryBindingDirectory(
-            {"https://id.example.com|user|alice": binding()}
+            {(ISSUER, "user", "alice"): binding()}
         ),
         policy=RolePolicy(rules or {"read": frozenset({"viewer", "operator"})}),
         routes=routes or [Route("POST", "/v1/boards:query", "read")],
@@ -283,6 +284,58 @@ class GatewayTest(unittest.TestCase):
         self.assertLessEqual(len(transport.requests), 4)
         self.assertLessEqual(len(p._unknown_kids), 256)
 
+    def test_https_transport_refuses_redirects_and_final_url_substitution(self) -> None:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        class Redirect(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(302)
+                self.send_header("Location", "http://attacker.invalid/jwks")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Redirect)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            transport = HttpsJsonTransport(allow_loopback=True)
+            url = f"http://127.0.0.1:{server.server_port}/keys"
+            with self.assertRaises(OSError):
+                transport.get(url, 2.0)
+
+            class Response:
+                headers: dict[str, str] = {}
+
+                def __enter__(self) -> Response:
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    return None
+
+                def geturl(self) -> str:
+                    return "https://attacker.invalid/jwks"
+
+            class Opener:
+                def open(self, request: object, *, timeout: float) -> Response:
+                    return Response()
+
+            cast(Any, transport)._opener = Opener()
+            with self.assertRaises(OSError):
+                transport.get(ISSUER + "/keys", 2.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_numeric_dates_do_not_overflow_into_a_503(self) -> None:
+        for changes in ({"iat": 10**400}, {"nbf": 10**400}, {"iat": 1.5}):
+            with self.subTest(changes=changes):
+                self.assertEqual(call(gateway(), request(issue(**changes)))[0], 401)
+
     def test_production_and_jwks_trust_origins_are_explicit(self) -> None:
         loopback_provider = provider(
             issuer="http://127.0.0.1:8080", allow_insecure_loopback=True,
@@ -335,8 +388,8 @@ class GatewayTest(unittest.TestCase):
 
     def test_service_and_user_subjects_do_not_share_a_binding(self) -> None:
         directory = InMemoryBindingDirectory({
-            f"{ISSUER}|service|alice": binding(),
-            f"{ISSUER}|user|another": binding(),
+            (ISSUER, "service", "alice"): binding(),
+            (ISSUER, "user", "another"): binding(),
         })
         service_gateway = IdentityGateway(
             profile="oidc",
@@ -407,8 +460,8 @@ class GatewayTest(unittest.TestCase):
 
     def test_binding_graph_is_exact_and_current_not_claim_derived(self) -> None:
         d = InMemoryBindingDirectory({
-            "https://id.example.com|user|alice": binding(),
-            "https://id.example.com|user|alice|tenant-b": binding(tenant_id="tenant-b"),
+            (ISSUER, "user", "alice"): binding(),
+            (ISSUER, "user", "alice", "tenant-b"): binding(tenant_id="tenant-b"),
         })
         with self.assertRaises(ValueError):
             binding(tenant_id="tenant/evil")
@@ -473,9 +526,17 @@ class GatewayTest(unittest.TestCase):
 
     def test_in_memory_principal_keys_cannot_collide_through_delimiters(self) -> None:
         directory = InMemoryBindingDirectory({
-            f"{ISSUER}|user|alice|tenant-a": binding(),
+            (ISSUER, "user", "alice", "tenant-a"): binding(),
         })
         self.assertEqual(call(gateway(directory=directory), request(issue()))[0], 200)
+        separated = InMemoryBindingDirectory({
+            (ISSUER, "user", "alice|with-separator", "tenant.b"): binding(tenant_id="tenant.b"),
+        })
+        successful = request(issue(sub="alice|with-separator"), tenant="tenant.b")
+        self.assertEqual(call(gateway(directory=separated), successful)[0], 200)
+        self.assertEqual(call(gateway(directory=separated), request(
+            issue(sub="alice|with-separator"), tenant="tenant.a"
+        ))[0], 403)
         self.assertEqual(call(gateway(directory=directory), request(
             issue(sub="alice|tenant-a")))[0], 403)
 
@@ -527,7 +588,7 @@ class GatewayTest(unittest.TestCase):
             profile="local",
             authenticator=auth,
             directory=InMemoryBindingDirectory({
-                "local-loopback|user|local:operator": binding(role="admin"),
+                ("local-loopback", "user", "local:operator"): binding(role="admin"),
             }),
             policy=RolePolicy({"admin": frozenset({"admin"})}),
             routes=[Route("POST", "/v1/admin", "admin")],
@@ -585,7 +646,7 @@ class GatewayTest(unittest.TestCase):
             authenticator=OidcAuthenticator([
                 provider(principal_kind="service", required_scopes=frozenset({"dag.read"}))
             ]),
-            directory=InMemoryBindingDirectory({f"{ISSUER}|service|alice": binding()}),
+            directory=InMemoryBindingDirectory({(ISSUER, "service", "alice"): binding()}),
             policy=RolePolicy({"read": frozenset({"operator"})}),
             routes=[Route("POST", "/v1/boards:query", "read")],
             now=lambda: NOW,

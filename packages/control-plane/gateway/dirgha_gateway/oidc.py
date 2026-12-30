@@ -11,6 +11,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -90,8 +91,18 @@ def _allowed_jwks_origins(
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        return None
+    def _reject_redirect(
+        self, req: Request, fp: Any, code: int, msg: str, headers: Any,
+    ) -> None:
+        # Never let another registered redirect handler receive the response.
+        fp.close()
+        raise HTTPError(req.full_url, code, "Identity redirects are forbidden", headers, None)
+
+    http_error_301 = _reject_redirect
+    http_error_302 = _reject_redirect
+    http_error_303 = _reject_redirect
+    http_error_307 = _reject_redirect
+    http_error_308 = _reject_redirect
 
 
 class HttpsJsonTransport:
@@ -109,6 +120,8 @@ class HttpsJsonTransport:
         request = Request(url, headers={"Accept": "application/json"}, method="GET")
         try:
             with self._opener.open(request, timeout=timeout_seconds) as response:
+                if response.geturl() != url:
+                    raise OSError("Identity provider redirected the pinned endpoint")
                 length = response.headers.get("Content-Length")
                 if length is not None and int(length) > MAX_JSON_BYTES:
                     raise OSError("JSON document is too large")
@@ -195,9 +208,15 @@ def _number(obj: Mapping[str, object], key: str, *, required: bool = True) -> in
     value = obj.get(key)
     if value is None and not required:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not float(value).is_integer():
+    if isinstance(value, bool):
         raise invalid_token()
-    return int(value)
+    if isinstance(value, int):
+        return value
+    # JSON permits exact integral NumericDates; a finite double is enough here
+    # without converting an arbitrary-precision integer through float first.
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    raise invalid_token()
 
 
 def _integer(segment: object, *, name: str) -> int:
