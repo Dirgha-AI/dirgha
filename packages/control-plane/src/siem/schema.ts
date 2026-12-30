@@ -115,6 +115,14 @@ export function classifyEvent(type: string, payload: Record<string, unknown>): E
       return { category: "policy", action: "policy.signed", outcome: "success", severity: 4 };
     case "auth.lockout.unlocked":
       return { category: "auth", action: "auth.lockout.unlocked", outcome: "allow", severity: 5 };
+    case "auth.passkey.login":
+      return { category: "auth", action: "auth.passkey.login", outcome: "allow", severity: 3 };
+    case "auth.passkey.revoked":
+      return { category: "auth", action: "auth.passkey.revoked", outcome: "allow", severity: 4 };
+    case "keys.rotated":
+      return { category: "admin", action: "keys.rotated", outcome: "success", severity: 5 };
+    case "keys.revoked":
+      return { category: "admin", action: "keys.revoked", outcome: "success", severity: 5 };
     case "retention.purged":
       return { category: "admin", action: "retention.purged", outcome: "success", severity: 4 };
     case "retention.policy_updated":
