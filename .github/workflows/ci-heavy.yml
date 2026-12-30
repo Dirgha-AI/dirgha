@@ -319,6 +319,9 @@ jobs:
       # The 15 s startup handshake timeout and its actionable error code.
       - name: Sidecar startup timeout test
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
+      # Negotiated frame limit: 4 MiB default, service value when advertised.
+      - name: Sidecar frame limit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib frame_limit
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
