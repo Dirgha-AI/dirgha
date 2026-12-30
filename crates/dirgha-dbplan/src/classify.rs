@@ -113,12 +113,10 @@ pub fn split_statements(sql: &str) -> Vec<String> {
     }
     statements
 }
-
 fn is_trigger(words: &[String]) -> bool {
     matches!(words, [a, b, ..] if a == "create" && b == "trigger")
         || matches!(words, [a, b, c, ..] if a == "create" && (b == "temp" || b == "temporary") && c == "trigger")
 }
-
 fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(';').trim().to_string()
 }
@@ -161,6 +159,12 @@ fn shorten(text: &str, max: usize) -> String {
     } else {
         format!("{}…", text.chars().take(max - 1).collect::<String>())
     }
+}
+
+/// True for BEGIN/COMMIT/ROLLBACK and friends, which must not run inside the apply transaction.
+pub fn is_transaction_control(statement: &str) -> bool {
+    let word = statement.trim_start().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    matches!(word.as_str(), "begin" | "commit" | "end" | "rollback" | "savepoint" | "release")
 }
 
 /// Classify every statement in a migration file and return the file's overall risk.

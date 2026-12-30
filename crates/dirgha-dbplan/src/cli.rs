@@ -29,7 +29,6 @@ pub fn execute(args: &[String]) -> (i32, Value) {
     if !matches!(sub, "plan" | "check") {
         return usage(&format!("unknown db command '{sub}'"));
     }
-
     let mut db = PathBuf::from(DEFAULT_DB);
     let mut dir = PathBuf::from(DEFAULT_DIR);
     let mut approve: Option<String> = None;
@@ -70,7 +69,6 @@ pub fn execute(args: &[String]) -> (i32, Value) {
     if approve.is_some() && sub != "plan" {
         return usage("--approve is only valid with `dirgha db plan`");
     }
-
     let failure = |error: crate::DbPlanError| (1, envelope(false, error.code(), &error.to_string(), json!({})));
     if sub == "check" {
         let result = ensure_current(&db, &dir).map(|p| (0, envelope(true, "ok", "schema is current", json!({ "approval_hash": p.approval_hash }))));

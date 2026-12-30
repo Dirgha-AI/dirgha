@@ -11,14 +11,12 @@ fn temp_root(tag: &str) -> PathBuf {
     fs::create_dir_all(&dir).unwrap();
     dir
 }
-
 fn write_migrations(dir: &Path, files: &[(&str, &str)]) {
     fs::create_dir_all(dir).unwrap();
     for (name, sql) in files {
         fs::write(dir.join(name), sql).unwrap();
     }
 }
-
 fn fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = temp_root(tag);
     let migrations = root.join("migrations");
@@ -35,7 +33,6 @@ fn fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
     let db = root.join("store.db");
     (root, db, migrations)
 }
-
 #[test]
 fn classifies_common_migration_statements() {
     let risk = |sql: &str| classify_statement(sql).risk;
@@ -49,21 +46,17 @@ fn classifies_common_migration_statements() {
     assert_eq!(risk("DROP TABLE posts"), Risk::Destructive);
     assert_eq!(risk("PRAGMA journal_mode = WAL"), Risk::Unknown);
 }
-
 #[test]
 fn keeps_trigger_bodies_together() {
-    let sql = "CREATE TABLE t (id INTEGER, v TEXT);\n\
-               CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN\n\
-               UPDATE t SET v = CASE WHEN v IS NULL THEN 'x' ELSE v END WHERE id = NEW.id;\n\
-               END;\nCREATE INDEX t_v ON t(v);";
+    let sql = "CREATE TABLE t (id INTEGER); CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN \
+               UPDATE t SET id = CASE WHEN id IS NULL THEN 1 ELSE id END WHERE id = NEW.id; END; \
+               CREATE INDEX t_id ON t(id);";
     let statements = split_statements(sql);
     assert_eq!(statements.len(), 3, "{statements:?}");
     assert!(statements[1].starts_with("CREATE TRIGGER"));
-    let (risk, classified) = classify_migration(sql);
-    assert_eq!(risk, Risk::Safe);
-    assert_eq!(classified.len(), 3);
+    assert_eq!(classify_migration(sql), (Risk::Safe, classify_migration(sql).1));
+    assert_eq!(classify_migration(sql).1.len(), 3);
 }
-
 #[test]
 fn plan_then_apply_requires_the_matching_approval_hash() {
     let (root, db, migrations) = fixture("approve");
@@ -106,6 +99,7 @@ fn startup_guard_and_plan_refuse_pending_edited_drifted_and_broken_databases() {
     assert!(drifted.drift);
     assert_eq!(drifted.schema_diff.removed, vec!["table:manual".to_string()]);
     assert_eq!(ensure_current(&db, &migrations).unwrap_err().code(), "schema_drift");
+    assert_eq!(apply(&db, &migrations, &drifted.approval_hash).unwrap_err().code(), "schema_drift");
 
     fs::write(
         migrations.join("0001_init.sql"),
@@ -123,6 +117,14 @@ fn startup_guard_and_plan_refuse_pending_edited_drifted_and_broken_databases() {
     assert!(error.to_string().contains("0001_bad"));
     assert_eq!(plan(&broken.join("store.db"), &broken.join("nope")).unwrap_err().code(), "io");
     let _ = fs::remove_dir_all(broken);
+
+    let tx = temp_root("tx");
+    let tx_migrations = tx.join("migrations");
+    write_migrations(&tx_migrations, &[("0001_tx.sql", "CREATE TABLE a (id INTEGER);\nCOMMIT;\nCREATE TABLE b (id INTEGER);")]);
+    let error = plan(&tx.join("store.db"), &tx_migrations).unwrap_err();
+    assert_eq!(error.code(), "migration_failed");
+    assert!(error.to_string().contains("transaction control"));
+    let _ = fs::remove_dir_all(tx);
 }
 
 #[test]

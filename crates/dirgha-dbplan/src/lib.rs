@@ -15,7 +15,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use classify::{classify_migration, Risk, StatementRisk};
+use classify::{classify_migration, is_transaction_control, Risk, StatementRisk};
 
 pub const PLANNER_VERSION: &str = "dirgha-dbplan/1";
 pub const HISTORY_TABLE: &str = "dirgha_migration_history";
@@ -35,7 +35,6 @@ pub enum DbPlanError {
     #[error("SCHEMA_DRIFT: live schema differs from migrations ({added} added, {removed} removed, {changed} changed)")]
     SchemaDrift { added: usize, removed: usize, changed: usize },
 }
-
 impl DbPlanError {
     pub fn code(&self) -> &'static str {
         match self {
@@ -49,7 +48,6 @@ impl DbPlanError {
         }
     }
 }
-
 #[derive(Debug, Clone)]
 pub struct MigrationFile { pub version: String, pub path: PathBuf, pub sql: String, pub checksum: String }
 
@@ -65,19 +63,15 @@ pub struct PendingMigration {
     pub risk: Risk,
     pub statements: Vec<StatementRisk>,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SchemaDiff { pub added: Vec<String>, pub removed: Vec<String>, pub changed: Vec<String> }
 
 impl SchemaDiff {
     pub fn is_empty(&self) -> bool { self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty() }
 }
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
-    pub planner: String,
     pub target: String,
-    pub migrations_dir: String,
     pub applied: Vec<HistoryRow>,
     pub pending: Vec<PendingMigration>,
     pub risks: BTreeMap<String, usize>,
@@ -85,16 +79,13 @@ pub struct Plan {
     pub drift: bool,
     pub approval_hash: String,
 }
-
 #[derive(Debug, Clone, Serialize)]
-pub struct ApplyReport { pub applied: Vec<String>, pub approval_hash: String }
+pub struct ApplyReport { pub applied: Vec<String> }
 
 fn io_error(context: impl std::fmt::Display, error: impl std::fmt::Display) -> DbPlanError {
     DbPlanError::Io(format!("{context}: {error}"))
 }
-
 fn sqlite_error(error: impl std::fmt::Display) -> DbPlanError { io_error("sqlite", error) }
-
 fn sha256_hex(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 
 fn absolute_path(path: &Path) -> PathBuf {
@@ -106,7 +97,6 @@ fn absolute_path(path: &Path) -> PathBuf {
         }
     })
 }
-
 /// Load `*.sql` migrations from a directory, sorted by file name.
 pub fn load_migrations(dir: &Path) -> Result<Vec<MigrationFile>, DbPlanError> {
     let mut files = Vec::new();
@@ -175,12 +165,15 @@ fn diff_schema(live: &BTreeMap<(String, String), String>, scratch: &BTreeMap<(St
     diff
 }
 
-fn approval_payload(db: &str, history: &[HistoryRow], pending: &[PendingMigration], diff: &SchemaDiff) -> serde_json::Value {
+fn approval_payload(
+    db: &str, history: &[HistoryRow], pending: &[PendingMigration], diff: &SchemaDiff, live: &BTreeMap<(String, String), String>,
+) -> serde_json::Value {
     let statement = |s: &StatementRisk| serde_json::json!({ "risk": s.risk.as_str(), "statement": s.statement });
     serde_json::json!({
         "planner": PLANNER_VERSION,
         "sqlite": rusqlite::version(),
         "target": db,
+        "live_schema": live.iter().map(|((k, n), sql)| serde_json::json!([k, n, sql])).collect::<Vec<_>>(),
         "history": history.iter().map(|h| serde_json::json!([h.version, h.checksum])).collect::<Vec<_>>(),
         "pending": pending.iter().map(|m| serde_json::json!({
             "version": m.version, "checksum": m.checksum, "sql": m.sql, "risk": m.risk.as_str(),
@@ -220,6 +213,12 @@ pub fn plan(db_path: &Path, migrations_dir: &Path) -> Result<Plan, DbPlanError> 
     let mut risks: BTreeMap<String, usize> = BTreeMap::new();
     for file in files.iter().filter(|f| !applied.contains(f.version.as_str())) {
         let (overall, statements) = classify_migration(&file.sql);
+        if let Some(statement) = statements.iter().find(|s| is_transaction_control(&s.statement)) {
+            return Err(DbPlanError::MigrationFailed {
+                version: file.version.clone(),
+                message: format!("transaction control is not allowed inside a migration: {}", statement.statement),
+            });
+        }
         for statement in &statements {
             *risks.entry(statement.risk.as_str().to_string()).or_insert(0) += 1;
         }
@@ -246,13 +245,11 @@ pub fn plan(db_path: &Path, migrations_dir: &Path) -> Result<Plan, DbPlanError> 
 
     let schema_diff = diff_schema(&live_schema, &scratch_schema);
     let drift = pending.is_empty() && !schema_diff.is_empty();
-    let payload = approval_payload(&target, &history, &pending, &schema_diff);
+    let payload = approval_payload(&target, &history, &pending, &schema_diff, &live_schema);
     let approval_hash = sha256_hex(&serde_json::to_vec(&payload).map_err(|e| io_error("plan", e))?);
 
     Ok(Plan {
-        planner: PLANNER_VERSION.to_string(),
         target,
-        migrations_dir: migrations_dir.display().to_string(),
         applied: history,
         pending,
         risks,
@@ -272,7 +269,11 @@ pub fn apply(db_path: &Path, migrations_dir: &Path, approve_hash: &str) -> Resul
         });
     }
     if current.pending.is_empty() {
-        return Ok(ApplyReport { applied: Vec::new(), approval_hash: current.approval_hash });
+        let diff = &current.schema_diff;
+        if !diff.is_empty() {
+            return Err(DbPlanError::SchemaDrift { added: diff.added.len(), removed: diff.removed.len(), changed: diff.changed.len() });
+        }
+        return Ok(ApplyReport { applied: Vec::new() });
     }
 
     let conn = Connection::open(db_path).map_err(|e| io_error(db_path.display(), e))?;
@@ -298,7 +299,7 @@ pub fn apply(db_path: &Path, migrations_dir: &Path, approve_hash: &str) -> Resul
         let _ = conn.execute_batch("ROLLBACK");
         return Err(DbPlanError::MigrationFailed { version, message });
     }
-    Ok(ApplyReport { applied: current.pending.iter().map(|m| m.version.clone()).collect(), approval_hash: current.approval_hash })
+    Ok(ApplyReport { applied: current.pending.iter().map(|m| m.version.clone()).collect() })
 }
 
 /// Startup guard: succeed only when no migration is pending and the live schema matches.
