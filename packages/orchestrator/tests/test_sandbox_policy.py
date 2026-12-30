@@ -87,7 +87,7 @@ def execute(state_dir, sql, params=()):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 4
+    assert ok(state_dir, "db", "init")["schema_version"] == 5
     preflight(state_dir, tmp_path, "testbox", 16 * 1024 ** 3)
     return state_dir
 
@@ -146,7 +146,7 @@ def test_low_space_fixture_cannot_claim(state, tmp_path, policy_file):
 def test_preflight_required_fresh_and_cannot_lower_floor(state, tmp_path, policy_file):
     add_node(state, tmp_path, node_doc())
     empty = tmp_path / "empty"
-    assert ok(empty, "db", "init")["schema_version"] == 4
+    assert ok(empty, "db", "init")["schema_version"] == 5
     add_node(empty, tmp_path, node_doc())
     assert claim_err(empty, policy_file)["code"] == "preflight_required"
     assert err(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "sbx.node.v1", "--box", "testbox")["code"] == "sandbox_policy_required"
