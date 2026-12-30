@@ -29,7 +29,7 @@ import type { SiemConfigRow, SiemDeadLetterRow } from "../types.ts";
 import { DEFAULT_SIEM_RUNTIME, type SiemRuntimeConfig } from "./config.ts";
 import { buildSiemEvent, type RawEvent, type SiemEvent } from "./schema.ts";
 import { deliverBatch, type DeliveryResult, type SinkTarget } from "./sinks.ts";
-import { assertSiemDestinationAllowed, type HostLookup, type SiemDestination } from "./ssrf.ts";
+import { assertSiemDestinationAllowed, normalizeHostname, type HostLookup, type SiemDestination } from "./ssrf.ts";
 
 export interface SiemLogger {
   error?(message: string, fields?: Record<string, unknown>): void;
@@ -62,7 +62,9 @@ function sinkTarget(repo: Repository, config: AppConfig, cfg: SiemConfigRow, tim
     sinkType: cfg.sinkType,
     format: cfg.format,
     url: cfg.url,
-    host: cfg.host,
+    // Normalize on read too, so configs saved before normalization (for
+    // example a bracketed `[::1]` host) deliver and verify TLS correctly.
+    host: cfg.host === null ? null : normalizeHostname(cfg.host),
     port: cfg.port,
     transport: cfg.transport,
     secret,
@@ -157,13 +159,14 @@ async function flushWorkspaceSiemUnlocked(
   const runtime = siemRuntime(config);
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
   const maxBatches = Math.max(1, options.maxBatches ?? runtime.maxBatchesPerRun);
   const batchSize = Math.max(1, cfg.batchSize || runtime.batchSize);
   const target = sinkTarget(repo, config, cfg, runtime.timeoutMs);
 
   try {
-    await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
+    const allowed = await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
+    target.addresses = allowed.addresses;
   } catch (error) {
     const message =
       error instanceof ApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
@@ -319,7 +322,7 @@ export async function sendSiemTestEvent(
   if (!cfg) throw new ApiError(409, "siem_not_configured", "Configure a SIEM sink before sending a test event");
   if (!cfg.enabled) throw new ApiError(409, "siem_disabled", "The SIEM sink is disabled");
   const runtime = siemRuntime(config);
-  await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
+  const allowed = await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
   const now = options.now ?? new Date();
   const raw: RawEvent = {
     id: newId("evt"),
@@ -334,7 +337,8 @@ export async function sendSiemTestEvent(
     prevDigest: null,
   });
   const target = sinkTarget(repo, config, cfg, runtime.timeoutMs);
-  const result = await deliverBatch(target, [event], workspaceId, options.fetchImpl ?? fetch);
+  target.addresses = allowed.addresses;
+  const result = await deliverBatch(target, [event], workspaceId, options.fetchImpl);
   return { delivered: result.ok, result, event };
 }
 
@@ -356,7 +360,7 @@ export async function replaySiemDeadLetter(
   const cfg = repo.siemConfig(workspaceId);
   if (!cfg) throw new ApiError(409, "siem_not_configured", "Configure a SIEM sink before replaying a dead letter");
   const runtime = siemRuntime(config);
-  await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
+  const allowed = await assertSiemDestinationAllowed(runtime, destinationOf(cfg), { lookup: options.lookup });
   let envelopes: SiemEvent[];
   try {
     const parsed: unknown = JSON.parse(row.payloadJson);
@@ -365,7 +369,8 @@ export async function replaySiemDeadLetter(
     throw new ApiError(500, "siem_dead_letter_corrupt", "Stored dead-letter payload is not valid JSON");
   }
   const target = sinkTarget(repo, config, cfg, runtime.timeoutMs);
-  const result = await deliverBatch(target, envelopes, workspaceId, options.fetchImpl ?? fetch);
+  target.addresses = allowed.addresses;
+  const result = await deliverBatch(target, envelopes, workspaceId, options.fetchImpl);
   if (result.ok) {
     repo.markSiemDeadLetterReplayed(row.id, (options.now ?? new Date()).toISOString());
     return { replayed: true, delivered: envelopes.length, result };

@@ -4707,15 +4707,17 @@ export class Repository {
   }
 
   latestDeletionReceipt(workspaceId: string): DeletionReceiptRow | undefined {
+    // Receipts are appended in purge order; rowid order survives a clock step
+    // backwards, which `created_at` ordering would turn into a broken chain.
     const row = this.db
-      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1")
       .get(workspaceId) as Row | undefined;
     return row ? toDeletionReceipt(row) : undefined;
   }
 
   listDeletionReceipts(workspaceId: string, limit = 100): DeletionReceiptRow[] {
     const rows = this.db
-      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY rowid DESC LIMIT ?")
       .all(workspaceId, Math.min(Math.max(Math.trunc(limit), 1), 500)) as Row[];
     return rows.map(toDeletionReceipt);
   }
@@ -4723,7 +4725,7 @@ export class Repository {
   /** Every receipt for a workspace, oldest first, for chain verification. */
   listDeletionReceiptsAsc(workspaceId: string): DeletionReceiptRow[] {
     const rows = this.db
-      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY created_at ASC, rowid ASC")
+      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY rowid ASC")
       .all(workspaceId) as Row[];
     return rows.map(toDeletionReceipt);
   }
