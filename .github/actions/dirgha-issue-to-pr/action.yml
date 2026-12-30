@@ -26,7 +26,7 @@ inputs:
   dirgha-version:
     description: Pinned @dirgha/code version used when dry-run is false.
     required: false
-    default: 2.2.9
+    default: 2.2.10
   issue-title:
     description: Optional issue title, validated for size and control characters.
     required: false

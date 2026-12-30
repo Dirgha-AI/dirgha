@@ -49,6 +49,6 @@
 - **not-implemented** — no evidence found, or the repo explicitly states the
   feature is absent. The row states what to do instead.
 
-*Last reviewed against `CHANGELOG.md` 2.2.9 (2026-12-27). If a row's
+*Last reviewed against `CHANGELOG.md` 2.2.10 (2026-12-30). If a row's
 status matters to your purchase decision, confirm it against the cited
 path at the release you deploy.*
