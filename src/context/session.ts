@@ -450,7 +450,6 @@ class SessionFileWriter {
     reject: (error: unknown) => void;
   }> = [];
   private flushQueued = false;
-  private repairedTail = false;
 
   constructor(private readonly path: string) {}
 
@@ -494,20 +493,19 @@ class SessionFileWriter {
   private async writeBatch(text: string): Promise<void> {
     const fh = await open(this.path, "a");
     try {
+      // Check the file's last byte on every flush: a crash (or another writer
+      // appending a partial line) leaves a tail without a trailing newline.
       let prefix = "";
-      if (!this.repairedTail) {
-        const info = await fh.stat();
-        if (info.size > 0) {
-          const reader = await open(this.path, "r");
-          try {
-            const last = Buffer.alloc(1);
-            await reader.read(last, 0, 1, info.size - 1);
-            if (last[0] !== 0x0a) prefix = "\n";
-          } finally {
-            await reader.close();
-          }
+      const info = await fh.stat();
+      if (info.size > 0) {
+        const reader = await open(this.path, "r");
+        try {
+          const last = Buffer.alloc(1);
+          await reader.read(last, 0, 1, info.size - 1);
+          if (last[0] !== 0x0a) prefix = "\n";
+        } finally {
+          await reader.close();
         }
-        this.repairedTail = true;
       }
       await fh.write(`${prefix}${text}`);
       await fh.sync();
