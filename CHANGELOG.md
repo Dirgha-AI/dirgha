@@ -15,6 +15,15 @@
 
 ### Fixed
 
+- **Desktop bridge frame limit negotiated with the App Server, plus automatic
+  sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
+  rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
+  a long thread containing a large tool result crashed the bridge and left
+  pending mutations unresolved. Both sides now use the `maxMessageBytes` limit
+  the service advertises in `initialize` (4 MiB default), an oversized
+  response fails only the request it answers (`FRAME_TOO_LARGE`) instead of
+  marking the sidecar crashed, and an unexpectedly exited sidecar restarts
+  automatically with bounded exponential backoff.
 - **Serialized session log writes (SANC-640 D2).** Concurrent `Session.append`
   calls raced on the same JSONL file and paid one open/read-tail/write/fsync
   per message, so tool results could land before their assistant message.

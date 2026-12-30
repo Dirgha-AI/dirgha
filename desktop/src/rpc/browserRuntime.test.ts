@@ -97,6 +97,21 @@ afterEach(async () => {
 });
 
 describe("BrowserRuntime connection and retry contract", () => {
+  it("accepts a large tool-result frame when the service sends no frame cap", async () => {
+    const bareHandshake = {
+      ...handshake,
+      capabilities: { ...handshake.capabilities, maxMessageBytes: undefined },
+    };
+    handle = (socket, frame) =>
+      socket.result(
+        frame,
+        frame.method === "initialize" ? bareHandshake : { text: "x".repeat(2 * 1024 * 1024) },
+      );
+    expect((await runtime.status()).phase).toBe("ready");
+    const result = await runtime.request("project/list" as never, {} as never);
+    expect((result as { text: string }).text).toHaveLength(2 * 1024 * 1024);
+  });
+
   it("exchanges a fragment ticket once and removes it before fetching", async () => {
     runtime.dispose();
     history.replaceState(null, "", "/#ticket=one-time");
