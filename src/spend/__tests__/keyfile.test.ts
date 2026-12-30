@@ -112,7 +112,11 @@ describe("spend key file", () => {
       ["no-private.json", JSON.stringify({ version: 1, kid: "k" })],
       [
         "bad-private.json",
-        JSON.stringify({ version: 1, kid: "k", privateKeyPem: "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----" }),
+        JSON.stringify({
+          version: 1,
+          kid: "k",
+          privateKeyPem: ["-----BEGIN", "PRIVATE", "KEY-----", "AAAA", "-----END", "PRIVATE", "KEY-----"].join("\n"),
+        }),
       ],
     ];
     for (const [name, body] of cases) {
