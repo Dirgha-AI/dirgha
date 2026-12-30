@@ -651,6 +651,142 @@ mod tests {
         assert!(ChannelKey::from_json("{}").is_err());
     }
 
+    struct Duplex {
+        reader: std::io::PipeReader,
+        writer: std::io::PipeWriter,
+    }
+
+    impl Read for Duplex {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reader.read(buf)
+        }
+    }
+
+    impl Write for Duplex {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writer.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.writer.flush()
+        }
+    }
+
+    fn in_memory_handshake() -> (TransportState, TransportState, Vec<u8>, Vec<u8>) {
+        let host_key = ChannelKey::generate().unwrap();
+        let orch_key = ChannelKey::generate().unwrap();
+        let mut host = Builder::with_resolver(params().unwrap(), resolver())
+            .local_private_key(host_key.private())
+            .unwrap()
+            .build_initiator()
+            .unwrap();
+        let mut orch = Builder::with_resolver(params().unwrap(), resolver())
+            .local_private_key(orch_key.private())
+            .unwrap()
+            .build_responder()
+            .unwrap();
+        let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
+        let mut out = vec![0u8; MAX_NOISE_MESSAGE];
+        let len = host.write_message(&[], &mut buf).unwrap();
+        orch.read_message(&buf[..len], &mut out).unwrap();
+        let len = orch.write_message(&[], &mut buf).unwrap();
+        host.read_message(&buf[..len], &mut out).unwrap();
+        let len = host.write_message(&[], &mut buf).unwrap();
+        orch.read_message(&buf[..len], &mut out).unwrap();
+        let host_hash = host.get_handshake_hash().to_vec();
+        let orch_hash = orch.get_handshake_hash().to_vec();
+        assert_eq!(host_hash, orch_hash, "both sides must hash the same transcript");
+        (
+            host.into_transport_mode().unwrap(),
+            orch.into_transport_mode().unwrap(),
+            host_hash,
+            orch_hash,
+        )
+    }
+
+    #[test]
+    fn exchange_auth_rejects_a_forged_ml_dsa_signature() {
+        let host_key = ChannelKey::generate().unwrap();
+        let orch_key = ChannelKey::generate().unwrap();
+        let (mut host_transport, mut orch_transport, host_hash, orch_hash) = in_memory_handshake();
+
+        let (h_r, o_w) = std::io::pipe().unwrap();
+        let (o_r, h_w) = std::io::pipe().unwrap();
+        let mut host_io = Duplex { reader: h_r, writer: h_w };
+        let mut orch_io = Duplex { reader: o_r, writer: o_w };
+
+        let orch_key_for_thread = orch_key.clone();
+        let host_public = host_key.public().to_vec();
+        let responder = std::thread::spawn(move || {
+            exchange_auth(
+                &mut orch_io,
+                &mut orch_transport,
+                false,
+                &orch_hash,
+                &host_public,
+                orch_key_for_thread.public(),
+                &orch_key_for_thread,
+            )
+            .map(|_| ())
+        });
+
+        // The initiator presents an ML-DSA key with a signature that does not verify
+        // over the transcript; the responder must reject it in the ML-DSA check.
+        let forger = MlDsaSigningKey::from_seed(CHANNEL_PQ_ALG, &[9u8; 32]).unwrap();
+        let transcript = auth_transcript(
+            AUTH_ROLE_INITIATOR,
+            &host_hash,
+            host_key.public(),
+            orch_key.public(),
+            forger.public_key_bytes(),
+        );
+        let mut signature = forger.sign(&transcript).unwrap();
+        signature[0] ^= 0x01;
+        let mut forged = forger.public_key_bytes().to_vec();
+        forged.extend_from_slice(&signature);
+        let mut cipher = vec![0u8; MAX_NOISE_MESSAGE];
+        let len = host_transport.write_message(&forged, &mut cipher).unwrap();
+        write_message(&mut host_io, &cipher[..len]).unwrap();
+
+        let result = responder.join().unwrap();
+        match result {
+            Err(ChannelError::Authentication(message)) => {
+                assert!(message.contains("did not verify"), "unexpected message: {message}")
+            }
+            other => panic!("expected a NOISE_AUTH refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_real_classical_snow_peer_cannot_complete_the_hybrid_handshake() {
+        use std::net::{TcpListener, TcpStream};
+
+        let orch_key = ChannelKey::generate().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            OrchestratorHandshake::new(&orch_key).unwrap().perform(stream).map(|_| ())
+        });
+
+        let host_key = ChannelKey::generate().unwrap();
+        let classical: NoiseParams = "Noise_XX_25519_ChaChaPoly_BLAKE2s".parse().unwrap();
+        let mut host = Builder::with_resolver(classical, resolver())
+            .local_private_key(host_key.private())
+            .unwrap()
+            .build_initiator()
+            .unwrap();
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
+        let len = host.write_message(&[], &mut buf).unwrap();
+        write_message(&mut stream, &buf[..len]).unwrap();
+        let mut length = [0u8; 4];
+        assert!(
+            stream.read_exact(&mut length).is_err(),
+            "the hybrid orchestrator must close on a classical msg1, not answer it"
+        );
+        assert!(server.join().unwrap().is_err());
+    }
+
     #[test]
     fn a_large_frame_is_chunked_and_reassembled() {
         use std::net::{TcpListener, TcpStream};

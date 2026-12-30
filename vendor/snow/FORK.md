@@ -4,7 +4,9 @@ Upstream: `snow` 0.10.3 (crates.io), commit `5916408bb44b1039dcaeb40cea08fd56fc0
 (<https://github.com/mcginty/snow>). Licence Apache-2.0 OR MIT, unchanged.
 
 Dirgha carries this fork only to add one post-quantum KEM choice the upstream release does not
-have. Everything else in the crate is upstream 0.10.3 byte-for-byte.
+have. Everything else in `src/` is upstream 0.10.3 byte-for-byte. Upstream's `tests/`,
+`examples/`, `docs/` and `tasks/` are not vendored (they are only needed by upstream's own
+harness; the fork's KAT and unit tests live in `src/resolvers/default.rs`).
 
 ## What the fork changes (and nothing else)
 
@@ -14,7 +16,7 @@ have. Everything else in the crate is upstream 0.10.3 byte-for-byte.
 | `src/types.rs` | `Kem::encapsulate` takes `rng: &mut dyn Random` so encapsulation randomness comes through the caller's own entropy seam instead of a process-global OS RNG |
 | `src/handshakestate.rs` | passes the handshake's `rng` into `Kem::encapsulate` |
 | `src/resolvers/default.rs` | `MlKem768` implementation of `Kem` backed by RustCrypto `ml-kem = "=0.2.3"` (FIPS 203), resolved by `DefaultResolver` under feature `use-ml-kem768`; Kyber's `encapsulate` accepts the new `rng` argument; unit test for round trip and implicit rejection |
-| `Cargo.toml` | feature `use-ml-kem768 = ["ml-kem", "rand_core", "hfs", "default-resolver"]`; optional `ml-kem` 0.2.3 and `rand_core` 0.6.4 (both `default-features = false`) |
+| `Cargo.toml` | feature `use-ml-kem768 = ["ml-kem", "rand_core", "hfs", "default-resolver"]`; optional `ml-kem` 0.2.3 (`default-features = false`, `features = ["deterministic"]` for the ACVP keyGen KAT) and `rand_core` 0.6.4 (`default-features = false`); upstream's unused dev-dependency `rand_core 0.10` removed (it conflicted in tests with the 0.6.4 dependency); the `[[example]]`/`[[test]]` stanzas for files not vendored removed; `[workspace]` appended so the crate also builds standalone |
 
 Wire-compatible with the Noise HFS extension already in upstream `snow`: the KEM public key
 (`e1`, 1184 B) is mixed into the first message, the KEM ciphertext (`ekem1`, 1088 B) into the

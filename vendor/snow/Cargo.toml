@@ -135,22 +135,6 @@ xchachapoly = ["use-xchacha20poly1305"]
 name = "snow"
 path = "src/lib.rs"
 
-[[example]]
-name = "oneway"
-path = "examples/oneway.rs"
-
-[[example]]
-name = "simple"
-path = "examples/simple.rs"
-
-[[test]]
-name = "general"
-path = "tests/general.rs"
-
-[[test]]
-name = "vectors"
-path = "tests/vectors.rs"
-
 [dependencies.aes-gcm]
 version = "0.11.1"
 features = ["aes"]
