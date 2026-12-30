@@ -106,14 +106,22 @@ def find_path_conflict(conn, requested, now):
                 return {"lease_id": row["lease_id"], "repo_id": row["repo_id"], "path": row["path"], "requested_repo_id": repo_id, "requested_path": path}
     return None
 
-def _select_candidate(conn, owner_kind, claim_class, node_id, box_id=None, box_labels=None):
+def _select_candidate(conn, owner_kind, claim_class, node_id, box_id=None, box_labels=None, now=None):
     if node_id is None:
         rows = conn.execute("SELECT * FROM nodes WHERE state='queued' AND owner_kind=? ORDER BY CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END, wave, created_at_ms, id", (owner_kind,)).fetchall()
+        blocked = None
         for row in rows:
             node = node_from_row(row)
             if claim_class_for(node["kind"], owner_kind) != claim_class or not dependencies_satisfied(conn, node) or not executable_ok(node): continue
             if box_id is not None and gpu_placement_error(conn, node, box_id, box_labels) is not None: continue
+            if now is not None:
+                conflict = find_path_conflict(conn, [(s["repo_id"], s["path"]) for s in node["lease_scope_paths"]], now)
+                if conflict is not None:
+                    blocked = blocked or (node["id"], conflict)
+                    continue
             return node
+        if blocked is not None:
+            fail("path_conflict", f"requested paths overlap active lease {blocked[1]['lease_id']}", node_id=blocked[0], conflict=blocked[1])
         fail("no_ready_node", f"no ready node for {owner_kind}/{claim_class}", owner_kind=owner_kind, claim_class=claim_class)
     row = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
     if row is None: fail("node_not_found", f"node {node_id} does not exist", node_id=node_id)
@@ -142,7 +150,7 @@ def claim(conn, *, owner_kind, worker_id, claim_class="execution", node_id=None,
         sweep_expired(conn, now)
         conn.execute("SAVEPOINT claim")
         try:
-            candidate = _select_candidate(conn, owner_kind, claim_class, node_id, box_id, box_labels)
+            candidate = _select_candidate(conn, owner_kind, claim_class, node_id, box_id, box_labels, now)
             sandbox.check_policy_matches_node(policy, candidate)
             gpu_error = gpu_placement_error(conn, candidate, box_id, box_labels)
             if gpu_error is not None: fail(gpu_error["code"], gpu_error["message"], **{k: v for k, v in gpu_error.items() if k not in ("code", "message")})

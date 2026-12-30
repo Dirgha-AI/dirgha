@@ -1175,6 +1175,12 @@
   are templateised outside quotes, and `git status/log/diff/add/commit` are
   exempt. Every nudge, block and fuse is written to the audit log
   (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.
+- **DAG auto-claim skips path-conflicted nodes** in `packages/orchestrator`.
+  An automatic `dag claim` (no `--node`) used to pick the highest-priority
+  ready node and then fail with `path_conflict`, leaving every other free node
+  unclaimed until someone retried. It now claims the next ready node whose
+  scopes are free and reports `path_conflict` only when every ready candidate
+  is blocked, with the blocking lease and node in the error details.
 
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
