@@ -75,3 +75,31 @@ def reconcile_intent(conn, root_dag_id, intent_id, adapter):
         if outcome == "acknowledged": return _finish(conn, row, "acknowledged", observation=result.get("observation_sha256"), evidence=result.get("evidence_sha256"), event="reconciled")
         if outcome == "rejected": return _finish(conn, row, "rejected", error_class=result.get("error_class", "provider_rejected"), event="reconciled_rejected")
         return get_intent(conn, root_dag_id, intent_id)
+
+
+def verify_receipt_chain(conn, root_dag_id):
+    rows = conn.execute("SELECT seq, event_id, prev_sha256, body_sha256, body_json FROM receipt_log WHERE root_dag_id=? ORDER BY seq", (root_dag_id,)).fetchall()
+    broken, head = [], None
+    for index, row in enumerate(rows):
+        expected = index + 1
+        if row["seq"] != expected:
+            broken.append({"seq": row["seq"], "reason": "seq_gap", "expected": expected})
+        if index == 0:
+            if row["prev_sha256"] is not None:
+                broken.append({"seq": row["seq"], "reason": "genesis_prev_not_null"})
+        elif row["prev_sha256"] != rows[index - 1]["body_sha256"]:
+            broken.append({"seq": row["seq"], "reason": "prev_link_mismatch"})
+        try:
+            record = json.loads(row["body_json"])
+            digest = "sha256:" + canonical_sha256(record)
+        except (TypeError, ValueError) as exc:
+            broken.append({"seq": row["seq"], "reason": "body_unparseable", "detail": str(exc)[:120]})
+            continue
+        if digest != row["body_sha256"]:
+            broken.append({"seq": row["seq"], "reason": "body_digest_mismatch", "expected": digest, "found": row["body_sha256"]})
+        if record.get("event_id") != row["event_id"] or record.get("root_dag_id") != root_dag_id or record.get("schema") != "dirgha.receipt/v1":
+            broken.append({"seq": row["seq"], "reason": "body_binding_mismatch"})
+        head = row["body_sha256"]
+    if broken:
+        fail("receipt_chain_invalid", f"receipt chain for {root_dag_id} failed verification", root_dag_id=root_dag_id, broken=broken[:20])
+    return {"root_dag_id": root_dag_id, "receipts": len(rows), "head_sha256": head, "verified": True}
