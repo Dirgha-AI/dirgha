@@ -65,6 +65,13 @@
 
 ### Added
 
+- **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
+  front end to the `dag_ctl` control plane: it imports a node per subtask,
+  claims a path lease under a per-worker Ed25519 did:key, seals a signed
+  evidence bundle, releases leases, verifies receipt chains and reads DAG node
+  state. Calls run `dag_ctl --state-dir <dir> --json` and fail closed with the
+  DAG's own error code (`DagCommandError`).
+
 - **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
   `packages/orchestrator` gains the worker-facing commands a fleet run needs to
   be lease-driven and receipted: `dag lease renew` heartbeats an active lease
