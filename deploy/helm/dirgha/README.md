@@ -26,15 +26,30 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-## Single writer and non-HA
+## Store: SQLite default or opt-in Postgres, single replica (non-HA)
 
-The chart runs one replica on SQLite (`node:sqlite`, one active writer). It
-rejects `replicaCount > 1`, `database.type: postgres` and `hpa.enabled` with
-`maxReplicas > 1` at render time: multiple replicas against one SQLite file
-is a corruption path, not high availability, and there is no Postgres driver.
-The enterprise overlay is a non-HA overlay (OIDC/SCIM secret references,
-stricter egress, ServiceMonitor, org policy lock). HA/Postgres is roadmap
-only — see `docs/design/store-ha-design.md`.
+The chart runs one replica. SQLite (`node:sqlite`, one active writer) is the
+default on the `/data` volume. Postgres is opt-in:
+
+```bash
+kubectl create secret generic dirgha-postgres --from-literal=url='postgres://user:pass@db:5432/dirgha'
+helm install dirgha deploy/helm/dirgha --namespace dirgha --create-namespace \
+  --set image.digest=sha256:<digest> \
+  --set database.type=postgres \
+  --set database.existingSecret=dirgha-postgres \
+  --set database.key=url
+```
+
+The chart injects the DSN as `DIRGHA_DATABASE_URL` from the Secret and refuses
+to render `database.type: postgres` without `database.existingSecret`. The
+control plane fails closed at startup if the database is unreachable. Postgres
+still holds one connection per process, so the chart rejects
+`replicaCount > 1` and `hpa.enabled` with `maxReplicas > 1` at render time:
+scaling replicas is not high availability. A Postgres deployment must allow
+egress from the pod to the database host (see `networkPolicy.egress` in
+`values-enterprise.yaml`). The enterprise overlay is a non-HA overlay
+(OIDC/SCIM secret references, stricter egress, ServiceMonitor, org policy
+lock). HA is roadmap only — see `docs/design/store-ha-design.md`.
 
 ## Security defaults (`values.yaml`)
 

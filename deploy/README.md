@@ -104,9 +104,14 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-The chart runs one replica on SQLite and rejects `replicaCount > 1` and
-`database.type: postgres` at render time; HA/Postgres is roadmap only
-(`docs/design/store-ha-design.md`).
+The chart runs one replica. SQLite is the default store; set
+`database.type: postgres` and `database.existingSecret` (a Secret holding the
+`postgres://` DSN under `database.key`, default `url`) to use an external
+Postgres database instead — the chart injects `DIRGHA_DATABASE_URL` from that
+Secret and refuses to render Postgres without it. Postgres is a
+single-connection store with no HA; the chart rejects `replicaCount > 1` until
+the HA design lands (`docs/design/store-ha-design.md`). The control plane fails
+closed at startup when the configured Postgres database is unreachable.
 
 Pin `image.digest` (the value printed by `scripts/cloud-smoke.sh`) for any
 real deployment, create the referenced Secrets (master key) in the target

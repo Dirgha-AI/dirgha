@@ -417,6 +417,40 @@ jobs:
       - name: Security-critical suites (approvals, lockout, retention)
         run: npm run test:security
 
+  control-plane-postgres-smoke:
+    name: Control-plane Postgres store smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dirgha
+          POSTGRES_PASSWORD: dirgha_test_pw
+          POSTGRES_DB: dirgha
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dirgha"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Postgres translation tests and live store smoke
+        env:
+          DIRGHA_TEST_POSTGRES_URL: postgres://dirgha:dirgha_test_pw@127.0.0.1:5432/dirgha
+        run: node --test --test-reporter=spec test/postgres-sql.test.ts test/postgres-smoke.test.ts
+
   # Every dirgha.receipt/v1 the control-plane receipt tests emit is recorded
   # and verified (JSON Schema, Ed25519 signature, hash chain) in this run.
   control-plane-receipts:

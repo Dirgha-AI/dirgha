@@ -9,9 +9,9 @@
 # Pin the image by digest in any real deployment (see deploy/README.md):
 #   --set image.digest=sha256:<digest>
 
-# Single writer: the control plane store is SQLite (node:sqlite). The chart
-# rejects replicaCount > 1 until the Postgres HA design is implemented
-# (docs/design/store-ha-design.md).
+# Single active writer: SQLite is the default store and Postgres is an opt-in
+# single-connection store. The chart rejects replicaCount > 1 because
+# multi-replica HA is not implemented (docs/design/store-ha-design.md).
 replicaCount: 1
 
 image:
@@ -111,12 +111,16 @@ config:
   DIRGHA_DB_PATH: /data/dirgha.db
   DIRGHA_REQUIRE_DEPLOY_ENV: "1"
 
-# Database: SQLite on the /data volume. This is the only store the control
-# plane has today (node:sqlite, one active writer). Postgres is roadmap only:
-# the chart rejects any database.type other than sqlite until a driver exists
-# (docs/design/store-ha-design.md).
+# Database: SQLite on the /data volume is the default (node:sqlite, one
+# active writer, no extra configuration). Postgres is opt-in: set
+# database.type: postgres and point existingSecret at a Kubernetes Secret that
+# holds the postgres:// DSN under `key` (injected as DIRGHA_DATABASE_URL,
+# never stored in values). The Postgres store keeps one connection per process
+# and is not HA; see docs/design/store-ha-design.md for the HA roadmap.
 database:
   type: sqlite
+  existingSecret: ""
+  key: url
 
 # Secret references. Only names/keys appear here; values come from the
 # cluster Secret store (External Secrets, Sealed Secrets, cloud secret
@@ -172,9 +176,10 @@ networkPolicy:
         - protocol: UDP
           port: 53
 
-# Autoscaling is disabled: the control plane is single-writer SQLite, so
-# replicas cannot be scaled until the Postgres HA design lands. The chart
-# rejects hpa.enabled with maxReplicas > 1.
+# Autoscaling is disabled: the control plane holds one active writer per
+# process (SQLite or a single Postgres connection), so replicas cannot be
+# scaled until the HA design lands. The chart rejects hpa.enabled with
+# maxReplicas > 1.
 hpa:
   enabled: false
   minReplicas: 1

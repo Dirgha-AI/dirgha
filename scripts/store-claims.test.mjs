@@ -373,10 +373,10 @@ test("the CLI reports JSON and rejects unknown arguments", (t) => {
   assert.equal(bad.status, 2);
 });
 
-test("this repository has zero Postgres/HA claims and one proposed design note", () => {
+test("this repository has a Postgres driver, zero Postgres/HA claims and one proposed design note", () => {
   const result = checkStoreClaims({ root: REPO_ROOT, today: "2026-12-27" });
-  assert.equal(result.driver.present, false);
-  assert.equal(result.mode, "pre-driver");
+  assert.equal(result.driver.present, true);
+  assert.equal(result.mode, "post-driver");
   assert.deepEqual(result.findings, []);
   assert.ok(result.proposedDesign.includes("docs/design/store-ha-design.md"));
   assert.ok(result.files.includes("deploy/helm/dirgha/values-enterprise.yaml"));

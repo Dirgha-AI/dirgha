@@ -50,6 +50,14 @@
 
 ### Added
 
+- **Optional PostgreSQL store for the control plane.** Setting
+  `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
+  `database.existingSecret`) switches the control plane from the default
+  SQLite store to Postgres behind the existing repository layer. Schema
+  migrations run from the same migration array, startup fails closed when the
+  database is unreachable, and the Postgres store is single-connection
+  (non-HA): the Helm chart no longer rejects `database.type: postgres` but
+  still rejects `replicaCount > 1`.
 - **Generic `custom` provider** for any OpenAI-compatible endpoint:
   `CUSTOM_BASE_URL` (required), `CUSTOM_API_KEY` and `CUSTOM_MODEL`, addressed
   as `custom/<model>` or bare `custom` with `CUSTOM_MODEL`.

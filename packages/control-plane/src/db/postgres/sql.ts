@@ -1,0 +1,276 @@
+/**
+ * SQLite → Postgres SQL translation for the control-plane store.
+ *
+ * The repository and its slices are written against SQLite's dialect: `?`
+ * placeholders, `INSERT OR IGNORE`, `BEGIN IMMEDIATE`, `rowid` tie-breakers
+ * and a couple of `strftime` expressions inside migrations. Rather than fork
+ * every statement into a second dialect, this module translates one statement
+ * at a time and leaves the call sites untouched.
+ */
+
+/** Split a multi-statement script on top-level semicolons, skipping quotes and comments. */
+export function splitStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const char = sql[i] as string;
+    const next = sql[i + 1];
+    if (lineComment) {
+      current += char;
+      if (char === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      current += char;
+      if (char === "*" && next === "/") {
+        current += next as string;
+        i += 1;
+        blockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      current += char;
+      if (char === quote) {
+        if (next === quote) {
+          current += next as string;
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (char === "-" && next === "-") {
+      current += char + (next as string);
+      i += 1;
+      lineComment = true;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      current += char + (next as string);
+      i += 1;
+      blockComment = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === ";") {
+      if (current.trim()) statements.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current.trim()) statements.push(current);
+  return statements;
+}
+
+/** Rewrite `?` placeholders to `$1..$n`, skipping quoted strings and comments. */
+export function translatePlaceholders(sql: string): string {
+  let out = "";
+  let index = 0;
+  let quote: "'" | '"' | null = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const char = sql[i] as string;
+    const next = sql[i + 1];
+    if (lineComment) {
+      out += char;
+      if (char === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      out += char;
+      if (char === "*" && next === "/") {
+        out += next as string;
+        i += 1;
+        blockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      out += char;
+      if (char === quote) {
+        if (next === quote) {
+          out += next as string;
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (char === "-" && next === "-") {
+      out += char + (next as string);
+      i += 1;
+      lineComment = true;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      out += char + (next as string);
+      i += 1;
+      blockComment = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      out += char;
+      continue;
+    }
+    if (char === "?") {
+      let digits = "";
+      let nextIndex = i + 1;
+      while (nextIndex < sql.length && sql[nextIndex] >= "0" && sql[nextIndex] <= "9") {
+        digits += sql[nextIndex];
+        nextIndex += 1;
+      }
+      if (digits) {
+        index = Math.max(index, Number(digits));
+        out += `$${Number(digits)}`;
+        i = nextIndex - 1;
+      } else {
+        index += 1;
+        out += `$${index}`;
+      }
+      continue;
+    }
+    out += char;
+  }
+  return out;
+}
+
+const STRFTIME_ISO_NOW =
+  /strftime\(\s*'%Y-%m-%dT%H:%M:%fZ'\s*,\s*'now'\s*,\s*([\s\S]*?)\)/gi;
+
+function translateCreateTable(statement: string): string {
+  return statement.replace(
+    /\bCREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/gi,
+    (_match, ifNotExists: string | undefined, name: string) =>
+      `CREATE TABLE ${ifNotExists ?? ""}${name} (\n    rowid BIGSERIAL,`,
+  );
+}
+
+/**
+ * Translate one SQLite statement to Postgres. Idempotent for statements that
+ * already use Postgres syntax.
+ */
+export function translateStatement(statement: string): string {
+  let sql = statement.trim();
+  if (!sql) return sql;
+
+  sql = sql.replace(/^BEGIN\s+IMMEDIATE\b/i, "BEGIN");
+  sql = sql.replace(/^BEGIN\s+(DEFERRED|EXCLUSIVE)\b/i, "BEGIN");
+
+  // Every control-plane table gets a monotonic rowid column in Postgres so the
+  // existing `ORDER BY rowid` tie-breakers and cursors keep working.
+  if (/^CREATE\s+TABLE\b/i.test(sql)) sql = translateCreateTable(sql);
+
+  sql = sql.replace(
+    /\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi,
+    "BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+  );
+
+  if (/\bINSERT\s+OR\s+REPLACE\s+INTO\b/i.test(sql)) {
+    throw new Error("INSERT OR REPLACE has no safe Postgres translation in the control-plane store");
+  }
+
+  sql = sql.replace(/\bCAST\(([\s\S]*?)\s+AS\s+BLOB\s*\)/gi, "CAST($1 AS bytea)");
+
+  sql = sql.replace(
+    /\b([A-Za-z_][A-Za-z0-9_.]*)\s+IS\s+NOT\s+(?!NULL\b|TRUE\b|FALSE\b|UNKNOWN\b|DISTINCT\b)([A-Za-z_][A-Za-z0-9_.]*)/gi,
+    "$1 IS DISTINCT FROM $2",
+  );
+
+  // SQLite's json_extract(col, '$.field') maps to the Postgres jsonb operator.
+  sql = sql.replace(
+    /json_extract\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*,\s*'\$\.([A-Za-z0-9_]+)'\s*\)/gi,
+    (_match, column: string, key: string) => `(${column}::jsonb ->> '${key}')`,
+  );
+
+  sql = sql.replace(
+    STRFTIME_ISO_NOW,
+    (_match, offset: string) =>
+      `to_char((now() AT TIME ZONE 'UTC') + (${offset.trim()})::interval, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+  );
+
+  let ignoreConflict = false;
+  if (/\bINSERT\s+OR\s+IGNORE\s+INTO\b/i.test(sql)) {
+    sql = sql.replace(/\bINSERT\s+OR\s+IGNORE\s+INTO\b/i, "INSERT INTO");
+    ignoreConflict = true;
+  }
+
+  sql = translatePlaceholders(sql);
+
+  if (ignoreConflict) {
+    sql = sql.replace(/;\s*$/, "");
+    sql += " ON CONFLICT DO NOTHING";
+  }
+  return sql;
+}
+
+const SQLITE_TRIGGER =
+  /CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(BEFORE|AFTER)\s+(INSERT|UPDATE|DELETE)\s+ON\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:WHEN\s+([\s\S]*?))?\s*\bBEGIN\b\s*SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'((?:[^']|'')*)'\s*\)\s*;?\s*\bEND\b/gi;
+
+/** Translate a SQLite RAISE(ABORT, ...) trigger into a Postgres trigger function + trigger. */
+function translateTrigger(name: string, timing: string, event: string, table: string, condition: string | undefined, message: string): string[] {
+  const fn = `dirgha_tg_${name}`;
+  const when = condition?.trim()
+    ? condition
+        .trim()
+        .replace(
+          /\b([A-Za-z_][A-Za-z0-9_.]*)\s+IS\s+NOT\s+(?!NULL\b|TRUE\b|FALSE\b|UNKNOWN\b|DISTINCT\b)([A-Za-z_][A-Za-z0-9_.]*)/gi,
+          "$1 IS DISTINCT FROM $2",
+        )
+    : "TRUE";
+  const returnValue = event.toUpperCase() === "DELETE" ? "OLD" : "NEW";
+  const escapedMessage = message.replace(/''/g, "'").replace(/'/g, "''");
+  return [
+    `CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $dirgha$\nBEGIN\n  IF (${when}) THEN\n    RAISE EXCEPTION '%', '${escapedMessage}';\n  END IF;\n  RETURN ${returnValue};\nEND\n$dirgha$ LANGUAGE plpgsql`,
+    `DROP TRIGGER IF EXISTS ${name} ON ${table}`,
+    `CREATE TRIGGER ${name} ${timing.toUpperCase()} ${event.toUpperCase()} ON ${table} FOR EACH ROW EXECUTE FUNCTION ${fn}()`,
+  ];
+}
+
+/** Translate a whole SQLite script (migrations) into per-statement Postgres SQL. */
+export function translateScript(script: string): string[] {
+  const translated: string[] = [];
+  let cursor = 0;
+  const triggerPattern = new RegExp(SQLITE_TRIGGER.source, "gi");
+  for (const match of script.matchAll(triggerPattern)) {
+    const start = match.index ?? 0;
+    const before = script.slice(cursor, start);
+    if (before.trim()) {
+      for (const statement of splitStatements(before)) {
+        const trimmed = statement.trim();
+        if (trimmed) translated.push(translateStatement(trimmed));
+      }
+    }
+    translated.push(
+      ...translateTrigger(
+        match[1] as string,
+        match[2] as string,
+        match[3] as string,
+        match[4] as string,
+        match[5],
+        (match[6] as string) ?? "",
+      ),
+    );
+    cursor = start + match[0].length;
+  }
+  const rest = script.slice(cursor);
+  if (rest.trim()) {
+    for (const statement of splitStatements(rest)) {
+      const trimmed = statement.trim();
+      if (trimmed) translated.push(translateStatement(trimmed));
+    }
+  }
+  return translated;
+}

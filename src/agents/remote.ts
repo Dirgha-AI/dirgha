@@ -5,7 +5,7 @@
  * client (SSRF-checked dial, redirects refused), a missing token returns
  * `credentials-unavailable` without dialling, 401/403 map to `scope-denied`,
  * transport/5xx errors to `unavailable`, and malformed payloads to
- * `invalid-response`. Hosted multi-region execution, token refresh and
+ * `invalid-response`. Hosted cross-region execution, token refresh and
  * managed retries stay out of scope for this local-first adapter.
  */
 

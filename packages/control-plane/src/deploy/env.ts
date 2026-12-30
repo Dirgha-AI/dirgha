@@ -33,17 +33,27 @@ export function deployEnvIssues(env: NodeJS.ProcessEnv = process.env): DeployEnv
 
   const issues: DeployEnvIssue[] = [];
 
-  const dbPath = env.DIRGHA_DB_PATH?.trim();
-  if (!dbPath) {
-    issues.push({
-      variable: "DIRGHA_DB_PATH",
-      message: "required: name the SQLite file on the mounted volume, for example /data/dirgha.db",
-    });
-  } else if (!dbPath.startsWith("/")) {
-    issues.push({
-      variable: "DIRGHA_DB_PATH",
-      message: "must be an absolute path on the mounted volume, for example /data/dirgha.db",
-    });
+  const databaseUrl = env.DIRGHA_DATABASE_URL?.trim();
+  if (databaseUrl) {
+    if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) {
+      issues.push({
+        variable: "DIRGHA_DATABASE_URL",
+        message: "must be a postgres:// or postgresql:// connection string",
+      });
+    }
+  } else {
+    const dbPath = env.DIRGHA_DB_PATH?.trim();
+    if (!dbPath) {
+      issues.push({
+        variable: "DIRGHA_DB_PATH",
+        message: "required: name the SQLite file on the mounted volume, for example /data/dirgha.db",
+      });
+    } else if (!dbPath.startsWith("/")) {
+      issues.push({
+        variable: "DIRGHA_DB_PATH",
+        message: "must be an absolute path on the mounted volume, for example /data/dirgha.db",
+      });
+    }
   }
 
   const masterKey = env.DIRGHA_MASTER_KEY?.trim();

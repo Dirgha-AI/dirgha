@@ -155,8 +155,11 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-The chart runs one replica on SQLite and rejects `replicaCount > 1` and
-`database.type: postgres` at render time; HA/Postgres is roadmap only
+The chart runs one replica. SQLite is the default store; `database.type:
+postgres` with `database.existingSecret` points the control plane at an
+external Postgres database (injected as `DIRGHA_DATABASE_URL`; startup fails
+closed if it is unreachable). Postgres is a single-connection store — the
+chart still rejects `replicaCount > 1` and HA remains roadmap
 (`docs/design/store-ha-design.md`). See `deploy/README.md` and
 `deploy/helm/dirgha/README.md` for the values contract. The single-host Docker Compose bundle (with optional local LLM +
 scanner profiles) ships with the Enterprise Sovereign tier because it encodes

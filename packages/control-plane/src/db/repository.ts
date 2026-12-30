@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { migrate } from "./schema.ts";
+import { PostgresStoreDatabase, isPostgresUrl } from "./postgres/database.ts";
 import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
 import { DEFAULT_AGENTS } from "../agents/defaults.ts";
 import { seatLimitForPlan } from "../workspaces/seats.ts";
@@ -1059,6 +1060,12 @@ export class Repository {
   private readonly memoryPool = new Map<string, { at: number; rows: AgentMemoryRow[] }>();
 
   constructor(dbPath: string) {
+    if (isPostgresUrl(dbPath)) {
+      // Opt-in Postgres store: DIRGHA_DATABASE_URL is a postgres:// DSN. The
+      // facade exposes the same synchronous prepare/exec surface as node:sqlite.
+      this.db = new PostgresStoreDatabase(dbPath) as unknown as DatabaseSync;
+      return;
+    }
     const resolved = dbPath === ":memory:" ? dbPath : resolve(dbPath);
     if (resolved !== ":memory:") mkdirSync(dirname(resolved), { recursive: true });
     this.db = new DatabaseSync(resolved);
@@ -2670,7 +2677,7 @@ export class Repository {
       const counter = this.db
         .prepare(
           `INSERT INTO event_sequences (workspace_id, last_seq) VALUES (?, 1)
-           ON CONFLICT(workspace_id) DO UPDATE SET last_seq = last_seq + 1
+           ON CONFLICT(workspace_id) DO UPDATE SET last_seq = event_sequences.last_seq + 1
            RETURNING last_seq`,
         )
         .get(input.workspaceId) as Row | undefined;

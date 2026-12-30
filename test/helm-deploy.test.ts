@@ -76,10 +76,14 @@ test("values.yaml carries the safe enterprise defaults", () => {
   assertContains(values, "serviceAccount:", "values.yaml");
   assertContains(values, "limits:", "values.yaml (resources)");
   assertContains(values, "requests:", "values.yaml (resources)");
-  // SQLite is the only store: no Postgres option and no DSN reference.
-  assertContains(values, "type: sqlite", "values.yaml (database.type)");
-  assert.ok(!values.includes("dsnSecretRef"), "values.yaml must not offer a database DSN reference");
-  assert.ok(!/^\s*type:\s*postgres\s*$/m.test(values), "values.yaml must not offer database.type: postgres");
+  // SQLite is the default store; Postgres is opt-in through a Secret
+  // reference (existingSecret) and no DSN value lives in values.
+  assertContains(values, "type: sqlite", "values.yaml (database.type default)");
+  assertContains(values, "existingSecret:", "values.yaml (database.existingSecret)");
+  assert.ok(
+    !/postgres(ql)?:\/\/[^\s"']+:[^\s"']+@/.test(values),
+    "values.yaml must not embed a Postgres DSN",
+  );
   assertContains(values, "secretName: dirgha-master-key", "values.yaml (master key ref)");
 });
 
@@ -164,20 +168,18 @@ test("values-enterprise.yaml is the non-HA OIDC/SCIM overlay", () => {
   assert.match(enterprise, /pdb:\n\s+enabled: false/, "values-enterprise.yaml must disable PDB");
 });
 
-test("the chart rejects Postgres and multi-replica values at render time", () => {
+test("the chart guards database type, Postgres secret ref and multi-replica values at render time", () => {
   const deployment = read("templates/deployment.yaml");
-  assertContains(deployment, 'ne .Values.database.type "sqlite"', "deployment.yaml (database.type guard)");
+  assertContains(deployment, "(or (eq $dbType \"sqlite\") (eq $dbType \"postgres\"))", "deployment.yaml (database.type guard)");
+  assertContains(deployment, "database.type=postgres requires database.existingSecret", "deployment.yaml (Postgres secret guard)");
+  assertContains(deployment, "DIRGHA_DATABASE_URL", "deployment.yaml (Postgres DSN env wiring)");
+  assertContains(deployment, "secretKeyRef", "deployment.yaml (DSN from Secret)");
   assertContains(deployment, "gt (int .Values.replicaCount) 1", "deployment.yaml (replicaCount guard)");
   assertContains(deployment, "gt (int .Values.hpa.minReplicas) 1", "deployment.yaml (HPA minReplicas guard)");
   assertContains(deployment, "gt (int .Values.hpa.maxReplicas) 1", "deployment.yaml (HPA maxReplicas guard)");
   assertContains(deployment, "fail (printf", "deployment.yaml (render-time fail)");
-  assert.ok(
-    !deployment.includes("DIRGHA_DATABASE_URL"),
-    "deployment.yaml must not inject a Postgres DSN the server cannot use",
-  );
   const notes = read("templates/NOTES.txt");
   assert.ok(!/HA deployments/.test(notes), "NOTES.txt must not advertise HA deployments");
-  assert.ok(!/database DSN/.test(notes), "NOTES.txt must not ask for a database DSN");
 });
 
 test("no YAML file uses tab indentation and templates balance delimiters", () => {
