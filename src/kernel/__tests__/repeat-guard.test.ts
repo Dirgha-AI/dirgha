@@ -54,6 +54,10 @@ describe("repeat guard keys and fingerprints", () => {
     expect(fingerprintToolOutput("all green")).not.toBe(fingerprintToolOutput("one failure"));
   });
 
+  it("folds percentage readings", () => {
+    expect(fingerprintToolOutput("cpu 42% busy")).toBe(fingerprintToolOutput("cpu 91% busy"));
+  });
+
   it("keeps distinct bare counts distinct", () => {
     expect(fingerprintToolOutput("12 passed, 0 failed")).not.toBe(
       fingerprintToolOutput("13 passed, 0 failed"),
