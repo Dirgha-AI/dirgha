@@ -127,6 +127,8 @@ function diagnose(err: unknown): { reason: ErrorReason; backoffMs?: number } {
       return { reason: "overloaded", backoffMs: 3000 };
     if (status >= 500) return { reason: "overloaded", backoffMs: 2000 };
     const msg = err.message.toLowerCase();
+    if (msg.includes("timed out") || msg.includes("stalled"))
+      return { reason: "timeout", backoffMs: 1000 };
     if (msg.includes("content filter") || msg.includes("content policy"))
       return { reason: "content_filter" };
     if (msg.includes("tool") && msg.includes("schema"))
@@ -142,7 +144,11 @@ function diagnose(err: unknown): { reason: ErrorReason; backoffMs?: number } {
     err instanceof Error
       ? err.message.toLowerCase()
       : String(err).toLowerCase();
-  if (message.includes("timed out") || message.includes("abort"))
+  if (
+    message.includes("timed out") ||
+    message.includes("stalled") ||
+    message.includes("abort")
+  )
     return { reason: "timeout", backoffMs: 1000 };
   if (
     message.includes("econnrefused") ||

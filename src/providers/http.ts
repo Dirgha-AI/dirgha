@@ -90,12 +90,13 @@ function buildJsonHeaders(
 function linkedSignal(
   timeoutMs: number,
   external?: AbortSignal,
-): { signal: AbortSignal; cancel: () => void } {
+): { signal: AbortSignal; cancel: () => void; didTimeout: () => boolean } {
   const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)),
-    timeoutMs,
-  );
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
   const onExternal = () => controller.abort((external as AbortSignal).reason);
   if (external) {
     if (external.aborted) controller.abort(external.reason);
@@ -103,6 +104,7 @@ function linkedSignal(
   }
   return {
     signal: controller.signal,
+    didTimeout: () => timedOut,
     cancel: () => {
       clearTimeout(timer);
       if (external) external.removeEventListener("abort", onExternal);
@@ -119,10 +121,8 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
   assertNetworkAllowed(req.url);
   const hasBody = req.body !== undefined && req.body !== null;
   const headers = buildSseHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
-  const { signal, cancel } = linkedSignal(
-    req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    req.signal,
-  );
+  const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const { signal, cancel, didTimeout } = linkedSignal(timeoutMs, req.signal);
 
   let response: Response;
   try {
@@ -134,6 +134,17 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
     });
   } catch (err) {
     cancel();
+    // Our own total-stream timeout aborts the fetch with an AbortError. Report
+    // it as a retryable provider timeout so the loop retries instead of
+    // misclassifying a slow provider as a user cancellation.
+    if (didTimeout() && !req.signal?.aborted) {
+      throw new ProviderError(
+        `Request timed out after ${timeoutMs}ms`,
+        req.providerName,
+        undefined,
+        true,
+      );
+    }
     const msg = (err as Error)?.message ?? String(err);
     const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)
       ? ` — check your internet connection (target: ${req.url})`
@@ -173,8 +184,11 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
             stallTimer = setTimeout(
               () =>
                 reject(
-                  new Error(
+                  new ProviderError(
                     `Stream stalled: no bytes received in ${stallMs}ms`,
+                    req.providerName,
+                    undefined,
+                    true,
                   ),
                 ),
               stallMs,
@@ -207,6 +221,16 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
       const payload = tail.slice(5).trim();
       if (payload.length > 0) yield payload;
     }
+  } catch (err) {
+    if (didTimeout() && !req.signal?.aborted) {
+      throw new ProviderError(
+        `Request timed out after ${timeoutMs}ms`,
+        req.providerName,
+        undefined,
+        true,
+      );
+    }
+    throw err;
   } finally {
     cancel();
     try {

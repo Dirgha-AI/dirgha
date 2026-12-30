@@ -1210,14 +1210,10 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           streamCtrl.signal.aborted && !signal.aborted
             ? Object.assign(new Error("stream timed out"), { name: "AbortError" })
             : rawErr;
-        // An AbortError mid-stream is a clean cancellation, not a
-        // failure. Distinguish so callers (and `dirgha audit`) see
-        // `stopReason: 'aborted'` instead of misleading 'error'.
-        const isAbort =
-          (err instanceof Error &&
-            (err.name === "AbortError" ||
-              /aborted|abort/i.test(err.message))) ||
-          signal.aborted;
+        // Only a user cancellation (the external signal) is a clean abort.
+        // A per-turn timeout or provider stall that surfaces as an AbortError
+        // must go through the retryable error classifier instead.
+        const isAbort = signal.aborted;
         if (isAbort) {
           stopReason = "aborted";
           recordRequest(activeProvider.id, false, 0);
