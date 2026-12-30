@@ -100,6 +100,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("register", async () => (await import("./register.js")).registerSubcommand, ["reg"]),
   entry("node", async () => (await import("./node.js")).nodeSubcommand),
   entry("gpu", async () => (await import("./gpu.js")).gpuSubcommand, ["gpus"]),
+  entry("kiln", async () => (await import("./kiln.js")).kilnSubcommand),
   entry("scan", async () => (await import("./scan.js")).scanSubcommand, ["arniko"]),
   entry("policy", async () => (await import("./policy.js")).policySubcommand, ["lokahi"]),
   entry("approvals", async () => (await import("./approvals.js")).approvalsSubcommand),

@@ -78,6 +78,24 @@ desktop package, Tauri config and Cargo manifest and lockfile are aligned at
 
 ### Added
 
+- **Kiln: live training adapter behind the Tinker recipe port (TRL SFTTrainer,
+  one box).** `src/tinker/kiln-provider.ts` implements `TrainingProvider`
+  (`id: "kiln"`, `live: true`) by spawning the vendored
+  `src/tinker/kiln/train_sft.py` (TRL `SFTTrainer` + PEFT LoRA/QLoRA/full SFT)
+  with argv only, hashing every trainer output file into a content-addressed
+  artifact digest and stamping the result `kiln-trl-<trl-version>`. The signed
+  receipt verifier now accepts the fake stamp with provider `fake` or a live
+  stamp with provider `kiln` and refuses any other pairing. A new licence gate
+  (`src/tinker/licence.ts`, `dirgha.kiln-licences.v1`) requires an allowlisted
+  base-model SPDX licence and a permitted dataset licence before admission and
+  again before the trainer spawns; dataset bytes on disk must hash to the
+  recipe's `datasetDigest`. New CLI `dirgha kiln` (`recipe validate`,
+  `licence check`, `offer init`, `run`, `receipt verify`). Smoke:
+  `npm run build && bash scripts/kiln/smoke.sh` (stdlib fake trainer, no GPU);
+  `bash scripts/kiln/smoke.sh --real` on a GPU box. Docs: `docs/kiln.md`,
+  `docs/tinker-recipes.md`. Tests: `src/tinker/__tests__/kiln-provider.test.ts`,
+  `src/cli/subcommands/__tests__/kiln.test.ts`.
+
 - **Channel: hybrid post-quantum handshake shipped (X25519 + ML-KEM-768, ML-DSA-65
   authentication).** `dirgha-channel` now speaks one compiled-in suite,
   `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, backed by a minimal vendored snow fork

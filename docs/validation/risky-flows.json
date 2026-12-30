@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 256,
-    "riskyFlows": 138,
+    "scannedFiles": 257,
+    "riskyFlows": 139,
     "dryRunCovered": 12,
-    "acceptedRisk": 126,
-    "acceptedRiskFromDefaults": 104,
+    "acceptedRisk": 127,
+    "acceptedRiskFromDefaults": 105,
     "unclassified": 0
   },
   "flows": [
@@ -411,6 +411,19 @@
         "mutation"
       ],
       "entryPoint": "keys.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:kiln",
+      "file": "src/cli/subcommands/kiln.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "kiln.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
