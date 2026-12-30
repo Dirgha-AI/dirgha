@@ -53,6 +53,7 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { registerSharedProjectRoutes } from "./shared-projects/routes.ts";
 import { registerSiemRoutes } from "./siem/routes.ts";
 import { registerRetentionRoutes } from "./retention/routes.ts";
+import { registerReceiptRoutes } from "./receipts/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -103,4 +104,5 @@ registerPairingRoutes(router, ctx);
   registerSharedProjectRoutes(router, ctx);
   registerSiemRoutes(router, ctx);
   registerRetentionRoutes(router, ctx);
+  registerReceiptRoutes(router, ctx);
 }
