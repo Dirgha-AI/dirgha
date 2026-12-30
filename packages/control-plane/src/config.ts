@@ -21,6 +21,7 @@ import {
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
+import { loadKmsConfig, type KmsConfig } from "./kms/config.ts";
 import { loadSiemConfig, type SiemRuntimeConfig } from "./siem/config.ts";
 import type { BillingProviderId } from "./types.ts";
 
@@ -162,6 +163,12 @@ export interface AppConfig {
   dbPath: string;
   /** 32-byte AES-256-GCM key material, hex or base64. Required to sign policies. */
   masterKey: string | null;
+  /**
+   * Where the in-memory master key came from, set by `withResolvedMasterKey`:
+   * `"kms"` when unwrapped through the KMS, `"env"` when read from the
+   * environment. Undefined on hand-built configs that never resolved one.
+   */
+  masterKeySource?: "env" | "kms" | null;
   corsOrigin: string;
   sessionTtlHours: number;
   approvalTtlSeconds: number;
@@ -224,6 +231,11 @@ export interface AppConfig {
    * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
    */
   approvalApproverRing?: ApprovalApproverKey[];
+  /**
+   * KMS/HSM envelope-key custody. When set, the master key is unwrapped from
+   * `wrappedMasterKey` through the KMS at startup; off when undefined.
+   */
+  kms?: KmsConfig;
   /** SIEM exporter runtime knobs (scheduler period, batch size, retries, destination allowlist). */
   siem?: SiemRuntimeConfig;
 }
@@ -650,6 +662,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       requireUserVerification: env.DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION !== "0",
     },
     approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
+    kms: loadKmsConfig(env),
     siem: loadSiemConfig(env),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
