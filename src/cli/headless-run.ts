@@ -43,6 +43,7 @@ import { mergeLoopGuardConfig } from "./headless-options.js";
 import { appendAudit } from "../audit/writer.js";
 import { createSessionStore } from "../context/session.js";
 import { appendStepCost } from "../intelligence/cost-ledger.js";
+import { createErrorClassifier } from "../intelligence/error-classifier.js";
 import {
   buildAgentHooksFromConfig,
   createHooksRunnerFromConfig,
@@ -628,6 +629,7 @@ export async function runHeadless(
       toolExecutor: executor,
       events,
       autoApprove: isAutoApprove(mode),
+      errorClassifier: createErrorClassifier(),
       ...(session !== undefined ? { session } : {}),
       ...(hooks !== undefined ? { hooks } : {}),
       ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),

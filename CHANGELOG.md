@@ -22,7 +22,7 @@
   `unknown`. `streamSSE` now raises retryable `ProviderError`s for both, the
   classifier maps them to `timeout`, and only the external user signal is
   treated as an abort.
-- - **Token accounting on OpenAI-compatible endpoints that report usage on every
+- **Token accounting on OpenAI-compatible endpoints that report usage on every
   streamed chunk** (StepFun, for one). The first chunk's partial counters
   (`completion_tokens: 0`) used to win, so every turn recorded zero output
   tokens. Usage is now merged across the stream and emitted once at the end.
