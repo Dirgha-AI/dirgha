@@ -265,10 +265,19 @@ def _decode_jws(token: str) -> _Jws:
 
 def _key(jwk: object, algorithm: str) -> PublicKey:
     doc = _object(jwk)
-    allowed = {"kty", "kid", "alg", "use", "key_ops", "n", "e", "crv", "x", "y"}
-    if set(doc) - allowed or doc.get("use") != "sig" or doc.get("key_ops") != ["verify"]:
+    allowed = {
+        "kty", "kid", "alg", "use", "key_ops", "n", "e", "crv", "x", "y",
+        # Registered certificate metadata never replaces the verified public
+        # key parameters, and x5u is deliberately never fetched.
+        "x5c", "x5t", "x5t#S256", "x5u",
+    }
+    if set(doc) - allowed or doc.get("use", "sig") != "sig" or doc.get("key_ops", ["verify"]) != ["verify"]:
         raise invalid_token()
-    if _text(doc, "alg", maximum=16) != algorithm or _text(doc, "kty", maximum=8) != ALGORITHMS[algorithm][1]:
+    # RFC 7517 makes alg/use/key_ops optional. When present, however, they must
+    # be compatible with this exact signature verification, not just present.
+    if "alg" in doc and _text(doc, "alg", maximum=16) != algorithm:
+        raise invalid_token()
+    if _text(doc, "kty", maximum=8) != ALGORITHMS[algorithm][1]:
         raise invalid_token()
     try:
         if algorithm.startswith(("RS", "PS")):
@@ -278,7 +287,7 @@ def _key(jwk: object, algorithm: str) -> PublicKey:
                 raise invalid_token()
             return rsa.RSAPublicNumbers(exponent, modulus).public_key()
         if algorithm == "EdDSA":
-            if doc.get("crv") != "Ed25519" or set(doc) != {"kty", "kid", "alg", "use", "key_ops", "crv", "x"}:
+            if doc.get("crv") != "Ed25519" or not {"kty", "kid", "crv", "x"} <= set(doc):
                 raise invalid_token()
             raw = _segment(_text(doc, "x", maximum=64))
             if len(raw) != 32:
@@ -286,7 +295,7 @@ def _key(jwk: object, algorithm: str) -> PublicKey:
             return ed25519.Ed25519PublicKey.from_public_bytes(raw)
         curves = {"ES256": ("P-256", ec.SECP256R1()), "ES384": ("P-384", ec.SECP384R1()), "ES512": ("P-521", ec.SECP521R1())}
         crv, curve = curves[algorithm]
-        if doc.get("crv") != crv or set(doc) != {"kty", "kid", "alg", "use", "key_ops", "crv", "x", "y"}:
+        if doc.get("crv") != crv or not {"kty", "kid", "crv", "x", "y"} <= set(doc):
             raise invalid_token()
         field_bytes = ("P-256", "P-384", "P-521").index(str(doc.get("crv")))
         size = (32, 48, 66)[field_bytes]
@@ -411,12 +420,16 @@ class OidcProvider:
             except ValueError as exc:
                 raise invalid_token("OIDC key URL is not an authenticated provider URL") from exc
             alg_values = metadata.get("id_token_signing_alg_values_supported")
-            if not isinstance(alg_values, list) or not alg_values:
+            if (not isinstance(alg_values, list) or not alg_values
+                    or any(not isinstance(value, str) or not value for value in alg_values)):
                 raise invalid_token("OIDC metadata does not advertise asymmetric signing algorithms")
             advertised = {value for value in alg_values if isinstance(value, str)}
             allowed = advertised & ALGORITHMS.keys()
-            if not allowed or advertised - ALGORITHMS.keys():
-                raise invalid_token("OIDC provider advertises unsupported signing algorithms")
+            # An IdP can support algorithms this verifier does not. Unsupported
+            # alternatives remain unusable because verify requires the selected
+            # token algorithm to be in this supported intersection.
+            if not allowed:
+                raise invalid_token("OIDC provider advertises no supported asymmetric signing algorithms")
             try:
                 doc = _object(self._transport.get(jwks_url, self.timeout))
             except OSError as exc:

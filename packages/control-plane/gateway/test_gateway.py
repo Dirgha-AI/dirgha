@@ -10,13 +10,15 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeAlias, cast
 from wsgiref.util import setup_testing_defaults
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 
 from dirgha_gateway import (
@@ -33,6 +35,7 @@ from dirgha_gateway import (
     StaticTransport,
 )
 from dirgha_gateway.oidc import HttpsJsonTransport
+from dirgha_gateway.tenant import MAX_BINDINGS
 from dirgha_gateway.wsgi import AuthorizedRequest, WsgiApplication, call
 
 ISSUER = "https://id.example.com"
@@ -235,6 +238,47 @@ class GatewayTest(unittest.TestCase):
         ), hashes.SHA256())
         good_token = signing_input + "." + base64.urlsafe_b64encode(good_signature).rstrip(b"=").decode()
         self.assertEqual(rsa_provider.verify(good_token, NOW).subject, "alice")
+
+    def test_standard_jwks_members_and_mixed_advertised_algorithms(self) -> None:
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "offline-jwks-test")])
+        certificate = (
+            x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(KEY.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(datetime(2023, 1, 1, tzinfo=timezone.utc))
+            .not_valid_after(datetime(2033, 1, 1, tzinfo=timezone.utc))
+            .sign(KEY, hashes.SHA256())
+        )
+        der = certificate.public_bytes(serialization.Encoding.DER)
+        original = jwks()["keys"][0]
+        minimal = {key: original[key] for key in ("kty", "kid", "n", "e")}
+        minimal["kid"] = "minimal"
+        certified = jwks(
+            kid="certified",
+            x5c=[base64.b64encode(der).decode()],
+            x5t=base64.urlsafe_b64encode(hashlib.sha1(der).digest()).rstrip(b"=").decode(),
+            x5u="https://certificates.example/signing.cer",
+            **{"x5t#S256": base64.urlsafe_b64encode(hashlib.sha256(der).digest()).rstrip(b"=").decode()},
+        )["keys"][0]
+        transport = StaticTransport({
+            ISSUER + "/.well-known/openid-configuration": discovery(
+                id_token_signing_alg_values_supported=["RS256", "HS256"]),
+            ISSUER + "/keys": {"keys": [minimal, certified]},
+        })
+        p = provider(transport=transport)
+        for kid in ("minimal", "certified"):
+            with self.subTest(kid=kid):
+                self.assertEqual(p.verify(issue(header_changes={"kid": kid}), NOW).subject, "alice")
+        self.assertNotIn("https://certificates.example/signing.cer", transport.requests)
+
+        for changes in ({"use": "enc"}, {"key_ops": ["sign"]}, {"alg": "PS256"}):
+            with self.subTest(incompatible_key=changes):
+                incompatible = provider(transport=StaticTransport({
+                    ISSUER + "/.well-known/openid-configuration": discovery(
+                        id_token_signing_alg_values_supported=["RS256", "HS256"]),
+                    ISSUER + "/keys": jwks(**changes),
+                }))
+                with self.assertRaises(GatewayError):
+                    incompatible.verify(issue(), NOW)
 
     def test_ed25519_signatures_are_verified_without_a_non_eddsa_digest(self) -> None:
         key = ed25519.Ed25519PrivateKey.generate()
@@ -443,6 +487,7 @@ class GatewayTest(unittest.TestCase):
             (discovery(issuer="https://evil.example"), "invalid_token"),
             (discovery(jwks_uri="http://192.0.2.1/keys"), "invalid_token"),
             (discovery(id_token_signing_alg_values_supported=["none"]), "invalid_token"),
+            (discovery(id_token_signing_alg_values_supported=["RS256", 1]), "invalid_token"),
             ({"jwks_uri": ISSUER + "/keys"}, "invalid_token"),
         ]
         for metadata, _code in tests:
@@ -478,6 +523,13 @@ class GatewayTest(unittest.TestCase):
                 self.assertEqual(status, 403)
                 self.assertNotIn("identity", body)
 
+    def test_in_memory_rejects_conflicting_roots_for_one_principal_tenant(self) -> None:
+        with self.assertRaises(ValueError):
+            InMemoryBindingDirectory({
+                (ISSUER, "user", "alice"): binding(),
+                (ISSUER, "user", "alice", "tenant-a"): binding(root_dag_id="dag.root-002"),
+            })
+
     def test_durable_revocation_and_missing_binding_are_enforced_on_every_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "bindings.db")
@@ -490,6 +542,34 @@ class GatewayTest(unittest.TestCase):
             self.assertNotIn("identity", body)
             with closing(sqlite3.connect(path)) as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM identity_bindings").fetchone()[0], 1)
+
+    def test_sqlite_replaces_an_existing_binding_at_the_capacity_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "bindings.db")
+            directory = SqliteBindingDirectory(path)
+            with closing(sqlite3.connect(path)) as conn:
+                conn.executemany("""
+                    INSERT INTO identity_bindings
+                        (issuer,kind,subject,organization_id,tenant_id,root_dag_id,repository_id,role,revoked_at)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                """, (
+                    (ISSUER, "user", "alice", "org.example", f"tenant-{index}", "dag.root-001",
+                     "dirgha-ai/repo", "operator", NOW if index == 0 else None)
+                    for index in range(MAX_BINDINGS)
+                ))
+                conn.commit()
+            directory.put(ISSUER, "user", "alice", binding(tenant_id="tenant-0", role="viewer"))
+            with closing(sqlite3.connect(path)) as conn:
+                updated = conn.execute("""
+                    SELECT role, revoked_at FROM identity_bindings
+                    WHERE issuer=? AND kind=? AND subject=? AND tenant_id=? AND root_dag_id=?
+                """, (ISSUER, "user", "alice", "tenant-0", "dag.root-001")).fetchone()
+                self.assertEqual(tuple(updated), ("viewer", None))
+            with self.assertRaises(ValueError):
+                directory.put(ISSUER, "user", "alice", binding(tenant_id="tenant-overflow"))
+            with closing(sqlite3.connect(path)) as conn:
+                count = conn.execute("SELECT COUNT(*) FROM identity_bindings").fetchone()[0]
+                self.assertEqual(count, MAX_BINDINGS)
 
     def test_no_claim_or_request_can_choose_the_role_or_organization(self) -> None:
         d = InMemoryBindingDirectory({})  # Exact subject, no claim-tenant fallback.
@@ -580,6 +660,52 @@ class GatewayTest(unittest.TestCase):
             call(authenticated_gateway, request(issue()))
         self.assertEqual(str(caught.exception.args[0]), "deliberately failed host")
 
+    def test_application_iterables_remain_lazy_and_receive_wsgi_close(self) -> None:
+        events: list[str] = []
+
+        class Stream:
+            def __iter__(self) -> Iterator[bytes]:
+                events.append("iterate")
+                yield b'{"streamed":'
+                events.append("advance")
+                yield b"true}"
+
+            def close(self) -> None:
+                events.append("close")
+
+        stream = Stream()
+
+        def application(environ: dict[str, object], start_response: Any) -> Iterable[bytes]:
+            events.append("application")
+            start_response("200 OK", [("Content-Type", "application/json")])
+            return stream
+
+        authenticated_gateway = gateway(application=application)
+        values = request(issue())
+        environ: dict[str, object] = {}
+        setup_testing_defaults(environ)
+        environ.update({
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/v1/boards:query",
+            "HTTP_AUTHORIZATION": "Bearer " + values["credential"],
+            **{"HTTP_DIRGHA_" + key.upper(): value for key, value in values.items() if key != "credential"},
+        })
+        captured: list[str] = []
+        response = authenticated_gateway(environ, lambda status, headers: captured.append(status))
+        self.assertEqual(events, ["application"])
+        self.assertEqual(b"".join(response), b'{"streamed":true}')
+        close = getattr(response, "close", None)
+        self.assertIsNotNone(close)
+        if close is None:
+            self.fail("Gateway discarded the host iterable's close hook")
+        close()
+        self.assertEqual(events, ["application", "iterate", "advance", "close"])
+        self.assertEqual(captured, ["200 OK"])
+
+        events.clear()
+        self.assertEqual(call(authenticated_gateway, values), (200, {"streamed": True}))
+        self.assertEqual(events, ["application", "iterate", "advance", "close"])
+
     def test_loopback_bearer_is_opt_in_and_never_a_production_fallback(self) -> None:
         auth = LocalBearerAuthenticator("0123456789abcdef0123456789abcdef")
         subject = auth.authenticate("0123456789abcdef0123456789abcdef", NOW)
@@ -600,6 +726,9 @@ class GatewayTest(unittest.TestCase):
             with self.subTest(addr=addr):
                 self.assertEqual(call(local, headers, remote_addr=addr, path="/v1/admin")[0], 401)
         self.assertEqual(call(local, headers, path="/v1/admin")[0], 401)
+        for token in ("é" * 32, "\udcff" + "a" * 31):
+            with self.subTest(non_ascii_token=repr(token)):
+                self.assertEqual(call(local, request(token), remote_addr="127.0.0.1", path="/v1/admin")[0], 401)
         # Oidc gateway has no local-bearer path even if the guessed secret works.
         self.assertEqual(call(gateway(), headers)[0], 401)
         with self.assertRaises(ValueError):

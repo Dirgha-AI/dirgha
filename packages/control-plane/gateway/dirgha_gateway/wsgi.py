@@ -191,7 +191,7 @@ class IdentityGateway:
         except GatewayError:
             return []
 
-    def __call__(self, environ: dict[str, object], start_response: Callable[..., object]) -> list[bytes]:
+    def __call__(self, environ: dict[str, object], start_response: Callable[..., object]) -> Iterable[bytes]:
         status = "500 Internal Server Error"
         body = {"error": "gateway_internal_error"}
         host_dispatch = False
@@ -243,7 +243,9 @@ class IdentityGateway:
         if host_dispatch and self.application is not None:
             # Called only after authorization succeeded. Host errors propagate
             # to the WSGI server, never into the authentication error handler.
-            return list(self.application(environ, start_response))
+            # Preserve the host iterable: streaming and its close() hook belong
+            # to the WSGI server, not to an eager authentication middleware.
+            return self.application(environ, start_response)
         response = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
         headers = [("Content-Type", "application/json"), ("Content-Length", str(len(response))), ("Cache-Control", "no-store")]
         if status.startswith("401"):
@@ -272,5 +274,11 @@ def call(gateway: IdentityGateway, values: Mapping[str, str], *, remote_addr: st
     def start(status: str, headers: object) -> None:
         captured.append((status, headers))
 
-    raw = b"".join(gateway(environ, start))
+    response = gateway(environ, start)
+    try:
+        raw = b"".join(response)
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
     return int(captured[0][0].split()[0]), json.loads(raw)

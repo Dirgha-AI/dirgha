@@ -56,10 +56,16 @@ class LocalBearerAuthenticator:
     def __init__(self, secret: str) -> None:
         if not isinstance(secret, str) or len(secret) < 32 or len(secret) > 4096:
             raise ValueError("Local bearer secret must contain 32..4096 characters")
-        self._secret = secret
+        self._secret = secret.encode("utf-8")
 
     def authenticate(self, token: str, now: int) -> Principal:
-        if not isinstance(token, str) or not hmac.compare_digest(token, self._secret):
+        if not isinstance(token, str):
+            raise invalid_token()
+        try:
+            candidate = token.encode("utf-8")
+        except UnicodeEncodeError:
+            raise invalid_token() from None
+        if not hmac.compare_digest(candidate, self._secret):
             raise invalid_token()
         return Principal("local-loopback", "local:operator", "user", None,
                          frozenset({"dag.local"}), "local-session")

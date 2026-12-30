@@ -83,15 +83,15 @@ class InMemoryBindingDirectory(BindingDirectory):
     def __init__(self, values: Mapping[
         tuple[str, str, str] | tuple[str, str, str, str], RoleBinding,
     ]) -> None:
-        seen: set[tuple[str, str, str, str, str]] = set()
+        seen: set[tuple[str, str, str, str]] = set()
         self._bindings: dict[tuple[str, str, str, str | None], RoleBinding] = {}
         for key, value in values.items():
             if len(key) not in (3, 4) or key[1] not in ("user", "service") or any(not part for part in key):
                 raise ValueError("Binding key must be (issuer, kind, subject[, tenant]) tuples")
             tenant = key[3] if len(key) == 4 else value.tenant_id
-            selector = (key[0], key[1], key[2], tenant, value.root_dag_id)
+            selector = (key[0], key[1], key[2], tenant)
             if tenant != value.tenant_id or selector in seen:
-                raise ValueError("A principal has conflicting bindings for this root")
+                raise ValueError("A principal has conflicting in-memory bindings for this tenant")
             seen.add(selector)
             self._bindings[(key[0], key[1], key[2], key[3] if len(key) == 4 else None)] = value
         self.revocations: set[tuple[str, str, str]] = set()
@@ -167,10 +167,15 @@ class SqliteBindingDirectory(BindingDirectory):
                     value.repository_id, value.role)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            count = conn.execute("SELECT COUNT(*) FROM identity_bindings WHERE issuer=? AND kind=? AND subject=?",
-                                 (issuer, kind, subject)).fetchone()[0]
-            if count >= MAX_BINDINGS:
-                raise ValueError("Per-principal binding limit reached")
+            existing = conn.execute("""
+                SELECT 1 FROM identity_bindings
+                WHERE issuer=? AND kind=? AND subject=? AND tenant_id=? AND root_dag_id=?
+            """, (issuer, kind, subject, value.tenant_id, value.root_dag_id)).fetchone()
+            if existing is None:
+                count = conn.execute("SELECT COUNT(*) FROM identity_bindings WHERE issuer=? AND kind=? AND subject=?",
+                                     (issuer, kind, subject)).fetchone()[0]
+                if count >= MAX_BINDINGS:
+                    raise ValueError("Per-principal binding limit reached")
             conn.execute("""
                 INSERT INTO identity_bindings
                     (issuer,kind,subject,organization_id,tenant_id,root_dag_id,repository_id,role,revoked_at)
