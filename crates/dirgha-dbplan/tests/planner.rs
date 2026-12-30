@@ -30,8 +30,7 @@ fn fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
             ),
         ],
     );
-    let db = root.join("store.db");
-    (root, db, migrations)
+    (root.clone(), root.join("store.db"), migrations)
 }
 #[test]
 fn classifies_common_migration_statements() {
@@ -132,9 +131,7 @@ fn cli_plan_check_and_approve_round_trip() {
     let (root, db, migrations) = fixture("cli");
     let db = db.to_string_lossy().to_string();
     let dir = migrations.to_string_lossy().to_string();
-    let run = |args: &[&str]| -> (i32, serde_json::Value) {
-        cli::execute(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    };
+    let run = |args: &[&str]| -> (i32, serde_json::Value) { cli::execute(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()) };
 
     let (code, out) = run(&["plan", "--db", &db, "--dir", &dir, "--json"]);
     assert_eq!((code, out["ok"].as_bool()), (0, Some(true)));
