@@ -4,6 +4,60 @@
 
 ### Added
 
+- **Control plane: versioned signing keys with KMS/HSM custody and passkey
+  sign-in (ENT-INTEGRATIONS).**
+  - **Versioned signing keys, rotation and KMS/HSM custody**
+    (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
+    `workspace_key_versions` keeps every key ever minted (`active` → `retired`
+    → `revoked`); `GET /api/v1/workspaces/:id/keys`,
+    `POST …/keys/rotate` (old receipts keep verifying against the retired key,
+    new writes use the new fingerprint) and `POST …/keys/:keyId/revoke`
+    (retired keys only; revoked keys fail closed with `signer_key_revoked`).
+    With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
+    KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
+    the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
+    `rotateMasterKey` re-wraps every sealed secret in one transaction —
+    workspace keys (active pointer and version history), SIEM sink secrets,
+    TOTP secrets, OAuth tokens, automation webhook signing secrets and sealed
+    MCP env values — and wraps the new master key under the CMK. Setting the
+    KMS provider with a plaintext env key and no wrapped ciphertext is a
+    startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set, and the
+    startup banner reports the resolved custody source. Runbook:
+    `docs/security/KEY-CUSTODY.md`. Tests:
+    `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
+    HTTP, rotation drill, revocation, master-key rewrap of every sealed table,
+    audit export across rotation).
+  - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
+    `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
+    challenge and names `allowCredentials`; no email uses a discoverable
+    credential) and `POST /api/v1/auth/webauthn/login/verify` issue the same
+    session cookie + CSRF token as password login, mark the last login, clear
+    the email lockout bucket and append `auth.passkey.login` to the user's
+    workspaces. Failures are `401 passkey_login_failed` with a named reason and
+    count toward the login lockout buckets (IP always, email when bound).
+    `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
+    passkeys (recovery via password + TOTP login and re-enrolment).
+    `login/options` is rate-limited to 60 requests per minute per IP. Tests:
+    `packages/control-plane/test/passkey-login.test.ts` (real P-256
+    assertions, refusals, lockout, recovery, revocation, options rate limit).
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
+    7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
+    `npm run test:security` and the CI security-gate pin.
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
+
 - **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
   Each provider catalogue test pins the model list, default, deprecations,
   token windows, pricing and thinking configuration, and runs shared invariants
@@ -28,6 +82,14 @@
   `ai-governance-verify.test.ts`, `ai-incident-verify.test.ts`,
   `authority-verify.test.ts`, `incident-verify.test.ts`,
   `vulnerability-verify.test.ts`, `release-verify.test.ts`.
+
+- **CLI subcommands: offline tests for the 16 untested subcommand rows (D-CLI-006, 007, 017, 019, 021, 022, 026, 029, 033, 038, 042, 044, 045, 046, 049, 053).**
+  Each `src/cli/subcommands/<verb>.ts` module now has its own suite covering
+  its documented behaviour and failure paths: `audit`, `stats`, `scaffold`,
+  `undo`, `audit-codebase`, `kb`, `skills`, `chat`, `export-session`, `web`,
+  `ping`, `register`, `node`, `gpu`, `approvals`, `teleop`. Provider, server
+  and process-spawn dependencies are stubbed, so the suites run offline.
+  Tests: `src/cli/subcommands/__tests__/<verb>.test.ts`.
 
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
@@ -468,6 +530,13 @@
 
 ### Fixed
 
+- **Desktop command palette asks before trusting a folder.** Choosing
+  "Trust this folder" from the command palette called `project/update`
+  immediately, skipping the confirmation that names the access preset, the
+  project hooks the trust approves and the extensions it loads. It now opens the
+  same Trust folder dialog as the header action, so cancelling trusts nothing.
+  Tests: `desktop/src/App.test.tsx`.
+
 - **Desktop web host reports an unreachable local service as a typed
   connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
   (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
@@ -479,6 +548,21 @@
   fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
   local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
   `desktop/src/app/errorText.test.ts`.
+
+- **Interactive CLI TUI paints only changed lines and stops full-clearing
+  mid-stream (double-layer / flicker regression).** During fast output Ink
+  repainted the whole live block with erase-lines plus a full redraw on every
+  frame, and any frame taller than the terminal fell into Ink's
+  `clearTerminal` path (`ESC[2J ESC[3J ESC[H` followed by a complete repaint
+  of the accumulated transcript), which terminals that drop synchronized
+  output painted as stale lines over new ones. The TUI render now enables
+  Ink's incremental diff renderer with a ~16 ms frame budget, the live
+  streaming chunk is capped by characters and by rendered rows
+  (`splitLiveText()`), splitting overflow into committed history including
+  on `text_end`, and the alternate screen buffer is the default for the Ink
+  TUI (`alternateBuffer: false` keeps primary-screen scrollback). Tests:
+  `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
+  the new one).
 
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout

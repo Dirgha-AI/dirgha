@@ -536,7 +536,7 @@ export function App(props: AppProps): React.JSX.Element {
   const resizeReplay = useResizeReplay(
     scrStdout as { columns?: number; rows?: number; on?: Function; off?: Function } | undefined,
     transcript,
-    props.config.alternateBuffer === true,
+    props.config.alternateBuffer !== false,
   );
   const animationsEnabled = React.useMemo(
     () => resolveAnimations(props.config),
