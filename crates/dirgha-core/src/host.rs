@@ -41,6 +41,11 @@ pub const SIGNATURE_ALG_ED25519: &str = "ed25519";
 pub const SIGNATURE_ALG_ML_DSA_44: &str = "ml-dsa-44";
 /// ML-DSA-65 (FIPS 204) signature algorithm identifier; see [`SIGNATURE_ALG_ML_DSA_44`].
 pub const SIGNATURE_ALG_ML_DSA_65: &str = "ml-dsa-65";
+/// Hybrid signature identifier: the receipt carries both an Ed25519 and an ML-DSA-44
+/// signature over `entry_hash`, and **both** must verify.
+pub const SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_44: &str = "hybrid-ed25519-ml-dsa-44";
+/// Hybrid signature identifier: Ed25519 and ML-DSA-65; both must verify.
+pub const SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_65: &str = "hybrid-ed25519-ml-dsa-65";
 
 /// A recognised signature algorithm, parsed from the `alg` field of a signed envelope.
 ///
@@ -454,7 +459,17 @@ pub struct Receipt {
     pub ed25519_pubkey_hex: String,
     /// Signature over `entry_hash`, hex-encoded in the encoding `alg` names: 64-byte
     /// Ed25519 signature, or FIPS 204 sigEncode bytes (2420/3309 bytes) for ML-DSA.
+    ///
+    /// On a hybrid receipt (`hybrid-ed25519-ml-dsa-44` / `-65`) this is the Ed25519 half;
+    /// the ML-DSA half rides in `pq_pubkey_hex` / `pq_sig_hex`.
     pub ed25519_sig_hex: String,
+    /// ML-DSA public key (pkEncode hex) carried by a hybrid receipt; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_pubkey_hex: Option<String>,
+    /// ML-DSA signature over `entry_hash` (sigEncode hex) carried by a hybrid receipt;
+    /// absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_sig_hex: Option<String>,
 }
 
 /// Fields of a receipt the host computes before hashing; the hashes and signature are derived.
@@ -497,6 +512,8 @@ impl Receipt {
             alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
+            pq_pubkey_hex: None,
+            pq_sig_hex: None,
         };
         receipt.entry_hash = receipt.compute_hash();
         receipt.ed25519_sig_hex = hex::encode(key.sign(receipt.entry_hash.as_bytes()).to_bytes());
@@ -526,6 +543,8 @@ impl Receipt {
             alg: Some(key.alg().as_str().to_string()),
             ed25519_pubkey_hex: hex::encode(key.public_key_bytes()),
             ed25519_sig_hex: String::new(),
+            pq_pubkey_hex: None,
+            pq_sig_hex: None,
         };
         receipt.entry_hash = receipt.compute_hash();
         receipt.ed25519_sig_hex = hex::encode(key.sign(receipt.entry_hash.as_bytes())?);
@@ -576,6 +595,7 @@ impl Receipt {
             .map_err(|_| crate::jcs::JcsError::NonFiniteNumber("receipt"))?;
         if let Some(object) = value.as_object_mut() {
             object.remove("ed25519_sig_hex");
+            object.remove("pq_sig_hex");
         }
         crate::jcs::canonical_sha256_hex(&value)
     }
@@ -614,6 +634,92 @@ impl Receipt {
     /// use [`Receipt::verify_signature_with_key`] with an ML-DSA trust anchor instead.
     pub fn verify_signature(&self, key: &VerifyingKey) -> Result<(), HostError> {
         self.verify_signature_with_key(&SignaturePublicKey::Ed25519(key.clone()))
+    }
+
+    /// Hash and sign a [`ReceiptBody`] as a **hybrid** receipt: an Ed25519 signature and an
+    /// ML-DSA signature over the same `entry_hash`. Both must verify (see
+    /// [`Receipt::verify_hybrid_with_keys`]). `alg` names the pair, so the pair cannot be
+    /// swapped without breaking the entry hash.
+    pub fn seal_hybrid(
+        body: ReceiptBody,
+        ed_key: &SigningKey,
+        ml_key: &crate::ml_dsa::MlDsaSigningKey,
+    ) -> Result<Self, HostError> {
+        let alg = match ml_key.alg() {
+            SignatureAlg::MlDsa44 => SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_44,
+            SignatureAlg::MlDsa65 => SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_65,
+            SignatureAlg::Ed25519 => {
+                return Err(HostError::InvalidKey(
+                    "a hybrid receipt needs an ML-DSA key, not the ed25519 parameter set".to_string(),
+                ));
+            }
+        };
+        let mut receipt = Self {
+            schema: "dirgha.host.receipt/v1".to_string(),
+            seq: body.seq,
+            host_id: body.host_id,
+            action_id: body.action_id,
+            verb: body.verb,
+            containment: body.containment,
+            command_digest: blake3::hash(body.command.as_bytes()).to_hex().to_string(),
+            exit_code: body.exit_code,
+            stdout_digest: blake3::hash(body.stdout.as_bytes()).to_hex().to_string(),
+            stderr_digest: blake3::hash(body.stderr.as_bytes()).to_hex().to_string(),
+            timed_out: body.timed_out,
+            duration_ms: body.duration_ms,
+            completed_at_unix: body.completed_at_unix,
+            prev_hash: body.prev_hash,
+            entry_hash: String::new(),
+            alg: Some(alg.to_string()),
+            ed25519_pubkey_hex: hex::encode(ed_key.verifying_key().to_bytes()),
+            ed25519_sig_hex: String::new(),
+            pq_pubkey_hex: Some(hex::encode(ml_key.public_key_bytes())),
+            pq_sig_hex: None,
+        };
+        receipt.entry_hash = receipt.compute_hash();
+        receipt.ed25519_sig_hex = hex::encode(ed_key.sign(receipt.entry_hash.as_bytes()).to_bytes());
+        receipt.pq_sig_hex = Some(hex::encode(ml_key.sign(receipt.entry_hash.as_bytes())?));
+        Ok(receipt)
+    }
+
+    /// Verify a hybrid receipt under both trust anchors: the Ed25519 key and the ML-DSA key
+    /// named by the receipt's `alg`. **Both** signatures must verify; either failure is a
+    /// signature mismatch. A non-hybrid receipt is refused here (the single-algorithm
+    /// verifier is [`Receipt::verify_signature_with_key`]), and an ML-DSA anchor whose
+    /// parameter set disagrees with `alg` fails closed.
+    pub fn verify_hybrid_with_keys(
+        &self,
+        ed_key: &VerifyingKey,
+        pq_key: &SignaturePublicKey,
+    ) -> Result<(), HostError> {
+        let mismatch = || HostError::SignatureMismatch { action_id: self.action_id.clone() };
+        let Some(alg) = self.alg.as_deref() else {
+            return Err(mismatch());
+        };
+        let pq_alg = match alg {
+            SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_44 => SignatureAlg::MlDsa44,
+            SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_65 => SignatureAlg::MlDsa65,
+            other => return Err(HostError::UnsupportedSignatureAlg { alg: other.to_string() }),
+        };
+        if pq_key.alg() != pq_alg {
+            return Err(mismatch());
+        }
+        let ed_sig = hex::decode(&self.ed25519_sig_hex).map_err(|_| mismatch())?;
+        let ed_arr: [u8; 64] = ed_sig.try_into().map_err(|_| mismatch())?;
+        ed_key
+            .verify(self.entry_hash.as_bytes(), &Signature::from_bytes(&ed_arr))
+            .map_err(|_| mismatch())?;
+        let pq_sig_hex = self.pq_sig_hex.as_deref().ok_or_else(mismatch)?;
+        let pq_sig = hex::decode(pq_sig_hex).map_err(|_| mismatch())?;
+        let pq_pubkey = match pq_key {
+            SignaturePublicKey::MlDsa44(bytes) | SignaturePublicKey::MlDsa65(bytes) => bytes,
+            SignaturePublicKey::Ed25519(_) => return Err(mismatch()),
+        };
+        if crate::ml_dsa::verify_ml_dsa_signature(pq_alg, pq_pubkey, self.entry_hash.as_bytes(), &pq_sig, b"") {
+            Ok(())
+        } else {
+            Err(mismatch())
+        }
     }
 }
 
@@ -804,6 +910,39 @@ pub fn verify_receipt_chain_with_key(receipts: &[Receipt], key: &SignaturePublic
             return Err(HostError::ChainBroken { seq, reason: "entry_hash does not match its contents".to_string() });
         }
         receipt.verify_signature_with_key(key)?;
+        expected_prev = receipt.entry_hash.clone();
+    }
+    Ok(())
+}
+
+/// Verify a chain of hybrid receipts under both trust anchors (Ed25519 and ML-DSA). Every
+/// receipt must be a hybrid receipt whose two signatures both verify, and the chain links
+/// must reproduce exactly as for [`verify_receipt_chain_with_key`].
+pub fn verify_hybrid_receipt_chain(
+    receipts: &[Receipt],
+    ed_key: &VerifyingKey,
+    pq_key: &SignaturePublicKey,
+) -> Result<(), HostError> {
+    if receipts.is_empty() {
+        return Err(HostError::ChainBroken { seq: 0, reason: "no receipts".to_string() });
+    }
+    let mut expected_prev = GENESIS_HASH.to_string();
+    let host_id = receipts[0].host_id.clone();
+    for (idx, receipt) in receipts.iter().enumerate() {
+        let seq = idx as u64;
+        if receipt.seq != seq {
+            return Err(HostError::ChainBroken { seq, reason: format!("out-of-order seq {}", receipt.seq) });
+        }
+        if receipt.prev_hash != expected_prev {
+            return Err(HostError::ChainBroken { seq, reason: "prev_hash does not match the previous entry".to_string() });
+        }
+        if receipt.host_id != host_id {
+            return Err(HostError::ChainBroken { seq, reason: format!("host_id '{}' mixed into a chain for '{host_id}'", receipt.host_id) });
+        }
+        if receipt.compute_hash() != receipt.entry_hash {
+            return Err(HostError::ChainBroken { seq, reason: "entry_hash does not match its contents".to_string() });
+        }
+        receipt.verify_hybrid_with_keys(ed_key, pq_key)?;
         expected_prev = receipt.entry_hash.clone();
     }
     Ok(())
@@ -1145,6 +1284,59 @@ mod tests {
 
         // The existing chain hash is untouched by this additive helper.
         assert_eq!(receipt.compute_hash(), receipt.entry_hash);
+    }
+
+    #[test]
+    fn hybrid_receipt_requires_both_signatures_to_verify() {
+        let (host, ed_key) = host_and_key();
+        let ml_key = crate::ml_dsa::MlDsaSigningKey::from_seed(SignatureAlg::MlDsa44, &[21u8; 32]).unwrap();
+        let pq_anchor = SignaturePublicKey::ml_dsa_44(ml_key.public_key_bytes()).unwrap();
+        let receipt =
+            Receipt::seal_hybrid(receipt_body(&host.id, "a0", 0, GENESIS_HASH), &ed_key, &ml_key).unwrap();
+
+        // The receipt names the pair and carries both public keys and both signatures.
+        assert_eq!(receipt.alg.as_deref(), Some(SIGNATURE_ALG_HYBRID_ED25519_ML_DSA_44));
+        assert!(receipt.pq_pubkey_hex.is_some() && receipt.pq_sig_hex.is_some());
+        assert_eq!(receipt.ed25519_pubkey_hex, hex::encode(ed_key.verifying_key().to_bytes()));
+
+        // Both signatures verify under their anchors, directly and through JSON, in a chain.
+        receipt.verify_hybrid_with_keys(&ed_key.verifying_key(), &pq_anchor).unwrap();
+        let parsed: Receipt = serde_json::from_str(&serde_json::to_string(&receipt).unwrap()).unwrap();
+        assert_eq!(parsed, receipt);
+        assert!(verify_hybrid_receipt_chain(std::slice::from_ref(&parsed), &ed_key.verifying_key(), &pq_anchor).is_ok());
+
+        // The single-algorithm verifier refuses a hybrid receipt: no half-verified receipt exists.
+        assert!(matches!(
+            receipt.verify_signature(&ed_key.verifying_key()),
+            Err(HostError::UnsupportedSignatureAlg { .. })
+        ));
+        assert!(receipt.verify_signature_with_key(&pq_anchor).is_err());
+
+        // Breaking either half fails closed.
+        let flip = |s: &str| format!("{}{}", if s.starts_with('0') { "1" } else { "0" }, &s[1..]);
+        let mut bad_ed = receipt.clone();
+        bad_ed.ed25519_sig_hex = flip(&bad_ed.ed25519_sig_hex);
+        assert!(bad_ed.verify_hybrid_with_keys(&ed_key.verifying_key(), &pq_anchor).is_err());
+        let mut bad_pq = receipt.clone();
+        bad_pq.pq_sig_hex = Some(flip(bad_pq.pq_sig_hex.as_deref().unwrap()));
+        assert!(bad_pq.verify_hybrid_with_keys(&ed_key.verifying_key(), &pq_anchor).is_err());
+
+        // A wrong key of either primitive fails; a wrong ML-DSA parameter set fails too.
+        let other_ed = SigningKey::from_bytes(&[99u8; 32]);
+        assert!(receipt.verify_hybrid_with_keys(&other_ed.verifying_key(), &pq_anchor).is_err());
+        let other_ml = crate::ml_dsa::MlDsaSigningKey::from_seed(SignatureAlg::MlDsa44, &[22u8; 32]).unwrap();
+        let other_anchor = SignaturePublicKey::ml_dsa_44(other_ml.public_key_bytes()).unwrap();
+        assert!(receipt.verify_hybrid_with_keys(&ed_key.verifying_key(), &other_anchor).is_err());
+        let wrong_set = crate::ml_dsa::MlDsaSigningKey::from_seed(SignatureAlg::MlDsa65, &[21u8; 32]).unwrap();
+        let wrong_anchor = SignaturePublicKey::ml_dsa_65(wrong_set.public_key_bytes()).unwrap();
+        assert!(receipt.verify_hybrid_with_keys(&ed_key.verifying_key(), &wrong_anchor).is_err());
+
+        // A non-hybrid receipt is refused by the hybrid verifier.
+        let plain = Receipt::seal(receipt_body(&host.id, "a1", 0, GENESIS_HASH), &ed_key);
+        assert!(matches!(
+            plain.verify_hybrid_with_keys(&ed_key.verifying_key(), &pq_anchor),
+            Err(HostError::UnsupportedSignatureAlg { .. })
+        ));
     }
 
     #[test]
