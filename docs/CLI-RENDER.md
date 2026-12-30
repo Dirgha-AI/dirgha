@@ -56,14 +56,32 @@ incremental markdown rendering, resize replay, and reduced-motion.
   full parse; unclosed code fences, lists, tables, blockquotes and trailing
   newlines are handled without splitting or duplicating blocks.
 
+## Frame diff rendering
+
+- `runInkTUI` renders with `INK_RENDER_OPTIONS` (`src/tui/ink/render-options.ts`):
+  `incrementalRendering: true` (Ink's diff renderer writes only the lines
+  that changed since the previous frame) and `maxFps: 60` (one paint per
+  ~16 ms frame). Ink wraps each frame write in synchronized output
+  (DEC 2026, `ESC[?2026h` / `ESC[?2026l`); terminals that ignore the markers
+  still only receive the changed lines, which is the fallback.
+- The live streaming chunk is capped to the terminal (`splitLiveText()` in
+  `src/tui/ink/markdown/split-point.ts` bounds both characters via
+  `liveChunkLimit()` and rows via `liveRowLimit()`); the overflow is split
+  into committed `<Static>` history. Keeping the frame shorter than the
+  terminal keeps Ink out of its full-screen `clearTerminal` path, which is
+  what produced the double-layer flash during fast output.
+- Tests: `src/__tests__/ink-frame-diff.test.ts`.
+
 ## Resize replay & scrollback
 
-- Default scrollback mode keeps committed `<Static>` output in the terminal
-  scrollback; resizing does not re-emit it (which would duplicate history).
-- Alternate-buffer mode (`alternateBuffer: true` in config) has no native
-  scrollback, so `useResizeReplay()` (`src/tui/ink/use-resize-replay.ts`)
-  briefly empties and restores the committed item list on dimension
-  changes, making `<Static>` replay prior output at the new width.
+- The Ink TUI defaults to the alternate screen buffer
+  (`alternateBuffer: true`, configurable). It has no native scrollback, so
+  `useResizeReplay()` (`src/tui/ink/use-resize-replay.ts`) briefly empties
+  and restores the committed item list on dimension changes, making
+  `<Static>` replay prior output at the new width.
+- With `alternateBuffer: false` the TUI stays in the primary screen buffer:
+  committed `<Static>` output goes to the terminal scrollback and resizing
+  does not re-emit it (which would duplicate history).
 - Live transcript items are re-rendered by Ink at the new dimensions and
   stay visible across resize.
 

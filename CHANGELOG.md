@@ -4,6 +4,20 @@
 
 ### Added
 
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
+
 - **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
   Each provider catalogue test pins the model list, default, deprecations,
   token windows, pricing and thinking configuration, and runs shared invariants
@@ -29,17 +43,13 @@
   `authority-verify.test.ts`, `incident-verify.test.ts`,
   `vulnerability-verify.test.ts`, `release-verify.test.ts`.
 
-- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
-  One suite per `src/safety/guard/` module: `call-inputs` (masked call
-  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
-  timeout, stale-lock reclaim, token-checked release, owner parsing),
-  `explain` (notes/fails/full step selection, deterministic trace hashing,
-  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
-  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
-  (default allowlist, trim, fail-closed unknown tools). Tests:
-  `src/safety/guard/__tests__/call-inputs.test.ts`,
-  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
-  `tool-allowlist.test.ts`.
+- **CLI subcommands: offline tests for the 16 untested subcommand rows (D-CLI-006, 007, 017, 019, 021, 022, 026, 029, 033, 038, 042, 044, 045, 046, 049, 053).**
+  Each `src/cli/subcommands/<verb>.ts` module now has its own suite covering
+  its documented behaviour and failure paths: `audit`, `stats`, `scaffold`,
+  `undo`, `audit-codebase`, `kb`, `skills`, `chat`, `export-session`, `web`,
+  `ping`, `register`, `node`, `gpu`, `approvals`, `teleop`. Provider, server
+  and process-spawn dependencies are stubbed, so the suites run offline.
+  Tests: `src/cli/subcommands/__tests__/<verb>.test.ts`.
 
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
@@ -259,6 +269,18 @@
 
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
+
+- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
+  One suite per `src/safety/guard/` module: `call-inputs` (masked call
+  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
+  timeout, stale-lock reclaim, token-checked release, owner parsing),
+  `explain` (notes/fails/full step selection, deterministic trace hashing,
+  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
+  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
+  (default allowlist, trim, fail-closed unknown tools). Tests:
+  `src/safety/guard/__tests__/call-inputs.test.ts`,
+  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
+  `tool-allowlist.test.ts`.
 ### Changed
 
 - **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
@@ -480,6 +502,13 @@
 
 ### Fixed
 
+- **Desktop command palette asks before trusting a folder.** Choosing
+  "Trust this folder" from the command palette called `project/update`
+  immediately, skipping the confirmation that names the access preset, the
+  project hooks the trust approves and the extensions it loads. It now opens the
+  same Trust folder dialog as the header action, so cancelling trusts nothing.
+  Tests: `desktop/src/App.test.tsx`.
+
 - **Desktop web host reports an unreachable local service as a typed
   connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
   (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
@@ -491,6 +520,21 @@
   fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
   local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
   `desktop/src/app/errorText.test.ts`.
+
+- **Interactive CLI TUI paints only changed lines and stops full-clearing
+  mid-stream (double-layer / flicker regression).** During fast output Ink
+  repainted the whole live block with erase-lines plus a full redraw on every
+  frame, and any frame taller than the terminal fell into Ink's
+  `clearTerminal` path (`ESC[2J ESC[3J ESC[H` followed by a complete repaint
+  of the accumulated transcript), which terminals that drop synchronized
+  output painted as stale lines over new ones. The TUI render now enables
+  Ink's incremental diff renderer with a ~16 ms frame budget, the live
+  streaming chunk is capped by characters and by rendered rows
+  (`splitLiveText()`), splitting overflow into committed history including
+  on `text_end`, and the alternate screen buffer is the default for the Ink
+  TUI (`alternateBuffer: false` keeps primary-screen scrollback). Tests:
+  `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
+  the new one).
 
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
