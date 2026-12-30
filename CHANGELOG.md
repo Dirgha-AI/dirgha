@@ -69,7 +69,8 @@
   a steer nudge after the third identical output, has the fourth duplicate
   call blocked before it runs, and the run fuses after eight blocked calls; a
   successful `fs_edit`/`fs_write` resets the streak. Volatile output fragments
-  (timestamps, ids, numbers) are folded before fingerprinting, shell commands
+  (timestamps, ids, and unit-carrying numbers such as timings, sizes and
+  percentages) are folded before fingerprinting, shell commands
   are templateised outside quotes, and `git status/log/diff/add/commit` are
   exempt. Every nudge, block and fuse is written to the audit log
   (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.

@@ -87,6 +87,41 @@ describe("repeat guard keys and fingerprints", () => {
   });
 });
 
+describe("repeat guard shell revalidation", () => {
+  it("exempts only commands whose every segment is a git status/log/diff/add/commit", () => {
+    expect(isRepeatGuardExempt(call("shell", { command: "git status" }))).toBe(true);
+    expect(isRepeatGuardExempt(call("shell", { command: "cd repo && git status -sb" }))).toBe(true);
+    expect(isRepeatGuardExempt(call("shell", { command: "git add -A && npm test" }))).toBe(false);
+    expect(isRepeatGuardExempt(call("shell", { command: "git commit -m x; rm -rf build" }))).toBe(false);
+  });
+
+  it("lets a read through once a shell call has run since the identical output", () => {
+    const guard = new RepeatGuard({ mode: "enforce" });
+    const read = call("fs_read", { path: "notes.txt" });
+    for (let i = 0; i < 3; i += 1) guard.observeResult(read, result("same body"));
+    expect(guard.checkCall(read).action).toBe("block");
+
+    guard.observeResult(call("shell", { command: "sed -i s/a/b/ notes.txt" }), result("ok"));
+    expect(guard.checkCall(read).action).toBe("allow");
+
+    guard.observeResult(read, result("same body"));
+    expect(guard.checkCall(read).action).toBe("block");
+  });
+
+  it("hashes the audit key so tool inputs never reach the audit log", () => {
+    const events: RepeatGuardEvent[] = [];
+    const guard = new RepeatGuard({ mode: "enforce" }, (event) => events.push(event));
+    const secret = call("shell", { command: "curl -H 'Authorization: Bearer s3cret-token' https://x" });
+    for (let i = 0; i < 3; i += 1) guard.observeResult(secret, result("same"));
+    guard.checkCall(secret);
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      expect(event.key).toMatch(/^[0-9a-f]{16}$/);
+      expect(event.key).not.toContain("s3cret-token");
+    }
+  });
+});
+
 describe("repeat guard escalation ladder", () => {
   it("nudges at the third uniform output, blocks the fourth call, fuses at eight blocks", () => {
     const events: RepeatGuardEvent[] = [];

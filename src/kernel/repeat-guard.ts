@@ -58,11 +58,13 @@ interface KeyState {
   nudgedAt: number;
   firmNudged: boolean;
   escalations: Set<number>;
+  staleEpoch: number;
 }
 
 const SHELL_TOOLS = new Set(["shell", "shell_bg"]);
 const RESET_TOOLS = new Set(["fs_edit", "fs_write"]);
-const EXEMPT_GIT = /^\s*git\s+(status|log|diff|add|commit)\b/;
+const EXEMPT_GIT = /^git\s+(status|log|diff|add|commit)(?:\s|$)/;
+const EXEMPT_CD = /^cd\s+\S+$/;
 
 function stableStringify(value: unknown): string {
   if (value === null || value === undefined || typeof value !== "object") {
@@ -125,11 +127,21 @@ export function repeatGuardKey(call: ToolCall): string {
   return `${call.name}:${stableStringify(input)}`;
 }
 
-/** Git status/log/diff/add/commit calls are never counted as repeated work. */
+/**
+ * Git status/log/diff/add/commit calls are never counted as repeated work.
+ * Only exempt when every shell segment is such a call (optionally prefixed by
+ * `cd <dir>`), so `git add -A && npm test` still counts as real work.
+ */
 export function isRepeatGuardExempt(call: ToolCall): boolean {
   if (!SHELL_TOOLS.has(call.name)) return false;
   const command = (call.input as Record<string, unknown> | undefined)?.command;
-  return typeof command === "string" && EXEMPT_GIT.test(command);
+  if (typeof command !== "string") return false;
+  const segments = command
+    .split(/&&|\|\||;|\|/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) return false;
+  return segments.every((segment) => EXEMPT_GIT.test(segment) || EXEMPT_CD.test(segment));
 }
 
 /** Fold volatile fragments (timestamps, ids, numbers, ansi) before hashing. */
@@ -180,6 +192,8 @@ export class RepeatGuard {
   private readonly pendingNudges: string[] = [];
   private consecutiveTimeouts = 0;
   private timeoutsNudged = false;
+  /** Incremented whenever a shell call succeeds: the workspace may have changed. */
+  private shellEpoch = 0;
 
   constructor(
     options: RepeatGuardOptions = {},
@@ -205,15 +219,20 @@ export class RepeatGuard {
         nudgedAt: 0,
         firmNudged: false,
         escalations: new Set(),
+        staleEpoch: 0,
       };
       this.states.set(key, state);
     }
     return state;
   }
 
+  private auditKey(key: string): string {
+    return createHash("sha256").update(key).digest("hex").slice(0, 16);
+  }
+
   private emit(event: RepeatGuardEvent): void {
     try {
-      this.onEvent?.(event);
+      this.onEvent?.({ ...event, key: this.auditKey(event.key) });
     } catch {
       /* audit callbacks must never break the loop */
     }
@@ -230,6 +249,12 @@ export class RepeatGuard {
     const key = repeatGuardKey(call);
     const state = this.states.get(key);
     if (!state || state.uniformStreak < this.blockAfter || state.lastFingerprint === null) {
+      return { action: "allow" };
+    }
+    if (state.staleEpoch < this.shellEpoch) {
+      // A shell call ran since the last identical result, so the workspace may
+      // have changed: let this read through to re-fingerprint its output.
+      state.staleEpoch = this.shellEpoch;
       return { action: "allow" };
     }
     const summary = `${call.name} already returned the same output ${state.uniformStreak} times; blocked duplicate call`;
@@ -268,6 +293,9 @@ export class RepeatGuard {
   /** Observe the result of an executed tool call. */
   observeResult(call: ToolCall, result: ToolResult): void {
     if (this.mode === "off") return;
+    if (result.isError !== true && SHELL_TOOLS.has(call.name)) {
+      this.shellEpoch += 1;
+    }
     if (result.isError !== true && RESET_TOOLS.has(call.name)) {
       // The workspace changed: any later repeat starts a fresh streak.
       this.states.clear();
@@ -316,6 +344,7 @@ export class RepeatGuard {
       state.firmNudged = false;
       state.blocked = 0;
     }
+    state.staleEpoch = this.shellEpoch;
 
     const enforce = this.mode === "enforce";
     const announce = (

@@ -110,19 +110,11 @@ describe("repeat guard in the agent loop", () => {
     const nudges = appended.filter(
       (entry) =>
         entry.type === "message" &&
-        JSON.stringify(entry.message).includes("repeat-guard") &&
-        JSON.stringify(entry.message).includes("nudge") === false,
+        (entry.message as { role?: string })?.role === "user" &&
+        JSON.stringify(entry.message).includes("[repeat-guard]"),
     );
-    expect(
-      appended.some(
-        (entry) =>
-          entry.type === "message" &&
-          typeof (entry.message as { role?: string })?.role === "string" &&
-          (entry.message as { role: string }).role === "user" &&
-          JSON.stringify(entry.message).includes("[repeat-guard]"),
-      ),
-    ).toBe(true);
-    expect(nudges.length).toBeGreaterThanOrEqual(0);
+    expect(nudges.length).toBeGreaterThan(0);
+    expect(JSON.stringify(nudges[0]!.message)).toContain("returned the same output");
   });
 
   it("resets the streak after a successful edit", async () => {
