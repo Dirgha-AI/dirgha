@@ -248,6 +248,10 @@ impl ChannelTrust {
                 file.schema
             )));
         }
+        if let Some(raw) = &file.channel_key {
+            // Fail closed at load: a classical-only key string is refused here, not later.
+            ChannelKey::from_json(raw)?;
+        }
         for revocation in &mut file.revoked {
             revocation.fingerprint = normalize_fingerprint(&revocation.fingerprint);
         }
