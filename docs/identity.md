@@ -41,6 +41,30 @@ asserted by `src/identity/__tests__/identity.test.ts`:
 trust store supplies those lifecycle operations by addressing keys with a
 `key_id` and recording the rotation/revocation history.
 
+### Post-quantum identity keys (opt-in)
+
+ML-DSA (FIPS 204) `did:key` values are supported **behind a flag**, never by
+default. Set `DIRGHA_IDENTITY_PQC=1` (or pass `{ allowPqc: true }` to the codec
+functions) to enable them:
+
+| Algorithm | Multicodec | Varint | Raw public key |
+|---|---|---|---|
+| Ed25519 (default) | `0xed` | `0xed 0x01` | 32 bytes |
+| ML-DSA-44 | `0x1211` | `0x91 0x24` | 1312 bytes (FIPS 204 pkEncode) |
+| ML-DSA-65 | `0x1212` | `0x92 0x24` | 1952 bytes (FIPS 204 pkEncode) |
+
+- `encodeMlDsaDidKey(publicKey, "ML-DSA-44" | "ML-DSA-65", options?)` and
+  `decodeDidKey(did, options?)` handle all three multicodecs; the Ed25519-only
+  `decodeEd25519DidKey` keeps rejecting an ML-DSA DID with
+  `unsupported_multicodec`.
+- With the flag off, an ML-DSA DID fails closed with `pqc_disabled` — it is
+  never coerced to Ed25519 or to an unknown algorithm. Unknown multicodecs
+  (for example `0x1213`, ml-dsa-87) always fail with `unsupported_multicodec`.
+- Signing and verification of ML-DSA identity documents are not wired in this
+  module yet (Node's `node:crypto` has no ML-DSA backend here); the codec and
+  DID Document resolution are the first step, and the Rust core is the ML-DSA
+  signer/verifier today.
+
 ## Trust store
 
 `dirgha.trust-store/v1` (JSON, mode 0600):
@@ -218,7 +242,7 @@ Migration notes for the remaining modules:
 ## Limits
 
 <!-- evidence: src/identity/__tests__/identity.test.ts -->
-- Only Ed25519 is supported. Post-quantum and other multicodecs fail closed.
+- Ed25519 is the default and only algorithm with signing wired in this module. ML-DSA `did:key` encoding/decoding exists behind `DIRGHA_IDENTITY_PQC=1`; unknown multicodecs fail closed.
 - `did:key` has no on-chain/registry update or deactivation; lifecycle is
   expressed in the trust store and identity documents.
 - Hardware attestation is a hook plus evidence binding check; cryptographic
