@@ -62,7 +62,7 @@ function validReport(): AuditSubmission {
         severity: "P1",
         title: "missing key accepted",
         quote: "must reject missing keys",
-        authority: "git show main:src/config.ts",
+        authority: "git show main:docs/architecture.md",
         witness: {
           command: "echo hello-audit",
           expectedExitCode: 0,
