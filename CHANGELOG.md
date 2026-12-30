@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
+  One suite per `src/safety/guard/` module: `call-inputs` (masked call
+  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
+  timeout, stale-lock reclaim, token-checked release, owner parsing),
+  `explain` (notes/fails/full step selection, deterministic trace hashing,
+  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
+  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
+  (default allowlist, trim, fail-closed unknown tools). Tests:
+  `src/safety/guard/__tests__/call-inputs.test.ts`,
+  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
+  `tool-allowlist.test.ts`.
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
