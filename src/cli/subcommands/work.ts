@@ -336,7 +336,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     // locally so the remaining flags never silently return unfiltered items.
     const items =
       source === 'jira'
-        ? await provider.list({ ...filter, limit: Math.min(limit ?? 100, 500) })
+        ? await provider.list({ ...filter, sort: sort?.field, order: sort?.order, limit: sort ? 500 : Math.min(limit ?? 100, 500) })
         : await provider.list({ status: filter.status });
     return queryWorkItems(items, {
       ...filter,
@@ -1003,11 +1003,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     }
     const reasonCode = typeof flags['reason-code'] === 'string' ? flags['reason-code'] : '';
     if (!reasonCode.trim()) throw new Error('work decide requires --reason-code <code>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), {
-      cwd,
-      repo: typeof flags.repo === 'string' ? flags.repo : undefined,
-      runner,
-    }, makeProvider);
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     const actionId =
       typeof flags['action-id'] === 'string' && flags['action-id'].trim()

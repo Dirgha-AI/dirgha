@@ -71,7 +71,8 @@ describe('dirgha work Jira integration', () => {
     expect(work.list).toHaveBeenCalledWith(expect.objectContaining({
       project: 'ENG',
       status: 'in_review',
-      labels: ['jira'], limit: 1, assignee: 'account-1',
+      labels: ['jira'], limit: 500, assignee: 'account-1',
+      sort: 'priority', order: 'asc',
     }));
     expect(JSON.parse(output.out).items[0]).toMatchObject({ id: 'jira:ENG-42', status: 'in_review' });
   });

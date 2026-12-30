@@ -319,6 +319,30 @@ describe('Jira work provider', () => {
     expect(jiraAdfToText(adfFromText(item.description))).toBe(item.description);
   });
 
+  it('emits valid empty ADF, preserves captions, sorts full candidates and intersects priorities', async () => {
+    const empty = adfFromText('');
+    const multiline = adfFromText('First\n\nThird');
+    expect(JSON.stringify({ empty, multiline })).not.toContain('"text":""');
+    expect(jiraAdfToText(multiline)).toBe('First\n\nThird');
+    expect(jiraAdfToText({ type: 'mediaSingle', content: [{ type: 'caption', content: [{ type: 'text', text: 'Diagram notes' }] }] })).toBe('Diagram notes');
+    expect(jiraAdfToText(adfFromText(''))).toBe('');
+
+    const olderLow = fixtureIssue('ENG-1');
+    olderLow.fields.priority = { name: 'Low' };
+    olderLow.fields.updated = '2026-12-30T11:00:00Z';
+    const newestHigh = fixtureIssue('ENG-2');
+    newestHigh.fields.priority = { name: 'Highest' };
+    newestHigh.fields.updated = '2026-12-30T10:00:00Z';
+    const transport = fakeTransport((_url, _init, call) => json(call === 1
+      ? { issues: [olderLow], nextPageToken: 'older-high-priority' }
+      : { issues: [newestHigh] }));
+    const work = provider(transport.fetchImpl);
+    await expect(work.list({ sort: 'priority', limit: 1 })).resolves.toMatchObject([{ id: 'jira:ENG-2', priority: 1 }]);
+    expect(transport.calls).toHaveLength(2);
+    await work.list({ priority: 2, priorities: [2, 4] });
+    expect(body(transport.calls[2]!).jql).toContain('priority IN ("High", "Low")');
+  });
+
   it('passes all common Jira filters to JQL and rejects unsupported filtering', async () => {
     const transport = fakeTransport(() => json({ issues: [fixtureIssue()] }));
     await provider(transport.fetchImpl).list({

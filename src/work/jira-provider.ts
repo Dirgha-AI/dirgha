@@ -17,7 +17,10 @@ import {
   type WorkItemProvider,
   type WorkItemStatus,
   type WorkItemUpdateInput,
-} from './types.js';
+  defaultOrderForSort,
+  resolveSort,
+  sortWorkItems,
+} from './query.js';
 
 export interface JiraWorkProviderOptions {
   /** Jira site root, e.g. https://example.atlassian.net. */
@@ -102,7 +105,9 @@ export function adfFromText(text: string): Adf {
   const blocks: Adf[] = [];
   let pending: Adf[] = [];
   const flushParagraphs = () => {
-    for (const line of pending) blocks.push({ type: 'paragraph', content: [line] });
+    for (const line of pending) {
+      blocks.push({ type: 'paragraph', ...(line.text ? { content: [line] } : {}) });
+    }
     pending = [];
   };
   for (const line of text.split(/\r?\n/)) {
@@ -142,7 +147,7 @@ export function jiraAdfToText(value: Adf | string | null | undefined): string {
     if (node.type === 'mention') return typeof attrs.text === 'string' ? attrs.text : `@${String(attrs.id ?? '')}`;
     if (node.type === 'inlineCard') return typeof attrs.url === 'string' ? attrs.url : '';
     if (node.type === 'emoji') return typeof attrs.text === 'string' ? attrs.text : String(attrs.shortName ?? '');
-    if (node.type === 'media' || node.type === 'mediaSingle' || node.type === 'caption') {
+    if (node.type === 'media') {
       return typeof attrs.alt === 'string' ? attrs.alt : typeof attrs.text === 'string' ? attrs.text : '';
     }
     const content = Array.isArray(node.content) ? node.content : [];
@@ -239,9 +244,6 @@ export class JiraWorkItemProvider implements WorkItemProvider {
     if (filter.cycle !== undefined || filter.repo !== undefined) {
       throw new WorkItemError('Jira list does not support cycle or repo filters.');
     }
-    if (filter.sort !== undefined || filter.order !== undefined) {
-      throw new WorkItemError('Jira list sorting must be applied after retrieval.');
-    }
     const project = filter.project ?? filter.team ?? this.projectKey;
     if (filter.project !== undefined && filter.team !== undefined && filter.project !== filter.team) {
       throw new WorkItemError('Jira project and team filters must name the same project key.');
@@ -253,7 +255,7 @@ export class JiraWorkItemProvider implements WorkItemProvider {
     const query = filter.query?.trim() || filter.q?.trim();
     if (query) clauses.push(`text ~ "${escapeJql(query)}"`);
     if (filter.assignee) clauses.push(`assignee = "${escapeJql(filter.assignee)}"`);
-    const priorities = filter.priorities?.length ? [...new Set(filter.priorities)] : filter.priority !== undefined ? [filter.priority] : [];
+    const priorities = [...new Set([...(filter.priorities ?? []), ...(filter.priority !== undefined ? [filter.priority] : [])])];
     if (priorities.length === 1) clauses.push(`priority = "${priorityName(priorities[0]!)}"`);
     else if (priorities.length > 1) clauses.push(`priority IN (${priorities.map((value) => `"${priorityName(value)}"`).join(', ')})`);
     const statuses = filter.status ? [filter.status] : filter.statuses ?? [];
@@ -270,6 +272,13 @@ export class JiraWorkItemProvider implements WorkItemProvider {
       throw new WorkItemError('Jira list limit must be an integer between 1 and 500.');
     }
     const items: WorkItem[] = [];
+    // Sorting that Jira cannot reproduce (status/title/normalized priority) is
+    // applied after retrieving the full bounded candidate set, not just its
+    // first page. This keeps the requested top N correct across all fields.
+    const retrievalLimit = filter.sort !== undefined || filter.order !== undefined ? 500 : limit;
+    const matchesFilter = (item: WorkItem) =>
+      (!filter.status || item.status === filter.status) && (!filter.statuses || filter.statuses.includes(item.status));
+    const filteredItems = () => items.filter(matchesFilter);
     const pageTokens = new Set<string>();
     let nextPageToken: string | undefined;
     let pages = 0;
@@ -286,11 +295,13 @@ export class JiraWorkItemProvider implements WorkItemProvider {
       );
       if (!Array.isArray(response.issues)) throw new Error('Jira search response did not contain an issues array.');
       items.push(...response.issues.map((issue) => mapJiraIssue(issue, this.baseUrl)));
-      const matching = items.filter((item) =>
-        (!filter.status || item.status === filter.status) &&
-        (!filter.statuses || filter.statuses.includes(item.status))
-      );
-      if (matching.length >= limit) return matching.slice(0, limit);
+      const matching = filteredItems();
+      if (matching.length >= retrievalLimit) {
+        const candidates = matching.slice(0, retrievalLimit);
+        return filter.sort !== undefined || filter.order !== undefined
+          ? sortWorkItems(candidates, resolveSort(filter)).slice(0, limit)
+          : candidates.slice(0, limit);
+      }
       nextPageToken = response.nextPageToken || undefined;
       if (response.issues.length === 0 && nextPageToken) {
         throw new Error('Jira search returned a next-page token with no issues.');
@@ -301,9 +312,10 @@ export class JiraWorkItemProvider implements WorkItemProvider {
       if (nextPageToken) pageTokens.add(nextPageToken);
     } while (nextPageToken && ++pages < 1000);
     if (nextPageToken) throw new Error('Jira search exceeded the 1000-page safety limit.');
-    return items
-      .filter((item) => (!filter.status || item.status === filter.status) && (!filter.statuses || filter.statuses.includes(item.status)))
-      .slice(0, limit);
+    const candidates = filteredItems().slice(0, retrievalLimit);
+    return filter.sort !== undefined || filter.order !== undefined
+      ? sortWorkItems(candidates, resolveSort(filter)).slice(0, limit)
+      : candidates.slice(0, limit);
   }
 
   async get(id: string): Promise<WorkItem> {

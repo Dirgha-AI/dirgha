@@ -98,9 +98,11 @@ review and canceled names preserved. Status changes use the issue's available
 workflow transitions and fail with the available names if no transition fits.
 Projects are Jira project keys (numeric project ids are also accepted).
 Assignees are Jira account ids. New issues use the `Task` issue type; parent/subtask
-creation is not silently approximated. Raw JQL is available on the provider's `list`
-method. The CLI caps Jira list requests at 500 issues; use a smaller `--limit`
-or a more selective filter when needed. Jira base URLs must use HTTPS.
+creation is not silently approximated. Raw JQL and client-side sorting are available
+on the provider's `list` method. The CLI caps Jira list requests at 500 issues;
+sorting considers that bounded candidate set before applying `--limit`. Use a
+smaller `--limit` or a more selective filter when needed. Jira base URLs must
+use HTTPS.
 
 Cycle, estimate, repository, project/team move and parent assignment
 mutations are currently rejected explicitly rather than silently ignored.
