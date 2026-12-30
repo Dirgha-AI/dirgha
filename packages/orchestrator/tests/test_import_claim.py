@@ -61,7 +61,7 @@ def rows(state_dir, sql, params=()):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 1
+    assert ok(state_dir, "db", "init")["schema_version"] == 2
     return state_dir
 
 def test_fresh_and_reopened_db_same_ready_node(state, tmp_path):
