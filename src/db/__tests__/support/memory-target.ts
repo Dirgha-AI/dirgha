@@ -1,7 +1,8 @@
 /**
  * An in-memory `PostgresTarget` for tests: honours the same contract as the
- * psql target (schema statements + row copies in one apply, catalog
- * inspection, readRows) without a database server.
+ * psql target (schema statements + row copies in one apply, foreign keys
+ * checked at commit as if deferred, catalog inspection, readRows) without a
+ * database server.
  */
 
 import type {
@@ -77,18 +78,42 @@ export class MemoryPostgres implements PostgresTarget {
   async apply(statements: string[], copies: PostgresCopy[], sequences: PostgresSequence[]): Promise<void> {
     this.applyCalls += 1;
     for (const statement of statements) this.parseStatement(statement);
+    const staged = new Map<string, Array<Record<string, unknown>>>();
+    for (const [name, table] of this.tables) staged.set(name, [...table.rows]);
     for (const copy of copies) {
-      const table = this.tables.get(copy.table);
-      if (!table) throw new Error(`no table ${copy.table}`);
+      const rows = staged.get(copy.table);
+      if (!rows) throw new Error(`no table ${copy.table}`);
       for (const row of copy.rows) {
         const record: Record<string, unknown> = {};
         copy.columns.forEach((column, index) => {
           record[column] = row[index];
         });
-        table.rows.push(record);
+        rows.push(record);
       }
     }
+    this.checkForeignKeys(staged);
+    for (const [name, rows] of staged) this.tables.get(name)!.rows = rows;
     this.sequences.push(...sequences);
+  }
+
+  /** Foreign keys are validated at commit, like a DEFERRED constraint in Postgres. */
+  private checkForeignKeys(rowsByTable: Map<string, Array<Record<string, unknown>>>): void {
+    for (const [name, table] of this.tables) {
+      for (const fk of table.foreignKeys) {
+        const referenced = rowsByTable.get(fk.referencedTable) ?? [];
+        for (const row of rowsByTable.get(name) ?? []) {
+          if (fk.columns.some((column) => row[column] === null || row[column] === undefined)) continue;
+          const match = referenced.some((other) =>
+            fk.referencedColumns.every((column, index) => other[column] === row[fk.columns[index]!]),
+          );
+          if (!match) {
+            throw new Error(
+              `foreign key violation: ${name}(${fk.columns.join(',')}) -> ${fk.referencedTable}(${fk.referencedColumns.join(',')})`,
+            );
+          }
+        }
+      }
+    }
   }
 
   async readRows(table: string, columns: string[]): Promise<Array<Record<string, unknown>>> {

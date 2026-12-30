@@ -18,11 +18,14 @@
   Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
   (new tables, missing or extra columns, row counts) and the exact DDL without
   writing; applying runs the schema, row copies (with per-column affinities so
-  the target encodes values for a typed column) and identity sequences;
-  verification checks every table (column set, row count, row-content digest)
-  and every foreign key at the target, naming the table or key that differs.
-  Tests: `src/db/__tests__/migrate.test.ts` with the in-memory target in
-  `src/db/__tests__/support/memory-target.ts`.
+  the target encodes values for a typed column) and identity sequences in one
+  transaction with foreign-key checks deferred to commit (`SET CONSTRAINTS ALL
+  DEFERRED`), so cyclic and self-referencing rows load after the deferrable
+  constraints exist; verification checks every table (column set, row count,
+  row-content digest) and every foreign key at the target, naming the table or
+  key that differs. Tests: `src/db/__tests__/migrate.test.ts` with the
+  in-memory target in `src/db/__tests__/support/memory-target.ts` (it validates
+  foreign keys at commit and rejects a dangling reference).
 - **SQLite → PostgreSQL migration planner (`src/db/sqlite-schema.ts`, `src/db/postgres-plan.ts`).**
   Reads a SQLite store's tables, columns, primary keys (in key order),
   foreign keys, indexes and row counts — skipping `sqlite_*` housekeeping and
