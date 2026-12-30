@@ -75,6 +75,11 @@ import {
 import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 import { appendAudit } from "../audit/writer.js";
 import {
+  RepeatGuard,
+  resolveRepeatGuardMode,
+  type RepeatGuardMode,
+} from "./repeat-guard.js";
+import {
   RunBudget,
   isSandboxTool,
   type BudgetViolation,
@@ -130,6 +135,11 @@ export interface AgentLoopConfig {
    * provider hangs that never send a terminal event. Set to 0 for no limit.
    */
   streamTimeoutMs?: number;
+  /**
+   * Cross-turn repeat guard mode. Defaults to "enforce"; `DIRGHA_REPEAT_GUARD`
+   * (`off` | `observe`) overrides the default when this is unset.
+   */
+  repeatGuard?: RepeatGuardMode | boolean;
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
   /**
@@ -648,6 +658,23 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   // built-in defaults live in DEFAULT_LOOP_GUARD_CONFIG.
   const _localLoopGuard = new StableLoopGuard(
     resolveLoopGuardConfig(cfg.loopGuard),
+  );
+  const repeatGuard = new RepeatGuard(
+    { mode: resolveRepeatGuardMode(cfg.repeatGuard) },
+    (event) => {
+      const auditEntry = {
+        ts: new Date(clock()).toISOString(),
+        kind: "repeat_guard",
+        actor: cfg.sessionId,
+        ...event,
+        summary: `${event.action} ${event.rule}: ${event.summary}`,
+      };
+      void Promise.resolve(
+        cfg.auditSink ? cfg.auditSink(auditEntry) : appendAudit(auditEntry),
+      ).catch(() => {
+        /* audit writes must never break the loop */
+      });
+    },
   );
   const makeProgress = (): LoopProgress => ({
     turnCount,
@@ -1784,6 +1811,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         budget,
         tracer,
         runSpan,
+        repeatGuard,
       );
       const toolResults = toolOutcome.results;
       toolCallCount += toolResults.length;
@@ -1840,15 +1868,24 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       const isBudgetSynthetic = (r: { result: ToolResult }): boolean =>
         r.result.isError === true &&
         r.result.content.startsWith("[BUDGET]");
+      const isRepeatGuardBlock = (r: { result: ToolResult }): boolean =>
+        r.result.isError === true &&
+        r.result.content.startsWith("[repeat-guard]");
       for (const tr of toolResults) {
-        if (!isBudgetSynthetic(tr)) {
+        if (!isBudgetSynthetic(tr) && !isRepeatGuardBlock(tr)) {
           _localLoopGuard.observe(tr.call, tr.result);
         }
       }
+      // A turn whose calls were all blocked by the repeat guard is owned by
+      // that guard (it fuses at its own threshold); do not double-count it as
+      // a no-progress turn for the local loop guard.
+      const onlyRepeatGuardBlocks =
+        toolResults.length > 0 && toolResults.every((tr) => isRepeatGuardBlock(tr));
       _localLoopGuard.observeTurnProgress(
-        toolResults.some(
-          (tr) => tr.result.isError !== true && !isBudgetSynthetic(tr),
-        ),
+        onlyRepeatGuardBlocks ||
+          toolResults.some(
+            (tr) => tr.result.isError !== true && !isBudgetSynthetic(tr),
+          ),
       );
       if (_localLoopGuard.isLoopDetected()) {
         const reason = _localLoopGuard.reason() ?? 'loop detected';
@@ -1900,6 +1937,26 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         }
         // Dangling tool result — remove it to avoid HTTP 400
         history.pop();
+      }
+
+      if (toolOutcome.repeatFuse) {
+        await stopForLoop("repeated_tool_call", toolOutcome.repeatFuse, turnId, turnIndex);
+        break;
+      }
+      const repeatNudges = repeatGuard.drainNudges();
+      if (repeatNudges.length > 0) {
+        const nudgeMessage: Message = {
+          role: "user",
+          content: repeatNudges.join("\n\n"),
+        };
+        history.push(nudgeMessage);
+        if (cfg.session) {
+          void cfg.session.append({
+            type: "message",
+            ts: runtime.iso(),
+            message: nudgeMessage,
+          });
+        }
       }
 
       const postToolBudgetHit = checkBudget();
@@ -1997,12 +2054,15 @@ async function executeToolCalls(
   budget: RunBudget | null = null,
   tracer?: Tracer,
   parentSpan?: SpanHandle,
+  repeatGuard?: RepeatGuard,
 ): Promise<{
   results: Array<{ call: ToolCall; result: ToolResult }>;
   budgetViolation?: BudgetViolation;
+  repeatFuse?: string;
 }> {
   const runtime = cfg.runtime ?? createSystemRuntime();
   let violation: BudgetViolation | null = null;
+  let repeatFuse: string | undefined;
 
   const blockedResult = (
     call: ToolCall,
@@ -2044,6 +2104,27 @@ async function executeToolCalls(
       events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input: call.input });
       events.emit({ type: "tool_exec_end", id: call.id, output: result.content, isError: true, durationMs: 0 });
       return { call, result };
+    }
+    if (repeatGuard) {
+      const repeatDecision = repeatGuard.checkCall(call);
+      if (repeatDecision.action === "block") {
+        const result: ToolResult = {
+          content: repeatDecision.reason ?? "[repeat-guard] Blocked repeated call",
+          isError: true,
+        };
+        events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input: call.input });
+        events.emit({
+          type: "tool_exec_end",
+          id: call.id,
+          output: result.content,
+          isError: true,
+          durationMs: 0,
+        });
+        if (repeatDecision.fuse) {
+          repeatFuse = `repeat guard fuse: ${call.name} repeated after repeated identical output`;
+        }
+        return { call, result };
+      }
     }
     if (cfg.hooks?.beforeToolCall) {
       try {
@@ -2283,6 +2364,7 @@ async function executeToolCalls(
         durationMs: timedOutDurationMs,
         ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
       });
+      repeatGuard?.observeResult({ ...call, input }, result);
       return { call: { ...call, input }, result };
     }
 
@@ -2323,8 +2405,7 @@ async function executeToolCalls(
       durationMs,
       ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
     });
-
-
+    repeatGuard?.observeResult({ ...call, input }, result);
 
     return { call: { ...call, input }, result };
   };
@@ -2343,7 +2424,11 @@ async function executeToolCalls(
             },
           },
     );
-    return violation ? { results, budgetViolation: violation } : { results };
+    return {
+      results,
+      ...(violation ? { budgetViolation: violation } : {}),
+      ...(repeatFuse ? { repeatFuse } : {}),
+    };
   }
   const out: Array<{ call: ToolCall; result: ToolResult }> = [];
   for (let i = 0; i < toolUses.length; i++) {
@@ -2354,7 +2439,11 @@ async function executeToolCalls(
     }
     out.push(await run(u));
   }
-  return violation ? { results: out, budgetViolation: violation } : { results: out };
+  return {
+    results: out,
+    ...(violation ? { budgetViolation: violation } : {}),
+    ...(repeatFuse ? { repeatFuse } : {}),
+  };
 }
 
 /**
