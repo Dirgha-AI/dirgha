@@ -75,16 +75,19 @@ is the Noise handshake suite and the relay preamble version.
    existing `CryptoResolver`/`fill_os_random_bytes` adapter
    (`crates/dirgha-channel/src/noise.rs:355-389`). Run `cargo deny check`; confirm the
    windows-gnu build needs no C toolchain.
-2. **snow seam** — `NOISE_PATTERN` becomes
+2. **snow seam** — enable snow's `hfs` feature in `crates/dirgha-channel/Cargo.toml`
+   (off today), set `NOISE_PATTERN` to
    `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s` (`crates/dirgha-channel/src/noise.rs:10`),
    parsed at `noise.rs:391-395`; the custom `CryptoResolver` returns the ML-KEM-768 `Kem`
    for the new choice. KEM ephemeral keypair is generated per handshake and dropped with
    the handshake state (never persisted).
-3. **Preamble cutover** — bump `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` in lockstep in
-   `crates/dirgha-channel/src/lib.rs`, `crates/dirgha-relay/src/lib.rs` and
-   `crates/dirgha-hostd` (dial-out), with one test pinning the three constants to the same
-   string. Mixed deployments then refuse at the preamble instead of mid-handshake, and
-   there is no classical fallback.
+3. **Preamble cutover** — bump `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` in lockstep in the
+   two `RELAY_PREAMBLE` constants (`crates/dirgha-channel/src/lib.rs:37`,
+   `crates/dirgha-relay/src/lib.rs:32`; `dirgha-hostd` imports the channel constant) and in
+   the two hardcoded `DIRGHA-RELAY/1` literals inside `crates/dirgha-relay/src/lib.rs`
+   (lines ~144 and ~227), with one test pinning the constants to the same string. Mixed
+   deployments then refuse at the preamble instead of mid-handshake, and there is no
+   classical fallback.
 4. **Buffer / cap check** — handshake messages grow from 32 B to 1216 B / 1120 B, well
    inside snow's 4096 B HFS buffers and the relay's 8 KiB pump; grep for any logging or
    MTU assumption that expected tiny handshake frames.

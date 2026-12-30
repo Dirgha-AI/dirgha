@@ -55,6 +55,8 @@ pub enum HybridError {
     WrongLength { got: usize, expected: usize },
     /// ML-KEM decapsulation failed (only possible on malformed input).
     DecapsulationFailed,
+    /// ML-KEM encapsulation or its RNG failed on the responder side.
+    EncapsulationFailed,
 }
 
 /// HKDF-SHA-256 (`extract` + `expand`) with a fixed salt: the combiner that turns the
@@ -124,7 +126,7 @@ pub fn respond(msg1: &Msg1, rng: &mut impl CryptoRngCore) -> Result<(Msg2, [u8; 
 
     let x_sk = StaticSecret::random_from_rng(&mut *rng);
     let x_ss = x_sk.diffie_hellman(&peer_x);
-    let (ct, ml_ss) = ek.encapsulate(rng).map_err(|_| HybridError::DecapsulationFailed)?;
+    let (ct, ml_ss) = ek.encapsulate(rng).map_err(|_| HybridError::EncapsulationFailed)?;
 
     let mut msg2 = [0u8; MSG2_LEN];
     msg2[..X25519_LEN].copy_from_slice(PublicKey::from(&x_sk).as_bytes());
