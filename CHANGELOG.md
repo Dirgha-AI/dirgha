@@ -43,6 +43,14 @@
   `authority-verify.test.ts`, `incident-verify.test.ts`,
   `vulnerability-verify.test.ts`, `release-verify.test.ts`.
 
+- **CLI subcommands: offline tests for the 16 untested subcommand rows (D-CLI-006, 007, 017, 019, 021, 022, 026, 029, 033, 038, 042, 044, 045, 046, 049, 053).**
+  Each `src/cli/subcommands/<verb>.ts` module now has its own suite covering
+  its documented behaviour and failure paths: `audit`, `stats`, `scaffold`,
+  `undo`, `audit-codebase`, `kb`, `skills`, `chat`, `export-session`, `web`,
+  `ping`, `register`, `node`, `gpu`, `approvals`, `teleop`. Provider, server
+  and process-spawn dependencies are stubbed, so the suites run offline.
+  Tests: `src/cli/subcommands/__tests__/<verb>.test.ts`.
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
