@@ -276,6 +276,42 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(await runtime.status()).toMatchObject({ phase: "ready", errorCode: null });
   });
 
+  it("names the local service when a browser fetch fails", async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await runtime.status()).toMatchObject({
+      phase: "stopped",
+      errorCode: "CONNECTION_LOST",
+      message: expect.stringContaining("Could not reach the local service"),
+    });
+  });
+
+  it("reports a timed-out browser fetch distinctly", async () => {
+    const timeout = Object.assign(new Error("signal timed out"), {
+      name: "TimeoutError",
+    });
+    vi.mocked(fetch).mockRejectedValueOnce(timeout);
+    expect(await runtime.status()).toMatchObject({
+      phase: "stopped",
+      errorCode: "CONNECTION_LOST",
+      message: expect.stringContaining("did not answer in time"),
+    });
+  });
+
+  it("rejects a read request with a typed connection error while the service is unreachable", async () => {
+    await runtime.status();
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    sockets.at(-1)!.close();
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = runtime.request("project/list", {});
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: "CONNECTION_LOST",
+      retryable: true,
+      message: expect.stringContaining("Could not reach the local service"),
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await rejected;
+  });
+
   it("reports sign-out as browser authorization rather than a stopped service", async () => {
     await runtime.status();
     await runtime.logout();

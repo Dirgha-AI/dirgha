@@ -43,6 +43,29 @@ describe("connectionErrorText", () => {
     ).toBe("Could not reach the provider — check the endpoint and key.");
   });
 
+  it("maps browser fetch failures to the unreachable sentence", () => {
+    expect(
+      connectionErrorText("Failed to fetch", { label: "OpenAI" }, t),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText(
+        "TypeError: NetworkError when attempting to fetch resource.",
+        { label: "OpenAI" },
+        t,
+      ),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText("Load failed", { label: "OpenAI" }, t),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText(
+        "Failed to fetch",
+        { label: "Ollama", apiBase: "http://localhost:11434/v1", local: true },
+        t,
+      ),
+    ).toContain("Ollama isn't running at http://localhost:11434");
+  });
+
   it("maps HTTP statuses to specific sentences", () => {
     expect(
       connectionErrorText("HTTP 401 from model catalog", { label: "OpenAI" }, t),
