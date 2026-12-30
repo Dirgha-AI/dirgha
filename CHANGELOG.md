@@ -4,6 +4,65 @@
 
 ### Added
 
+- **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
+  `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
+  `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
+  (and rides in the chain material), `ed25519_sig_hex` holds the Ed25519 half and
+  the new optional `pq_pubkey_hex` / `pq_sig_hex` fields hold the ML-DSA half,
+  absent on non-hybrid receipts. `Receipt::verify_hybrid_with_keys(ed_key,
+  pq_key)` requires **both** signatures over `entry_hash` under their own trust
+  anchors; a failure in either half fails closed, an ML-DSA anchor of the wrong
+  parameter set is refused, and the single-algorithm
+  `verify_signature_with_key` refuses hybrid receipts outright (no half-verified
+  receipt). `verify_hybrid_receipt_chain` applies the same checks to a whole
+  chain. `tools/verify_ml_dsa_receipt.py` verifies hybrid receipts offline
+  (Ed25519 half plus ML-DSA half, `--pubkey-hex` / `--pq-pubkey-hex` anchors),
+  reporting `unchecked` (never `verified`) when no ML-DSA backend is installed.
+  Tests: `crates/dirgha-core/src/host.rs`
+  (`hybrid_receipt_requires_both_signatures_to_verify`),
+  `tools/test_verify_ml_dsa_receipt.py` (7 tests).
+
+
+- **Control plane: versioned signing keys with KMS/HSM custody and passkey
+  sign-in (ENT-INTEGRATIONS).**
+  - **Versioned signing keys, rotation and KMS/HSM custody**
+    (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
+    `workspace_key_versions` keeps every key ever minted (`active` → `retired`
+    → `revoked`); `GET /api/v1/workspaces/:id/keys`,
+    `POST …/keys/rotate` (old receipts keep verifying against the retired key,
+    new writes use the new fingerprint) and `POST …/keys/:keyId/revoke`
+    (retired keys only; revoked keys fail closed with `signer_key_revoked`).
+    With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
+    KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
+    the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
+    `rotateMasterKey` re-wraps every sealed secret in one transaction —
+    workspace keys (active pointer and version history), SIEM sink secrets,
+    TOTP secrets, OAuth tokens, automation webhook signing secrets and sealed
+    MCP env values — and wraps the new master key under the CMK. Setting the
+    KMS provider with a plaintext env key and no wrapped ciphertext is a
+    startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set, and the
+    startup banner reports the resolved custody source. Runbook:
+    `docs/security/KEY-CUSTODY.md`. Tests:
+    `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
+    HTTP, rotation drill, revocation, master-key rewrap of every sealed table,
+    audit export across rotation).
+  - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
+    `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
+    challenge and names `allowCredentials`; no email uses a discoverable
+    credential) and `POST /api/v1/auth/webauthn/login/verify` issue the same
+    session cookie + CSRF token as password login, mark the last login, clear
+    the email lockout bucket and append `auth.passkey.login` to the user's
+    workspaces. Failures are `401 passkey_login_failed` with a named reason and
+    count toward the login lockout buckets (IP always, email when bound).
+    `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
+    passkeys (recovery via password + TOTP login and re-enrolment).
+    `login/options` is rate-limited to 60 requests per minute per IP. Tests:
+    `packages/control-plane/test/passkey-login.test.ts` (real P-256
+    assertions, refusals, lockout, recovery, revocation, options rate limit).
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
+    7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
+    `npm run test:security` and the CI security-gate pin.
 - **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
   `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
   receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
@@ -269,6 +328,18 @@
 
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
+
+- **Gateway audit and wire policy: direct tests for the 6 untested Gateway modules (D-GW-001, 002, 004, 005, 006, 013).**
+  Covers `audit-chain` (ledger hashing, signed tips, high-water persistence,
+  ledger inspection), `audit-keypair` (workspace Ed25519 creation/reuse, seed
+  decoding), `audit-lock` (exclusive workspace lock, timeout refusal, stale
+  recovery, process identity), `audit-storage` (path rules, workspace id,
+  public-key normalisation), `audit-windows` (identity parts, read flags,
+  handle-identity assertions) and `wire-policy` (route resolution, credential
+  selection, upstream failure mapping, response-injection policy). Tests:
+  `src/gateway/__tests__/audit-chain.test.ts`, `audit-keypair.test.ts`,
+  `audit-lock.test.ts`, `audit-storage.test.ts`, `audit-windows.test.ts`,
+  `wire-policy.test.ts`.
 
 - **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
   One suite per `src/safety/guard/` module: `call-inputs` (masked call

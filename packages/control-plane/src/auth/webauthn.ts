@@ -1,11 +1,15 @@
 /**
- * WebAuthn (passkey) step-up for control-plane approval decisions.
+ * WebAuthn (passkey) sign-in and step-up for the control plane.
  *
- * `StepUpVerifier` is the seam; until now the only in-tree implementation was
- * the RFC 6238 verifier (`../approvals/totp-stepup.ts`). This module is the
- * passkey half: enrolment of a P-256 credential and assertion verification that
- * a decision's `{ method: "webauthn", proof }` really was signed by a credential
- * registered to the deciding user.
+ * Two ceremonies share one verifier: passkey sign-in (`purpose: "login"`,
+ * discoverable or email-bound credentials) and approval step-up
+ * (`purpose: "step_up"`), plus enrolment (`purpose: "register"`). A credential
+ * is a P-256 ES256 keypair; the server stores only the public key, the
+ * algorithm and the signature counter. Passkey sign-in issues the same session
+ * cookie + CSRF token as password login, counts failures toward the login
+ * lockout buckets, and records `auth.passkey.login` in each workspace the user
+ * belongs to. Recovery is the existing password (+ TOTP) login followed by
+ * self-service revocation and re-enrolment; a user can hold up to 10 passkeys.
  *
  * What is checked on every assertion, fail closed at each step:
  *
@@ -43,17 +47,27 @@ import { approvalStepUpConfig } from "../approvals/step-up.ts";
 import type { StepUpVerifier } from "../approvals/service.ts";
 import { assertTotpStepUp, TOTP_STEP_UP_METHOD } from "../approvals/totp-stepup.ts";
 import {
+  DEFAULT_LOGIN_LOCKOUT,
   DEFAULT_WEBAUTHN_STEP_UP,
   type AppConfig,
+  type LoginLockoutConfig,
   type WebAuthnStepUpConfig,
 } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord } from "../http/context.ts";
-import { ApiError, badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
+import { SlidingWindowLimiter } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
-import { randomToken, sha256Hex } from "../lib/crypto.ts";
+import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import type { Identity, UserRow } from "../types.ts";
+import {
+  emailLockoutKey,
+  ipLockoutKey,
+  type LockoutVerdict,
+  type LoginLockout,
+} from "./lockout.ts";
+import { csrfCookie, issueSession, sessionCookie, userAgentOf } from "./sessions.ts";
 
 /** The one method name this module verifies. */
 export const WEBAUTHN_STEP_UP_METHOD = "webauthn";
@@ -70,7 +84,7 @@ const FLAG_USER_PRESENT = 0x01;
 const FLAG_USER_VERIFIED = 0x04;
 const FLAG_ATTESTED_CREDENTIAL_DATA = 0x40;
 
-export type WebAuthnChallengePurpose = "register" | "step_up";
+export type WebAuthnChallengePurpose = "register" | "step_up" | "login";
 
 export function webauthnStepUpConfig(config: AppConfig): WebAuthnStepUpConfig {
   return config.webauthnStepUp ?? DEFAULT_WEBAUTHN_STEP_UP;
@@ -91,7 +105,8 @@ export type WebAuthnStepUpReason =
   | "webauthn_user_verification_missing"
   | "webauthn_credential_unknown"
   | "webauthn_signature_invalid"
-  | "webauthn_counter_regressed";
+  | "webauthn_counter_regressed"
+  | "webauthn_user_unknown";
 
 const MESSAGES: Record<WebAuthnStepUpReason, string> = {
   webauthn_not_configured: "WebAuthn step-up is enabled but no relying party id or origin is configured",
@@ -107,6 +122,7 @@ const MESSAGES: Record<WebAuthnStepUpReason, string> = {
   webauthn_credential_unknown: "No passkey with that credential id is registered to this account",
   webauthn_signature_invalid: "The WebAuthn signature does not verify against the registered public key",
   webauthn_counter_regressed: "The authenticator signature counter went backwards; the credential may be cloned",
+  webauthn_user_unknown: "The passkey belongs to an account that no longer exists",
 };
 
 /** A refused assertion is `403 step_up_required` with the same shape as TOTP. */
@@ -115,6 +131,18 @@ export function webAuthnRefused(
   extra: Record<string, unknown> = {},
 ): ApiError {
   return new ApiError(403, "step_up_required", MESSAGES[reason], {
+    reason,
+    method: WEBAUTHN_STEP_UP_METHOD,
+    ...extra,
+  });
+}
+
+/** A refused passkey sign-in is `401 passkey_login_failed` with a named reason. */
+export function webAuthnLoginRefused(
+  reason: WebAuthnStepUpReason,
+  extra: Record<string, unknown> = {},
+): ApiError {
+  return new ApiError(401, "passkey_login_failed", MESSAGES[reason], {
     reason,
     method: WEBAUTHN_STEP_UP_METHOD,
     ...extra,
@@ -465,16 +493,21 @@ function recordAssertion(repo: Repository, credentialId: string, signCount: numb
 
 export function createWebAuthnChallenge(input: {
   repo: Repository;
-  userId: string;
+  /** Bound user, or null for a discoverable-credential sign-in challenge. */
+  userId: string | null;
   purpose: WebAuthnChallengePurpose;
   ttlSeconds: number;
   now: Date;
 }): { challenge: string; expiresAt: string } {
   // Opportunistic cleanup: a challenge past its expiry can never be redeemed.
   const nowIso = input.now.toISOString();
-  input.repo.db
-    .prepare("DELETE FROM webauthn_challenges WHERE user_id = ? AND expires_at <= ?")
-    .run(input.userId, nowIso);
+  if (input.userId === null) {
+    input.repo.db.prepare("DELETE FROM webauthn_challenges WHERE expires_at <= ?").run(nowIso);
+  } else {
+    input.repo.db
+      .prepare("DELETE FROM webauthn_challenges WHERE user_id = ? AND expires_at <= ?")
+      .run(input.userId, nowIso);
+  }
   const challenge = randomToken(32);
   const expiresAt = new Date(input.now.getTime() + input.ttlSeconds * 1000).toISOString();
   input.repo.db
@@ -492,21 +525,25 @@ export function createWebAuthnChallenge(input: {
  */
 export function consumeWebAuthnChallenge(input: {
   repo: Repository;
-  userId: string;
+  /** Expected bound user, or null to accept either an unbound or bound challenge (login). */
+  userId: string | null;
   purpose: WebAuthnChallengePurpose;
   challenge: string;
   now: Date;
-}): void {
+}): { boundUserId: string | null } {
   const tokenHash = sha256Hex(input.challenge);
   const row = input.repo.db
     .prepare("SELECT * FROM webauthn_challenges WHERE token_hash = ?")
     .get(tokenHash) as Row | undefined;
   if (!row) throw webAuthnRefused("webauthn_challenge_unknown");
   input.repo.db.prepare("DELETE FROM webauthn_challenges WHERE token_hash = ?").run(tokenHash);
-  if (str(row.user_id) !== input.userId || str(row.purpose) !== input.purpose) {
+  if (str(row.purpose) !== input.purpose) throw webAuthnRefused("webauthn_challenge_unknown");
+  const boundUserId = typeof row.user_id === "string" && row.user_id.length > 0 ? row.user_id : null;
+  if (input.userId !== null && boundUserId !== input.userId) {
     throw webAuthnRefused("webauthn_challenge_unknown");
   }
   if (str(row.expires_at) <= input.now.toISOString()) throw webAuthnRefused("webauthn_challenge_expired");
+  return { boundUserId };
 }
 
 // ── client data ────────────────────────────────────────────────────────────
@@ -591,8 +628,8 @@ export function parseAssertionProof(proof: string): AssertionEnvelope {
 export interface VerifyAssertionInput {
   repo: Repository;
   config: AppConfig;
-  /** The user the assertion must belong to; anything else is unknown. */
-  userId: string;
+  /** The user the assertion must belong to; null only for a login assertion. */
+  userId: string | null;
   purpose: WebAuthnChallengePurpose;
   envelope: AssertionEnvelope;
   now: Date;
@@ -613,10 +650,11 @@ export function verifyAssertion(input: VerifyAssertionInput): WebAuthnCredential
   if (clientData.type !== expectedType) throw webAuthnRefused("webauthn_type_invalid");
 
   // Single-use, TTL-bound, bound to this user and this ceremony. Spent here,
-  // before the signature is examined.
-  consumeWebAuthnChallenge({
+  // before the signature is examined. A login challenge may be unbound
+  // (discoverable credential) or bound to the email the client supplied.
+  const { boundUserId } = consumeWebAuthnChallenge({
     repo: input.repo,
-    userId: input.userId,
+    userId: input.purpose === "login" ? null : input.userId,
     purpose: input.purpose,
     challenge: clientData.challenge,
     now: input.now,
@@ -641,7 +679,12 @@ export function verifyAssertion(input: VerifyAssertionInput): WebAuthnCredential
 
   const credential = webauthnCredential(input.repo, input.envelope.credentialId);
   // Another user's credential is indistinguishable from one that does not exist.
-  if (!credential || credential.userId !== input.userId) {
+  if (!credential) throw webAuthnRefused("webauthn_credential_unknown");
+  if (input.purpose === "login") {
+    if (boundUserId !== null && credential.userId !== boundUserId) {
+      throw webAuthnRefused("webauthn_credential_unknown");
+    }
+  } else if (input.userId === null || credential.userId !== input.userId) {
     throw webAuthnRefused("webauthn_credential_unknown");
   }
 
@@ -663,6 +706,45 @@ export function verifyAssertion(input: VerifyAssertionInput): WebAuthnCredential
   }
   recordAssertion(input.repo, credential.id, Math.max(parsed.signCount, credential.signCount), input.now.toISOString());
   return credential;
+}
+
+export interface LoginAssertionResult {
+  credential: WebAuthnCredentialRow;
+  user: UserRow;
+}
+
+/**
+ * Verify a passkey sign-in assertion. Every refusal is `401
+ * passkey_login_failed` with the same named reason the step-up path uses;
+ * configuration refusals (503) pass through unchanged.
+ */
+export function verifyLoginAssertion(input: {
+  repo: Repository;
+  config: AppConfig;
+  envelope: AssertionEnvelope;
+  now: Date;
+}): LoginAssertionResult {
+  let credential: WebAuthnCredentialRow;
+  try {
+    credential = verifyAssertion({
+      repo: input.repo,
+      config: input.config,
+      userId: null,
+      purpose: "login",
+      envelope: input.envelope,
+      now: input.now,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "step_up_required") {
+      const details = isRecord(error.details) ? error.details : {};
+      const reason = typeof details.reason === "string" ? (details.reason as WebAuthnStepUpReason) : "webauthn_assertion_malformed";
+      throw webAuthnLoginRefused(reason);
+    }
+    throw error;
+  }
+  const user = input.repo.userById(credential.userId);
+  if (!user) throw webAuthnLoginRefused("webauthn_user_unknown");
+  return { credential, user };
 }
 
 // ── registration ───────────────────────────────────────────────────────────
@@ -843,7 +925,55 @@ function requireUser(repo: Repository, identity: Identity): UserRow {
   return user;
 }
 
-export function registerWebAuthnRoutes(router: Router): void {
+export interface WebAuthnRouteDeps {
+  loginLockout?: LoginLockout;
+  lockoutConfig?: LoginLockoutConfig;
+  /** Per-IP limiter for the unauthenticated `login/options` challenge mint. */
+  loginOptionsLimiter?: SlidingWindowLimiter;
+}
+
+function clientIp(request: { req: { socket: { remoteAddress?: string } } }): string {
+  return request.req.socket.remoteAddress ?? "unknown";
+}
+
+function lockoutError(
+  request: { res: { setHeader(name: string, value: string): void } },
+  verdict: LockoutVerdict,
+): ApiError {
+  request.res.setHeader("retry-after", String(verdict.retryAfterSeconds));
+  const unavailable = verdict.reason === "store_unavailable";
+  return new ApiError(
+    429,
+    unavailable ? "lockout_unavailable" : "account_locked",
+    unavailable
+      ? "Login lockout state is unavailable; refusing the attempt"
+      : "Too many failed login attempts; try again later",
+    { retryAfterSeconds: verdict.retryAfterSeconds },
+  );
+}
+
+function emitPasskeyEvent(
+  request: { repo: Repository; events: { publish(event: { id: string; workspaceId: string; type: string; payload: unknown; createdAt: string }): void }; now(): Date },
+  userId: string,
+  type: string,
+  payload: Record<string, unknown>,
+): void {
+  const nowIso = request.now().toISOString();
+  for (const membership of request.repo.listWorkspacesForUser(userId)) {
+    const event = {
+      id: newId("evt"),
+      workspaceId: membership.id,
+      type,
+      payload: { workspaceId: membership.id, userId, ...payload },
+      createdAt: nowIso,
+    };
+    request.repo.appendEvent({ ...event, payloadJson: JSON.stringify(event.payload) });
+    request.events.publish(event);
+  }
+}
+
+export function registerWebAuthnRoutes(router: Router, deps: WebAuthnRouteDeps = {}): void {
+  const loginOptionsLimiter = deps.loginOptionsLimiter ?? new SlidingWindowLimiter(60, 60_000);
   router.post("/api/v1/auth/webauthn/register/options", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
@@ -868,7 +998,7 @@ export function registerWebAuthnRoutes(router: Router): void {
           timeout: cfg.challengeTtlSeconds * 1000,
           attestation: "none",
           authenticatorSelection: {
-            residentKey: "discouraged",
+            residentKey: "preferred",
             userVerification: cfg.requireUserVerification !== false ? "required" : "preferred",
           },
           excludeCredentials: existing.map((credential) => ({
@@ -915,7 +1045,152 @@ export function registerWebAuthnRoutes(router: Router): void {
     requireSession(identity);
     const removed = deleteWebAuthnCredential(request.repo, identity.userId, request.params.id as string);
     if (!removed) throw notFound("No passkey with that id is registered to this account");
+    emitPasskeyEvent(request, identity.userId, "auth.passkey.revoked", {
+      credentialId: request.params.id as string,
+      scope: "single",
+      actorUserId: identity.userId,
+    });
     return { body: { deleted: true } };
+  });
+
+  router.delete("/api/v1/auth/webauthn/credentials", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    requireSession(identity);
+    const credentials = webauthnCredentials(request.repo, identity.userId);
+    for (const credential of credentials) {
+      deleteWebAuthnCredential(request.repo, identity.userId, credential.id);
+    }
+    if (credentials.length > 0) {
+      emitPasskeyEvent(request, identity.userId, "auth.passkey.revoked", {
+        scope: "all",
+        revokedCount: credentials.length,
+        actorUserId: identity.userId,
+      });
+    }
+    return { body: { deleted: credentials.length } };
+  });
+
+  router.post("/api/v1/auth/webauthn/login/options", async (request) => {
+    const cfg = requireWebAuthnConfig(request.config);
+    if (!loginOptionsLimiter.take(clientIp(request), request.now().getTime())) {
+      throw tooManyRequests("Too many passkey sign-in attempts; try again in a minute");
+    }
+    const body = isRecord(request.body) ? request.body : {};
+    const emailRaw = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const user = emailRaw.length > 0 ? request.repo.userByEmail(emailRaw) : undefined;
+    const credentials = user ? webauthnCredentials(request.repo, user.id) : [];
+    const { challenge, expiresAt } = createWebAuthnChallenge({
+      repo: request.repo,
+      userId: user ? user.id : null,
+      purpose: "login",
+      ttlSeconds: cfg.challengeTtlSeconds,
+      now: request.now(),
+    });
+    return {
+      body: {
+        options: {
+          challenge,
+          rpId: cfg.rpId,
+          timeout: cfg.challengeTtlSeconds * 1000,
+          userVerification: cfg.requireUserVerification !== false ? "required" : "preferred",
+          allowCredentials: credentials.map((credential) => ({
+            type: "public-key",
+            id: credential.id,
+            ...(credential.transports.length > 0 ? { transports: credential.transports } : {}),
+          })),
+        },
+        expiresAt,
+      },
+    };
+  });
+
+  router.post("/api/v1/auth/webauthn/login/verify", async (request) => {
+    requireWebAuthnConfig(request.config);
+    const now = request.now();
+    const nowMs = now.getTime();
+    const lockoutConfig = deps.lockoutConfig ?? DEFAULT_LOGIN_LOCKOUT;
+    const lockout = deps.loginLockout;
+    const ipKey = ipLockoutKey(clientIp(request));
+    const envelope = parseAssertionEnvelope(request.body);
+
+    // A challenge bound to an email names the account before the signature is
+    // checked, so a failed attempt can be counted against that account's
+    // lockout bucket as well as the IP bucket.
+    let boundEmailKey: string | null = null;
+    try {
+      const clientData = parseClientData(fromBase64Url(envelope.clientDataJSON));
+      const row = request.repo.db
+        .prepare("SELECT user_id FROM webauthn_challenges WHERE token_hash = ?")
+        .get(sha256Hex(clientData.challenge)) as { user_id?: string | null } | undefined;
+      if (typeof row?.user_id === "string" && row.user_id.length > 0) {
+        const boundUser = request.repo.userById(row.user_id);
+        if (boundUser) boundEmailKey = emailLockoutKey(boundUser.email);
+      }
+    } catch {
+      // A malformed assertion is refused by the verifier below.
+    }
+
+    if (lockout && lockoutConfig.enabled) {
+      const verdicts = [lockout.check(ipKey, nowMs), ...(boundEmailKey ? [lockout.check(boundEmailKey, nowMs)] : [])];
+      const locked = verdicts
+        .filter((verdict) => verdict.locked)
+        .sort((left, right) => right.retryAfterSeconds - left.retryAfterSeconds)[0];
+      if (locked) throw lockoutError(request, locked);
+    }
+
+    let verified: LoginAssertionResult;
+    try {
+      verified = verifyLoginAssertion({ repo: request.repo, config: request.config, envelope, now });
+    } catch (error) {
+      if (lockout && lockoutConfig.enabled && error instanceof ApiError && error.code === "passkey_login_failed") {
+        const ipVerdict = lockout.recordFailure(ipKey, lockoutConfig.ipLimit, nowMs);
+        const emailVerdict = boundEmailKey
+          ? lockout.recordFailure(boundEmailKey, lockoutConfig.emailLimit, nowMs)
+          : null;
+        const locked = emailVerdict?.locked ? emailVerdict : ipVerdict.locked ? ipVerdict : null;
+        if (locked) throw lockoutError(request, locked);
+      }
+      throw error;
+    }
+
+    const emailKey = emailLockoutKey(verified.user.email);
+    if (lockout && lockoutConfig.enabled) {
+      const verdict = lockout.check(emailKey, nowMs);
+      if (verdict.locked) throw lockoutError(request, verdict);
+      lockout.clear(emailKey);
+    }
+
+    const nowIso = now.toISOString();
+    request.repo.markUserLogin(verified.user.id, nowIso);
+    const issued = issueSession({
+      repo: request.repo,
+      config: request.config,
+      userId: verified.user.id,
+      userAgent: userAgentOf(request.req.headers["user-agent"]),
+      now,
+    });
+    request.res.setHeader("set-cookie", [
+      sessionCookie(request.config, issued.token),
+      csrfCookie(request.config, issued.csrfToken),
+    ]);
+    emitPasskeyEvent(request, verified.user.id, "auth.passkey.login", {
+      credentialId: verified.credential.id,
+      actorKind: "user",
+    });
+    return {
+      body: {
+        user: {
+          id: verified.user.id,
+          email: verified.user.email,
+          name: verified.user.name,
+          createdAt: verified.user.createdAt,
+          lastLoginAt: nowIso,
+        },
+        csrfToken: issued.csrfToken,
+        expiresAt: issued.session.expiresAt,
+      },
+    };
   });
 
   router.post("/api/v1/auth/webauthn/step-up/options", async (request) => {
