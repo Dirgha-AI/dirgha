@@ -100,7 +100,10 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "cd .. && ls",
     "cd ~",
     "cd $HOME",
+    "cd -",
     "cd",
+    "cd\ncat .profile",
+    "tar -C/etc -cf /dev/stdout passwd",
     "cat ~/notes.txt",
     "node -e \"require('fs').writeFileSync('/tmp/x','y')\"",
   ])("refuses shell that leaves the workspace: %j", (command) => {
@@ -139,8 +142,10 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "wget -qO- https://example.com",
     "cat notes.txt | nc 127.0.0.1 9000",
     "node -e \"fetch('https://example.com/x')\"",
+    "node -e \"require('http').get('https://example.com')\"",
     "python3 -c 'import urllib.request'",
     "git clone https://example.com/repo.git",
+    "git fetch origin",
     "echo x | openssl s_client -connect example.com:443",
   ])("refuses network egress from the shell: %j", (command) => {
     const decision = engine.checkCall!(call("shell", { command }));
@@ -177,6 +182,7 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
       "node --test",
       "cat ./math.mjs",
       "/usr/bin/env node --version",
+      "/bin/ls",
       "cat /dev/null",
     ]) {
       const decision = engine.checkCall!(call("shell", { command }));

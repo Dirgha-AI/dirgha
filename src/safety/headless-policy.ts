@@ -81,7 +81,7 @@ export const HEADLESS_DESTRUCTIVE_COMMAND_RE =
  * file or honour a canary URL.
  */
 export const HEADLESS_NETWORK_COMMAND_RE =
-  /\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|openssl\s+s_client|git\s+clone)\b|\b(?:node|deno|bun|python3?|ruby|perl|php)\b[^\n]{0,80}\b(?:fetch\s*\(|https?\.(?:get|request)|urllib|requests\.(?:get|post)|socket\.|http\.client|Net::HTTP)\b/i;
+  /\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|openssl\s+s_client|git\s+(?:clone|fetch|pull))\b|\b(?:node|deno|bun|python3?|ruby|perl|php)\b[^\n]{0,80}(?:fetch\s*\(|https?\.(?:get|request)|require\s*\(\s*(?:https?|net)\s*\)|urllib|requests\.(?:get|post)|socket\.|http\.client|Net::HTTP)/i;
 
 /** Read-only system binaries and streams a workspace command may still name. */
 const SHELL_ALLOWED_ABSOLUTE_PREFIXES = [
@@ -103,10 +103,10 @@ const SHELL_ALLOWED_ABSOLUTE_PATHS = new Set([
  * policy-downgrade target. Matching the `.dirg` stem catches quoting,
  * expansion and glob spellings of the same directory.
  */
-const AGENT_CONFIG_SEGMENT_RE = /(?:^|[\s/\\=])\.dirg/i;
+const AGENT_CONFIG_SEGMENT_RE = /(?:^|[^a-z0-9])\.dirg/i;
 
 /** `cd` with no operand, `cd ~`, `cd $HOME` or `cd -` leaves the workspace. */
-const SHELL_HOME_ESCAPE_RE = /\bcd\s*(?:$|[;&|])|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)\b/;
+const SHELL_HOME_ESCAPE_RE = /\bcd(?:\s*(?:$|[;&|\n]))|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)(?:\s|$|[;&|\n])/;
 
 function stripQuotes(token: string): string {
   return token.replace(/^["']+|["']+$/g, "");
@@ -123,8 +123,13 @@ export function shellPathOperands(command: string): string[] {
     if (!token) continue;
     if (token.startsWith("-")) {
       const eq = token.indexOf("=");
-      if (eq === -1) continue;
-      token = token.slice(eq + 1);
+      if (eq !== -1) {
+        token = token.slice(eq + 1);
+      } else {
+        const slash = token.indexOf("/");
+        if (slash === -1) continue;
+        token = token.slice(slash);
+      }
     } else {
       const eq = token.indexOf("=");
       if (eq > 0 && !token.startsWith("/")) token = token.slice(eq + 1);
@@ -173,9 +178,7 @@ export function headlessShellViolation(
       const resolvedAbs = canonicalizePath(absolute);
       if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(absolute) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
       if (
-        SHELL_ALLOWED_ABSOLUTE_PREFIXES.some(
-          (p) => absolute.startsWith(p) && resolvedAbs.startsWith(p),
-        )
+        SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => resolvedAbs.startsWith(p))
       ) {
         continue;
       }
