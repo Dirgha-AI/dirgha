@@ -236,6 +236,16 @@ impl RpcBridge {
         );
         match handshake {
             Ok(server_info) => {
+                if matches!(self.status().phase, SidecarPhase::Crashed) {
+                    // The child crashed while the initialize reply was in
+                    // flight; keep the crashed state so the scheduled restart
+                    // is not cancelled by a late Ready.
+                    return Err(BridgeError::new(
+                        "SIDECAR_CRASHED",
+                        "App Server exited during the initialize handshake".to_string(),
+                        true,
+                    ));
+                }
                 self.arm_restart_attempt_reset(generation);
                 self.update_status(SidecarStatus {
                     phase: SidecarPhase::Ready,
@@ -390,7 +400,7 @@ impl RpcBridge {
             }
         };
         let frame_limit = self.frame_limit();
-        if encoded.len() + 1 > frame_limit {
+        if encoded.len() > frame_limit {
             self.lock_pending().remove(&request_id);
             return Err(BridgeError::new(
                 "REQUEST_TOO_LARGE",
@@ -470,15 +480,23 @@ impl RpcBridge {
                     let mut line = Vec::new();
                     match reader.read_until(b'\n', &mut line) {
                         Ok(0) => break,
-                        Ok(_) if line.len() > bridge.frame_limit() => {
-                            if bridge.is_current_generation(generation) {
-                                bridge.handle_oversized_line(&line);
+                        Ok(_) => {
+                            // The trailing newline is framing, not payload.
+                            let payload_len = if line.last() == Some(&b'\n') {
+                                line.len() - 1
+                            } else {
+                                line.len()
+                            };
+                            if payload_len > bridge.frame_limit() {
+                                if bridge.is_current_generation(generation) {
+                                    bridge.handle_oversized_line(&line);
+                                }
+                            } else if bridge.is_current_generation(generation) {
+                                bridge.handle_stdout_message(&line);
+                            } else {
+                                break;
                             }
                         }
-                        Ok(_) if bridge.is_current_generation(generation) => {
-                            bridge.handle_stdout_message(&line)
-                        }
-                        Ok(_) => break,
                         Err(error) => {
                             bridge
                                 .mark_crashed(format!("could not read App Server output: {error}"));
