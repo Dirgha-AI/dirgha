@@ -21,6 +21,7 @@ export {
   type SqliteTable,
 } from './sqlite-schema.js';
 export {
+  foreignKeyDdl,
   identityColumns,
   indexDdl,
   isRowidAlias,
@@ -46,13 +47,6 @@ export {
   type TableDiff,
   type TableVerification,
 } from './migrate.js';
-export {
-  createPsqlTarget,
-  describePostgresUrl,
-  insertStatements,
-  sequenceStatement,
-  type PsqlTargetOptions,
-} from './postgres-psql.js';
 export {
   DB_MIGRATION_KIND,
   DB_MIGRATION_SCHEMA,

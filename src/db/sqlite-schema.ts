@@ -1,11 +1,9 @@
 /**
  * db/sqlite-schema.ts — read a SQLite store's schema and rows for migration.
  *
- * Uses better-sqlite3 (already a dependency of the local store) through a
- * minimal queryable interface so tests can hand over an in-memory database.
- * SQLite-only artefacts (the `sqlite_*` housekeeping tables and FTS5 virtual
- * tables plus their shadow tables) are skipped: Postgres has its own full-text
- * search and a migration must not copy SQLite internals as plain tables.
+ * Uses better-sqlite3 (already a dependency) through a minimal queryable
+ * interface. SQLite-only artefacts (`sqlite_*` tables, FTS5 virtual tables and
+ * their shadow tables) are skipped: Postgres has its own full-text search.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -60,12 +58,18 @@ export interface SqliteHandle extends SqliteQueryable {
   close(): void;
 }
 
-/** SQLite's type-affinity rules (https://www.sqlite.org/datatype3.html §3.1). */
+/**
+ * SQLite's type-affinity rules (https://www.sqlite.org/datatype3.html §3.1),
+ * with one deliberate deviation: an empty declared type maps to `text`
+ * instead of SQLite's BLOB affinity, because untyped columns normally hold
+ * text or numbers and TEXT is the useful PostgreSQL type for both.
+ */
 export function sqliteAffinity(declared: string): PgAffinity {
   const type = declared.toUpperCase();
   if (type.includes('INT')) return 'integer';
   if (type.includes('CHAR') || type.includes('CLOB') || type.includes('TEXT')) return 'text';
-  if (type.includes('BLOB') || type.trim() === '') return 'blob';
+  if (type.trim() === '') return 'text';
+  if (type.includes('BLOB')) return 'blob';
   if (type.includes('REAL') || type.includes('FLOA') || type.includes('DOUB')) return 'real';
   return 'numeric';
 }
@@ -107,24 +111,27 @@ export function readSqliteTables(db: SqliteQueryable): SqliteTable[] {
     const name = row.name;
     if (name.startsWith('sqlite_') || virtual.has(name) || isShadow(name)) continue;
 
-    const columns = (
-      db.prepare(`PRAGMA table_info(${quoteIdent(name)})`).all() as Array<{
-        name: string;
-        type: string;
-        notnull: number;
-        dflt_value: string | null;
-        pk: number;
-      }>
-    ).map((col) => ({
+    const columnInfo = db
+      .prepare(`PRAGMA table_info(${quoteIdent(name)})`)
+      .all() as Array<{
+      name: string;
+      type: string;
+      notnull: number;
+      dflt_value: string | null;
+      pk: number;
+    }>;
+    const columns = columnInfo.map((col) => ({
       name: col.name,
       type: col.type ?? '',
       notNull: col.notnull === 1,
       primaryKey: col.pk > 0,
       defaultValue: col.dflt_value,
     }));
-
-    const primaryKey = columns
-      .filter((col) => col.primaryKey)
+    // `pk` is the 1-based position inside a composite primary key, which can
+    // differ from the column declaration order.
+    const primaryKey = columnInfo
+      .filter((col) => col.pk > 0)
+      .sort((a, b) => a.pk - b.pk)
       .map((col) => col.name);
 
     const fkRows = db
@@ -178,7 +185,8 @@ export function readSqliteTables(db: SqliteQueryable): SqliteTable[] {
       .all() as Array<{ name: string; unique: number; origin: string; partial: number }>;
     const indexes: SqliteIndex[] = [];
     for (const index of indexRows) {
-      if (index.origin !== 'c') continue;
+      // 'c' = CREATE INDEX, 'u' = inline UNIQUE constraint, 'pk' = primary key.
+      if (index.origin !== 'c' && index.origin !== 'u') continue;
       const info = db
         .prepare(`PRAGMA index_info(${quoteIdent(index.name)})`)
         .all() as Array<{ seqno: number; name: string | null }>;
@@ -186,8 +194,12 @@ export function readSqliteTables(db: SqliteQueryable): SqliteTable[] {
         .sort((a, b) => a.seqno - b.seqno)
         .map((entry) => entry.name)
         .filter((entry): entry is string => entry !== null);
+      if (indexColumns.length === 0) continue;
+      const autoNamed = index.name.startsWith('sqlite_autoindex_');
       indexes.push({
-        name: index.name,
+        name: autoNamed
+          ? `uq_${name}_${indexColumns.join('_')}`.replace(/[^A-Za-z0-9_]/g, '_')
+          : index.name,
         unique: index.unique === 1,
         columns: indexColumns,
         partial: index.partial === 1,
@@ -234,10 +246,12 @@ export function normalizeCell(value: unknown, affinity: PgAffinity): unknown {
       if (Buffer.isBuffer(value)) return value.toString('base64');
       if (value instanceof Uint8Array) return Buffer.from(value).toString('base64');
       if (typeof value === 'string') {
-        const hex = value.startsWith('\\x') ? value.slice(2) : value;
-        return Buffer.from(hex, 'hex').toString('base64');
+        // psql returns bytea as `\x<hex>`; a plain string is text stored in a
+        // BLOB-affinity column and is compared by its UTF-8 bytes.
+        if (value.startsWith('\\x')) return Buffer.from(value.slice(2), 'hex').toString('base64');
+        return Buffer.from(value, 'utf8').toString('base64');
       }
-      return String(value);
+      return Buffer.from(String(value), 'utf8').toString('base64');
     }
     default: {
       if (value instanceof Uint8Array) return Buffer.from(value).toString('base64');
