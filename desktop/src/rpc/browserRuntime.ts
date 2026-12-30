@@ -244,26 +244,31 @@ export class BrowserRuntime implements ClientRuntime {
             new TextEncoder().encode(raw).length > maxBytes
           ) {
             // Never tear down the socket for one oversized frame. Fail the
-            // request it answers (when its id is readable) and keep the
-            // connection alive for every other pending request.
+            // request it answers (when its id is readable) or every pending
+            // request otherwise, and keep the connection alive.
+            const frameError = () =>
+              new BrowserRuntimeError(
+                "FRAME_TOO_LARGE",
+                `The service response exceeded the ${maxBytes}-byte frame limit`,
+                false,
+              );
             const idMatch =
               typeof raw === "string"
-                ? /^\s*\{\s*"jsonrpc"\s*:\s*"2\.0"\s*,\s*"id"\s*:\s*(\d+)/.exec(
-                    raw.slice(0, 200),
-                  )
+                ? /"id"\s*:\s*(\d+)/.exec(raw.slice(0, 500))
                 : null;
             if (idMatch) {
-              const pending = this.pending.get(Number(idMatch[1]));
+              const id = Number(idMatch[1]);
+              const pending = this.pending.get(id);
               if (pending) {
-                this.pending.delete(Number(idMatch[1]));
+                this.pending.delete(id);
                 clearTimeout(pending.timer);
-                pending.reject(
-                  new BrowserRuntimeError(
-                    "FRAME_TOO_LARGE",
-                    `The service response exceeded the ${maxBytes}-byte frame limit`,
-                    false,
-                  ),
-                );
+                pending.reject(frameError());
+              }
+            } else {
+              for (const [id, pending] of this.pending) {
+                clearTimeout(pending.timer);
+                pending.reject(frameError());
+                this.pending.delete(id);
               }
             }
             return;
