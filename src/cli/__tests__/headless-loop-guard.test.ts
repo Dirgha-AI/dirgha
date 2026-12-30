@@ -195,7 +195,7 @@ describe("headless ask loop guard", () => {
         { cwd: f.cwd },
       ),
     );
-    expect(ask.code).toBe(1);
+    expect(ask.code).toBe(2);
     expect(ask.err).toContain("--max-identical-refusals must be a positive integer");
 
     const askTimeout = await capture(() =>
@@ -204,7 +204,7 @@ describe("headless ask loop guard", () => {
         { cwd: f.cwd },
       ),
     );
-    expect(askTimeout.code).toBe(1);
+    expect(askTimeout.code).toBe(2);
     expect(askTimeout.err).toContain("--provider-timeout-ms must be a positive integer");
 
     const run = await capture(() =>

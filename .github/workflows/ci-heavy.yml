@@ -111,7 +111,14 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/run-eval-ci.mjs --suite governed-workflows
       - name: Offline unit, gateway and launcher tests
+        env:
+          # Record every emitted dirgha.receipt/v1 on Linux so the next step
+          # verifies the whole test run in this same job.
+          DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.os == 'Linux' && format('{0}/dirgha-receipts', runner.temp) || '' }}
         run: npm test
+      - name: Verify recorded dirgha.receipt/v1 receipts (schema, Ed25519, chain)
+        if: runner.os == 'Linux'
+        run: node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -392,6 +399,32 @@ jobs:
       - name: Security-critical suites (approvals, lockout, retention)
         run: npm run test:security
 
+  # Every dirgha.receipt/v1 the control-plane receipt tests emit is recorded
+  # and verified (JSON Schema, Ed25519 signature, hash chain) in this run.
+  control-plane-receipts:
+    name: Control-plane canonical receipt verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the receipts module
+        run: npm run build
+      - name: Install control-plane dependencies
+        working-directory: packages/control-plane
+        run: npm ci --no-audit --no-fund
+      - name: Receipt and ledger tests (record every canonical receipt)
+        working-directory: packages/control-plane
+        env:
+          DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.temp }}/dirgha-receipts
+        run: node --test --test-reporter=spec test/receipts*.test.ts
+      - name: Verify recorded dirgha.receipt/v1 receipts (schema, Ed25519, chain)
+        run: node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json
+
   # The full control-plane glob (~100 files) used to be committed but ungated.
   # It is sharded deterministically by
   # packages/control-plane/scripts/run-test-shards.mjs: the matrix list below is
@@ -482,6 +515,7 @@ jobs:
       - app-server-python
       - control-plane-runner-tests
       - control-plane-security-tests
+      - control-plane-receipts
       - control-plane-full-suite
       - control-plane-acp-built-cli
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
