@@ -30,6 +30,12 @@ export * from './board.js';
 export * from './tui.js';
 export * from './agent.js';
 export * from './submit.js';
+export * from './state-machine.js';
+export * from './workflow-receipt.js';
+export * from './workflow-journal.js';
+export * from './workflow-forge.js';
+export * from './workflow-engine.js';
+export * from './workflow-loop.js';
 
 export interface CreateWorkProviderOptions {
   source: WorkItemSource;

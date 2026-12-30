@@ -350,6 +350,14 @@ const VALUE_FLAGS = new Set<string>([
   "cost-usd",
   "head-sha",
   "reviewer-kind",
+  // dirgha work transition/review/history: workflow state-machine inputs.
+  "event",
+  "actor-kind",
+  "verdict",
+  "run-id",
+  "dag-node",
+  "dag-run",
+  "artifact-sha256",
 
   "proposals",
   "policy-reason",
