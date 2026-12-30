@@ -1,4 +1,5 @@
 import json
+import time
 import sys
 from pathlib import Path
 
@@ -173,3 +174,71 @@ def test_cli_swarm_run_smoke(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["result"]["state"] == "completed" and payload["result"]["nodes"]["done"] == 1
+
+
+def test_lease_heartbeat_keeps_long_action_alive(tmp_path):
+    root = "root-heartbeat"
+    nodes = [node("n01", action={"kind": "sleep", "seconds": 1.5}, max_attempts=3)]
+    spec_path = write_spec(tmp_path, root, nodes)
+    state = tmp_path / "state"
+    result = swarm_runtime.run_swarm(state, spec_path, adapter="local", workdir=tmp_path / "work", ttl_s=1, timeout_s=30)
+    assert result["state"] == "completed" and result["nodes"]["done"] == 1
+    assert result["reassigned"] == [] and result["orphans"] == []
+    receipts = attempt_receipts(state, root)
+    assert len(receipts) == 1 and receipts[0]["outcome"] == "succeeded"
+
+
+def test_exec_heartbeat_keeps_long_action_alive(tmp_path):
+    root = "root-exec-heartbeat"
+    action = {"kind": "exec", "argv": ["python3", "-c", "import time; time.sleep(1.5)"], "timeout_s": 20}
+    spec_path = write_spec(tmp_path, root, [node("n01", action=action, max_attempts=2)])
+    state = tmp_path / "state"
+    result = swarm_runtime.run_swarm(state, spec_path, adapter="local", workdir=tmp_path / "work", ttl_s=1, timeout_s=30)
+    assert result["state"] == "completed" and result["nodes"]["done"] == 1
+    receipts = attempt_receipts(state, root)
+    assert len(receipts) == 1 and receipts[0]["outcome"] == "succeeded"
+
+
+def test_route_cap_contention_waits_instead_of_burning_attempts(tmp_path):
+    root = "root-route-wait"
+    nodes = [
+        node("n01", action={"kind": "sleep", "seconds": 1.0}, max_attempts=2),
+        node("n02", action={"kind": "sleep", "seconds": 1.0}, max_attempts=2),
+    ]
+    spec_path = write_spec(tmp_path, root, nodes, fast_cap=1)
+    state = tmp_path / "state"
+    result = swarm_runtime.run_swarm(state, spec_path, workers=2, workdir=tmp_path / "work", timeout_s=30)
+    assert result["state"] == "completed" and result["nodes"]["done"] == 2
+    receipts = attempt_receipts(state, root)
+    assert len(receipts) == 2 and all(r["outcome"] == "succeeded" for r in receipts)
+    assert all(r["route"] == "local-fast" and r["replica"] in (0, 1) for r in receipts)
+
+
+def test_all_workers_exited_ends_run_promptly(tmp_path, monkeypatch):
+    root = "root-dead-workers"
+    nodes = [node("n01", action={"kind": "sleep", "seconds": 5})]
+    spec_path = write_spec(tmp_path, root, nodes)
+
+    class DeadProcess:
+        def __init__(self, *args, **kwargs):
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(swarm_runtime.subprocess, "Popen", DeadProcess)
+    state = tmp_path / "state"
+    started = time.monotonic()
+    result = swarm_runtime.run_swarm(state, spec_path, workers=1, workdir=tmp_path / "work", timeout_s=30)
+    assert time.monotonic() - started < 10
+    assert result["state"] == "failed" and "timed_out" not in result
+    assert result["nodes"]["done"] == 0

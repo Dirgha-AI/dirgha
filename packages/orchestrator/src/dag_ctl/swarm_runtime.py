@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -11,7 +12,6 @@ from .db import DagError, fail, now_ms, session, write_tx
 
 DEFAULT_EXEC_TIMEOUT_S = 60
 POLL_INTERVAL_S = 0.1
-ROUTE_WAIT_S = 2.0
 
 
 def _is_git_repo(repo_dir):
@@ -107,18 +107,24 @@ def run_swarm(state_dir, spec_path, *, adapter="shared-host", workers=None, work
             procs.append(proc)
         with session(state_dir) as conn:
             deadline = time.monotonic() + timeout_s
-            while True:
-                reaped = swarm_store.reap_expired(conn, root)
+
+            def collect(reaped):
                 for node_id in reaped["reassigned"]:
                     if node_id not in reassigned:
                         reassigned.append(node_id)
                 for node_id in reaped["orphans"]:
                     if node_id not in orphans:
                         orphans.append(node_id)
+
+            while True:
+                collect(swarm_store.reap_expired(conn, root))
                 if swarm_store.run_complete(conn, root):
                     break
                 if time.monotonic() >= deadline:
                     timed_out = True
+                    break
+                if procs and all(proc.poll() is not None for proc in procs):
+                    collect(swarm_store.reap_expired(conn, root))
                     break
                 time.sleep(POLL_INTERVAL_S)
     finally:
@@ -144,24 +150,74 @@ def run_swarm(state_dir, spec_path, *, adapter="shared-host", workers=None, work
     return result
 
 
-def _exec_action(action, workdir):
-    timeout_s = action.get("timeout_s", DEFAULT_EXEC_TIMEOUT_S)
+def _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms=None):
     try:
-        proc = subprocess.run(action["argv"], cwd=str(workdir), capture_output=True, timeout=timeout_s, shell=False)
-    except subprocess.TimeoutExpired as exc:
-        output = (exc.stdout or b"") + (exc.stderr or b"")
-        return "failed", {"error": "exec_timeout", "output_sha256": "sha256:" + hashlib.sha256(output).hexdigest()}
-    except (OSError, ValueError) as exc:
-        return "failed", {"error": "exec_error", "reason": str(exc)}
-    output = (proc.stdout or b"") + (proc.stderr or b"")
+        swarm_store.renew_lease(conn, root, lease_id, fence_token=fence, ttl_s=ttl_s, at_ms=at_ms)
+        return True
+    except DagError:
+        return False
+
+
+def _renew_interval(ttl_s):
+    return max(ttl_s / 2.0, 0.1)
+
+
+def _exec_action(action, workdir, *, heartbeat=None, ttl_s=30):
+    timeout_s = action.get("timeout_s", DEFAULT_EXEC_TIMEOUT_S)
+    interval = _renew_interval(ttl_s)
+    out_file, err_file = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+    try:
+        try:
+            proc = subprocess.Popen(action["argv"], cwd=str(workdir), stdout=out_file, stderr=err_file, shell=False)
+        except (OSError, ValueError) as exc:
+            return "failed", {"error": "exec_error", "reason": str(exc)}
+        start = last = time.monotonic()
+        while proc.poll() is None:
+            now = time.monotonic()
+            if now - start >= timeout_s:
+                proc.kill()
+                proc.wait()
+                out_file.seek(0)
+                err_file.seek(0)
+                output = out_file.read() + err_file.read()
+                return "failed", {"error": "exec_timeout", "output_sha256": "sha256:" + hashlib.sha256(output).hexdigest()}
+            if heartbeat is not None and now - last >= interval:
+                if not heartbeat():
+                    proc.kill()
+                    proc.wait()
+                    raise DagError("stale_fence", "lease was lost while an exec action was running")
+                last = now
+            time.sleep(0.02)
+        out_file.seek(0)
+        err_file.seek(0)
+        output = out_file.read() + err_file.read()
+    finally:
+        out_file.close()
+        err_file.close()
     if proc.returncode != 0:
         return "failed", {"exit_code": proc.returncode, "output_sha256": "sha256:" + hashlib.sha256(output).hexdigest()}
     return "succeeded", None
 
 
-def _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms):
+def _sleep_action(seconds, *, heartbeat=None, ttl_s=30):
+    interval = _renew_interval(ttl_s)
+    deadline = time.monotonic() + seconds
+    last = time.monotonic()
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            return
+        if heartbeat is not None and now - last >= interval:
+            if not heartbeat():
+                raise DagError("stale_fence", "lease was lost while a sleep action was running")
+            last = now
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+
+def _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, *, heartbeat=None):
     slot_ttl = max(ttl_s, 60)
-    deadline = time.monotonic() + ROUTE_WAIT_S
+    interval = _renew_interval(ttl_s)
+    last = time.monotonic()
     while True:
         try:
             return swarm_routes.select_route(
@@ -170,9 +226,14 @@ def _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms):
                 ttl_s=slot_ttl, at_ms=at_ms,
             )
         except DagError as exc:
-            if exc.code != "route_cap_exceeded" or time.monotonic() >= deadline:
+            if exc.code != "route_cap_exceeded":
                 raise
-            time.sleep(0.05)
+        now = time.monotonic()
+        if heartbeat is not None and now - last >= interval:
+            if not heartbeat():
+                raise DagError("stale_fence", "lease was lost while waiting for a route slot")
+            last = now
+        time.sleep(0.05)
 
 
 def _complete_with_gate_failure(conn, root, claim, worker, *, outcome, detail, at_ms):
@@ -203,12 +264,13 @@ def _execute_claim(conn, root, claim, *, worker, workdir, ttl_s, at_ms):
     slot = None
     try:
         try:
-            slot = _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms)
+            slot = _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, heartbeat=lambda: _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms))
         except DagError as exc:
-            try:
-                _complete_with_gate_failure(conn, root, claim, worker, outcome="failed", detail={"error": exc.code}, at_ms=at_ms)
-            except DagError:
-                pass
+            if exc.code != "stale_fence":
+                try:
+                    _complete_with_gate_failure(conn, root, claim, worker, outcome="failed", detail={"error": exc.code}, at_ms=at_ms)
+                except DagError:
+                    pass
             return
         edits, gate, detail, outcome = [], None, None, "succeeded"
         try:
@@ -216,33 +278,38 @@ def _execute_claim(conn, root, claim, *, worker, workdir, ttl_s, at_ms):
         except DagError:
             pass
 
-        action = node.get("action")
-        if isinstance(action, dict):
-            kind = action.get("kind")
-            if kind == "write":
-                try:
-                    decision = swarm_gate.apply_edit(
-                        conn, root, node_id=node_id, role=node["role"], path=action["path"],
-                        content=action["content"], scope=node["scope"], deny_paths=gates["edit"]["deny_paths"],
-                        max_bytes=gates["edit"]["max_bytes"], worktree_root=workdir,
-                        secrets=gates["edit"]["secrets"], worker=worker, at_ms=at_ms,
-                    )
-                    gate = decision
-                    edits = [{"path": decision["path"], "sha256": decision["sha256"], "bytes": decision["bytes"]}]
-                except DagError as exc:
-                    if exc.code == "edit_denied":
-                        reason = exc.details.get("reason")
-                        gate = {"decision": "deny", "reason": reason, "path": exc.details.get("path"), "error": "edit_denied"}
-                        detail = {"error": "edit_denied", "reason": reason}
-                    else:
-                        detail = {"error": exc.code}
-                    outcome = "failed"
-            elif kind == "exec":
-                outcome, detail = _exec_action(action, workdir)
-            elif kind == "sleep":
-                seconds = action.get("seconds", 0)
-                if isinstance(seconds, (int, float)) and seconds > 0:
-                    time.sleep(seconds)
+        try:
+            action = node.get("action")
+            if isinstance(action, dict):
+                kind = action.get("kind")
+                if kind == "write":
+                    try:
+                        decision = swarm_gate.apply_edit(
+                            conn, root, node_id=node_id, role=node["role"], path=action["path"],
+                            content=action["content"], scope=node["scope"], deny_paths=gates["edit"]["deny_paths"],
+                            max_bytes=gates["edit"]["max_bytes"], worktree_root=workdir,
+                            secrets=gates["edit"]["secrets"], worker=worker, at_ms=at_ms,
+                        )
+                        gate = decision
+                        edits = [{"path": decision["path"], "sha256": decision["sha256"], "bytes": decision["bytes"]}]
+                    except DagError as exc:
+                        if exc.code == "edit_denied":
+                            reason = exc.details.get("reason")
+                            gate = {"decision": "deny", "reason": reason, "path": exc.details.get("path"), "error": "edit_denied"}
+                            detail = {"error": "edit_denied", "reason": reason}
+                        else:
+                            detail = {"error": exc.code}
+                        outcome = "failed"
+                elif kind == "exec":
+                    outcome, detail = _exec_action(action, workdir, heartbeat=lambda: _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms), ttl_s=ttl_s)
+                elif kind == "sleep":
+                    seconds = action.get("seconds", 0)
+                    if isinstance(seconds, (int, float)) and seconds > 0:
+                        _sleep_action(seconds, heartbeat=lambda: _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms), ttl_s=ttl_s)
+        except DagError as exc:
+            if exc.code == "stale_fence":
+                return
+            outcome, detail = "failed", {"error": exc.code}
 
         notify = node.get("notify")
         if notify and outcome == "succeeded":
