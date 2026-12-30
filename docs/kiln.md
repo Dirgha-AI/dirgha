@@ -1,6 +1,6 @@
 # Kiln — the live training adapter behind Tinker recipes
 
-<!-- evidence: src/tinker/__tests__/kiln-provider.test.ts; src/cli/subcommands/__tests__/kiln.test.ts -->
+<!-- evidence: src/tinker/__tests__/kiln-provider.test.ts -->
 
 Kiln is the first real `TrainingProvider`: it runs an open-source trainer —
 TRL `SFTTrainer` with PEFT LoRA/QLoRA or full SFT — on a single box, behind
