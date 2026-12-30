@@ -92,6 +92,11 @@ Control:
                                       verify the queue (--json supported)
   guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
                                       explain trace and decision-log verify
+  call <METHOD> <path> [--fresh|--copy] [--json]
+                                      Call the control-plane API; --fresh uses a
+                                      throwaway database, --copy a SQLite snapshot
+  review <patch-file> [--json]        Review a patch (git apply --check, areas,
+                                      required gates) without modifying the tree
 
 Automation:
   automations <list|add|remove|pause|resume|run|tick>
