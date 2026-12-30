@@ -28,6 +28,12 @@ describe("default-deny route classification", () => {
     }
 
     const routes = liveRouteTable();
+    const registered = new Set(routes.map((route) => `${route.method} ${route.pattern}`));
+    for (const [key, declaration] of Object.entries(ROUTE_DECLARATIONS)) {
+      if (declaration.auth === "public" || declaration.auth === "webhook") {
+        assert.ok(registered.has(key), `public/webhook declaration names an unregistered route: ${key}`);
+      }
+    }
     const required = routes.filter((route) => routeAuthMode(route.method, route.pattern) === "identity-required");
     assert.ok(required.length > 200, `most of the ${routes.length}-route table must require identity, got ${required.length}`);
     for (const route of routes) {
@@ -59,10 +65,14 @@ describe("default-deny HTTP behaviour", () => {
       const anonymous = await api(server.baseUrl, "POST", "/api/v1/tokens", { body: { workspaceId: "x", name: "y" } });
       assert.equal(anonymous.status, 401, "writes are denied before body validation");
 
-      for (const path of ["/api/v1/health", "/api/v1/openapi.json", "/api/v1/discovery"]) {
+      for (const path of ["/api/v1/health", "/api/v1/openapi.json", "/api/v1/discovery", "/api/v1/observability/slo"]) {
         const open = await api(server.baseUrl, "GET", path);
         assert.equal(open.status, 200, path);
       }
+      const share = await api(server.baseUrl, "GET", "/api/v1/share/not-a-real-share-token");
+      assert.notEqual(share.status, 401, "share links are public reads");
+      const workspaceSlo = await api(server.baseUrl, "GET", "/api/v1/observability/slo?workspaceId=wsp_x");
+      assert.equal(workspaceSlo.status, 401, "workspace-scoped observability still needs identity");
     });
   });
 
