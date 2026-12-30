@@ -97,6 +97,33 @@ def test_register_from_spec_and_status(conn):
     assert status["total_active"] == 0 and status["total_available"] == 3
 
 
+def test_register_from_spec_is_atomic(conn):
+    bad = {"models": {
+        "good": {"provider": "local", "model": "local-echo", "max_in_flight": 1, "replicas": 1},
+        "bad": {"provider": "local", "model": "local-review", "max_in_flight": 0, "replicas": 1},
+    }}
+    raises("validation_error", swarm_routes.register_from_spec, conn, ROOT_ID, bad)
+    assert conn.execute("SELECT COUNT(*) FROM swarm_routes WHERE root_dag_id=?", (ROOT_ID,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM receipt_log WHERE root_dag_id=?", (ROOT_ID,)).fetchone()[0] == 0
+    non_route = {"models": {"good": {"provider": "local", "model": "local-echo"}, "bad": {"provider": "local", "model": "local-review", "cost_per_1k_tokens_usd": -1}}}
+    raises("validation_error", swarm_routes.register_from_spec, conn, ROOT_ID, non_route)
+    assert conn.execute("SELECT COUNT(*) FROM swarm_routes WHERE root_dag_id=?", (ROOT_ID,)).fetchone()[0] == 0
+    assert len(swarm_routes.register_from_spec(conn, ROOT_ID, ROUTES)) == 2
+
+
+def test_submillisecond_ttl_and_allowed_models_type_are_rejected(conn):
+    swarm_routes.register_route(conn, ROOT_ID, "local-fast", max_in_flight=1, replicas=1, model="local-echo")
+    raises("validation_error", swarm_routes.acquire_slot, conn, ROOT_ID, route="local-fast", attempt_id="att-1", ttl_s=0.0005)
+    raises("validation_error", swarm_routes.acquire_slot, conn, ROOT_ID, route="local-fast", attempt_id="att-1", ttl_s=0)
+    raises("validation_error", swarm_routes.acquire_slot, conn, ROOT_ID, route="local-fast", attempt_id="att-1", ttl_s=True)
+    assert conn.execute("SELECT COUNT(*) FROM swarm_route_slots WHERE root_dag_id=?", (ROOT_ID,)).fetchone()[0] == 0
+    raises("validation_error", swarm_routes.check_model_allowed, "maker", "local-echo", ["local-echo"])
+    raises("validation_error", swarm_routes.check_model_allowed, "maker", "local-echo", {"maker": "local-echo"})
+    raises("validation_error", swarm_routes.select_route, conn, ROOT_ID, role="maker", attempt_id="att-1", role_routes={"maker": ["local-fast"]}, allowed_models=["local-echo"])
+    raises("validation_error", swarm_routes.select_route, conn, ROOT_ID, role="maker", attempt_id="att-1", role_routes={"maker": ["local-fast"]}, allowed_models={"maker": 7})
+    assert conn.execute("SELECT COUNT(*) FROM swarm_route_slots WHERE root_dag_id=?", (ROOT_ID,)).fetchone()[0] == 0
+
+
 def test_cap_refuses_extra_slot_and_release_frees_it(conn):
     swarm_routes.register_route(conn, ROOT_ID, "local-fast", max_in_flight=2, replicas=2, model="local-echo")
     first = swarm_routes.acquire_slot(conn, ROOT_ID, route="local-fast", attempt_id="att-1", at_ms=1000, ttl_s=60)
