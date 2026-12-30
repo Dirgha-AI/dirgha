@@ -65,6 +65,18 @@
 
 ### Added
 
+- **Swarm pre-write edit gate and red/green check.**
+  `packages/orchestrator/src/dag_ctl/swarm_gate.py` adds `validate_edit`
+  (path normalisation, symlink-escape detection under a worktree root, scope
+  globs, deny-list, byte cap and secret scan, first failure wins),
+  `apply_edit` (atomic temp-file + `os.replace` write only on allow, raises
+  `edit_denied` on deny) and `red_green` (runs a command in the base and head
+  directories and passes only when base exits non-zero and head exits 0).
+  Every gate decision lands in `swarm_gate_decisions` and the receipt log;
+  every check lands in `swarm_checks` and the receipt log
+  (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
+  `dag swarm gate edit` and `dag swarm check red-green`).
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
