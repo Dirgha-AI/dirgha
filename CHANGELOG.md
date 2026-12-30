@@ -65,6 +65,17 @@
 
 ### Added
 
+- **Swarm per-route in-flight caps and stable replica assignment.**
+  `packages/orchestrator` gains `swarm_routes` (migration
+  `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
+  Each route registers its model, provider, cost ceiling, `max_in_flight` and
+  `replicas`; `acquire_slot` expires stale slots, refuses the next concurrent
+  slot with `route_cap_exceeded`, and assigns a replica with
+  `sha256("<route>:<attempt_id>") % replicas`; `release_slot` frees the slot
+  idempotently. `select_route` walks a role's route list in order, enforces the
+  role's model allowlist (`model_not_allowed`), and `route_status` reports
+  active and available slots per route.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
