@@ -1,5 +1,5 @@
 /**
- * Cross-turn repeat guard (Ling-Harness port, P0).
+ * Cross-turn repeat guard.
  *
  * Thresholds: nudge at the 3rd uniform output, block the 4th duplicate call,
  * fuse after 8 blocked calls, reset on a successful edit/write. Git
