@@ -41,7 +41,7 @@ function formatRuns(runs: readonly BackgroundAgentRecord[]): string {
 export const backgroundCommand: SlashCommand = {
   name: "background",
   description: "List, attach to or cancel background agent runs: /background [list|attach <id>|cancel <id>]",
-  async execute(args, ctx) {
+  async execute(args, _ctx) {
     const store = new FileDashboardStore();
     const action = (args[0] ?? "list").toLowerCase();
     const runs = store.load();
