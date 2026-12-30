@@ -618,7 +618,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       })();
     },
     trustProject: () => {
-      void controller.trustProject();
+      if (selectedProject) setTrustPromptFor(selectedProject.id);
     },
     restartRuntime: () => {
       void controller.restartRuntime();

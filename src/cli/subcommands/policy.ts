@@ -13,7 +13,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
@@ -38,6 +38,18 @@ import {
   createOfflinePolicyBundle,
   verifyOfflinePolicyBundle,
 } from "../../safety/offline-policy.js";
+import { createGuard, isGuardAction } from "../../safety/guard/engine.js";
+import type { GuardAction } from "../../safety/guard/types.js";
+import {
+  FINDING_TRIAGE_STATES,
+  FindingTriageError,
+  applyFindingTransition,
+  classifyAction,
+  importFindings,
+  type ClassifiedFinding,
+  type ClassifierMode,
+  type FindingTriageState,
+} from "../../safety/classifier.js";
 
 function printPolicyHelp(): void {
   stdout.write(`Usage: dirgha policy <command> [options]
@@ -63,6 +75,14 @@ Commands:
                                       Issue a signed offline policy bundle (expiry + revocation list)
   offline-verify <bundle.json> --pubkey=<issuer.public.pem> [--revoke=<id,id>] [--require-revocation-list] [--json]
                                       Verify an offline bundle at act time; exit 1 when refused
+  classify --tool=<name> --target=<path|command|url> [--action=<a>] [--input=<json>] [--diff=<file|json>] [--mode=observe|enforce] [--json]
+                                      Deterministic auto-review classifier (default observe; errors fail closed)
+  findings import <file> --source=<id> [--json]
+                                      Import attributed SARIF 2.1.0 or JSON findings (schema/size checked)
+  findings list [--state=<${FINDING_TRIAGE_STATES.join("|")}>] [--source=<id>] [--json]
+                                      List imported findings and their triage state
+  findings triage <id> --to=<${FINDING_TRIAGE_STATES.join("|")}> --actor=<who> --reason=<why> [--json]
+                                      Move a finding between triage states (actor + reason recorded)
 `);
 }
 
@@ -70,6 +90,29 @@ function writeFileEnsureDir(filePath: string, content: string, mode?: number): v
   const dir = dirname(filePath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(filePath, content, { encoding: "utf8", ...(mode ? { mode } : {}) });
+}
+
+function findingsStorePath(cwd: string): string {
+  return resolve(cwd, ".dirgha", "findings", "triage.json");
+}
+
+function loadStoredFindings(cwd: string): ClassifiedFinding[] {
+  const file = findingsStorePath(cwd);
+  if (!existsSync(file)) return [];
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as { findings?: unknown };
+  return Array.isArray(parsed.findings) ? (parsed.findings as ClassifiedFinding[]) : [];
+}
+
+function saveStoredFindings(cwd: string, findings: readonly ClassifiedFinding[]): void {
+  const file = findingsStorePath(cwd);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileEnsureDir(tmp, JSON.stringify({ version: 1, findings }, null, 2) + "\n");
+  renameSync(tmp, file);
+}
+
+function flagString(flags: Record<string, string | boolean>, name: string): string | undefined {
+  const value = flags[name];
+  return typeof value === "string" ? value : undefined;
 }
 
 export const policySubcommand: Subcommand = {
@@ -435,6 +478,174 @@ export const policySubcommand: Subcommand = {
         }
       }
       return res.usable ? 0 : 1;
+    }
+
+    if (sub === "classify") {
+      const tool = flagString(flags, "tool");
+      const target = flagString(flags, "target");
+      const actionFlag = flagString(flags, "action");
+      const modeFlag = flagString(flags, "mode");
+      if (!tool || !target) {
+        stderr.write("Usage: dirgha policy classify --tool=<name> --target=<path|command|url> [--action=<a>] [--input=<json>] [--diff=<file|json>] [--mode=observe|enforce] [--json]\n");
+        return 1;
+      }
+      if (actionFlag !== undefined && !isGuardAction(actionFlag)) {
+        stderr.write(`Unknown action: ${actionFlag}\n`);
+        return 1;
+      }
+      let inputs: Record<string, unknown> | undefined;
+      const inputFlag = flagString(flags, "input");
+      if (inputFlag !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(inputFlag);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            throw new Error("must be a JSON object");
+          }
+          inputs = parsed as Record<string, unknown>;
+        } catch (error) {
+          stderr.write(`Invalid --input JSON: ${error instanceof Error ? error.message : String(error)}\n`);
+          return 1;
+        }
+      }
+      let diff: Array<{ path: string }> | undefined;
+      const diffFlag = flagString(flags, "diff");
+      if (diffFlag !== undefined) {
+        try {
+          const raw = existsSync(resolve(ctx.cwd, diffFlag))
+            ? readFileSync(resolve(ctx.cwd, diffFlag), "utf8")
+            : diffFlag;
+          const parsed: unknown = JSON.parse(raw);
+          if (!Array.isArray(parsed)) throw new Error("must be a JSON array of {path}");
+          diff = parsed as Array<{ path: string }>;
+        } catch (error) {
+          stderr.write(`Invalid --diff JSON: ${error instanceof Error ? error.message : String(error)}\n`);
+          return 1;
+        }
+      }
+      const mode: ClassifierMode = modeFlag === "enforce" ? "enforce" : "observe";
+      const result = classifyAction(createGuard({ cwd: ctx.cwd }), {
+        tool,
+        target,
+        ...(actionFlag !== undefined ? { action: actionFlag as GuardAction } : {}),
+        ...(inputs !== undefined ? { inputs } : {}),
+        ...(diff !== undefined ? { diff } : {}),
+        mode,
+      });
+      if (asJson) {
+        stdout.write(JSON.stringify(result, null, 2) + "\n");
+      } else {
+        stdout.write(`Classifier verdict: ${result.verdict.toUpperCase()} (${mode})\n`);
+        stdout.write(`  rationale: ${result.rationale}\n`);
+        stdout.write(`  rules:     ${result.ruleIds.join(", ") || "(none)"}\n`);
+        stdout.write(`  policy:    ${result.policyVersion}\n`);
+        if (result.failClosed) stdout.write(`  failClosed: true\n`);
+      }
+      return mode === "enforce" && result.verdict === "deny" ? 1 : 0;
+    }
+
+    if (sub === "findings") {
+      const action = positionals[1];
+      if (!action || action === "help") {
+        stderr.write("Usage: dirgha policy findings <import <file> --source=<id> | list | triage <id> --to=<state> --actor=<who> --reason=<why>> [--json]\n");
+        return 1;
+      }
+      if (action === "import") {
+        const file = positionals[2];
+        const source = flagString(flags, "source");
+        if (!file || !source) {
+          stderr.write("Usage: dirgha policy findings import <file> --source=<id> [--json]\n");
+          return 1;
+        }
+        const abs = resolve(ctx.cwd, file);
+        if (!existsSync(abs)) {
+          stderr.write(`Findings file not found: ${file}\n`);
+          return 1;
+        }
+        try {
+          const result = importFindings(readFileSync(abs, "utf8"), { source });
+          const existing = loadStoredFindings(ctx.cwd);
+          const byId = new Map(existing.map((f) => [f.id, f]));
+          for (const finding of result.findings) {
+            if (!byId.has(finding.id)) byId.set(finding.id, finding);
+          }
+          const merged = [...byId.values()];
+          saveStoredFindings(ctx.cwd, merged);
+          const summary = {
+            source: result.source,
+            sourceDigest: result.sourceDigest,
+            format: result.format,
+            imported: result.imported,
+            rejected: result.rejected,
+            total: merged.length,
+          };
+          if (asJson) {
+            stdout.write(JSON.stringify(summary, null, 2) + "\n");
+          } else {
+            stdout.write(`Imported ${result.imported} ${result.format} finding(s) from ${result.source} (${result.rejected.length} rejected, ${merged.length} stored)\n`);
+          }
+          return 0;
+        } catch (error) {
+          const message = error instanceof FindingTriageError || error instanceof Error ? error.message : String(error);
+          if (asJson) stdout.write(JSON.stringify({ ok: false, error: { code: "INVALID_ARGUMENT", message } }) + "\n");
+          else stderr.write(`Findings import failed: ${message}\n`);
+          return 1;
+        }
+      }
+      if (action === "list") {
+        const state = flagString(flags, "state");
+        const source = flagString(flags, "source");
+        let findings: ClassifiedFinding[];
+        try {
+          findings = loadStoredFindings(ctx.cwd);
+        } catch {
+          stderr.write(`Findings store is malformed: ${findingsStorePath(ctx.cwd)}\n`);
+          return 1;
+        }
+        if (state !== undefined) findings = findings.filter((f) => f.state === state);
+        if (source !== undefined) findings = findings.filter((f) => f.source === source);
+        if (asJson) {
+          stdout.write(JSON.stringify({ findings }, null, 2) + "\n");
+        } else {
+          stdout.write(`${findings.length} finding(s)\n`);
+          for (const f of findings) {
+            stdout.write(`  ${f.id}  [${f.state}] ${f.severity} ${f.ruleId} ${f.path ?? ""}${f.line ? `:${f.line}` : ""} — ${f.message}\n`);
+          }
+        }
+        return 0;
+      }
+      if (action === "triage") {
+        const id = positionals[2];
+        const to = flagString(flags, "to");
+        const actor = flagString(flags, "actor");
+        const reason = flagString(flags, "reason");
+        if (!id || !to || !actor || !reason) {
+          stderr.write("Usage: dirgha policy findings triage <id> --to=<state> --actor=<who> --reason=<why> [--json]\n");
+          return 1;
+        }
+        try {
+          const findings = loadStoredFindings(ctx.cwd);
+          const { findings: next, updated } = applyFindingTransition(findings, {
+            id,
+            to: to as FindingTriageState,
+            actor,
+            reason,
+          });
+          saveStoredFindings(ctx.cwd, next);
+          if (asJson) {
+            stdout.write(JSON.stringify(updated, null, 2) + "\n");
+          } else {
+            stdout.write(`${updated.id}: ${updated.state}\n`);
+          }
+          return 0;
+        } catch (error) {
+          const message = error instanceof FindingTriageError || error instanceof Error ? error.message : String(error);
+          if (asJson) stdout.write(JSON.stringify({ ok: false, error: { code: "INVALID_ARGUMENT", message } }) + "\n");
+          else stderr.write(`Finding triage failed: ${message}\n`);
+          return 1;
+        }
+      }
+      stderr.write(`Unknown findings action: "${action}"\n`);
+      return 1;
     }
 
     stderr.write(`Unknown policy subcommand: "${sub}"\n`);
