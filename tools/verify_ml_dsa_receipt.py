@@ -9,6 +9,10 @@ needed libraries are present, the BLAKE3 chain hash and the signature itself.
     ed25519:    pk 32 bytes,   sig 64 bytes
     ml-dsa-44:  pk 1312 bytes, sig 2420 bytes   (FIPS 204 pkEncode/sigEncode)
     ml-dsa-65:  pk 1952 bytes, sig 3309 bytes
+    hybrid-ed25519-ml-dsa-44 / hybrid-ed25519-ml-dsa-65:
+                an Ed25519 pair (ed25519_pubkey_hex / ed25519_sig_hex) AND an
+                ML-DSA pair (pq_pubkey_hex / pq_sig_hex) over the same entry_hash;
+                BOTH must verify.
 
 ML-DSA signature checks need a Python FIPS 204 backend (`oqs` / python-oqs with a
 liboqs build that provides ML-DSA, or `dilithium_py`). None is installed on the
@@ -43,6 +47,11 @@ ALG_SIZES = {
     "ed25519": (32, 64),
     "ml-dsa-44": (1312, 2420),
     "ml-dsa-65": (1952, 3309),
+}
+# Hybrid identifiers name both signatures that must verify over the same entry_hash.
+HYBRID_ALGS = {
+    "hybrid-ed25519-ml-dsa-44": "ml-dsa-44",
+    "hybrid-ed25519-ml-dsa-65": "ml-dsa-65",
 }
 OQS_NAMES = {
     "ml-dsa-44": ("ML-DSA-44", "Dilithium2"),
@@ -166,13 +175,114 @@ class Skipped(Exception):
     pass
 
 
-def check_record(record: dict, trusted_pubkey_hex: str | None, backends) -> tuple[str, list[str]]:
+def check_chain_hash(record: dict, kind: str, entry_hash: str) -> str | None:
+    """Return None when the chain hash matches (or blake3 is unavailable), else an error."""
+    try:
+        import blake3
+    except Exception:
+        return None
+    material = dirgha_receipt_material(record) if kind == "dirgha-receipt" else lokahi_entry_material(record)
+    computed = blake3.blake3(material.encode()).hexdigest()
+    if computed != entry_hash:
+        return f"entry_hash mismatch: recomputed {computed[:16]}…"
+    return None
+
+
+def _check_hybrid(
+    record: dict,
+    alg: str,
+    kind: str,
+    trusted_pubkey_hex: str | None,
+    trusted_pq_pubkey_hex: str | None,
+    backends,
+) -> tuple[str, list[str]]:
+    """Verify a hybrid receipt: Ed25519 and ML-DSA over the same entry_hash, both must verify."""
+    notes: list[str] = []
+    pq_alg = HYBRID_ALGS[alg]
+    ed_pk_len, ed_sig_len = ALG_SIZES["ed25519"]
+    pq_pk_len, pq_sig_len = ALG_SIZES[pq_alg]
+
+    if trusted_pubkey_hex is not None:
+        ed_public_key = canonical_hex(trusted_pubkey_hex)
+        if ed_public_key is None:
+            return "invalid", ["--pubkey-hex is not canonical lowercase hex"]
+    else:
+        ed_public_key = canonical_hex(record.get("ed25519_pubkey_hex"))
+        notes.append("NOTE: checking the Ed25519 half under the embedded key (self-consistency only); pass --pubkey-hex to anchor trust")
+    if trusted_pq_pubkey_hex is not None:
+        pq_public_key = canonical_hex(trusted_pq_pubkey_hex)
+        if pq_public_key is None:
+            return "invalid", ["--pq-pubkey-hex is not canonical lowercase hex"]
+    else:
+        pq_public_key = canonical_hex(record.get("pq_pubkey_hex"))
+        notes.append("NOTE: checking the ML-DSA half under the embedded key (self-consistency only); pass --pq-pubkey-hex to anchor trust")
+
+    ed_signature = canonical_hex(record.get("ed25519_sig_hex"))
+    pq_signature = canonical_hex(record.get("pq_sig_hex"))
+    entry_hash = record.get("entry_hash")
+    if ed_public_key is None or ed_signature is None or not isinstance(entry_hash, str):
+        return "invalid", notes + ["ed25519_pubkey_hex/ed25519_sig_hex/entry_hash missing or not canonical hex"]
+    if pq_public_key is None or pq_signature is None:
+        return "invalid", notes + ["pq_pubkey_hex/pq_sig_hex missing or not canonical hex on a hybrid receipt"]
+    if len(ed_public_key) != ed_pk_len:
+        return "invalid", notes + [f"ed25519 public key must be {ed_pk_len} bytes, got {len(ed_public_key)}"]
+    if len(ed_signature) != ed_sig_len:
+        return "invalid", notes + [f"ed25519 signature must be {ed_sig_len} bytes, got {len(ed_signature)}"]
+    if len(pq_public_key) != pq_pk_len:
+        return "invalid", notes + [f"{pq_alg} public key must be {pq_pk_len} bytes, got {len(pq_public_key)}"]
+    if len(pq_signature) != pq_sig_len:
+        return "invalid", notes + [f"{pq_alg} signature must be {pq_sig_len} bytes, got {len(pq_signature)}"]
+
+    try:
+        import blake3  # noqa: F401
+    except Exception:
+        notes.append("SKIP: python blake3 module unavailable, entry_hash not recomputed")
+    hash_error = check_chain_hash(record, kind, entry_hash)
+    if hash_error is not None:
+        return "invalid", notes + [hash_error]
+
+    message = entry_hash.encode()
+    # Half 1: Ed25519. A failure here is a definite invalid receipt.
+    try:
+        import cryptography  # noqa: F401
+
+        ed_ok = ed25519_verify(ed_public_key, message, ed_signature)
+    except Exception as error:
+        return "unchecked", notes + [f"Ed25519 backend unavailable: {error}"]
+    if not ed_ok:
+        return "invalid", notes + ["ed25519 signature does not verify (hybrid requires both halves)"]
+    notes.append("ed25519 half verified via cryptography")
+
+    # Half 2: ML-DSA. No backend means unchecked (structure ok, crypto not checked), never verified.
+    backend_name, ml_verify = backends
+    if ml_verify is None:
+        return "unchecked", notes + [
+            f"no ML-DSA backend installed (oqs / dilithium_py); {pq_alg} half NOT checked (hybrid is not verified)"
+        ]
+    try:
+        pq_ok = ml_verify(pq_alg, pq_public_key, message, pq_signature)
+    except Exception as error:
+        return "unchecked", notes + [f"signature backend unavailable: {error}"]
+    if not pq_ok:
+        return "invalid", notes + [f"{pq_alg} signature does not verify (hybrid requires both halves)"]
+    notes.append(f"ML-DSA half verified via {backend_name}")
+    return "verified", notes
+
+
+def check_record(
+    record: dict,
+    trusted_pubkey_hex: str | None,
+    backends,
+    trusted_pq_pubkey_hex: str | None = None,
+) -> tuple[str, list[str]]:
     """Return (status, notes). status: verified | invalid | unchecked."""
     notes: list[str] = []
     kind = record_kind(record)
     if kind is None:
         return "invalid", ["unrecognised record shape (neither dirgha receipt nor lokahi audit entry)"]
     alg = record.get("alg") or "ed25519"
+    if alg in HYBRID_ALGS:
+        return _check_hybrid(record, alg, kind, trusted_pubkey_hex, trusted_pq_pubkey_hex, backends)
     if alg not in ALG_SIZES:
         return "invalid", [f"unknown alg {alg!r}"]
     pk_len, sig_len = ALG_SIZES[alg]
@@ -195,14 +305,13 @@ def check_record(record: dict, trusted_pubkey_hex: str | None, backends) -> tupl
 
     # Chain hash (skipped honestly when blake3 is unavailable).
     try:
-        import blake3
+        import blake3  # noqa: F401
     except Exception:
         notes.append("SKIP: python blake3 module unavailable, entry_hash not recomputed")
     else:
-        material = dirgha_receipt_material(record) if kind == "dirgha-receipt" else lokahi_entry_material(record)
-        computed = blake3.blake3(material.encode()).hexdigest()
-        if computed != entry_hash:
-            return "invalid", notes + [f"entry_hash mismatch: recomputed {computed[:16]}…"]
+        hash_error = check_chain_hash(record, kind, entry_hash)
+        if hash_error is not None:
+            return "invalid", notes + [hash_error]
 
     # Signature over the entry_hash bytes (context b"" for ML-DSA, per the Rust signers).
     message = entry_hash.encode()
@@ -239,7 +348,8 @@ def load_records(path: str) -> list[dict]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="+", help="receipt/audit JSONL (or JSON array) files")
-    parser.add_argument("--pubkey-hex", default=None, help="expected signer public key, canonical lowercase hex")
+    parser.add_argument("--pubkey-hex", default=None, help="expected signer public key (Ed25519 half for hybrid), canonical lowercase hex")
+    parser.add_argument("--pq-pubkey-hex", default=None, help="expected ML-DSA signer public key for hybrid receipts, canonical lowercase hex")
     args = parser.parse_args(argv)
 
     backends = ml_dsa_backend()
@@ -247,7 +357,7 @@ def main(argv: list[str]) -> int:
     saw_invalid = saw_unchecked = False
     for path in args.paths:
         for index, record in enumerate(load_records(path)):
-            status, notes = check_record(record, args.pubkey_hex, backends)
+            status, notes = check_record(record, args.pubkey_hex, backends, args.pq_pubkey_hex)
             saw_invalid |= status == "invalid"
             saw_unchecked |= status == "unchecked"
             print(f"{path}#{index} alg={record.get('alg') or 'ed25519'} status={status}")
