@@ -9,6 +9,15 @@ import { randomUUID } from "node:crypto";
 import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
+
+/** Prompt only while the readline interface is open; a turn can finish after EOF closed it. */
+function promptIfOpen(rl: ReturnType<typeof createInterface>): void {
+  try {
+    rl.prompt();
+  } catch {
+    // Closed between the turn ending and the next prompt; nothing to prompt.
+  }
+}
 import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { TurnDiffTracker } from "../diff/last-turn.js";
@@ -332,7 +341,7 @@ let activeSessionId: string = sessionId;
     terminal: true,
     prompt: promptText(),
   });
-  rl.prompt();
+  promptIfOpen(rl);
 
   // ESC key handling in readline mode: abort in-flight turn or clear input.
   // Plain/screen-reader mode keeps canonical line input (no raw mode or
@@ -388,7 +397,7 @@ let activeSessionId: string = sessionId;
 
   const emitStatus = (message: string): void => {
     process.stdout.write(style(currentTheme.muted, `\n${message}\n`));
-    rl.prompt();
+    promptIfOpen(rl);
   };
 
   // Load the project primer once at boot. We walk up from cwd for
@@ -442,7 +451,7 @@ let activeSessionId: string = sessionId;
     try {
       const line = raw.trim();
       if (line.length === 0) {
-        rl.prompt();
+        promptIfOpen(rl);
         return;
       }
 
@@ -555,7 +564,7 @@ let activeSessionId: string = sessionId;
             `\n  slash error: ${e instanceof Error ? e.message : String(e)}\n`,
           );
         }
-        rl.prompt();
+        promptIfOpen(rl);
         return;
       }
 
@@ -789,7 +798,7 @@ let activeSessionId: string = sessionId;
         process.once("SIGINT", gracefulShutdown);
         abortRef.current = null;
       }
-      rl.prompt();
+      promptIfOpen(rl);
     } finally {
       isProcessing = false;
       const queued = pendingLoopPrompts.shift();
