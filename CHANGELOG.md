@@ -459,6 +459,19 @@
 
 ### Fixed
 
+- **`dirgha models --json` stays one machine-readable envelope.** `models
+  refresh --json` printed the human `fetching N providers…` line on stdout
+  before its JSON and returned a raw cache object; `models cache --json` also
+  returned a raw object, and `models default --json` ignored `--json`
+  entirely. All three now emit the standard `{ ok, data | error }` envelope on
+  stdout only (`AUTH_REQUIRED`/`ENGINE_UNAVAILABLE`/`NOT_FOUND`/
+  `INVALID_ARGUMENT` failures on stdout, nothing on stderr in `--json` mode),
+  `models refresh` exits 1 when every provider fetch fails (offline) instead
+  of claiming success, and the provider fetch resolves `globalThis.fetch` at
+  call time so an installed offline guard is honoured. `models --help` now
+  documents `refresh`, `cache` and `--json`. Tests:
+  `src/cli/subcommands/__tests__/models.test.ts`.
+
 - **`dirgha ask` validates its flags and returns usage exit code 2.** Unknown
   flags were silently ignored, so `dirgha ask --output-format json "…"`
   produced a text stream instead of rejecting the flag (the message now points

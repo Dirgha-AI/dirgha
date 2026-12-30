@@ -174,7 +174,7 @@ async function runList(json: boolean, query: string, interactive: boolean): Prom
   return 0;
 }
 
-async function runDefault(id: string | undefined, cwd: string): Promise<number> {
+async function runDefault(id: string | undefined, cwd: string, json: boolean): Promise<number> {
   if (!id) {
     const cfg = await readConfig();
     const { loadConfig } = await import('../config.js');
@@ -192,6 +192,16 @@ async function runDefault(id: string | undefined, cwd: string): Promise<number> 
         ? `${present} set`
         : `${envVars[0]} missing; run \`dirgha models default <id>\` or pass \`-m <id>\``;
     }
+    if (json) {
+      const source =
+        typeof cfg.model === 'string' && cfg.model.length > 0
+          ? configPath()
+          : process.env.DIRGHA_MODEL
+            ? 'DIRGHA_MODEL'
+            : 'built-in default';
+      emitJson(ok({ model: current, provider, keyStatus, source }));
+      return 0;
+    }
     stdout.write(`${current}\n`);
     stderr.write(`  provider ${provider} — ${keyStatus}\n`);
     if (typeof cfg.model === 'string' && cfg.model.length > 0) {
@@ -206,20 +216,36 @@ async function runDefault(id: string | undefined, cwd: string): Promise<number> 
   }
   const resolved = resolveModelSelection(id, buildModelCatalogue());
   if (resolved.kind === 'ambiguous') {
-    stderr.write(`${formatAmbiguousModelError(id, resolved.candidates, resolved.total)}\n`);
+    const message = formatAmbiguousModelError(id, resolved.candidates, resolved.total);
+    if (json) {
+      emitJson(fail('INVALID_ARGUMENT', message, 'pass a longer model id'));
+      return 2;
+    }
+    stderr.write(`${message}\n`);
     return 2;
   }
   const target = resolved.kind === 'exact' || resolved.kind === 'unique' ? resolved.id : id;
   const match = PRICES.find(p => p.model === target);
-  if (!match) {
-    stderr.write(`${target} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
-  } else if (match.retired) {
-    stderr.write(`warning: ${target} is no longer offered by ${match.provider}; pick a live model (for example nvidia/nemotron-3.5-lightning:free).\n`);
-  }
+  const warning = !match
+    ? `${target} is not in the catalogue. Models with no route will still work if the provider accepts it.`
+    : match.retired
+      ? `warning: ${target} is no longer offered by ${match.provider}; pick a live model (for example nvidia/nemotron-3.5-lightning:free).`
+      : undefined;
   const cfg = await readConfig();
   cfg.model = target;
   await writeConfig(cfg);
   await recordRecentModel(target);
+  if (json) {
+    emitJson(ok({
+      model: target,
+      provider: match?.provider ?? null,
+      matched: Boolean(match),
+      retired: match?.retired === true,
+      ...(warning ? { warning } : {}),
+    }));
+    return 0;
+  }
+  if (warning) stderr.write(`${warning}\n`);
   stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${target}${match ? ` (${match.provider})` : ''}\n`);
   return 0;
 }
@@ -308,9 +334,11 @@ function runInfo(id: string, json: boolean): number {
 function usage(): string {
   return [
     'usage:',
-    '  dirgha models list [query] [--no-pick]   (TTY: type-to-filter picker; Enter sets the default)',
-    '  dirgha models default [modelId]',
-    '  dirgha models info <modelId>',
+    '  dirgha models list [query] [--no-pick] [--json]   (TTY: type-to-filter picker; Enter sets the default)',
+    '  dirgha models default [modelId] [--json]',
+    '  dirgha models info <modelId> [--json]',
+    '  dirgha models refresh [--json]           Fetch live model ids from configured providers',
+    '  dirgha models cache [--json]             Show the cached live catalogue',
     '  dirgha models route [--task code|review|plan|chat|vision|long-context|tools]',
     '                      [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]',
     '                      [--max-input-price N] [--max-output-price N] [--provider P]',
@@ -472,31 +500,50 @@ async function runRefresh(jsonOut: boolean): Promise<number> {
     apiKey: process.env[p.envVars[0]],
   })).filter(t => t.baseUrl && t.apiKey);
   if (targets.length === 0) {
-    stderr.write(style(defaultTheme.muted, '(no provider keys present in env / pool — set at least one with `dirgha login --provider=...`)\n'));
+    if (jsonOut) {
+      emitJson(fail('AUTH_REQUIRED', 'no provider keys present in env / pool', 'set at least one with `dirgha login --provider=...`'));
+    } else {
+      stderr.write(style(defaultTheme.muted, '(no provider keys present in env / pool — set at least one with `dirgha login --provider=...`)\n'));
+    }
     return 1;
   }
-  stdout.write(style(defaultTheme.muted, `fetching ${targets.length} provider${targets.length === 1 ? '' : 's'} in parallel…\n`));
+  if (!jsonOut) {
+    stdout.write(style(defaultTheme.muted, `fetching ${targets.length} provider${targets.length === 1 ? '' : 's'} in parallel…\n`));
+  }
   const cache = await refreshAllModels({ providers: targets });
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
   await writeCache(CACHE_PATH, cache);
-  if (jsonOut) { stdout.write(`${JSON.stringify(cache)}\n`); return 0; }
+  const allFailed = cache.providers.length > 0 && cache.providers.every(p => Boolean(p.error));
+  if (jsonOut) {
+    if (allFailed) {
+      const reasons = cache.providers.map(p => `${p.name}: ${p.error}`).join('; ');
+      emitJson(fail('ENGINE_UNAVAILABLE', `no provider catalogue could be fetched: ${reasons}`, 'check network access and provider keys, then retry'));
+      return 1;
+    }
+    emitJson(ok(cache));
+    return 0;
+  }
   stdout.write(style(defaultTheme.accent, `\n${cache.totalModels} models across ${cache.providers.length} providers\n`));
   for (const p of cache.providers) {
     const tag = p.error ? style(defaultTheme.danger, `error: ${p.error}`) : style(defaultTheme.success, `${p.models.length} models`);
     stdout.write(`  ${p.name.padEnd(14)}  ${tag}\n`);
   }
   stdout.write(style(defaultTheme.muted, `\ncached at ${CACHE_PATH}\n`));
-  return 0;
+  return allFailed ? 1 : 0;
 }
 
 async function runCacheShow(jsonOut: boolean): Promise<number> {
   const cache = await readCache(CACHE_PATH);
   if (!cache) {
-    stderr.write(style(defaultTheme.muted, '(no cache yet — run `dirgha models refresh`)\n'));
+    if (jsonOut) {
+      emitJson(fail('NOT_FOUND', 'no cached model catalogue', 'run `dirgha models refresh`'));
+    } else {
+      stderr.write(style(defaultTheme.muted, '(no cache yet — run `dirgha models refresh`)\n'));
+    }
     return 1;
   }
   const fresh = isCacheFresh(cache, CACHE_TTL_MS);
-  if (jsonOut) { stdout.write(`${JSON.stringify({ ...cache, fresh })}\n`); return 0; }
+  if (jsonOut) { emitJson(ok({ ...cache, fresh })); return 0; }
   stdout.write(style(defaultTheme.accent, `Models cache (${fresh ? 'fresh' : 'stale, refresh recommended'})\n`));
   stdout.write(style(defaultTheme.muted, `fetched: ${cache.fetchedAt}\n`));
   for (const p of cache.providers) {
@@ -534,13 +581,14 @@ export const modelsSubcommand: Subcommand = {
     if (op === 'default') {
       if (isHelp(arg)) {
         stdout.write(
-          'usage: dirgha models default [modelId]\n' +
+          'usage: dirgha models default [modelId] [--json]\n' +
             '  With no id, prints the resolved default model, its provider and key status.\n' +
-            '  With an id, persists it to ~/.dirgha/config.json.\n',
+            '  With an id, persists it to ~/.dirgha/config.json.\n' +
+            '  With --json, prints one { ok, data | error } envelope on stdout.\n',
         );
         return 0;
       }
-      return runDefault(arg, ctx.cwd);
+      return runDefault(arg, ctx.cwd, json);
     }
     if (op === 'info') {
       if (isHelp(arg)) {
