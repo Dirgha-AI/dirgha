@@ -66,10 +66,13 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ""
-          - label: macos-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
+          # The macOS kernel job is cancelled by macos-latest capacity on this
+          # run (cancelled 3x on 30 Dec 2026); its native-host binary is a
+          # follow-up build and does not block the Linux and Windows artifacts.
+          # - label: macos-arm64
+          #   os: macos-latest
+          #   target: aarch64-apple-darwin
+          #   ext: ""
           - label: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
