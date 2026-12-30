@@ -72,7 +72,10 @@ DIRGHA_DATABASE_URL=postgres://dirgha:password@db.internal:5432/dirgha \
   in `dirgha_schema_migrations`; the Postgres schema is translated from the same
   array, not maintained as a second copy.
 - An unreachable database is a named startup error (exit `78`). There is no
-  silent fallback to SQLite.
+  silent fallback to SQLite. Migrations run at startup under an advisory lock;
+  a single dispatch is capped by the connect timeout, attempts and
+  `DIRGHA_POSTGRES_STATEMENT_TIMEOUT_MS` (plus 5 s), so raise the statement
+  timeout on a populated database before a long backfill migration.
 - One pg connection per process, synchronous facade over the existing
   repository. Process-local coordination (rate limits, SSE fan-out, schedulers)
   is unchanged, so this is a single-replica store, not HA. The Helm chart still

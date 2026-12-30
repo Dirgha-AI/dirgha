@@ -104,11 +104,14 @@ parentPort?.on("message", async (message: WorkerRequest) => {
       return;
     }
     const sql = message.sql as string;
+    const isBareBegin = /^\s*BEGIN\b/i.test(sql);
+    const isBareCommitOrRollback = /^\s*(COMMIT|ROLLBACK)\s*;?\s*$/i.test(sql);
+    const isBareRollback = /^\s*ROLLBACK\s*;?\s*$/i.test(sql);
     if (txBroken) {
-      if (/^\s*(ROLLBACK|BEGIN)\b/i.test(sql)) {
+      if (isBareRollback || isBareBegin) {
         txBroken = false;
         txActive = false;
-        if (/^\s*ROLLBACK\b/i.test(sql)) {
+        if (isBareRollback) {
           finish({ ok: true, rows: [], rowCount: 0 });
           return;
         }
@@ -128,8 +131,10 @@ parentPort?.on("message", async (message: WorkerRequest) => {
       typeof value === "boolean" ? (value ? 1 : 0) : value === undefined ? null : value,
     );
     const result = params.length > 0 ? await active.query(sql, params) : await active.query(sql);
-    if (/^\s*BEGIN\b/i.test(sql)) txActive = true;
-    else if (/^\s*(COMMIT|ROLLBACK)\b/i.test(sql)) txActive = false;
+    // `ROLLBACK TO <savepoint>` keeps the outer transaction open; only a bare
+    // COMMIT/ROLLBACK closes it.
+    if (isBareBegin) txActive = true;
+    else if (isBareCommitOrRollback) txActive = false;
     if (Array.isArray(result)) {
       finish({ ok: true, rows: [], rowCount: 0 });
     } else {
