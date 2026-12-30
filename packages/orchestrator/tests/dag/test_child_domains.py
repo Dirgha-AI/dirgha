@@ -178,7 +178,7 @@ def test_concurrent_carvings_are_atomic_root_debits(pg_env):
     import psycopg
     gate = threading.Barrier(2)
     def attempt(request):
-        with psycopg.connect(pg_env.dsn, user=pg_env.role, autocommit=True) as conn:
+        with psycopg.connect(pg_env.dsn, user=pg_env.role, password=pg_env.password, autocommit=True) as conn:
             pg_env.set_role(conn)
             _scope(conn, ROOT)
             gate.wait()
@@ -231,9 +231,8 @@ def pg_env():
         pytest.skip("real PostgreSQL integration requires DAG_TEST_POSTGRES_URL")
     psycopg = pytest.importorskip("psycopg")
     from psycopg import sql
-    from psycopg.conninfo import conninfo_to_dict, make_conninfo
-    name, role = "dag_f03_" + uuid4().hex, "dag_f03_" + uuid4().hex
-    info = conninfo_to_dict(dsn)
+    from psycopg.conninfo import make_conninfo
+    name, role, password = ("dag_f03_" + uuid4().hex for _ in range(3))
     test_dsn = make_conninfo(dsn, dbname=name)
     admin = psycopg.connect(dsn, autocommit=True)
     conn = tenant = None
@@ -241,18 +240,18 @@ def pg_env():
     try:
         conn = psycopg.connect(test_dsn)
         conn.execute(MIGRATION.read_text())
-        conn.execute(sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS").format(sql.Identifier(role)))
+        conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS").format(sql.Identifier(role), sql.Literal(password)))
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA dag_tenant TO {}").format(sql.Identifier(role)))
         for table in ("roots", "domains", "domain_paths", "child_edges"): conn.execute(sql.SQL("GRANT SELECT ON TABLE dag_tenant.{} TO {}").format(sql.Identifier(table), sql.Identifier(role)))
         for function in ("register_root", "register_child"): conn.execute(sql.SQL("GRANT EXECUTE ON FUNCTION dag_tenant.{}(jsonb) TO {}").format(sql.Identifier(function), sql.Identifier(role)))
         conn.commit()  # Make the cluster role visible to the separate restricted connection.
-        tenant = psycopg.connect(test_dsn, user=role)
+        tenant = psycopg.connect(test_dsn, user=role, password=password)
         def set_role(connection):
             connection.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
         set_role(tenant)
         _scope(conn, ROOT)
         _scope(tenant, ROOT)
-        yield SimpleNamespace(conn=conn, tenant=tenant, dsn=test_dsn, role=role, set_role=set_role)
+        yield SimpleNamespace(conn=conn, tenant=tenant, dsn=test_dsn, role=role, password=password, set_role=set_role)
     finally:
         for connection in filter(None, (tenant, conn)): connection.close()
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
