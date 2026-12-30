@@ -1,5 +1,5 @@
 /**
- * Background shell tools (Ling-Harness port, P0).
+ * Background shell tools.
  *
  * Covers detached spawn, process-group lingering, incremental status tail,
  * completion notification projection, stop, concurrency cap and TTL sweep.
@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BgShellManager, shellBgStatusTool, shellBgStopTool } from "../shell-bg.js";
+import { BgShellManager, shellBgStatusTool, shellBgStopTool, shellBgTool } from "../shell-bg.js";
 import type { ToolContext } from "../registry.js";
 
 const dirs: string[] = [];
@@ -183,5 +183,26 @@ describe("shell_bg tool surface", () => {
     expect(stopped.isError).toBe(false);
     expect(stopped.content).toContain("state=stopped");
     start.defaultBgShellManager.reset();
+  });
+});
+
+describe("shell_bg resource bounds", () => {
+  it("refuses to start when a sandbox policy is enabled", async () => {
+    const sandboxed = { ...ctx(), sandboxMode: "strict" } as unknown as ToolContext;
+    const result = await shellBgTool.execute({ command: "echo hi" }, sandboxed);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(/refused/i);
+  });
+
+  it("prunes delivered terminal tasks once the tracked cap is passed", async () => {
+    const m = manager({ maxActive: 40 });
+    for (let batch = 0; batch < 14; batch += 1) {
+      for (let i = 0; i < 20; i += 1) {
+        m.start({ sessionId: "bg-prune", command: "true", cwd: process.cwd() });
+      }
+      await waitFor(() => m.activeCount() === 0, "batch to finish", 15_000);
+      m.drainNotifications("bg-prune");
+    }
+    expect(m.trackedCount()).toBeLessThanOrEqual(256);
   });
 });

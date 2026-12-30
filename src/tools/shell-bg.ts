@@ -1,5 +1,5 @@
 /**
- * Background shell tools (Ling-Harness port, P0).
+ * Background shell tools.
  *
  * `shell_bg` starts a detached process group and returns immediately with a
  * task id and an output file; `shell_bg_status` reports state plus an
@@ -29,6 +29,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Tool, ToolContext } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
+import { isSandboxEnabled, policyFromContext, sandboxRefusal } from "../safety/sandbox/policy.js";
 
 export type BgShellState = "running" | "lingering" | "done" | "failed" | "stopped";
 
@@ -55,6 +56,7 @@ interface BgShellTask extends BgShellTaskInfo {
 }
 
 const MAX_BG_SHELLS = 32;
+const MAX_TRACKED_TASKS = 256;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const LINGER_POLL_MS = 50;
 const LINGER_MAX_WAIT_MS = 5 * 60 * 1000;
@@ -132,6 +134,10 @@ export class BgShellManager {
     this.lingerPollMs = options.lingerPollMs ?? LINGER_POLL_MS;
   }
 
+  trackedCount(): number {
+    return this.tasks.size;
+  }
+
   activeCount(): number {
     let active = 0;
     for (const task of this.tasks.values()) {
@@ -179,6 +185,7 @@ export class BgShellManager {
     command: string;
     cwd: string;
     timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
   }): BgShellTaskInfo {
     if (!this.sweptSessions.has(options.sessionId)) {
       this.sweptSessions.add(options.sessionId);
@@ -207,12 +214,14 @@ export class BgShellManager {
           detached: true,
           stdio: ["ignore", fd, fd],
           windowsHide: true,
+          ...(options.env !== undefined ? { env: options.env } : {}),
         });
       } else {
         child = spawn("/bin/sh", ["-c", options.command], {
           cwd,
           detached: true,
           stdio: ["ignore", fd, fd],
+          ...(options.env !== undefined ? { env: options.env } : {}),
         });
       }
     } finally {
@@ -285,6 +294,23 @@ export class BgShellManager {
     task.timer = undefined;
     task.lingerTimer = undefined;
     task.finishedAt = task.finishedAt ?? new Date().toISOString();
+    this.prune();
+  }
+
+  /** Drop the oldest already-delivered terminal tasks so a long session
+   * cannot leak the task map for its whole lifetime. */
+  private prune(): void {
+    const excess = this.tasks.size - MAX_TRACKED_TASKS;
+    if (excess <= 0) return;
+    const removable = [...this.tasks.values()]
+      .filter(
+        (task) =>
+          task.state !== "running" &&
+          task.state !== "lingering" &&
+          (task.consumed || task.delivered),
+      )
+      .sort((a, b) => (a.finishedAt ?? "").localeCompare(b.finishedAt ?? ""));
+    for (const task of removable.slice(0, excess)) this.tasks.delete(task.id);
   }
 
   private taskFor(sessionId: string, taskId: string): BgShellTask {
@@ -408,10 +434,15 @@ export const shellBgTool: Tool = {
     }
     const cwd = typeof input.cwd === "string" ? resolve(ctx.cwd, input.cwd) : ctx.cwd;
     try {
+      const policy = policyFromContext(ctx);
+      if (isSandboxEnabled(policy)) {
+        return { content: sandboxRefusal(policy, ctx.sandbox), isError: true };
+      }
       const info = defaultBgShellManager.start({
         sessionId: ctx.sessionId,
         command: input.command,
         cwd,
+        env: ctx.env,
         ...(typeof input.timeoutMs === "number" && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
           ? { timeoutMs: Math.floor(input.timeoutMs) }
           : {}),
