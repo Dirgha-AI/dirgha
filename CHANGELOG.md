@@ -281,6 +281,7 @@
   `src/safety/guard/__tests__/call-inputs.test.ts`,
   `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
   `tool-allowlist.test.ts`.
+
 ### Changed
 
 - **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.

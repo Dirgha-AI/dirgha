@@ -35,8 +35,9 @@ describe("maskGuardString", () => {
     expect(maskGuardString("card 4111 1111 1111 1111").value).toBe("card [CARD]");
   });
 
-  it("does not mask a non-Luhn digit string as a card", () => {
-    const { value } = maskGuardString("order 1234 5678 9012 3456");
+  it("does not mask a non-Luhn 16-digit string as a card", () => {
+    const { value } = maskGuardString("order 1234567890123456");
+    expect(value).toBe("order 1234567890123456");
     expect(value).not.toContain("[CARD]");
   });
 
