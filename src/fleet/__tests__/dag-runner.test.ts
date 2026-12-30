@@ -27,6 +27,7 @@ function fakeDag(overrides: { claimError?: boolean } = {}): { exec: DagExec; cal
       return ok({ lease_id: "lease-1", node_id: "n1", owner: "crew:w", fence_token: 7, expires_at_ms: 1000, acquired_at_ms: 1, ttl_s: 300, paths: [] });
     }
     if (command.startsWith("lease release")) return ok({ lease_id: "lease-1", node_state: "review", released_at_ms: 2 });
+    if (command.startsWith("lease renew")) return ok({ lease_id: "lease-1", fence_token: 7, expires_at_ms: 2 });
     if (command.startsWith("evidence seal")) return ok({ evidence_id: "evidence-abc", content_sha256: "sha256:" + "2".repeat(64), kind: "other" });
     if (command.startsWith("receipt verify")) return ok({ root_dag_id: "root", receipts: 3, head_sha256: null, verified: true });
     return fail("unknown_command", `unexpected command ${command}`);
@@ -88,6 +89,27 @@ describe("fleet launch through the Task DAG", () => {
     const release = calls.find((c) => c.args.includes("release"));
     expect(release?.args).toContain("--fence-token");
     expect(release?.args).toContain("review");
+  });
+
+  it("releases a lost worker's lease to the terminal failed state, not back to the queue", async () => {
+    const { exec, calls } = fakeDag();
+    const stateDir = mkdtempSync(join(tmpdir(), "fleet-dag-state-"));
+    const runtime = await prepareFleetDag({
+      dag: { stateDir, rootId: "fleet-root", exec },
+      runId: "run1",
+      goalSlug: "ship-it",
+      subtasks: [{ id: "a", title: "A", task: "do a", type: "code" }],
+      repoRoot: "/work/repo",
+    });
+    const agent = agentFor("a", "do a");
+    await claimWorkerLease(runtime, agent, "ship-it");
+    agent.status = "lost";
+    agent.error = "HOST-UNREACHABLE";
+    await settleWorkerLease(runtime, agent);
+    expect(agent.dag?.leaseReleased).toBe(true);
+    const release = calls.find((c) => c.args.includes("release"));
+    expect(release?.args[release.args.length - 1]).toBe("failed");
+    expect(runtime.heartbeats?.size).toBe(0);
   });
 
   it("fails closed when the lease cannot be claimed", async () => {

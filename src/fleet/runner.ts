@@ -289,7 +289,8 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
       rootId: dag.rootId,
       nodes: Object.fromEntries(dag.nodes),
       evidenceIds: [...dag.evidenceIds],
-      receiptsVerified: verified.verified === true,
+      // An empty chain is not evidence of a verified run: require at least one receipt.
+      receiptsVerified: verified.verified === true && verified.receipts > 0,
     };
   }
 
@@ -319,6 +320,10 @@ export interface FleetDagRuntime {
   /** subtask id → DAG node id */
   nodes: Map<string, string>;
   evidenceIds: string[];
+  /** subtask id → lease heartbeat timer while the worker runs. */
+  heartbeats?: Map<string, ReturnType<typeof setInterval>>;
+  /** subtask id → why the last heartbeat renewal failed (the worker is aborted on it). */
+  heartbeatErrors?: Map<string, string>;
 }
 
 export function fleetWorkerId(goalSlug: string, subtaskId: string): string {
@@ -371,6 +376,8 @@ export async function prepareFleetDag(args: {
     ttlSeconds: args.dag.ttlSeconds ?? 300,
     nodes,
     evidenceIds: [],
+    heartbeats: new Map(),
+    heartbeatErrors: new Map(),
   };
 }
 
@@ -395,12 +402,41 @@ export async function claimWorkerLease(dag: FleetDagRuntime, agent: FleetAgent, 
     leaseId: lease.lease_id,
     fenceToken: lease.fence_token,
   };
+  // Renew the lease while the worker runs: a run outliving the TTL would otherwise
+  // lose its lease mid-task and be reclaimable by a second worker.
+  const interval = Math.max(1000, Math.floor((dag.ttlSeconds * 1000) / 3));
+  const timer = setInterval(() => {
+    void dag.plane
+      .renewLease(lease.lease_id, lease.fence_token, dag.ttlSeconds)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        dag.heartbeatErrors?.set(agent.id, message);
+        clearInterval(timer);
+        dag.heartbeats?.delete(agent.id);
+        if (agent.status === "running") {
+          agent.status = "failed";
+          agent.error = `lease renewal failed: ${message}`;
+        }
+      });
+  }, interval);
+  timer.unref?.();
+  dag.heartbeats?.set(agent.id, timer);
 }
 
 /** Seal the worker's evidence bundle, then release its lease under the same fence. */
 export async function settleWorkerLease(dag: FleetDagRuntime, agent: FleetAgent): Promise<void> {
   const record = agent.dag;
   if (!record) return;
+  const timer = dag.heartbeats?.get(agent.id);
+  if (timer) {
+    clearInterval(timer);
+    dag.heartbeats?.delete(agent.id);
+  }
+  const heartbeatError = dag.heartbeatErrors?.get(agent.id);
+  if (heartbeatError && agent.status === "completed") {
+    agent.status = "failed";
+    agent.error = `lease renewal failed: ${heartbeatError}`;
+  }
   try {
     const identity = ensureWorkerIdentity(record.workerId);
     const evidence = await sealWorkerEvidence(dag.plane, {
@@ -416,19 +452,29 @@ export async function settleWorkerLease(dag: FleetDagRuntime, agent: FleetAgent)
     });
     record.evidenceId = evidence.evidence_id;
     dag.evidenceIds.push(evidence.evidence_id);
-    if (record.leaseId !== undefined && record.fenceToken !== undefined) {
-      await dag.plane.release(
-        record.leaseId,
-        record.fenceToken,
-        agent.status === "completed" ? "review" : "queued",
-      );
-      record.leaseReleased = true;
-    }
   } catch (error) {
     agent.status = agent.status === "completed" ? "failed" : agent.status;
     agent.error = `${agent.error ? `${agent.error}; ` : ""}${
       error instanceof Error ? error.message : String(error)
     }`;
+  }
+  // Release under the same fence even when sealing failed: an unreleased lease
+  // keeps the node and its sandbox alive until the TTL sweeps it.
+  if (record.leaseId !== undefined && record.fenceToken !== undefined && !record.leaseReleased) {
+    try {
+      const state =
+        agent.status === "completed"
+          ? "review"
+          : agent.status === "lost"
+            ? "failed"
+            : "queued";
+      await dag.plane.release(record.leaseId, record.fenceToken, state);
+      record.leaseReleased = true;
+    } catch (error) {
+      agent.error = `${agent.error ? `${agent.error}; ` : ""}${
+        error instanceof Error ? error.message : String(error)
+      }`;
+    }
   }
 }
 
@@ -585,6 +631,30 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
     }
   }
 
+  try {
+    await runOneAgentBody(agent, opts, sessionId);
+  } catch (err) {
+    agent.status = "failed";
+    agent.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    agent.completedAt = Date.now();
+    if (opts.dag) await settleWorkerLease(opts.dag, agent);
+    opts.onAgent?.(agent);
+    emitFleetEvent(opts.events, {
+      type: "fleet_agent_end",
+      agentId: agent.id,
+      status: agent.status,
+      error: agent.error,
+      usage: agent.usage,
+    });
+  }
+}
+
+async function runOneAgentBody(
+  agent: FleetAgent,
+  opts: RunOptions,
+  sessionId: string,
+): Promise<void> {
   // Create a persistent session for crash-safe audit + resume.
   const sessions = createSessionStore();
   const fleetSession = await sessions.create(sessionId);
@@ -686,17 +756,6 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
     unsubscribe();
     localEvents.close();
   }
-
-  agent.completedAt = Date.now();
-  if (opts.dag) await settleWorkerLease(opts.dag, agent);
-  opts.onAgent?.(agent);
-  emitFleetEvent(opts.events, {
-    type: "fleet_agent_end",
-    agentId: agent.id,
-    status: agent.status,
-    error: agent.error,
-    usage: agent.usage,
-  });
 }
 
 /* Per-event side effects: text accumulation + verbose mirroring. */
