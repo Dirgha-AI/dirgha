@@ -29,7 +29,7 @@ function definition(): CustomAgentDefinition {
 async function setup(): Promise<{ cwd: string; store: FileBackgroundJobStore; ctx: AgentsCtx }> {
   const cwd = await mkdtemp(join(tmpdir(), "dirgha-agents-durable-"));
   const store = new FileBackgroundJobStore({ dir: join(cwd, "jobs") });
-  const job = createBackgroundJob(store, {
+  createBackgroundJob(store, {
     definition: definition(),
     task: "durable task",
     cwd,
@@ -153,5 +153,20 @@ describe("dirgha agents durable verbs", () => {
     const out = capture();
     expect(await runAgents(["watch", "nope", "--from=abc"], ctx)).toBe(1);
     expect(out.join("")).toContain("invalid --from");
+    vi.restoreAllMocks();
+    const decimal = capture();
+    expect(await runAgents(["watch", "nope", "--from=1.5"], ctx)).toBe(1);
+    expect(decimal.join("")).toContain("invalid --from");
+    vi.restoreAllMocks();
+    const trailing = capture();
+    expect(await runAgents(["watch", "nope", "--from=1abc"], ctx)).toBe(1);
+    expect(trailing.join("")).toContain("invalid --from");
+
+    const { store, ctx: watchCtx } = await setup();
+    const job = store.listManifests()[0]!;
+    vi.restoreAllMocks();
+    const badInterval = capture();
+    expect(await runAgents(["watch", job.id, "--follow", "--interval=10ms"], watchCtx)).toBe(1);
+    expect(badInterval.join("")).toContain("invalid --interval");
   });
 });
