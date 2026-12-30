@@ -21,8 +21,8 @@ dirgha linear-agent auth start \
 Linear. Without it, a `0600` transaction preserves only the checked client,
 redirect, scopes, state and PKCE verifier at `~/.dirgha/linear/oauth-pending.json`
 (or `--state-file`). The authorization request requires `actor=app` and S256
-PKCE. `--scopes` accepts Linear-supported, comma/space-separated scopes; the
-default is exactly the two app scopes above.
+PKCE. `--scopes` accepts comma/space-separated scopes; the default is exactly
+the two app scopes above.
 
 The private-manifest default permits an HTTP loopback callback. Use
 `--distribution public` together with an HTTPS callback for a public app.
