@@ -75,7 +75,7 @@ Sources (read 2026-12-30):
 - **NIST statement**, *Implications of Recent Research on Cryptographic Security*,
   2026-12-03 — <https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security>
 - **NSA press release**, *NSA advises immediate transition to post-quantum cryptography*,
-  2026-12-01 — <https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/>
+  2026-12-02 (accompanying the November 2026 CSA *Immediate Actions to Push Toward PQC*) — <https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/>
 - Cited by IR 8547: **Executive Order 14412** and **OMB Memorandum M-26-15** for US
   federal deadlines; **SP 800-227** for key-combiner guidance.
 
@@ -86,7 +86,7 @@ Sources (read 2026-12-30):
 | **2031-12-31** | Same systems adopt post-quantum **signatures** | US federal agencies |
 | **2030-01-02** | Federal agencies support TLS 1.3 | US federal agencies |
 | After **2035** | NIST **disallows** those quantum-vulnerable algorithms under its standards and guidelines | NIST standards status |
-| **2026-12-01** | NSA (November 2026 CSA, released with a 1 Dec press release) advises National Security Systems owners, operators and vendors to immediately accelerate the PQC transition | NSS operators/vendors (advice) |
+| **2026-12-02** | NSA (November 2026 CSA, released with a 2 Dec press release) advises National Security Systems owners, operators and vendors to immediately accelerate the PQC transition | NSS operators/vendors (advice) |
 | **2026-12-03** | NIST reiterates confidence in the PQC standards (FIPS 203/204/205) after recent research reports, and says it is assessing quantum-vulnerable standards and **will release a revised, more aggressive deprecation timeline** | Watch item; dates above may tighten |
 
 NIST's position on hybrids (IR 8547 §§ on hybrids, SP 800-227): hybrid schemes are
