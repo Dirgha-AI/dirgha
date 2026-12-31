@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  AudioLines,
   Check,
   ChevronDown,
   Mic,
@@ -436,6 +437,13 @@ export function Composer({
     setActiveCommandIndex(0);
     textareaRef.current?.focus();
   };
+  const dictationLabel =
+    dictation.state === "listening"
+      ? t("composer.dictation.stop", "Stop and transcribe")
+      : dictation.state === "transcribing"
+        ? t("composer.dictation.transcribing", "Transcribing…")
+        : t("composer.dictation.start", "Start voice input");
+  const handsFreeLabel = t("composer.dictation.handsFree", "Hands-free listening");
   const dictationStatus = dictation.recording
     ? t("composer.dictation.recording", "Recording {{seconds}}s · stop to transcribe", {
         seconds: dictation.elapsedSeconds,
@@ -878,28 +886,35 @@ export function Composer({
               {selectedSkills.length ? <b>{selectedSkills.length}</b> : null}
             </button>
             {dictation.available ? (
-              <button
-                className={styles.dictationButton}
-                data-recording={dictation.recording}
-                type="button"
-                onClick={dictation.toggle}
-                disabled={
-                  dictation.transcribing || (!editable && !dictation.recording)
-                }
-                aria-pressed={dictation.recording}
-                aria-label={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
-                title={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
-              >
-                {dictation.recording ? <Square size={12} /> : <Mic size={14} />}
-              </button>
+              <>
+                <button
+                  className={styles.dictationButton}
+                  data-state={dictation.state}
+                  data-recording={dictation.recording}
+                  type="button"
+                  onClick={dictation.toggle}
+                  disabled={
+                    dictation.transcribing ||
+                    (!editable && !dictation.recording)
+                  }
+                  aria-pressed={dictation.recording}
+                  aria-label={dictationLabel}
+                  title={dictationLabel}
+                >
+                  {dictation.state === "listening" ? <Square size={12} /> : <Mic size={14} />}
+                </button>
+                <button
+                  className={styles.dictationButton}
+                  data-hands-free={dictation.handsFree}
+                  type="button"
+                  onClick={() => dictation.setHandsFree(!dictation.handsFree)}
+                  aria-pressed={dictation.handsFree}
+                  aria-label={handsFreeLabel}
+                  title={handsFreeLabel}
+                >
+                  <AudioLines size={14} />
+                </button>
+              </>
             ) : null}
             {dictation.recording ? (
               <button

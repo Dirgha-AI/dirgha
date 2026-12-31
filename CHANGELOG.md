@@ -86,6 +86,12 @@
   (dated within `--current-days`, default 7, of the newest report, or declared
   in front matter); `--check` fails when the index is stale. Tests:
   `scripts/report-index.test.mjs`.
+- **Desktop: hands-free voice input with explicit mic states (D-13).**
+  The composer microphone now exposes `idle`, `listening` and `transcribing`
+  states on its button, and a hands-free toggle keeps listening across
+  transcripts: each finished clip restarts the recorder until the user toggles
+  hands-free off, cancels, or a transcription error ends the loop. Strings are
+  in zh-CN too (`composer.dictation.handsFree`).
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by

@@ -76,6 +76,7 @@ const executingTurn = {
 function renderComposer(
   executing: Turn | null,
   overrides: {
+    runtime?: ClientRuntime;
     onCommand?: (command: ComposerCommand) => Promise<boolean>;
     onSend?: (
       prompt: string,
@@ -96,7 +97,7 @@ function renderComposer(
       conversationStarted={false}
       executingTurn={executing}
       queuedTurns={[]}
-      runtime={runtime}
+      runtime={overrides.runtime ?? runtime}
       project={project}
       thread={thread}
       settings={null}
@@ -275,5 +276,31 @@ describe("Composer disabled state", () => {
     const prompt = screen.getByLabelText("Task instruction");
     expect(prompt.getAttribute("placeholder")).toMatch(/Type \/ for commands/);
     expect(prompt.closest("[data-disabled]")).toBeNull();
+  });
+});
+
+describe("Composer voice input", () => {
+  const dictationRuntime = {
+    request: vi.fn(async (method: string) => {
+      if (method === "dictation/status") {
+        return { available: true, model: "parakeet", maxAudioSeconds: 120 };
+      }
+      throw new Error("offline in test");
+    }),
+    onNotification: vi.fn(async () => () => undefined),
+  } as unknown as ClientRuntime;
+
+  it("shows the mic state and toggles hands-free listening", async () => {
+    renderComposer(null, { runtime: dictationRuntime });
+    const mic = await screen.findByRole("button", {
+      name: "Start voice input",
+    });
+    expect(mic.getAttribute("data-state")).toBe("idle");
+    const handsFree = screen.getByRole("button", {
+      name: "Hands-free listening",
+    });
+    expect(handsFree.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(handsFree);
+    expect(handsFree.getAttribute("aria-pressed")).toBe("true");
   });
 });
