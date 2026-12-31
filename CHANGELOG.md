@@ -79,6 +79,13 @@
   API key" (was " · credential needed"), and the picker no longer shows an
   empty auto-focused search field while nothing can be searched. Tests:
   `desktop/src/features/execution/ModelPicker.test.tsx`.
+- **`dirgha help <verb>` equivalence test across every public verb (audit row 89).**
+  `src/cli/__tests__/help-operand-form.test.ts` spawns the launcher for all 99
+  manifest verbs and asserts `help <verb>` prints the same usage as
+  `<verb> --help` with exit 0, that a verb alias resolves through the same
+  operand, and that a trailing operand (`help ledger tail`) still asks for
+  usage rather than running the command. The operand form itself landed in
+  `5227485`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
