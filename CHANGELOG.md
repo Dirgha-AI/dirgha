@@ -14,6 +14,16 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha fleet launch --gpu` CLI, resume flag and acceptance script.**
+  `--gpu TYPE[:COUNT]`, `--checkpoint every=N`, `--gpu-cmd <cmd>`, `--steps`
+  and `--resume <run-id>` wire the GPU launch into `dirgha fleet launch` with
+  JSON output (run, attempt, receipt chain, teardown); GPU-only flags without
+  `--gpu`/`--resume` and missing flag values are usage errors. The acceptance script
+  `scripts/acceptance-gpu-resume.mjs` runs the real CLI against a fake
+  `instabox` CLI: interrupt after a checkpoint, verified teardown (lease
+  released + box stopped), resume on a fresh box, receipt chain links to the
+  pre-interrupt checkpoint hash with no step or loss discontinuity — no GPU
+  spend.
 - **`dirgha fleet` GPU launch core (`src/fleet/gpu-launch.ts`).**
   Provisions an InstaBox GPU box through the `instabox` CLI (`--gpu TYPE[:COUNT]
   --queue`), passes the 10 GiB disk preflight, claims a GPU-labeled DAG node
