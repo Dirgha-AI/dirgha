@@ -315,10 +315,12 @@ export function createLinearInitiativeReader(execute: LinearGraphQL): LinearInit
         for (const node of page.nodes) {
           const { summary } = await read(node, includeArchived);
           if (!options.rootsOnly || !summary.parent) summaries.push(summary);
-          if (!options.rootsOnly && options.limit !== undefined && summaries.length >= options.limit) break;
+          if (options.limit !== undefined && summaries.length >= options.limit) break;
         }
+        if (options.limit !== undefined && summaries.length >= options.limit) break;
+        if (page.hasNextPage && !page.endCursor) return invalid('initiatives has a next page without a cursor');
+        if (page.hasNextPage && after === page.endCursor) return invalid('initiatives pagination cursor did not advance');
         after = page.endCursor;
-        if (page.hasNextPage && !after) return invalid('initiatives has a next page without a cursor');
         if (!page.hasNextPage) break;
       } while (true);
       return options.limit === undefined ? summaries : summaries.slice(0, options.limit);

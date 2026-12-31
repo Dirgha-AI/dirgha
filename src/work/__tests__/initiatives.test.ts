@@ -158,6 +158,27 @@ describe('Linear initiatives (parity A5: Refer)', () => {
     expect(roots[0]?.parent).toBeUndefined();
   });
 
+  it('stops root-only pagination once the requested number of roots is collected', async () => {
+    const execute = vi.fn<LinearGraphQL>(async (_field, _query, variables) => {
+      if (variables.after === 'child-page') {
+        return connection([{ ...initiative('root-2', 'Root 2'), parentInitiative: null }], true, 'unused-page');
+      }
+      return connection([
+        { ...initiative('child', 'Child'), parentInitiative: { id: 'root-1', name: 'Root 1' } },
+        { ...initiative('root-1', 'Root 1'), parentInitiative: null },
+      ], true, 'child-page');
+    });
+    const roots = await createLinearInitiativeReader(execute).list({ rootsOnly: true, limit: 1 });
+    expect(roots.map((entry) => entry.id)).toEqual(['root-1']);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a top-level pagination cursor that does not advance', async () => {
+    const execute = vi.fn<LinearGraphQL>(async () => connection([initiative('next', 'Next')], true, 'repeated-cursor'));
+    await expect(createLinearInitiativeReader(execute).list()).rejects.toThrow('pagination cursor did not advance');
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
   it('reports API, shape, missing resource and pagination failures rather than inventing results', async () => {
     const errors: LinearGraphQL = async () => { throw new Error('Linear GraphQL error: forbidden'); };
     await expect(createLinearInitiativeReader(errors).list()).rejects.toThrow('forbidden');
