@@ -50,7 +50,7 @@ export function OnboardingLaunchpad({
       aria-keyshortcuts={openProjectShortcut}
     >
       <FolderOpen size={16} />
-      {t("app.start.openFolder", "Open project folder")}
+      {t("app.start.openFolder", "Open a folder")}
     </button>
   );
 
@@ -62,7 +62,7 @@ export function OnboardingLaunchpad({
       onClick={onConfigureModel}
     >
       <Settings2 size={16} />
-      {t("app.start.configureModel", "Configure model / Ollama")}
+      {t("app.start.configureModel", "Set up a model")}
     </button>
   );
 
@@ -100,11 +100,11 @@ export function OnboardingLaunchpad({
         {hasConfiguredModel ? (
           <>
             <li><span>1</span>{t("app.start.step.project", "Pick project folder")}</li>
-            <li><span>2</span>{t("app.start.step.model", "Connect model key or local Ollama")}</li>
+            <li><span>2</span>{t("app.start.step.model", "Set up a model")}</li>
           </>
         ) : (
           <>
-            <li><span>1</span>{t("app.start.step.model", "Connect model key or local Ollama")}</li>
+            <li><span>1</span>{t("app.start.step.model", "Set up a model")}</li>
             <li><span>2</span>{t("app.start.step.project", "Pick project folder")}</li>
           </>
         )}
