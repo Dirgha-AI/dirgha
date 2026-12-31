@@ -146,7 +146,7 @@ describe("DesktopSidebar keyboard routing", () => {
   it("groups every destination without losing labels, routes, or shortcut hints", () => {
     const { onDestination, onOpenSettings } = renderSidebar({ destination: "evidence" });
     const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
-    expect(within(navigation).getAllByRole("button")).toHaveLength(18);
+    expect(within(navigation).getAllByRole("button")).toHaveLength(17);
     for (const label of ["Work", "Build", "Knowledge", "Workspace"]) {
       expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
     }
@@ -158,8 +158,13 @@ describe("DesktopSidebar keyboard routing", () => {
     fireEvent.click(evidence);
     expect(onDestination).toHaveBeenCalledWith("evidence");
 
-    // Settings is pinned below the scrolling destinations, not inside them.
+    // Command palette and Settings are pinned below the scrolling
+    // destinations, not inside them, so neither is pushed below the fold.
+    expect(within(navigation).queryByRole("button", { name: /Command palette/ })).toBeNull();
     expect(within(navigation).queryByRole("button", { name: "Settings" })).toBeNull();
+    const palette = screen.getByRole("button", { name: /Command palette/ });
+    expect(palette.getAttribute("data-destination")).toBe("command-palette");
+    expect(palette.textContent).toContain(`${modKey()}K`);
     const settings = screen.getByRole("button", { name: "Settings" });
     expect(settings.getAttribute("data-destination")).toBe("settings");
     fireEvent.click(settings);
