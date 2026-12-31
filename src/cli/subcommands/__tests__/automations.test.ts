@@ -78,6 +78,60 @@ describe("dirgha automations CLI", () => {
     expect(parsed.error.message).toContain("invalid schedule");
   });
 
+  it("executes command events, persists the output and suppresses duplicate ids", async () => {
+    const dir = await cwd();
+    const out = captureStdout();
+    const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write(process.env.DIRGHA_AUTOMATION_PAYLOAD ?? '')"`;
+    expect(
+      await automationsSubcommand.run(
+        ["add", "--name", "event-command", "--event", "invoice.updated", "--command", command, "--cwd", dir, "--json"],
+        { cwd: dir },
+      ),
+    ).toBe(0);
+    const added = JSON.parse(out.join(""));
+    expect(added.data).toMatchObject({ trigger: "event", event: "invoice.updated", cwd: dir });
+
+    out.length = 0;
+    expect(
+      await automationsSubcommand.run(
+        ["emit", "invoice.updated", "--id", "invoice-42", "--payload", JSON.stringify({ total: 42 }), "--json"],
+        { cwd: dir },
+      ),
+    ).toBe(0);
+    const emitted = JSON.parse(out.join(""));
+    expect(emitted.ok).toBe(true);
+    expect(emitted.data.results).toHaveLength(1);
+    expect(emitted.data.results[0]).toMatchObject({
+      automationId: added.data.id,
+      status: "ok",
+      source: "event",
+      event: { id: "invoice-42", payload: { total: 42 } },
+    });
+    expect(emitted.data.results[0].outputTail).toBe('{"total":42}');
+
+    out.length = 0;
+    expect(
+      await automationsSubcommand.run(["emit", "invoice.updated", "--id", "invoice-42", "--json"], { cwd: dir }),
+    ).toBe(0);
+    const duplicate = JSON.parse(out.join(""));
+    expect(duplicate.data.results[0].status).toBe("skipped-duplicate");
+    out.length = 0;
+    expect(await automationsSubcommand.run(["emit", "other.event", "--id", "unmatched", "--json"], { cwd: dir })).toBe(0);
+    expect(JSON.parse(out.join("")).data.results).toEqual([]);
+  });
+
+  it("requires an event id and a JSON object payload", async () => {
+    const dir = await cwd();
+    const out = captureStdout();
+    expect(await automationsSubcommand.run(["emit", "sample", "--json"], { cwd: dir })).toBe(2);
+    expect(JSON.parse(out.join("")).error.message).toContain("--id");
+    out.length = 0;
+    expect(
+      await automationsSubcommand.run(["emit", "sample", "--id", "one", "--payload", "[]", "--json"], { cwd: dir }),
+    ).toBe(1);
+    expect(JSON.parse(out.join("")).error.message).toContain("JSON object");
+  });
+
   it("pauses, resumes and removes by id", async () => {
     const dir = await cwd();
     captureStdout();
