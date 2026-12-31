@@ -939,6 +939,30 @@ Exit codes: 1 refused to start (port in use, missing build); the server keeps
 running until interrupted.
 `;
 
+/** Usage for native-kernel verbs, printed before the optional host is resolved. */
+const NATIVE_VERB_USAGE = {
+  "--self-test": "Usage: dirgha --self-test\n  Run the Lokahi 50-case red-team self-test and report PASS/FAIL.",
+  "--mcp": "Usage: dirgha --mcp\n  Serve the native-host MCP tool surface on stdio.",
+  "--native-messaging": "Usage: dirgha --native-messaging\n  Serve the native-messaging stdio bridge.",
+  app: "Usage: dirgha app [--port <port>] [--host <host>]\n  Serve the native cockpit app.",
+  cockpit: "Usage: dirgha cockpit [--serve] [--app] [--port <port>] [--host <host>] [--once]\n  Serve or open the native cockpit (non-loopback binds need a token).",
+  acceptance: "Usage: dirgha acceptance\n  Run the robot acceptance dossier.",
+  "eval-robot": "Usage: dirgha eval-robot\n  Evaluate a robot episode.",
+  "gateway-demo": "Usage: dirgha gateway-demo\n  Run the offline gateway demo.",
+  "sbom-vex": "Usage: dirgha sbom-vex\n  Emit a CycloneDX VEX attestation (requires DIRGHA_DTRACK_SIGNING_KEY).",
+  "scan-repo": "Usage: dirgha scan-repo\n  Scan a repository with the native audit engine.",
+  flywheel: "Usage: dirgha flywheel\n  Run the flywheel engine.",
+  benchmark: "Usage: dirgha benchmark\n  Run the native benchmark suite.",
+  "live-llm": "Usage: dirgha live-llm [mode]\n  Run the live LLM harness.",
+  providers: "Usage: dirgha providers\n  List native host providers.",
+  evidence: "Usage: dirgha evidence\n  Native evidence command; canonical export/verify/path are TypeScript commands.",
+  db: "Usage: dirgha db <plan|check> [--db <path>] [--dir <migrations>] [--approve <hash>] [--json]\n  Plan or check datastore migrations; 'dirgha db migrate' is the TypeScript store migration.",
+};
+
+function nativeVerbUsage(cmd) {
+  return `${NATIVE_VERB_USAGE[cmd] ?? `Usage: dirgha ${cmd}`}\n`;
+}
+
 async function printTopLevelHelp() {
   try {
     const helpPath = path.join(rootDir, "dist", "cli", "help-text.js");
@@ -1214,6 +1238,12 @@ async function main() {
 
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
   if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand && !canonicalDbCommand) {
+    // Scoped help describes; it must never resolve, spawn or refuse on the
+    // optional native runtime (and must not run the verb to answer --help).
+    if (args.slice(1).some((a) => a === "--help" || a === "-h" || a === "help")) {
+      process.stdout.write(nativeVerbUsage(cmd));
+      return;
+    }
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
       const { spawnSync } = await loadChildProcess();
