@@ -266,15 +266,15 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return parsed.data;
   }
 
-  async function* paginate<T, Connection extends LinearConnection<T>>(
+  async function* paginate<Data, Node>(
     query: string,
     variables: Record<string, unknown>,
-    connection: (data: T) => Connection | null | undefined,
-  ): AsyncGenerator<Connection> {
+    connection: (data: Data) => LinearConnection<Node> | null | undefined,
+  ): AsyncGenerator<LinearConnection<Node>> {
     let after: string | undefined;
     const seen = new Set<string>();
     do {
-      const data = await graphql<T>(query, { first: 100, ...variables, ...(after ? { after } : {}) });
+      const data = await graphql<Data>(query, { first: 100, ...variables, ...(after ? { after } : {}) });
       const page = connection(data);
       if (!page) throw new WorkItemError('Linear custom-view query returned no data.');
       yield page;
