@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **Deploy acceptance test: render each cloud target, terraform fmt/validate, per-cloud Helm dry-run (`scripts/acceptance-deploy.mjs`, `.github/workflows/deploy-acceptance.yml`).**
+  Renders every module target with the built CLI (`dist/cli/main.js`), checks
+  the two-stage output (module source, provisioner, storage class, 0600 tfvars,
+  master key never echoed), runs `terraform fmt -check` / `init -backend=false`
+  / `validate` on every module in `deploy/terraform` and every rendered stage,
+  and runs `helm lint` plus a `helm template` dry-run per cloud with that
+  cloud's StorageClass, image digest, policy lock and master-key Secret.
+  `--require-tools` fails when terraform/tofu or helm is missing; without it
+  the terraform/helm steps report SKIP. The new `deploy-acceptance.yml`
+  workflow runs it on deploy changes. Docs: `docs/deploy/multi-cloud.md` §7,
+  `deploy/terraform/README.md`.
 - **`dirgha deploy --target gcp --render`: GKE plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `gcp` is now a module target: the plan lists the GKE resources (VPC and
   subnet with `pods`/`services` ranges, Cloud Router + NAT, private GKE

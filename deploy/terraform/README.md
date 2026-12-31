@@ -16,5 +16,7 @@ cluster module with `provider "aws" { region }`; `release/` reads the applied
 cluster with `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`,
 configures `kubernetes`/`helm` from them, and calls the release module. Two
 stages because those providers cannot be configured from values unknown at
-plan time. A cloud module only has to produce a cluster; the release module
-is shared.
+plan time. A cloud module only has to produce a cluster and its master-key
+source; the release module is shared. `node scripts/acceptance-deploy.mjs`
+renders every module target, validates the modules and rendered stages with
+`terraform` and dry-runs the Helm chart per cloud.
