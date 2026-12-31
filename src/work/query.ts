@@ -15,6 +15,7 @@ import type {
   WorkItemSortField,
   WorkItemStatus,
 } from './types.js';
+import { customerMatches } from './customers.js';
 
 export const WORK_STATUS_ORDER: readonly WorkItemStatus[] = [
   'triage',
@@ -43,6 +44,7 @@ export const WORK_SORT_FIELDS: readonly WorkItemSortField[] = [
   'created',
   'title',
   'status',
+  'revenue',
 ];
 
 function lower(value: string | undefined): string {
@@ -99,6 +101,21 @@ export function matchesWorkItemFilter(item: WorkItem, filter: WorkItemFilter): b
     const normalizeRef = (value: string | undefined) => lower(value).replace(/^local:/, '');
     if (normalizeRef(item.parent) !== normalizeRef(filter.parent)) return false;
   }
+  if (filter.customer !== undefined) {
+    const requests = item.customerRequests;
+    if (requests === undefined) return false; // Missing metadata is not a match.
+    const query = filter.customer;
+    if (!(item.customers ?? requests.flatMap((request) => request.customer ? [request.customer] : []))
+      .some((customer) => customerMatches(customer, query))) return false;
+  }
+  if (filter.hasCustomer !== undefined) {
+    if (item.customerRequestCount === undefined) return false;
+    if ((item.customerRequestCount > 0) !== filter.hasCustomer) return false;
+  }
+  if (filter.importantRequests !== undefined) {
+    if (item.customerImportantRequestCount === undefined) return false;
+    if ((item.customerImportantRequestCount > 0) !== filter.importantRequests) return false;
+  }
   if (filter.repo !== undefined && lower(item.repo) !== lower(filter.repo)) return false;
   return true;
 }
@@ -126,6 +143,14 @@ export function compareWorkItems(a: WorkItem, b: WorkItem, sort: WorkItemSort): 
   const direction = sort.order === 'desc' ? -1 : 1;
   let result = 0;
   switch (sort.field) {
+    case 'revenue': {
+      // Unknown revenue is always last, in either direction. Zero is known.
+      const aRevenue = a.customerRevenue;
+      const bRevenue = b.customerRevenue;
+      if ((aRevenue == null) !== (bRevenue == null)) return aRevenue == null ? 1 : -1;
+      result = (aRevenue ?? 0) - (bRevenue ?? 0);
+      break;
+    }
     case 'priority':
       result = priorityRank(a.priority) - priorityRank(b.priority);
       break;
@@ -155,7 +180,7 @@ export function sortWorkItems(items: readonly WorkItem[], sort: WorkItemSort): W
 }
 
 export function defaultOrderForSort(field: WorkItemSortField): 'asc' | 'desc' {
-  return field === 'updated' || field === 'created' ? 'desc' : 'asc';
+  return field === 'updated' || field === 'created' || field === 'revenue' ? 'desc' : 'asc';
 }
 
 export function resolveSort(options: Pick<WorkItemListOptions, 'sort' | 'order'> = {}): WorkItemSort {

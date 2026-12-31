@@ -12,6 +12,7 @@
 import {
   WorkItemError,
   extractAcceptance,
+  type WorkCustomerRequest,
   type WorkItem,
   type WorkItemCreateInput,
   type WorkItemListOptions,
@@ -19,6 +20,8 @@ import {
   type WorkItemStatus,
   type WorkItemUpdateInput,
 } from './types.js';
+import { filterWorkItems, sortWorkItems } from './query.js';
+import { normalizeCustomerQuery, projectCustomers, workCustomer, workCustomerRequest, type LinearCustomerNeed } from './customers.js';
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
 
@@ -48,6 +51,18 @@ interface LinearIssueNode {
   labels?: { nodes?: Array<{ name?: string | null }> } | null;
 }
 
+export type { LinearCustomerNeed };
+
+interface CustomerNeedConnection {
+  nodes?: LinearCustomerNeed[];
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+}
+
+interface IssueConnection {
+  nodes?: LinearIssueNode[];
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+}
+
 const ISSUE_FIELDS = `
   id
   identifier
@@ -63,9 +78,26 @@ const ISSUE_FIELDS = `
   labels { nodes { name } }
 `;
 
-const LIST_QUERY = `query WorkItems($first: Int!) {
-  issues(first: $first, orderBy: updatedAt) {
+const LIST_QUERY = `query WorkItems($first: Int!, $after: String, $filter: IssueFilter) {
+  issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
     nodes { ${ISSUE_FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+const CUSTOMERS_QUERY = `query WorkCustomers($filter: CustomerFilter, $first: Int!) {
+  customers(filter: $filter, first: $first) { nodes { id slugId name externalIds revenue } }
+}`;
+
+/** Public, read-only CustomerNeed connection. Linear remains the source of truth. */
+const NEEDS_QUERY = `query WorkCustomerRequests($filter: CustomerNeedFilter, $first: Int!, $after: String) {
+  customerNeeds(filter: $filter, first: $first, after: $after) {
+    nodes {
+      id url body priority createdAt updatedAt
+      customer { id name slugId externalIds revenue urls domains logoUrl approximateNeedCount }
+      issue { id identifier }
+    }
+    pageInfo { hasNextPage endCursor }
   }
 }`;
 
@@ -242,28 +274,160 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return preferred.id;
   }
 
-  async function getItem(id: string): Promise<WorkItem> {
+  async function readNeeds(filter: Record<string, unknown>, budget = 250): Promise<{ requests: LinearCustomerNeed[]; truncated: boolean }> {
+    const requests: LinearCustomerNeed[] = [];
+    let after: string | undefined;
+    let truncated = false;
+    const seenCursors = new Set<string>();
+    const requestIds = new Set<string>();
+    do {
+      const data = await graphql<{ customerNeeds?: CustomerNeedConnection }>(NEEDS_QUERY, {
+        filter,
+        first: Math.min(100, budget - requests.length),
+        after,
+      });
+      const connection = data.customerNeeds;
+      if (!connection || !Array.isArray(connection.nodes) || !connection.pageInfo
+          || typeof connection.pageInfo.hasNextPage !== 'boolean') {
+        throw new WorkItemError('Linear returned an invalid customer request connection.');
+      }
+      for (const request of connection.nodes) {
+        if (requestIds.has(request.id)) throw new WorkItemError('Linear returned a duplicate customer request page.');
+        requestIds.add(request.id);
+        requests.push(request);
+      }
+      const next = connection.pageInfo.endCursor ?? undefined;
+      truncated ||= requests.length >= budget;
+      if (requests.length < budget) {
+        if (connection.pageInfo.hasNextPage && (!next || seenCursors.has(next))) {
+          throw new WorkItemError('Linear returned a customer request page without a usable next cursor.');
+        }
+        if (next) seenCursors.add(next);
+      }
+      after = connection.pageInfo.hasNextPage && requests.length < budget ? next : undefined;
+    } while (after && requests.length < budget);
+    return { requests, truncated };
+  }
+
+  /** Join needs only in memory: Linear remains the customer/request system of record. */
+  async function joinCustomers(issues: LinearIssueNode[], scopeTruncated = false): Promise<WorkItem[]> {
+    if (issues.length === 0) return [];
+    const items = issues.map((issue) => toWorkItem(issue));
+    const issueIds = issues.map((issue) => issue.id);
+    const ids = new Set(issueIds);
+    const needs = await readNeeds({ issue: { id: { in: issueIds } } });
+    const byIssue = new Map<string, WorkCustomerRequest[]>();
+    for (const need of needs.requests) {
+      const issueId = need.issue?.id;
+      if (!issueId) continue; // Requests for deleted issues are not projected onto another item.
+      if (!ids.has(issueId)) throw new WorkItemError('Linear returned a customer request outside the requested issues.');
+      const requests = byIssue.get(issueId) ?? [];
+      requests.push(workCustomerRequest(need));
+      byIssue.set(issueId, requests);
+    }
+    return items.map((item, index) => {
+      const requests = byIssue.get(issueIds[index]!) ?? [];
+      const projection = projectCustomers({ customerRequests: requests }, needs.truncated || scopeTruncated);
+      return { ...item,
+        customerRequests: requests,
+        customers: projection.customers,
+        customerRevenue: projection.revenue,
+        customerRequestCount: projection.requestCount,
+        customerImportantRequestCount: projection.importantRequestCount,
+        customerRevenueKnown: projection.revenueKnown,
+        ...(projection.requestTruncated ? { customerRequestsTruncated: true } : {}),
+      };
+    });
+  }
+
+  async function customerIds(query: string | undefined): Promise<string | undefined> {
+    if (!query) return undefined;
+    const filter = { or: [
+      { id: { eq: query } },
+      { name: { containsIgnoreCase: query } },
+      { externalIds: { some: { eqIgnoreCase: query } } },
+    ] };
+    const data = await graphql<{ customers?: { nodes?: NonNullable<LinearCustomerNeed['customer']>[] } }>(CUSTOMERS_QUERY, { filter, first: 11 });
+    if (!data.customers?.nodes) throw new WorkItemError('Linear returned an invalid customer connection.');
+    const accounts = data.customers.nodes;
+    const exact = accounts.filter((account) => [account.id, account.name, ...(account.externalIds ?? [])]
+      .some((value) => value?.toLowerCase() === query.toLowerCase()));
+    const matches = exact.length > 0 ? exact : accounts;
+    if (matches.length === 0) throw new WorkItemError(`Customer '${query}' not found; use its id, external id or name.`);
+    if (matches.length > 1) throw new WorkItemError(`Customer '${query}' is ambiguous; use its exact id or external id.`);
+    return workCustomer(matches[0]!).id;
+  }
+
+  function customerFilter(options: WorkItemListOptions, customerId?: string): Record<string, unknown> {
+    const filter: Record<string, unknown> = {};
+    if (customerId) filter.needs = { some: { customer: { id: { eq: customerId } } } };
+    if (options.hasCustomer !== undefined) filter.customerCount = options.hasCustomer ? { gt: 0 } : { eq: 0 };
+    if (options.importantRequests !== undefined) {
+      filter.customerImportantCount = options.importantRequests ? { gt: 0 } : { eq: 0 };
+    }
+    return filter;
+  }
+
+
+  async function getItem(id: string, customerContext = false): Promise<WorkItem> {
     const data = await graphql<{ issue: LinearIssueNode | null }>(GET_QUERY, {
       id: id.replace(/^linear:/, ''),
     });
     if (!data.issue) throw new WorkItemError(`Linear issue '${id}' not found.`);
-    return toWorkItem(data.issue);
+    if (!customerContext) return toWorkItem(data.issue);
+    const [item] = await joinCustomers([data.issue]);
+    return item!;
   }
 
   return {
     source: 'linear',
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
-      const first = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
-      const data = await graphql<{ issues: { nodes: LinearIssueNode[] } }>(LIST_QUERY, { first });
-      let items = data.issues.nodes.map(toWorkItem);
-      if (listOptions.status) items = items.filter((item) => item.status === listOptions.status);
+      const customer = normalizeCustomerQuery(listOptions.customer);
+      const customerId = await customerIds(customer);
+      const filter = customerFilter(listOptions, customerId);
+      // Filtering the request JOIN alone would drop the item's other customers,
+      // so the hosted issue predicate narrows scope before the complete join.
+      // Both this route and revenue ordering use a documented bounded issue scan.
+      const boundedScan = customer !== undefined || listOptions.sort === 'revenue';
+      const pageSize = boundedScan ? 100 : Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
+      const issues: LinearIssueNode[] = [];
+      const seenCursors = new Set<string>();
+      let after: string | undefined;
+      do {
+        const data = await graphql<{ issues: IssueConnection }>(LIST_QUERY, {
+          first: Math.min(pageSize, 250 - issues.length),
+          after,
+          ...(Object.keys(filter).length ? { filter } : {}),
+        });
+        if (!data.issues || !Array.isArray(data.issues.nodes) || !data.issues.pageInfo
+            || typeof data.issues.pageInfo.hasNextPage !== 'boolean') {
+          throw new WorkItemError('Linear returned an invalid issue connection.');
+        }
+        issues.push(...data.issues.nodes);
+        const next = data.issues.pageInfo.endCursor ?? undefined;
+        if (data.issues.pageInfo.hasNextPage) {
+          if (!next || seenCursors.has(next)) throw new WorkItemError('Linear returned an issue page without a usable next cursor.');
+          seenCursors.add(next);
+        }
+        after = data.issues.pageInfo.hasNextPage ? next : undefined;
+      } while (after && boundedScan && issues.length < 250);
+      const scopeTruncated = boundedScan && issues.length >= 250;
+      let items = customer !== undefined || listOptions.sort === 'revenue' || Object.keys(filter).length > 0
+        ? await joinCustomers(issues, scopeTruncated)
+        : issues.map((issue) => toWorkItem(issue));
+      // Re-apply all filters once against fetched totals, including explicit
+      // false flags and loose provider mocks. A partial read never widens a match.
+      items = filterWorkItems(items, listOptions);
+      if (listOptions.sort === 'revenue') {
+        items = sortWorkItems(items, { field: 'revenue', order: listOptions.order ?? 'desc' });
+      }
       if (listOptions.limit !== undefined) items = items.slice(0, Math.max(0, listOptions.limit));
       return items;
     },
 
-    async get(id: string): Promise<WorkItem> {
-      return getItem(id);
+    async get(id: string, getOptions?: { customerContext?: boolean }): Promise<WorkItem> {
+      return getItem(id, getOptions?.customerContext === true);
     },
 
     async create(input: WorkItemCreateInput): Promise<WorkItem> {

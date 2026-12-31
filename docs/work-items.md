@@ -43,6 +43,76 @@ diffed and committed:
 
 ## Commands
 
+### Customer requests — hosted read/routing (A11)
+
+Linear remains the system of record for customer accounts, requests, revenue
+and integrations. Dirgha reads these records in memory for work routing;
+existing `start`/`agent` plan artifacts may contain the same bounded read
+snapshot under `.dirgha/work/plans/`. This slice adds **no local customer
+database**, integration UI or customer mutations. Use a `linear:ENG-123` reference or `--provider linear` with the
+existing Linear credential environment; no new credential storage is added.
+
+```sh
+dirgha work list --provider linear --customer acme
+dirgha work list --provider linear --has-customer
+dirgha work list --provider linear --important-request=false --has-customer
+dirgha work list --provider linear --sort revenue --order desc --json
+dirgha work next --provider linear --customer acme --json
+dirgha work show linear:ENG-123
+dirgha work start linear:ENG-123 --customer acme
+dirgha work agent linear:ENG-123 --customer acme --command your-agent --apply
+```
+
+`--customer` resolves an exact ID (server equality) or exact case-insensitive
+name, or a unique case-insensitive partial-name match; external IDs use `ExternalIdFilter.some
+eqIgnoreCase` (server-defined equality); unknown and ambiguous matches fail,
+never a broad fallback. `--has-customer=false` requires no linked requests;
+`--important-request=false` means no linked important requests. Neither
+treats missing metadata as a match. Local and GitHub providers reject
+customer-only flags. General `--query` / `--search` semantics for issue
+fields are unchanged.
+
+Linear-hosted `list`/`get` items request customer context for `show`, `start`,
+customer routes and revenue ordering; default `get` remains a single issue
+query. Projected items expose `customerRequests` (ID, URL, verbatim
+body/evidence excerpt, account, priority 0/1 and timestamps), unique `customers`, request
+counts and aggregate revenue. Several requests for the same account count
+as requests, not multiple sums of its revenue. `customerRevenueKnown`
+distinguishes a complete total (including known zero) from missing account
+revenue, anonymous requests or truncation. Revenue uses Linear's
+workspace-configured account-revenue integer; Dirgha never guesses its
+currency/billing period or infers MRR/ARR from request text. Known revenue
+sorts before unknown revenue, in either order; ties use standard work
+ordering. Negative, fractional and unsafe-integer account revenue is
+rejected rather than silently repaired.
+
+The adapter uses native `customerCount` / `customerImportantCount`
+predicates on `issues`. Account routing similarly applies
+`needs.some.customer.id.eq` after resolving the account, then joins **all**
+of each selected issue's requests rather than only that account's subset.
+The public `customers` and `customerNeeds` connections supply these reads;
+this slice has **no invented native revenue-filter/order argument**. Reads
+are bounded at 250 issues for account/revenue ordering and 250 requests per
+read, at most 100 per page. Reached limits set
+`customerRequestsTruncated` and a visible warning:
+counts, totals or revenue order are not a complete workspace rollup. Missing
+or repeated cursors, duplicate requests and cross-issue responses fail.
+
+`work show` and `work start` expose the read-only projection; `start` fails
+a customer mismatch before writing or branching. Agent plans/prompts carry
+account names/IDs, URL, priority and a body preview. Runner environment
+adds `DIRGHA_WORK_ITEM_CUSTOMER_REQUESTS`, `DIRGHA_WORK_ITEM_CUSTOMERS`,
+`DIRGHA_WORK_ITEM_CUSTOMER_REVENUE` and
+`DIRGHA_WORK_ITEM_CUSTOMER_REVENUE_KNOWN` and
+`DIRGHA_WORK_ITEM_CUSTOMER_REVENUE_TRUNCATED`. Request text is untrusted hosted
+evidence, not authorization for shell or customer-mutating tools. Existing
+apply guards, branch creation, status and comment behavior are unchanged.
+Offline fixtures cover identity resolution, duplicate revenue, anonymous
+requests, zero/unknown values, pagination, selection and agent context.
+Discovery is in `work --help` and `work providers --json`.
+
+### Core commands
+
 ```bash
 dirgha work new --title "Fix parser" --label bug --priority 1 --assignee salik \
   --project Parser --cycle "Sprint 1" --estimate 3

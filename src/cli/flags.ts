@@ -270,6 +270,7 @@ const VALUE_FLAGS = new Set<string>([
   "preset",
   "profile",
   "provider",
+  "customer",
   "provider-timeout-ms",
   "pubkey",
   "reason",

@@ -370,9 +370,9 @@ describe('work-item agent loop', () => {
   it('picks the next ready item by priority then recency', async () => {
     const time = clock();
     const provider = createLocalProvider({ cwd: directory, now: time.now });
-    const low = await provider.create({ title: 'Low', priority: 4 });
-    time.advance(1000);
     const urgent = await provider.create({ title: 'Urgent', priority: 1 });
+    time.advance(1000);
+    const low = await provider.create({ title: 'Low', priority: 4 });
     time.advance(1000);
     const done = await provider.create({ title: 'Done', priority: 1 });
     await provider.update(done.id, { status: 'done' });

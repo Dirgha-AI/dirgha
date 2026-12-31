@@ -1,0 +1,171 @@
+/** Apache-2.0 */
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createWorkSubcommand } from '../work.js';
+import { createWorkItemProvider } from '../../../work/index.js';
+import type { WorkItem, WorkItemProvider } from '../../../work/index.js';
+
+function item(id: string, title: string, revenue: number | null, customer: string): WorkItem {
+  return {
+    source: 'linear',
+    id: `linear:${id}`,
+    externalId: id,
+    title,
+    description: 'Work description',
+    status: 'planned',
+    priority: id === 'ENG-1' ? 1 : 4,
+    labels: [],
+    acceptance: [],
+    customers: [{ id: `customer-${customer.toLowerCase()}`, name: customer, externalIds: [], domains: [], urls: [], ...(revenue === null ? {} : { revenue }) }],
+    customerRevenue: revenue,
+    customerRevenueKnown: revenue !== null,
+    customerRequestCount: 1,
+    customerImportantRequestCount: id === 'ENG-1' ? 1 : 0,
+    customerRequests: [{
+      id: `need-${id}`,
+      priority: id === 'ENG-1' ? 1 : 0,
+      body: 'Please implement the requested change.',
+      customer: { id: `customer-${customer.toLowerCase()}`, name: customer, externalIds: [], domains: [], urls: [], ...(revenue === null ? {} : { revenue }) },
+    }],
+  };
+}
+
+let cwd = '';
+
+async function jsonOutput(cmd: ReturnType<typeof createWorkSubcommand>, argv: string[]) {
+  const output = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    String(chunk);
+    return true;
+  });
+  const errors = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+    String(chunk);
+    return true;
+  });
+  try {
+    const code = await cmd.run(argv, { cwd });
+    const stdout = output.mock.calls.map(([chunk]) => String(chunk)).join('');
+    const stderr = errors.mock.calls.map(([chunk]) => String(chunk)).join('');
+    let json: { items?: WorkItem[]; item?: WorkItem; work_item?: WorkItem } | undefined;
+    try { json = JSON.parse(stdout) as { items?: WorkItem[]; item?: WorkItem; work_item?: WorkItem }; } catch { /* Expected errors. */ }
+    return { code, stdout, stderr, json };
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
+describe('dirgha work — hosted customer routing', () => {
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'dirgha-work-customers-'));
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (cwd) await rm(cwd, { recursive: true, force: true });
+  });
+  const items = [item('ENG-1', 'Acme issue', 100, 'Acme'), item('ENG-2', 'Beta issue', 250, 'Beta'), item('ENG-3', 'Unknown', null, 'Unknown')];
+
+  it('filters, sorts and rejects unsupported customer filters', async () => {
+    const provider: WorkItemProvider = {
+      source: 'linear',
+      list: async () => items,
+      get: async () => items[0]!,
+      create: async () => items[0]!,
+      update: async () => items[0]!,
+      comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({
+      createProvider: (options) => options.source === 'linear' ? provider : createWorkItemProvider(options),
+    });
+    const selected = await jsonOutput(cmd, ['list', '--provider', 'linear', '--customer', 'acme', '--json']);
+    expect(selected.code, selected.stderr).toBe(0);
+    expect(selected.json?.items?.map((work) => work.id)).toEqual(['linear:ENG-1']);
+    const important = await jsonOutput(cmd, ['list', '--provider', 'linear', '--important-request', '--json']);
+    expect(important.json?.items?.map((work) => work.id)).toEqual(['linear:ENG-1']);
+    const sorted = await jsonOutput(cmd, ['list', '--provider', 'linear', '--sort', 'revenue', '--json']);
+    expect(sorted.code, sorted.stderr).toBe(0);
+    expect(sorted.json?.items?.map((work) => work.externalId)).toEqual(['ENG-2', 'ENG-1', 'ENG-3']);
+    const invalid = await jsonOutput(cmd, ['list', '--provider', 'local', '--customer', 'Acme', '--json']);
+    expect(invalid.code).toBe(1);
+    expect(invalid.stderr).toContain('requires Linear');
+    const empty = await jsonOutput(cmd, ['list', '--provider', 'linear', '--customer', '--json']);
+    expect(empty.code).toBe(1);
+    expect(empty.stderr).toContain('requires an id');
+  });
+
+  it('picks from the same enriched list and passes customer context to the agent', async () => {
+    const envs: NodeJS.ProcessEnv[] = [];
+    const provider: WorkItemProvider = {
+      source: 'linear',
+      list: async () => items,
+      get: async () => items[0]!,
+      create: async () => items[0]!,
+      update: async () => items[0]!,
+      comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({
+      createProvider: () => provider,
+      runner: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      runCommand: async (_command, options) => {
+        envs.push(options.env);
+        return { exitCode: 0, stdout: 'Implemented https://github.com/Dirgha-AI/dirgha/pull/70335', stderr: '' };
+      },
+    });
+    const next = await jsonOutput(cmd, ['next', '--provider', 'linear', '--customer', 'Acme', '--json']);
+    expect(next.code, next.stderr).toBe(0);
+    expect(String(next.stdout)).toContain('ENG-1');
+    const result = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--customer', 'Acme', '--command', 'run', '--apply', '--no-branch', '--json']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.json?.work_item?.customerRevenue).toBe(100);
+    expect(envs).toHaveLength(1);
+    expect(envs[0]?.DIRGHA_WORK_ITEM_CUSTOMER_REVENUE).toBe('100');
+    expect(envs[0]?.DIRGHA_WORK_ITEM_PROMPT).toContain('Acme');
+    expect(envs[0]?.DIRGHA_WORK_ITEM_CUSTOMER_REQUESTS).toContain('need-ENG-1');
+  });
+
+  it('returns no automatic match without writing a plan or running a command', async () => {
+    let executed = 0;
+    const provider: WorkItemProvider = {
+      source: 'linear', list: async () => [items[1]!], get: async () => items[1]!,
+      create: async () => items[1]!, update: async () => { executed += 1; return items[1]!; },
+      comment: async () => { executed += 1; },
+    };
+    const cmd = createWorkSubcommand({
+      createProvider: () => provider,
+      runner: async () => { executed += 1; return { exitCode: 0, stdout: '', stderr: '' }; },
+      runCommand: async () => { executed += 1; return { exitCode: 0, stdout: '', stderr: '' }; },
+    });
+    const result = await jsonOutput(cmd, ['agent', '--customer', 'acme', '--command', 'run']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.json?.item).toBeUndefined();
+    expect(result.json?.work_item).toBeUndefined();
+    expect(executed).toBe(0);
+    expect(await readdir(cwd)).toEqual([]);
+  });
+
+  it('automatically selects and projects a matching customer without running a dry-run agent', async () => {
+    const provider: WorkItemProvider = {
+      source: 'linear', list: async () => [items[2]!, items[0]!], get: async () => items[0]!,
+      create: async () => items[0]!, update: async () => items[0]!, comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider });
+    const result = await jsonOutput(cmd, ['agent', '--customer', 'acme', '--command', 'run', '--json']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.json?.work_item?.externalId).toBe('ENG-1');
+    expect(result.json?.work_item?.customerRequests?.[0]?.body).toContain('requested change');
+  });
+
+  it('does not run an explicitly selected item that lacks or fails customer filters', async () => {
+    let ran = 0;
+    const bare = { ...items[0]! };
+    delete bare.customerRequests;
+    const provider: WorkItemProvider = {
+      source: 'linear', list: async () => [bare], get: async () => bare,
+      create: async () => bare, update: async () => bare, comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider, runCommand: async () => { ran += 1; return { exitCode: 0, stdout: '', stderr: '' }; } });
+    const result = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--customer', 'Acme', '--command', 'run', '--apply', '--no-branch', '--json']);
+    expect(result.code).toBe(1);
+    expect(ran).toBe(0);
+  });
+});

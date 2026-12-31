@@ -345,9 +345,13 @@ describe('dirgha work — native Linear-like CLI', () => {
         acceptance: [],
       },
     ];
+    const listOptions: Array<Parameters<WorkItemProvider['list']>[0]> = [];
     const fake: WorkItemProvider = {
       source: 'linear',
-      list: async () => items,
+      list: async (options) => {
+        listOptions.push(options);
+        return items;
+      },
       get: async (id) => items.find((item) => item.id === id || item.externalId === id) ?? items[0]!,
       create: async () => items[0]!,
       update: async () => items[0]!,
@@ -364,6 +368,7 @@ describe('dirgha work — native Linear-like CLI', () => {
       directory,
     );
     expect((sorted.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-2']);
+    expect(listOptions).toEqual([{ status: undefined }, { status: undefined }]);
 
     const searched = await runJson(cmd, ['search', 'docs', '--provider', 'linear', '--json'], directory);
     expect((searched.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-2']);

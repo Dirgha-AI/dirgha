@@ -17,7 +17,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { execCommandRunner, type CommandRunner } from '../git/runner.js';
-import { queryWorkItems } from './query.js';
+import { queryWorkItems, matchesWorkItemFilter } from './query.js';
 import {
   WorkItemError,
   branchNameForWorkItem,
@@ -26,6 +26,7 @@ import {
   type WorkItem,
   type WorkItemFilter,
   type WorkItemProvider,
+  type WorkItemSort,
   type WorkItemStatus,
 } from './types.js';
 
@@ -49,6 +50,8 @@ export interface RunWorkItemAgentOptions {
   itemId?: string;
   /** Filter used when picking the next item. */
   filter?: WorkItemFilter;
+  /** Optional revenue ordering for ready items; default remains priority. */
+  sort?: WorkItemSort;
   /** Shell command run for the item. */
   command: string;
   base?: string;
@@ -99,18 +102,20 @@ function priorityRank(priority: number | undefined): number {
   return priority;
 }
 
-/** Pick the next ready item: urgent first, then most recently updated. */
+/** Pick the first ready item using the explicit sort, or priority then recency. */
 export async function pickNextWorkItem(
   provider: WorkItemProvider,
   filter: WorkItemFilter = {},
+  sort?: WorkItemSort,
 ): Promise<WorkItem | undefined> {
-  const listed = await provider.list(filter);
+  const listed = await provider.list({ ...filter, ...sort });
   const ready = queryWorkItems(listed, {
     ...filter,
     statuses: [...READY_STATUSES],
-    sort: 'priority',
-    order: 'asc',
+    ...(sort ?? { sort: 'priority', order: 'asc' }),
   });
+  // Preserve priority/recency unless a different order was explicitly requested.
+  if (sort) return ready.at(0);
   return [...ready]
     .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
     .at(0);
@@ -136,6 +141,13 @@ export function workAgentEnv(item: WorkItem, extra: { branch?: string } = {}): N
     DIRGHA_WORK_ITEM_REPO: item.repo ?? '',
     DIRGHA_WORK_ITEM_CYCLE: item.cycle ?? '',
     DIRGHA_WORK_ITEM_PROJECT: item.project ?? '',
+    // Structured JSON avoids interpolating request text into the shell command.
+    DIRGHA_WORK_ITEM_CUSTOMER_REQUESTS: JSON.stringify(item.customerRequests ?? []),
+    DIRGHA_WORK_ITEM_CUSTOMERS: JSON.stringify(item.customers ?? []),
+    DIRGHA_WORK_ITEM_CUSTOMER_REVENUE: item.customerRevenue == null ? '' : String(item.customerRevenue),
+    DIRGHA_WORK_ITEM_CUSTOMER_REVENUE_KNOWN: String(item.customerRevenueKnown ?? false),
+    DIRGHA_WORK_ITEM_CUSTOMER_REVENUE_TRUNCATED: String(item.customerRequestsTruncated === true),
+    DIRGHA_WORK_ITEM_CUSTOMER_CONTEXT_AVAILABLE: String(item.customerRequests !== undefined),
   };
 }
 
@@ -173,9 +185,12 @@ export async function runWorkItemAgentSession(options: RunWorkItemAgentOptions):
 
   let item: WorkItem | undefined;
   if (options.itemId) {
-    item = await options.provider.get(options.itemId);
+    item = await options.provider.get(options.itemId, { customerContext: true });
+    if (options.filter && !matchesWorkItemFilter(item, options.filter)) {
+      throw new WorkItemError(`Work item '${item.id}' does not match the requested customer/work filters.`);
+    }
   } else {
-    item = await pickNextWorkItem(options.provider, options.filter);
+    item = await pickNextWorkItem(options.provider, options.filter, options.sort);
   }
   if (!item) {
     steps.push({ step: 'pick', detail: 'no ready work items', applied: false });

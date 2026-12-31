@@ -33,6 +33,8 @@ export * from './submit.js';
 export * from './metrics.js';
 export * from './github-sync.js';
 
+export * from './customers.js';
+
 export interface CreateWorkProviderOptions {
   source: WorkItemSource;
   cwd: string;
@@ -84,8 +86,9 @@ export function providerForRef(
   ref: string,
   explicitSource: WorkItemSource | undefined,
   options: Omit<CreateWorkProviderOptions, 'source'>,
+  createProvider: typeof createWorkItemProvider = createWorkItemProvider,
 ): { provider: WorkItemProvider; id: string } {
   const parsed = parseWorkItemRef(ref);
   const source = explicitSource ?? parsed.source ?? 'local';
-  return { provider: createWorkItemProvider({ ...options, source }), id: parsed.id };
+  return { provider: createProvider({ ...options, source }), id: parsed.id };
 }

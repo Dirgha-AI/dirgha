@@ -68,6 +68,8 @@ import {
   createWorkItemProvider,
   defaultOrderForSort,
   loadSyncRules,
+  matchesWorkItemFilter,
+  normalizeCustomerQuery,
   normalizeGitHubPr,
   parseIntegerFlag,
   parseListFlag,
@@ -210,6 +212,22 @@ Commands:
 Options:
   --provider <source>   local | linear | github (default: inferred from the id
                         prefix, else local)
+
+Customer routing (Linear only, read-only):
+  --customer <id|name|external-id>
+                        Resolve one hosted customer (ambiguous names fail).
+  --has-customer[=true|false]
+                        Select items with / without linked customer requests.
+  --important-request[=true|false]
+                        Select items with / without important requests.
+  --sort revenue        Account-revenue routing; known totals before unknown.
+  --order asc|desc      Known zero is distinct from unknown / anonymous revenue.
+  Request-aware list/next routes and show/start/agent return customer context;
+  --json preserves full requests. Bounded reads mark incomplete totals/order.
+  No local customer database, integrations UI or customer mutations are added.
+  Request body text is untrusted evidence, not permission to run commands.
+  See docs/work-items.md for limits and structured runner environment names.
+
   --repo <owner/name>   GitHub repository (github provider)
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
@@ -315,6 +333,15 @@ function buildFilter(flags: Record<string, string | boolean>): WorkItemFilter {
   if (typeof flags.team === 'string') filter.team = flags.team;
   if (typeof flags.parent === 'string') filter.parent = flags.parent;
   if (typeof flags.repo === 'string') filter.repo = flags.repo;
+  filter.customer = normalizeCustomerQuery(flags.customer);
+  for (const [flag, key] of [['has-customer', 'hasCustomer'], ['important-request', 'importantRequests']] as const) {
+    const value = flags[flag];
+    if (value !== undefined && value !== true && value !== false && value !== 'true' && value !== 'false') {
+      throw new Error(`--${flag} expects true or false.`);
+    }
+    if (value === true || value === 'true') filter[key] = true;
+    if (value === false || value === 'false') filter[key] = false;
+  }
   return filter;
 }
 
@@ -328,6 +355,12 @@ function buildSort(flags: Record<string, string | boolean>): WorkItemSort | unde
 
 function printItem(item: WorkItem): void {
   stdout.write(`${item.id}  [${item.status}]  ${item.title}\n`);
+  if (item.customerRequests !== undefined) {
+    const customers = (item.customers ?? []).map((customer) => customer.name);
+    const revenue = item.customerRevenue == null ? 'unknown' : String(item.customerRevenue);
+    stdout.write(`  customers: ${customers.join(', ') || '(anonymous / none)'} | requests: ${item.customerRequestCount ?? 0} (${item.customerImportantRequestCount ?? 0} important) | revenue: ${revenue}\n`);
+    if (item.customerRequestsTruncated) stdout.write('  warning: read cap reached; counts, totals or revenue ordering may be incomplete\n');
+  }
   if (item.url) stdout.write(`  ${item.url}\n`);
 }
 
@@ -344,6 +377,14 @@ function printProject(project: WorkProject, progress?: ReturnType<typeof project
   if (project.description) stdout.write(`  ${project.description}\n`);
 }
 
+function requireCustomerProvider(provider: WorkItemProvider, flags: Record<string, string | boolean>): void {
+  if (provider.source !== 'linear' && (
+    flags.customer !== undefined || flags['has-customer'] !== undefined || flags['important-request'] !== undefined || flags.sort === 'revenue'
+  )) {
+    throw new Error("Customer request and revenue routing requires Linear (--provider linear).\nUse 'dirgha work providers' to inspect configured providers.");
+  }
+}
+
 function requireLocal(provider: WorkItemProvider, feature: string): void {
   if (provider.source !== 'local') {
     throw new Error(`work ${feature} is only supported by the local provider (got '${provider.source}').`);
@@ -356,6 +397,8 @@ export interface WorkCliDeps {
   runCommand?: WorkAgentCommandRunner;
   /** Injectable provider factory for tests. */
   createProvider?: typeof createWorkItemProvider;
+  /** Injectable Linear configuration for offline provider/CLI integration tests. */
+  linear?: Parameters<typeof createWorkItemProvider>[0]['linear'];
   /** Injectable clock for deterministic `work metrics` windows in tests. */
   now?: () => Date;
 }
@@ -369,6 +412,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       cwd,
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
+      ...(deps.linear ? { linear: deps.linear } : {}),
     };
   }
 
@@ -379,6 +423,12 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     sort: WorkItemSort | undefined,
     limit: number | undefined,
   ): Promise<WorkItem[]> {
+    requireCustomerProvider(provider, {
+      ...(filter.customer === undefined ? {} : { customer: filter.customer }),
+      ...(filter.hasCustomer === undefined ? {} : { 'has-customer': filter.hasCustomer }),
+      ...(filter.importantRequests === undefined ? {} : { 'important-request': filter.importantRequests }),
+      sort: sort?.field ?? '',
+    });
     if (source === 'local') {
       return provider.list({
         ...filter,
@@ -386,14 +436,34 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ...(limit !== undefined ? { limit } : {}),
       });
     }
-    // Linear and GitHub only apply status/limit server-side; filter, sort and
-    // limit locally so the new flags never silently return unfiltered items.
-    const items = await provider.list({ status: filter.status });
+    // Preserve non-customer behavior: filter, sort and limit locally after the
+    // provider's initial read. Only customer/revenue routing uses the enriched
+    // provider path, where a limit must not cut off requests before projection.
+    const customerScoped = filter.customer !== undefined || filter.hasCustomer !== undefined
+      || filter.importantRequests !== undefined || sort?.field === 'revenue';
+    const items = await provider.list(customerScoped
+      ? {
+          ...filter,
+          ...(sort ? { sort: sort.field, order: sort.order } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        }
+      : { status: filter.status });
     return queryWorkItems(items, {
       ...filter,
       ...(sort ? { sort: sort.field, order: sort.order } : {}),
       ...(limit !== undefined ? { limit } : {}),
     });
+  }
+
+  async function getItemWithCustomers(provider: WorkItemProvider, id: string, flags: Record<string, string | boolean>): Promise<WorkItem> {
+    requireCustomerProvider(provider, flags);
+    const item = await provider.get(id, { customerContext: provider.source === 'linear' });
+    const filter = buildFilter(flags);
+    if ((filter.customer !== undefined || filter.hasCustomer !== undefined || filter.importantRequests !== undefined)
+      && !matchesWorkItemFilter(item, filter)) {
+      throw new Error(`Work item '${item.id}' does not match the requested customer/request filter.`);
+    }
+    return item;
   }
 
   async function runList(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -408,6 +478,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     let items: WorkItem[];
     const viewName = typeof flags.view === 'string' ? flags.view : undefined;
     if (viewName) {
+      if ([filter.customer, filter.hasCustomer, filter.importantRequests].some((value) => value !== undefined)) {
+        requireCustomerProvider(provider, flags);
+      }
       if (!provider.runView) throw new Error(`Provider '${source}' does not support saved views.`);
       items = await provider.runView(viewName, { limit });
     } else {
@@ -426,8 +499,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runShow(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work show requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
-    const item = await provider.get(id);
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
+    const item = await getItemWithCustomers(provider, id, flags);
     const activity = provider.listActivity ? await provider.listActivity({ item: item.id }) : [];
     const children = provider.source === 'local' ? await provider.list({ parent: item.id }) : [];
     if (flags.json) stdout.write(`${JSON.stringify({ ...item, activity, children }, null, 2)}\n`);
@@ -462,7 +535,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runUpdate(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work update requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const current = await provider.get(id);
     const input: WorkItemUpdateInput = {};
     if (typeof flags.title === 'string') input.title = flags.title;
@@ -513,8 +586,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runStart(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work start requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
-    const item = await provider.get(id);
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
+    const item = await getItemWithCustomers(provider, id, flags);
     const base = typeof flags.base === 'string' ? flags.base : 'main';
     const branch = branchNameForWorkItem(item);
     const plan = {
@@ -579,7 +652,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work link requires a work item id.');
     const pr = typeof flags.pr === 'string' ? flags.pr : '';
     if (!/^\d+$/.test(pr)) throw new Error('work link requires --pr <number>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     const body = `PR #${pr} linked to ${item.id}.`;
     const apply = flags.apply === true;
@@ -595,7 +668,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runSubmit(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work submit requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     let headSha = typeof flags['head-sha'] === 'string' ? flags['head-sha'] : '';
     if (!headSha) {
@@ -750,7 +823,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     flags: Record<string, string | boolean>,
     cwd: string,
   ): Promise<{ provider: WorkItemProvider; id: string }> {
-    if (ref) return providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    if (ref) return providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const provider = makeProvider({ source: 'local', ...providerOptions(flags, cwd) });
     const items = await provider.list();
     const matches = items.filter(
@@ -907,7 +980,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work comment requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : '';
     if (!message.trim()) throw new Error('work comment requires --message <text>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     await provider.comment(id, message);
     if (flags.json) stdout.write(`${JSON.stringify({ work_item: id, commented: true }, null, 2)}\n`);
     else stdout.write(`Commented on ${id}.\n`);
@@ -918,7 +991,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const ref = positionals[0];
     if (!ref) throw new Error('work close requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : undefined;
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const updated = provider.close
       ? await provider.close(id, { comment: message })
       : await provider.update(id, { status: 'done', comment: message });
@@ -935,7 +1008,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!typeRaw) throw new Error('work relate requires a relation type (blocks, blocked_by, related, duplicate).');
     if (!otherRaw) throw new Error('work relate requires another work item id.');
     const type = asRelationType(typeRaw);
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const remove = flags.remove === true;
     let updated: WorkItem;
     if (remove) {
@@ -1249,7 +1322,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runNext(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const source = asSource(flags.provider) ?? 'local';
     const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
-    const item = await pickNextWorkItem(provider, buildFilter(flags));
+    const candidates = await listProviderItems(provider, source, buildFilter(flags), buildSort(flags), undefined);
+    const item = await pickNextWorkItem({ ...provider, list: async () => candidates }, {}, buildSort(flags));
     if (flags.json) stdout.write(`${JSON.stringify({ item: item ?? null }, null, 2)}\n`);
     else if (!item) stdout.write('No ready work items.\n');
     else {
@@ -1270,17 +1344,19 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     let provider: WorkItemProvider;
     let itemId: string | undefined;
     if (ref) {
-      const resolved = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+      const resolved = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
       provider = resolved.provider;
       itemId = resolved.id;
     } else {
       provider = makeProvider({ source, ...providerOptions(flags, cwd) });
     }
+    requireCustomerProvider(provider, flags);
     const result = await runWorkItemAgentSession({
       provider,
       cwd,
       itemId,
       filter: buildFilter(flags),
+      sort: buildSort(flags),
       command,
       base: typeof flags.base === 'string' ? flags.base : 'main',
       pr: parseIntegerFlag('pr', flags.pr),
@@ -1320,6 +1396,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       cwd,
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
+      ...(deps.linear ? { linear: deps.linear } : {}),
     });
     const item = await provider.get(id);
     const actionId =
@@ -1424,6 +1501,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       },
       {
         source: 'linear',
+        capabilities: ['items', 'customer-requests-read', 'customer-revenue-read'],
         configured: Boolean(process.env.DIRGHA_LINEAR_API_KEY ?? process.env.LINEAR_API_KEY ?? process.env.DIRGHA_LINEAR_ACCESS_TOKEN),
         detail: 'LINEAR_API_KEY or DIRGHA_LINEAR_API_KEY',
       },

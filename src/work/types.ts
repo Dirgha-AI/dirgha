@@ -26,6 +26,33 @@ export type WorkItemStatus =
 
 export type WorkRelationType = 'blocks' | 'blocked_by' | 'related' | 'duplicate';
 
+/** A read-only account projection. The external tracker owns this record. */
+export interface WorkCustomer {
+  id: string;
+  name: string;
+  slug?: string;
+  /** Externally assigned identifiers, when the provider exposes them. */
+  externalIds: string[];
+  /** Tracker-reported account revenue; undefined is missing, not zero. */
+  revenue?: number;
+  domains: string[];
+  urls: string[];
+  approximateRequestCount?: number;
+}
+
+/** A read-only customer-request projection, never a local copy of a CRM. */
+export interface WorkCustomerRequest {
+  id: string;
+  /** Undefined is a real anonymous request, not an unresolved account. */
+  customer?: WorkCustomer;
+  /** Tracker convention: 0 = not important, 1 = important. */
+  priority: 0 | 1;
+  body?: string;
+  url?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WorkRelation {
   type: WorkRelationType;
   /** Canonical or provider-native id of the related item. */
@@ -73,6 +100,16 @@ export interface WorkItem {
   linkedPrs?: number[];
   /** Preview/deploy URL extracted from the linked PR (D2). */
   previewUrl?: string;
+  /** Hosted requests joined read-only for routing and agent context. Linear owns them. */
+  customerRequests?: WorkCustomerRequest[];
+  /** Unique linked accounts, without duplicating revenue across their requests. */
+  customers?: WorkCustomer[];
+  /** Sum of unique known account revenue. Null = anonymous, missing, or truncated. */
+  customerRevenue?: number | null;
+  customerRequestCount?: number;
+  customerImportantRequestCount?: number;
+  customerRevenueKnown?: boolean;
+  customerRequestsTruncated?: boolean;
   /** Last external `updatedAt` observed during GitHub issue sync (D3). */
   externalUpdatedAt?: string;
   /** When the item was last synced with its external tracker. */
@@ -127,7 +164,7 @@ export interface WorkItemUpdateInput {
   completedAt?: string;
 }
 
-export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status';
+export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status' | 'revenue';
 
 export interface WorkItemFilter {
   status?: WorkItemStatus;
@@ -144,6 +181,12 @@ export interface WorkItemFilter {
   team?: string;
   parent?: string;
   repo?: string;
+  /** Customer id, case-insensitive name or external id; Linear stays authoritative. */
+  customer?: string;
+  /** No hosted customer requests (false explicitly requires the absence of links). */
+  hasCustomer?: boolean;
+  /** Require an important request (1) or exclude important requests (false). */
+  importantRequests?: boolean;
 }
 
 export interface WorkItemSort {
@@ -221,7 +264,8 @@ export interface WorkActivityEntry {
 export interface WorkItemProvider {
   readonly source: WorkItemSource;
   list(options?: WorkItemListOptions): Promise<WorkItem[]>;
-  get(id: string): Promise<WorkItem>;
+  /** Request a hosted customer projection; default preserves the basic read. */
+  get(id: string, options?: { customerContext?: boolean }): Promise<WorkItem>;
   create(input: WorkItemCreateInput): Promise<WorkItem>;
   update(id: string, input: WorkItemUpdateInput): Promise<WorkItem>;
   comment(id: string, body: string): Promise<void>;
@@ -327,6 +371,23 @@ export function workItemToMarkdown(
   lines.push('', '## Description', '', item.description.trim() || '(none)');
   if (item.acceptance.length > 0) {
     lines.push('', '## Acceptance criteria', '', ...item.acceptance.map((entry) => `- ${entry}`));
+  }
+  if (item.customerRequests !== undefined) {
+    const customers = (item.customers ?? []).map((customer) => `${customer.name} (${customer.id})`).join(', ');
+    lines.push('', '## Customer requests (Linear, read-only)', '',
+      `Customers: ${customers || '(anonymous / none)'}`,
+      `Requests: ${item.customerRequestCount ?? item.customerRequests.length}; important: ${item.customerImportantRequestCount ?? 0}`,
+      `Revenue: ${item.customerRevenueKnown === true && item.customerRevenue !== null ? String(item.customerRevenue) : 'unknown'} (Linear account units)`);
+    if (item.customerRequestsTruncated) {
+      lines.push('- **Incomplete:** the hosted read cap was reached. Counts, totals or revenue ordering may be incomplete.');
+    }
+    for (const request of item.customerRequests) {
+      const account = request.customer ? `${request.customer.name} (${request.customer.id})` : 'anonymous';
+      lines.push(
+        `- Request ${request.id} — ${request.priority === 1 ? 'important' : 'ordinary'}; customer: ${account}${request.url ? `; URL: ${request.url}` : ''}`,
+        ...((request.body ?? '(no request body)').slice(0, 500).split(String.fromCharCode(10)).map((line) => `> ${line.replaceAll(String.fromCharCode(13), '')}`)),
+      );
+    }
   }
   if (extras.children && extras.children.length > 0) {
     lines.push('', '## Sub-items', '');

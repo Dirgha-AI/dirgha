@@ -127,7 +127,10 @@ describe('linear work provider', () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
-      return new Response(JSON.stringify({ data: { issues: { nodes: [LINEAR_ISSUE] } } }), { status: 200 });
+      if (init?.body?.toString().includes('query WorkCustomerRequests')) {
+        return new Response(JSON.stringify({ data: { customerNeeds: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: { issues: { nodes: [LINEAR_ISSUE], pageInfo: { hasNextPage: false, endCursor: null } } } }), { status: 200 });
     }) as typeof fetch;
     const provider = createLinearProvider({ apiKey: 'lin_test', fetchImpl });
     const items = await provider.list({ limit: 5 });
@@ -152,6 +155,9 @@ describe('linear work provider', () => {
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
       queries.push(body);
+      if (body.query.includes('query WorkCustomerRequests')) {
+        return new Response(JSON.stringify({ data: { customerNeeds: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }), { status: 200 });
+      }
       if (body.query.includes('query Teams')) {
         return new Response(JSON.stringify({ data: { teams: { nodes: [{ id: 'team-1', key: 'ENG', name: 'Engineering' }] } } }));
       }
