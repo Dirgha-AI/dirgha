@@ -1,0 +1,16 @@
+export {
+  SwarmBridge,
+  SwarmCommandError,
+  defaultSwarmExec,
+  orchestratorSourceDir,
+  resolveSwarmInvocation,
+  type SwarmBridgeOptions,
+  type SwarmExec,
+  type SwarmExecResult,
+  type SwarmPlanResult,
+  type SwarmRunOptions,
+  type SwarmRunResult,
+  type SwarmStatusResult,
+  type SwarmValidateResult,
+  type SwarmVerifyResult,
+} from "./bridge.js";

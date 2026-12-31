@@ -14,6 +14,19 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
+  The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
+  validation and wave planning, shared-host runtime, run-store status and
+  offline attempt-receipt verification through
+  `dag_ctl --state-dir <dir> --json swarm ...`, keeping the backend's error
+  codes and validation details (`validation_error`, `budget_exceeded`,
+  `export_verify_failed`) and failing closed on non-JSON output. State resolves
+  from `--state-dir`, `DIRGHA_DAG_STATE_DIR`, then `.dirgha/swarm`;
+  `DIRGHA_DAG_BIN` selects an installed `dag` executable instead of
+  `python3 -m dag_ctl`. Docs: `docs/SWARM.md`; tests:
+  `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
+  output and error paths, plus live Python validate/plan when pyyaml and
+  jsonschema are present).
 - **Reference topology design for a redundant control-plane deployment
   (`docs/design/ha-topology.md`).**
   Documents the shipped single-host baseline and the target topology
