@@ -331,8 +331,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     workspaceAvailable &&
     selectedThread !== null &&
     !threadUnreadable;
+  // Unknown readiness (catalog not loaded yet) never blocks Send; a known
+  // state with no usable provider does, so a Turn cannot fail server-side.
+  const modelReady = providerConnections === null || hasConfiguredModel;
   const agentExecutionEnabled =
-    composerEditable && selectedProject?.trustState === "trusted";
+    composerEditable && selectedProject?.trustState === "trusted" && modelReady;
   const disabledReason =
     state.runtime.phase !== "ready"
       ? t("app.disabled.waiting", "Waiting for the local App Server.")
@@ -352,7 +355,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   "app.disabled.unreadable",
                   "This Session's file can't be read right now.",
                 )
-              : null;
+              : !modelReady
+                ? t(
+                    "app.disabled.noModel",
+                    "Connect a model to send a message.",
+                  )
+                : null;
   const showingThreads = ui.destination === "threads";
   // While the runtime connects, the workspace shows the startup skeleton
   // instead of flashing the empty/onboarding shell. An error keeps the real
