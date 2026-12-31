@@ -195,7 +195,7 @@ function assertStatus(status: string): asserts status is WorkItemStatus {
   }
 }
 
-function assertDate(name: string, value: string | undefined): void {
+function assertDate(name: string, value: string | undefined): asserts value is string {
   if (value === undefined) return;
   if (Number.isNaN(Date.parse(value))) {
     throw new WorkItemError(`--${name} must be an ISO date (got '${value}').`);
@@ -805,12 +805,12 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         if (!item) continue;
         const base = {
           id: `${event.at}:${item.id}:${event.type}:${event.detail ?? ''}`,
-        at: event.at,
-        item: item.id,
-        identifier: typeof event.data?.identifier === 'string' ? event.data.identifier : item.externalId,
-        title: typeof event.data?.title === 'string' ? event.data.title : item.title,
-        estimate: typeof event.data?.estimate === 'number' ? event.data.estimate : item.estimate,
-      };
+          at: event.at,
+          item: item.id,
+          identifier: typeof event.data?.identifier === 'string' ? event.data.identifier : item.externalId,
+          title: typeof event.data?.title === 'string' ? event.data.title : item.title,
+          estimate: typeof event.data?.estimate === 'number' ? event.data.estimate : item.estimate,
+        };
         if (event.type === 'created' && event.data?.cycle === cycle.id) {
           changes.push({ ...base, kind: 'added', toCycle: cycle.id });
         }
