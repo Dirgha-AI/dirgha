@@ -321,7 +321,12 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     return found ? found.name : trimmed;
   }
 
-  async function updateItem(id: string, input: WorkItemUpdateInput, rolloverFrom?: string): Promise<WorkItem> {
+  async function updateItem(
+    id: string,
+    input: WorkItemUpdateInput,
+    rolloverFrom?: string,
+    compensationFrom?: string,
+  ): Promise<WorkItem> {
     const data = await loadItems();
     const index = findItemIndex(data.items, id);
     if (index < 0) throw new WorkItemError(`Local work item '${id}' not found in ${path}.`);
@@ -452,8 +457,15 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         const cycleId = await resolveCycleId(input.cycle);
         if (cycleId !== current.cycle) {
           updated.cycle = cycleId;
-          const rolloverPreviousCycle = rolloverFrom !== undefined && current.cycle === rolloverFrom ? cycleId : undefined;
-          activity.push({ type: 'cycle_changed', detail: cycleId, data: { previousCycle: current.cycle, cycle: cycleId, ...(rolloverPreviousCycle !== undefined ? { rolloverPreviousCycle } : {}) } });
+          activity.push({
+            type: 'cycle_changed',
+            detail: cycleId,
+            data: {
+              previousCycle: current.cycle,
+              cycle: cycleId,
+              ...(compensationFrom !== undefined ? { rolloverPreviousCycle: compensationFrom } : {}),
+            },
+          });
         }
       }
     }
@@ -851,7 +863,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         : 14 * 24 * 60 * 60 * 1000;
       const startDate = input.startDate ?? source.endDate ?? now().toISOString();
       assertDate('start', startDate);
-      const proposedTarget: WorkCycleCreateInput = {
+      const proposedTarget: NonNullable<WorkCycleRollover['proposedTarget']> = {
         name: input.name?.trim() || `${source.name} (next)`,
         startDate,
         endDate: input.endDate ?? new Date(Date.parse(startDate) + duration).toISOString(),
@@ -881,7 +893,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
             if (current.cycle === destination.id && (current.status === 'done' || current.status === 'canceled')) {
               failures.push(`${item.externalId}: item became ${current.status} during recovery`);
             } else if (current.cycle === destination.id) {
-              await updateItem(item.externalId, { cycle: source.id });
+              // Keep the original move's identity separate from this compensating reversal.
+              await updateItem(item.externalId, { cycle: source.id }, undefined, destination.id);
             }
           } catch (rollbackError) {
             failures.push(`${item.externalId}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
