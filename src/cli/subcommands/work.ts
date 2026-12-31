@@ -69,6 +69,7 @@ import {
   defaultOrderForSort,
   loadSyncRules,
   matchesWorkItemFilter,
+  resolveWorkItemCustomerFilter,
   normalizeCustomerQuery,
   normalizeGitHubPr,
   parseIntegerFlag,
@@ -458,7 +459,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function getItemWithCustomers(provider: WorkItemProvider, id: string, flags: Record<string, string | boolean>): Promise<WorkItem> {
     requireCustomerProvider(provider, flags);
     const item = await provider.get(id, { customerContext: provider.source === 'linear' });
-    const filter = buildFilter(flags);
+    const filter = await resolveWorkItemCustomerFilter(provider, buildFilter(flags));
     if ((filter.customer !== undefined || filter.hasCustomer !== undefined || filter.importantRequests !== undefined)
       && !matchesWorkItemFilter(item, filter)) {
       throw new Error(`Work item '${item.id}' does not match the requested customer/request filter.`);

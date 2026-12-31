@@ -7,16 +7,16 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import type {
-  WorkItem,
-  WorkItemFilter,
-  WorkItemListOptions,
-  WorkItemSort,
-  WorkItemSortField,
-  WorkItemStatus,
+import {
+  WorkItemError,
+  type WorkItem,
+  type WorkItemFilter,
+  type WorkItemListOptions,
+  type WorkItemSort,
+  type WorkItemSortField,
+  type WorkItemStatus,
 } from './types.js';
-import { customerMatches } from './customers.js';
-
+import { assertDeterminateCustomerMatch, customerMatches } from './customers.js';
 export const WORK_STATUS_ORDER: readonly WorkItemStatus[] = [
   'triage',
   'backlog',
@@ -101,6 +101,7 @@ export function matchesWorkItemFilter(item: WorkItem, filter: WorkItemFilter): b
     const normalizeRef = (value: string | undefined) => lower(value).replace(/^local:/, '');
     if (normalizeRef(item.parent) !== normalizeRef(filter.parent)) return false;
   }
+  assertDeterminateCustomerMatch(item, filter);
   if (filter.customer !== undefined) {
     const requests = item.customerRequests;
     if (requests === undefined) return false; // Missing metadata is not a match.

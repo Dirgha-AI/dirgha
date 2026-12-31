@@ -5,7 +5,14 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { WorkItemError, type WorkCustomer, type WorkCustomerRequest, type WorkItem } from './types.js';
+import {
+  WorkItemError,
+  type WorkCustomer,
+  type WorkCustomerRequest,
+  type WorkItem,
+  type WorkItemFilter,
+  type WorkItemProvider,
+} from './types.js';
 
 export interface LinearCustomerNeed {
   id: string;
@@ -128,6 +135,37 @@ export function projectCustomers(
 
 export function customerMatches(customer: WorkCustomer | undefined, query: string): boolean {
   if (!customer) return false;
-  return [customer.id, customer.slug, customer.name, ...(customer.externalIds ?? [])]
-    .some((value) => value?.toLowerCase() === query.toLowerCase());
+  const needle = query.toLowerCase();
+  return customer.name.toLowerCase().includes(needle)
+    || [customer.id, customer.slug, ...(customer.externalIds ?? [])]
+      .some((value) => value?.toLowerCase() === needle);
+}
+
+/** A capped join cannot prove a negative, although positive evidence is decisive. */
+export function assertDeterminateCustomerMatch(
+  item: WorkItem,
+  filter: Pick<WorkItemFilter, 'customer' | 'hasCustomer' | 'importantRequests'>,
+): void {
+  if (!item.customerRequestsTruncated) return;
+  const accounts = item.customers ?? item.customerRequests?.flatMap((request) => request.customer ? [request.customer] : []) ?? [];
+  const hasPositiveAccount = filter.customer !== undefined
+    && accounts.some((customer) => customerMatches(customer, filter.customer!));
+  const indeterminate = (filter.customer !== undefined && !hasPositiveAccount)
+    || (filter.hasCustomer !== undefined && item.customerRequestCount === 0)
+    || (filter.importantRequests !== undefined && item.customerImportantRequestCount === 0);
+  if (indeterminate) {
+    throw new WorkItemError(
+      'Customer/request matching is indeterminate because the request join is incomplete. Cannot safely apply customer filters without positive evidence.',
+    );
+  }
+}
+
+/** Resolve hosted selector ambiguity before applying a filter to one item. */
+export async function resolveWorkItemCustomerFilter(
+  provider: Pick<WorkItemProvider, 'resolveCustomer'>,
+  filter: WorkItemFilter = {},
+): Promise<WorkItemFilter> {
+  if (filter.customer === undefined || !provider.resolveCustomer) return filter;
+  const customer = await provider.resolveCustomer(filter.customer);
+  return { ...filter, customer: customer.id };
 }

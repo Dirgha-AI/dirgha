@@ -1,6 +1,8 @@
 /** Apache-2.0 */
 import { describe, expect, it } from 'vitest';
-import { createLinearProvider, projectCustomers, workCustomer, workItemToMarkdown } from '../index.js';
+import { createLinearProvider, projectCustomers, workCustomer, workCustomerRequest, workItemToMarkdown } from '../index.js';
+import { matchesWorkItemFilter } from '../query.js';
+import type { WorkItem } from '../types.js';
 import type { LinearCustomerNeed } from '../customers.js';
 
 const accounts = {
@@ -60,14 +62,23 @@ function fixture(options: { needs?: LinearCustomerNeed[]; customers?: LinearCust
       } } }), { status: 200 });
     }
     if (body.query.includes('query WorkCustomers')) {
-      const clauses = (body.variables.filter as { or: Array<Record<string, { containsIgnoreCase?: string; eq?: string; some?: { eqIgnoreCase?: string } }>> }).or;
-      const reference = clauses[0]?.id?.eq ?? '';
-      const matches = customers.filter((customer) => clauses.some((clause) => (
-        (customer?.id === reference && clause.id !== undefined)
-        || ((customer?.name?.toLowerCase().includes(reference.toLowerCase()) ?? false) && clause.name !== undefined)
-        || (customer?.externalIds?.some((id) => id?.toLowerCase() === reference.toLowerCase()) && clause.externalIds !== undefined)
-      )));
-      return new Response(JSON.stringify({ data: { customers: { nodes: matches } } }), { status: 200 });
+      const filter = body.variables.filter as {
+        or?: Array<Record<string, unknown>>;
+        name?: { containsIgnoreCase?: string; eqIgnoreCase?: string };
+      };
+      const clauses = filter.or ?? [filter as Record<string, unknown>];
+      const matches = customers.filter((customer) => clauses.some((clause) => {
+        if (!customer) return false;
+        const id = (clause.id as { eq?: string } | undefined)?.eq;
+        const name = clause.name as { containsIgnoreCase?: string; eqIgnoreCase?: string } | undefined;
+        const external = (clause.externalIds as { some?: { eqIgnoreCase?: string } } | undefined)?.some?.eqIgnoreCase;
+        return (id !== undefined && customer.id === id)
+          || (name?.containsIgnoreCase !== undefined && customer.name?.toLowerCase().includes(name.containsIgnoreCase.toLowerCase()))
+          || (name?.eqIgnoreCase !== undefined && customer.name?.toLowerCase() === name.eqIgnoreCase.toLowerCase())
+          || (external !== undefined && customer.externalIds?.some((entry) => entry?.toLowerCase() === external.toLowerCase()));
+      }));
+      const first = Number(body.variables.first);
+      return new Response(JSON.stringify({ data: { customers: { nodes: matches.slice(0, first) } } }), { status: 200 });
     }
     if (body.query.includes('query WorkItems')) {
       const filter = body.variables.filter as {
@@ -140,7 +151,7 @@ describe('Linear customer requests (A11, read-only)', () => {
     expect(calls.find((call) => call.query.includes('query WorkCustomers'))?.variables).toMatchObject({
       filter: { or: [
         { id: { eq: reference } },
-        { name: { containsIgnoreCase: reference } },
+        { name: { eqIgnoreCase: reference } },
         { externalIds: { some: { eqIgnoreCase: reference } } },
       ] },
     });
@@ -208,6 +219,42 @@ describe('Linear customer requests (A11, read-only)', () => {
     expect(item.externalId).toBe('ENG-1');
     expect(item.customerRequests).toBeUndefined();
     expect(calls).toHaveLength(1);
+  });
+
+  it('refuses indeterminate positive matches at the complete request-read cap', async () => {
+    const needs = Array.from({ length: 250 }, (_, index) => need(`ordinary-${index}`, 'uuid-a', accounts.acme));
+    const { provider } = fixture({ needs });
+    await expect(provider.list({ customer: 'customer-acme' })).resolves.toHaveLength(1);
+    await expect(provider.list({ importantRequests: true, limit: 10 })).rejects.toThrow('indeterminate');
+  });
+
+  it('retains decisive matches even when unrelated requests exhaust the read cap', () => {
+    const partial = {
+      customerRequests: [need('later', 'uuid-a', accounts.acme),
+        need('important', 'uuid-a', accounts.acme, 1)].map(workCustomerRequest),
+      customerRequestsTruncated: true,
+      customerRequestCount: 2,
+      customerImportantRequestCount: 1,
+    };
+    expect(matchesWorkItemFilter(partial as WorkItem, { customer: 'customer-acme', importantRequests: true, hasCustomer: true })).toBe(true);
+    expect(() => matchesWorkItemFilter(partial as WorkItem, { customer: 'customer-beta' })).toThrow('indeterminate');
+    expect(() => matchesWorkItemFilter({ ...partial, customerImportantRequestCount: 0 } as WorkItem, { importantRequests: true })).toThrow('indeterminate');
+    expect(() => matchesWorkItemFilter({ ...partial, customerRequestCount: 0 } as WorkItem, { hasCustomer: false })).toThrow('indeterminate');
+  });
+
+  it('resolves an exact account outside the partial-match candidate page', async () => {
+    const partialAccounts = Array.from({ length: 12 }, (_, index) => ({
+      ...accounts.acme,
+      id: `partial-${index}`,
+      name: `Acme partner ${index}`,
+      externalIds: [],
+    }));
+    const { provider, calls } = fixture({ customers: [...partialAccounts, accounts.acme] });
+    await expect(provider.resolveCustomer?.('Acme Inc.')).resolves.toMatchObject({ id: 'customer-acme' });
+    expect(calls.filter((call) => call.query.includes('query WorkCustomers'))).toHaveLength(1);
+    await expect(fixture({ customers: [accounts.acme, { ...accounts.beta, name: 'Acme subsidiary' }] })
+      .provider.resolveCustomer?.('Acme')).rejects.toThrow('ambiguous');
+    await expect(fixture().provider.resolveCustomer?.('cme in')).resolves.toMatchObject({ id: 'customer-acme' });
   });
 
   it('validates account revenue and IDs instead of silently coercing remote data', () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkSubcommand } from '../work.js';
-import { createWorkItemProvider } from '../../../work/index.js';
+import { createWorkItemProvider, queryWorkItems } from '../../../work/index.js';
 import type { WorkItem, WorkItemProvider } from '../../../work/index.js';
 
 function item(id: string, title: string, revenue: number | null, customer: string): WorkItem {
@@ -167,5 +167,47 @@ describe('dirgha work — hosted customer routing', () => {
     const result = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--customer', 'Acme', '--command', 'run', '--apply', '--no-branch', '--json']);
     expect(result.code).toBe(1);
     expect(ran).toBe(0);
+  });
+
+  it('forwards automatic revenue sorting and preserves enriched reread context', async () => {
+    const listOptions: unknown[] = [];
+    const getOptions: unknown[] = [];
+    const bare = items.map(({ customerRequests: _requests, ...work }) => work);
+    const provider: WorkItemProvider = {
+      source: 'linear',
+      list: async (options) => { listOptions.push(options); return bare; },
+      get: async (id, options) => {
+        getOptions.push(options);
+        return options?.customerContext ? items.find((work) => work.id === id)! : bare.find((work) => work.id === id)!;
+      },
+      create: async () => items[0]!, update: async () => items[0]!, comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider, runCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }) });
+    const result = await jsonOutput(cmd, ['agent', '--sort', 'revenue', '--command', 'run', '--json']);
+    expect(queryWorkItems(bare, { sort: 'revenue', order: 'desc' }).map((work) => work.externalId)).toEqual(['ENG-2', 'ENG-1', 'ENG-3']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.json?.work_item, JSON.stringify(listOptions)).toMatchObject({ externalId: 'ENG-2' });
+    expect(result.json?.work_item?.customerRevenue).toBe(250);
+    expect(listOptions).toContainEqual(expect.objectContaining({ sort: 'revenue', order: 'desc' }));
+    expect(getOptions).toContainEqual({ customerContext: true });
+    const applied = await jsonOutput(cmd, ['agent', '--sort', 'revenue', '--command', 'run', '--apply', '--no-branch', '--json']);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.json?.work_item?.customerRequests?.[0]?.id).toBe('need-ENG-2');
+    expect(applied.json?.work_item?.customerRevenue).toBe(250);
+  });
+
+  it('resolves global account ambiguity for show and explicit agent selection', async () => {
+    const provider: WorkItemProvider = {
+      source: 'linear', list: async () => items, get: async () => items[0]!,
+      resolveCustomer: async () => { throw new Error("Customer 'Acme' is ambiguous; use its exact id or external id."); },
+      create: async () => items[0]!, update: async () => items[0]!, comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider });
+    const shown = await jsonOutput(cmd, ['show', 'linear:ENG-1', '--customer', 'Acme', '--json']);
+    expect(shown.code).toBe(1);
+    expect(shown.stderr).toContain('ambiguous');
+    const agent = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--customer', 'Acme', '--command', 'run']);
+    expect(agent.code).toBe(1);
+    expect(agent.stderr).toContain('ambiguous');
   });
 });

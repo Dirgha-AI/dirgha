@@ -264,6 +264,8 @@ export interface WorkActivityEntry {
 export interface WorkItemProvider {
   readonly source: WorkItemSource;
   list(options?: WorkItemListOptions): Promise<WorkItem[]>;
+  /** Resolve a hosted account globally before using it as an item filter. */
+  resolveCustomer?(reference: string): Promise<WorkCustomer>;
   /** Request a hosted customer projection; default preserves the basic read. */
   get(id: string, options?: { customerContext?: boolean }): Promise<WorkItem>;
   create(input: WorkItemCreateInput): Promise<WorkItem>;

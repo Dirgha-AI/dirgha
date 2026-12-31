@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { execCommandRunner, type CommandRunner } from '../git/runner.js';
 import { queryWorkItems, matchesWorkItemFilter } from './query.js';
+import { resolveWorkItemCustomerFilter } from './customers.js';
 import {
   WorkItemError,
   branchNameForWorkItem,
@@ -105,14 +106,18 @@ function priorityRank(priority: number | undefined): number {
 /** Pick the first ready item using the explicit sort, or priority then recency. */
 export async function pickNextWorkItem(
   provider: WorkItemProvider,
-  filter: WorkItemFilter = {},
+  initialFilter: WorkItemFilter = {},
   sort?: WorkItemSort,
 ): Promise<WorkItem | undefined> {
-  const listed = await provider.list({ ...filter, ...sort });
+  const filter = await resolveWorkItemCustomerFilter(provider, initialFilter);
+  const listed = await provider.list({
+    ...filter,
+    ...(sort ? { sort: sort.field, order: sort.order } : {}),
+  });
   const ready = queryWorkItems(listed, {
     ...filter,
     statuses: [...READY_STATUSES],
-    ...(sort ?? { sort: 'priority', order: 'asc' }),
+    ...(sort ? { sort: sort.field, order: sort.order } : { sort: 'priority' as const, order: 'asc' as const }),
   });
   // Preserve priority/recency unless a different order was explicitly requested.
   if (sort) return ready.at(0);
@@ -186,11 +191,18 @@ export async function runWorkItemAgentSession(options: RunWorkItemAgentOptions):
   let item: WorkItem | undefined;
   if (options.itemId) {
     item = await options.provider.get(options.itemId, { customerContext: true });
-    if (options.filter && !matchesWorkItemFilter(item, options.filter)) {
+    const filter = options.filter
+      ? await resolveWorkItemCustomerFilter(options.provider, options.filter)
+      : undefined;
+    if (filter && !matchesWorkItemFilter(item, filter)) {
       throw new WorkItemError(`Work item '${item.id}' does not match the requested customer/work filters.`);
     }
   } else {
     item = await pickNextWorkItem(options.provider, options.filter, options.sort);
+  }
+  if (item && options.provider.source === 'linear' && item.customerRequests === undefined) {
+    // Selection must not leave the agent with an empty customer projection.
+    item = await options.provider.get(item.id, { customerContext: true });
   }
   if (!item) {
     steps.push({ step: 'pick', detail: 'no ready work items', applied: false });
@@ -288,7 +300,7 @@ export async function runWorkItemAgentSession(options: RunWorkItemAgentOptions):
     const comment = `Dirgha agent command failed (exit ${commandResult.exitCode})${detail ? `: ${detail}` : ''}`;
     await options.provider.comment(item.id, comment);
     steps.push({ step: 'comment', detail: 'failure comment posted', applied: true });
-    const current = await options.provider.get(item.id);
+    const current = await options.provider.get(item.id, { customerContext: item.customerRequests !== undefined });
     return {
       dry_run: false,
       picked: true,
@@ -329,7 +341,7 @@ export async function runWorkItemAgentSession(options: RunWorkItemAgentOptions):
     steps.push({ step: 'close', detail: `${item.id} -> done`, applied: true });
   }
 
-  const finalItem = await options.provider.get(item.id);
+  const finalItem = await options.provider.get(item.id, { customerContext: item.customerRequests !== undefined });
   return {
     dry_run: false,
     picked: true,

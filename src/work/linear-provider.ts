@@ -12,6 +12,7 @@
 import {
   WorkItemError,
   extractAcceptance,
+  type WorkCustomer,
   type WorkCustomerRequest,
   type WorkItem,
   type WorkItemCreateInput,
@@ -340,22 +341,34 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     });
   }
 
-  async function customerIds(query: string | undefined): Promise<string | undefined> {
-    if (!query) return undefined;
-    const filter = { or: [
+  async function resolveCustomerAccount(reference: string): Promise<WorkCustomer> {
+    const query = normalizeCustomerQuery(reference);
+    if (!query) throw new WorkItemError('--customer requires an id, name, or external id.');
+    const readCandidates = async (filter: Record<string, unknown>, first: number) => {
+      // Two results prove ambiguity; exact selection must not share a page with
+      // arbitrary partial-name candidates or depend on their default ordering.
+      const data = await graphql<{ customers?: { nodes?: NonNullable<LinearCustomerNeed['customer']>[] } }>(
+        CUSTOMERS_QUERY,
+        { filter, first },
+      );
+      if (!data.customers?.nodes) throw new WorkItemError('Linear returned an invalid customer connection.');
+      return data.customers.nodes;
+    };
+    const exactCandidates = await readCandidates({ or: [
       { id: { eq: query } },
-      { name: { containsIgnoreCase: query } },
+      { name: { eqIgnoreCase: query } },
       { externalIds: { some: { eqIgnoreCase: query } } },
-    ] };
-    const data = await graphql<{ customers?: { nodes?: NonNullable<LinearCustomerNeed['customer']>[] } }>(CUSTOMERS_QUERY, { filter, first: 11 });
-    if (!data.customers?.nodes) throw new WorkItemError('Linear returned an invalid customer connection.');
-    const accounts = data.customers.nodes;
-    const exact = accounts.filter((account) => [account.id, account.name, ...(account.externalIds ?? [])]
+    ] }, 2);
+    const exact = exactCandidates.filter((account) => [account.id, account.name, ...(account.externalIds ?? [])]
       .some((value) => value?.toLowerCase() === query.toLowerCase()));
-    const matches = exact.length > 0 ? exact : accounts;
-    if (matches.length === 0) throw new WorkItemError(`Customer '${query}' not found; use its id, external id or name.`);
-    if (matches.length > 1) throw new WorkItemError(`Customer '${query}' is ambiguous; use its exact id or external id.`);
-    return workCustomer(matches[0]!).id;
+    if (exact.length > 1) throw new WorkItemError(`Customer '${query}' is ambiguous; use its exact id or external id.`);
+    if (exact.length === 1) return workCustomer(exact[0]!);
+
+    const partialCandidates = await readCandidates({ name: { containsIgnoreCase: query } }, 2);
+    const partial = partialCandidates.filter((account) => account.name?.toLowerCase().includes(query.toLowerCase()));
+    if (partial.length === 0) throw new WorkItemError(`Customer '${query}' not found; use its id, external id or name.`);
+    if (partial.length > 1) throw new WorkItemError(`Customer '${query}' is ambiguous; use its exact id or external id.`);
+    return workCustomer(partial[0]!);
   }
 
   function customerFilter(options: WorkItemListOptions, customerId?: string): Record<string, unknown> {
@@ -382,9 +395,13 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
   return {
     source: 'linear',
 
+    async resolveCustomer(reference: string): Promise<WorkCustomer> {
+      return resolveCustomerAccount(reference);
+    },
+
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
       const customer = normalizeCustomerQuery(listOptions.customer);
-      const customerId = await customerIds(customer);
+      const customerId = customer === undefined ? undefined : (await resolveCustomerAccount(customer)).id;
       const filter = customerFilter(listOptions, customerId);
       // Filtering the request JOIN alone would drop the item's other customers,
       // so the hosted issue predicate narrows scope before the complete join.
