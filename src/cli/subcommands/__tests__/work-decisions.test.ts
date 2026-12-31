@@ -180,6 +180,72 @@ describe('dirgha work decide / decisions', () => {
     expect(bad.verification.failures[0].index).toBe(0);
   });
 
+  it('reads the triage queue and verifies decisions without changing provider responsibility', async () => {
+    for (const args of [
+      ['new', '--title', 'Review intake', '--status', 'triage', '--assignee', 'salik', '--json'],
+      ['new', '--title', 'Ready work', '--status', 'planned', '--assignee', 'salik', '--json'],
+      ['new', '--title', 'Second intake', '--status', 'triage', '--assignee', 'alex', '--json'],
+    ]) {
+      expect(await sub.run(args, { cwd: dir })).toBe(0);
+      output.clear();
+    }
+
+    expect(await sub.run(['list', '--status', 'triage', '--assignee', 'salik'], { cwd: dir })).toBe(0);
+    expect(output.stdout).toContain('local:local-2  [triage]  @salik  Review intake');
+    expect(output.stdout).not.toContain('Ready work');
+    expect(output.stdout).not.toContain('Second intake');
+    output.clear();
+
+    expect(await sub.run(['list', '--status', 'triage'], { cwd: dir })).toBe(0);
+    expect(output.stdout).toContain('local:local-4  [triage]  @alex  Second intake');
+    output.clear();
+
+    expect(
+      await sub.run(
+        [
+          'decide',
+          'local:local-2',
+          '--decision',
+          'escalate',
+          '--reason-code',
+          'triage.review',
+          '--rationale',
+          'Requires human triage.',
+          '--actor',
+          'reviewer@example.test',
+          '--action-id',
+          'triage-local-2',
+          '--key',
+          privateKeyPath,
+          '--key-id',
+          'k',
+          '--json',
+        ],
+        { cwd: dir },
+      ),
+    ).toBe(0);
+    const recorded = lastJson(output.stdout) as {
+      receipt: { schema: string; decision: string; policy: { workItemId: string; actor: string } };
+    };
+    expect(recorded.receipt).toMatchObject({
+      schema: 'dirgha.decision-receipt/1',
+      decision: 'ESCALATE',
+      policy: { workItemId: 'local:local-2', actor: 'reviewer@example.test' },
+    });
+    output.clear();
+
+    expect(
+      await sub.run(['decisions', '--verify', '--item', 'local-2', '--public-key', publicKeyPath, '--json'], { cwd: dir }),
+    ).toBe(0);
+    const verified = lastJson(output.stdout) as { verification: { ok: boolean; verified: number; failures: unknown[] } };
+    expect(verified.verification).toEqual({ ok: true, verified: 1, failures: [] });
+    output.clear();
+
+    expect(await sub.run(['show', 'local-2', '--json'], { cwd: dir })).toBe(0);
+    const item = lastJson(output.stdout) as { status: string; assignee: string };
+    expect(item).toMatchObject({ status: 'triage', assignee: 'salik' });
+  });
+
   it('rejects invalid decisions and missing reason codes', async () => {
     const badDecision = await sub.run(
       ['decide', 'local-1', '--decision', 'maybe', '--reason-code', 'triage.accept', '--key', privateKeyPath, '--key-id', 'k'],

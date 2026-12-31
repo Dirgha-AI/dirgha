@@ -327,7 +327,7 @@ function buildSort(flags: Record<string, string | boolean>): WorkItemSort | unde
 }
 
 function printItem(item: WorkItem): void {
-  stdout.write(`${item.id}  [${item.status}]  ${item.title}\n`);
+  stdout.write(`${item.id}  [${item.status}]  @${item.assignee ?? 'unassigned'}  ${item.title}\n`);
   if (item.url) stdout.write(`  ${item.url}\n`);
 }
 
