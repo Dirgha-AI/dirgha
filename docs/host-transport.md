@@ -214,7 +214,7 @@ dirgha-hostd pair --state <dir> --fingerprint <orchestrator fingerprint>
 dirgha-hostd connect --state <dir> --relay 127.0.0.1:7430 --slot <64 hex>
 
 # Verify the receipt after both processes stop
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 ## What a remote host still cannot do

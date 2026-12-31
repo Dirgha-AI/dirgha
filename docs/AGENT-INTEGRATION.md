@@ -443,11 +443,13 @@ dirgha evidence verify --in evidence-bundle.json --key <trusted-public.pem>
 dirgha policy verify <manifest.json> --pubkey <public.pem>
 
 # per-host receipts, verified with the daemon stopped (example)
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 `dirgha evidence verify` exits `0` only when the chain is unbroken and every
 signature matches the supplied public key. A broken chain exits `2`.
+`dirgha-hostd verify-ledger` checks the host's hash-chained ledger offline with
+its published key, exits `0` when every receipt verifies and `1` on any break.
 The canonical bundle and the per-host receipt are different artefacts with
 different verification lines; they are not interchangeable. See
 [host-exec.md](host-exec.md) and [demo.md](demo.md).

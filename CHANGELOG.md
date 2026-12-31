@@ -974,6 +974,7 @@ desktop package, Tauri config and Cargo manifest and lockfile are aligned at
 ### Fixed
 
 - **`doctor --json` is documented as one JSON document, not NDJSON (audit synthesis row 8).** `docs/AGENT-INTEGRATION.md` §4.4 no longer lists `doctor --json` under the NDJSON exception (it contradicted the guide's own single-document list). Test `src/cli/__tests__/docs-doctor-json.test.ts` runs `dirgha doctor --json`, parses stdout as one JSON value and fails if the guide lists doctor under the exception.
+- **Per-host receipt verification now names a command that exists.** `host_exec` returned `dirgha evidence verify --receipt <ledger> --pubkey <host.pub>`, which the TypeScript `evidence verify` parser rejects (it accepts `--in`/`--key`). `crates/dirgha-hostd` gains `dirgha-hostd verify-ledger --ledger <ledger.jsonl> --pubkey <host.pub>` (exit 0 when every receipt verifies, 1 on any break), `host_exec` returns that line, and the host-exec, host-transport, backup-restore, AGENT-GUIDE and AGENT-INTEGRATION docs use it.
 - **Headless runs report the right stop reason.** A final answer on the last
   allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
   pending is `max_turns` (exit 75) (#619).
