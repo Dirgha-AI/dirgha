@@ -68,6 +68,12 @@
   manifest-only barrel, but no subcommand implementation module; the barrel stays
   free of static imports, and `help-text.ts` stays dependency-free. Reintroducing an
   eager subcommand import fails the suite.
+- **Tests: continuous `dirgha connect` session coverage (`src/connect/__tests__/bridge.test.mjs`, `bin/dirgha.test.mjs`).**
+  `runConnect` is now exercised directly: registration, heartbeat and task polling
+  over the injected transport (Bearer credentials, signed task result, verifiable
+  trace), legacy servers without heartbeat/task endpoints, and a single clean
+  SIGINT/SIGTERM stop with listeners restored. `bin/dirgha.test.mjs` also checks the
+  packaged `connect --help` entry.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`

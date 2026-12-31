@@ -22,6 +22,7 @@ import {
   executeLocalBridgeAction,
   parseConnectArgs,
   pollAndRunOnce,
+  runConnect,
   secretPathReason,
   sha256Hex,
   verifyBridgeTraceEntry,
@@ -404,6 +405,127 @@ describe("bidirectional device task queue (pollAndRunOnce)", () => {
       expect(unsupported.ran).toBe(false);
       expect(unsupportedFetch).toHaveBeenCalledTimes(1);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("continuous session (runConnect)", () => {
+  async function waitUntil(check, timeoutMs = 5_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error("timed out waiting for connect session state");
+  }
+
+  const jsonResponse = (status, body) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  });
+
+  it("registers, heartbeats, polls and runs tasks on the injected transport, then stops cleanly on a signal", async () => {
+    const dir = tempWorkspace();
+    writeFileSync(join(dir, "hello.txt"), "hello from connect\n");
+    const signer = createBridgeSigner();
+    const requests = [];
+    let taskServed = false;
+    const fetchImpl = vi.fn(async (url, init = {}) => {
+      requests.push({ url, method: init.method ?? "GET", headers: init.headers ?? {}, body: init.body });
+      if (url.endsWith("/api/tags")) return jsonResponse(200, { models: [] });
+      if (url.endsWith("/api/v1/devices/register")) return jsonResponse(200, { ok: true });
+      if (url.endsWith("/api/v1/devices/heartbeat")) return jsonResponse(200, { ok: true });
+      if (url.includes("/tasks/next")) {
+        if (!taskServed) {
+          taskServed = true;
+          return jsonResponse(200, { task: { id: "tsk_read", action: "read_file", args: { path: "hello.txt" } } });
+        }
+        return jsonResponse(200, { task: null });
+      }
+      if (url.includes("/result")) return jsonResponse(200, { ok: true });
+      if (url.endsWith("/api/v1/devices/disconnect")) return jsonResponse(200, { ok: true });
+      return jsonResponse(404, {});
+    });
+    const stderrChunks = [];
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const sigintBefore = process.listenerCount("SIGINT");
+    try {
+      const session = runConnect(
+        ["--url", "http://127.0.0.1:9", "--token", "drg_connect_test_token", "--workspace", "acme", "--cwd", dir],
+        { fetchImpl, signer },
+      );
+      await waitUntil(() => process.listenerCount("SIGINT") > sigintBefore);
+      await waitUntil(() => requests.some((r) => r.url.includes("/result")));
+      process.emit("SIGINT");
+      process.emit("SIGTERM");
+      await expect(session).resolves.toBe(0);
+
+      const deviceRequests = requests.filter((r) => !r.url.endsWith("/api/tags"));
+      for (const request of deviceRequests) {
+        expect(request.headers.Authorization).toBe("Bearer drg_connect_test_token");
+      }
+      const registration = deviceRequests.find((r) => r.url.endsWith("/api/v1/devices/register"));
+      expect(JSON.parse(registration.body)).toMatchObject({ workspaceId: "acme", inbound_port: 0 });
+      expect(deviceRequests.some((r) => r.url.endsWith("/api/v1/devices/heartbeat"))).toBe(true);
+
+      const result = deviceRequests.find((r) => r.url.includes("/result"));
+      const resultBody = JSON.parse(result.body);
+      expect(resultBody.status).toBe("completed");
+      expect(resultBody.output).toBe("hello from connect\n");
+      expect(resultBody.signedTrace.verdict).toBe("ALLOW");
+      expect(verifyBridgeTraceEntry(resultBody.signedTrace, signer.publicKeyPem).valid).toBe(true);
+
+      const disconnects = deviceRequests.filter((r) => r.url.endsWith("/api/v1/devices/disconnect"));
+      expect(disconnects).toHaveLength(1);
+      expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+      expect(stderrChunks.join("")).toContain("SIGINT received; disconnecting cleanly");
+    } finally {
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stays up on a legacy server without heartbeat or task endpoints and skips disconnect", async () => {
+    const dir = tempWorkspace();
+    const signer = createBridgeSigner();
+    const requests = [];
+    const fetchImpl = vi.fn(async (url, init = {}) => {
+      requests.push({ url, method: init.method ?? "GET", headers: init.headers ?? {} });
+      if (url.endsWith("/api/tags")) return jsonResponse(200, { models: [] });
+      return jsonResponse(404, {});
+    });
+    const stderrChunks = [];
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const sigintBefore = process.listenerCount("SIGINT");
+    try {
+      const session = runConnect(
+        ["--url", "http://127.0.0.1:9", "--token", "drg_connect_test_token", "--workspace", "acme", "--cwd", dir],
+        { fetchImpl, signer },
+      );
+      await waitUntil(() => process.listenerCount("SIGINT") > sigintBefore);
+      await waitUntil(() => requests.some((r) => r.url.includes("/tasks/next")));
+      process.emit("SIGINT");
+      await expect(session).resolves.toBe(0);
+
+      expect(requests.some((r) => r.url.endsWith("/api/v1/devices/heartbeat"))).toBe(true);
+      expect(requests.some((r) => r.url.endsWith("/api/v1/devices/disconnect"))).toBe(false);
+      expect(stderrChunks.join("")).toContain("heartbeats disabled");
+      expect(stderrChunks.join("")).toContain("does not expose the device task queue");
+      expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+    } finally {
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
   });

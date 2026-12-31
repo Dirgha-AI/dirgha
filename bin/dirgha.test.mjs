@@ -1100,3 +1100,13 @@ test("gateway --help prints usage and exits 0 without starting the server", () =
   assert.match(out, /--port/);
   assert.doesNotMatch(out, /Gateway active/);
 });
+
+test("connect --help routes to the packaged in-repo bridge and exits 0", () => {
+  const out = execFileSync(process.execPath, [cliPath, "connect", "--help"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  assert.match(out, /Usage: dirgha connect/);
+  assert.match(out, /--once/);
+});
