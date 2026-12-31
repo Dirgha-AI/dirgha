@@ -232,8 +232,9 @@ describe("kiln dataset gates", () => {
     expect(readFileSync(added.manifestPath, "utf8")).toContain("private-ops");
 
     const secretPath = join(dir, "secret.jsonl");
+    const fakeAwsKey = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
     writeJsonl(secretPath, [
-      { id: "s1", input: "token AKIAABCDEFGHIJKLMNOP leaked", label: "deny" },
+      { id: "s1", input: `token ${fakeAwsKey} leaked`, label: "deny" },
     ]);
     const refused = addDataset({
       path: secretPath,
