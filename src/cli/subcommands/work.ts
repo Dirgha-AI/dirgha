@@ -118,7 +118,8 @@ Commands:
        [--provider local|linear|github] [--repo owner/name] [--json]
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
-               --parent <id>
+               --parent <id> --duplicates[=yes|no]
+      --duplicates consumes Linear's recorded duplicate links; it never guesses matches.
   show <id> [--provider ...] [--repo ...] [--json]
   new --title <title> [--description <text>] [--team <key>] [--project <name>]
       [--label <a,b>] [--priority <n>] [--assignee <who>] [--cycle <id|name>]
@@ -315,6 +316,12 @@ function buildFilter(flags: Record<string, string | boolean>): WorkItemFilter {
   if (typeof flags.team === 'string') filter.team = flags.team;
   if (typeof flags.parent === 'string') filter.parent = flags.parent;
   if (typeof flags.repo === 'string') filter.repo = flags.repo;
+  if (flags.duplicates !== undefined) {
+    if (flags.duplicates !== true && flags.duplicates !== false && !['yes', 'no'].includes(flags.duplicates)) {
+      throw new Error("--duplicates must be a boolean (use --duplicates or '--duplicates no').");
+    }
+    filter.duplicates = flags.duplicates === false || flags.duplicates === 'no' ? false : true;
+  }
   return filter;
 }
 
@@ -329,6 +336,9 @@ function buildSort(flags: Record<string, string | boolean>): WorkItemSort | unde
 function printItem(item: WorkItem): void {
   stdout.write(`${item.id}  [${item.status}]  ${item.title}\n`);
   if (item.url) stdout.write(`  ${item.url}\n`);
+  for (const relation of item.relations ?? []) {
+    if (relation.type === 'duplicate') stdout.write(`  duplicate link: ${relation.item}\n`);
+  }
 }
 
 function printCycle(cycle: WorkCycle): void {
@@ -386,9 +396,13 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ...(limit !== undefined ? { limit } : {}),
       });
     }
-    // Linear and GitHub only apply status/limit server-side; filter, sort and
-    // limit locally so the new flags never silently return unfiltered items.
-    const items = await provider.list({ status: filter.status });
+    // Duplicates are a client-side projection of recorded relations. Pass the
+    // flag so Linear continues through its cursor pages; the CLI formerly
+    // examined only the provider's first page before applying the filter.
+    const items = await provider.list({
+      status: filter.status,
+      ...(filter.duplicates !== undefined ? { duplicates: filter.duplicates } : {}),
+    });
     return queryWorkItems(items, {
       ...filter,
       ...(sort ? { sort: sort.field, order: sort.order } : {}),

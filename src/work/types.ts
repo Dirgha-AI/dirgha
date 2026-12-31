@@ -144,6 +144,8 @@ export interface WorkItemFilter {
   team?: string;
   parent?: string;
   repo?: string;
+  /** Consume explicit duplicate relations; undefined means no duplicate inference or filtering. */
+  duplicates?: boolean;
 }
 
 export interface WorkItemSort {

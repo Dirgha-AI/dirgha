@@ -9,6 +9,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { queryWorkItems } from './query.js';
 import {
   WorkItemError,
   extractAcceptance,
@@ -46,7 +47,24 @@ interface LinearIssueNode {
   project?: { name?: string | null } | null;
   assignee?: { name?: string | null } | null;
   labels?: { nodes?: Array<{ name?: string | null }> } | null;
+  relations?: LinearRelationConnection | null;
+  inverseRelations?: LinearRelationConnection | null;
 }
+
+interface LinearRelationConnection {
+  nodes?: Array<LinearRelation | null> | null;
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+}
+
+type RelationField = 'relations' | 'inverseRelations';
+
+interface LinearRelation {
+  type?: string | null;
+  issue?: { id?: string | null; identifier?: string | null } | null;
+  relatedIssue?: { id?: string | null; identifier?: string | null } | null;
+}
+
+const RELATION_PAGE_INFO = 'pageInfo { hasNextPage endCursor }';
 
 const ISSUE_FIELDS = `
   id
@@ -61,17 +79,29 @@ const ISSUE_FIELDS = `
   project { name }
   assignee { name }
   labels { nodes { name } }
+  relations(first: 100) { nodes { type relatedIssue { id identifier } } ${RELATION_PAGE_INFO} }
+  inverseRelations(first: 100) { nodes { type issue { id identifier } } ${RELATION_PAGE_INFO} }
 `;
 
-const LIST_QUERY = `query WorkItems($first: Int!) {
-  issues(first: $first, orderBy: updatedAt) {
+const LIST_QUERY = `query WorkItems($first: Int!, $after: String, $filter: IssueFilter) {
+  issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
     nodes { ${ISSUE_FIELDS} }
+    pageInfo { hasNextPage endCursor }
   }
 }`;
 
 const GET_QUERY = `query WorkItem($id: String!) {
   issue(id: $id) { ${ISSUE_FIELDS} }
 }`;
+
+const RELATION_PAGE_QUERIES: Record<RelationField, string> = {
+  relations: `query OutgoingDuplicatePage($id: String!, $after: String!) {
+    issue(id: $id) { relations(first: 100, after: $after) { nodes { type relatedIssue { id identifier } } ${RELATION_PAGE_INFO} } }
+  }`,
+  inverseRelations: `query IncomingDuplicatePage($id: String!, $after: String!) {
+    issue(id: $id) { inverseRelations(first: 100, after: $after) { nodes { type issue { id identifier } } ${RELATION_PAGE_INFO} } }
+  }`,
+};
 
 const TEAMS_QUERY = `query Teams {
   teams { nodes { id key name } }
@@ -139,7 +169,31 @@ function linearTypeForStatus(status: WorkItemStatus): string {
   }
 }
 
-function toWorkItem(node: LinearIssueNode): WorkItem {
+function recordedDuplicateRelations(
+  node: Pick<LinearIssueNode, 'id' | 'identifier' | 'relations' | 'inverseRelations'>,
+  relations: NonNullable<WorkItem['relations']> = [],
+  seen = new Set<string>(),
+): WorkItem['relations'] {
+  const groups = [
+    { incoming: false, nodes: node.relations?.nodes ?? [] },
+    { incoming: true, nodes: node.inverseRelations?.nodes ?? [] },
+  ];
+  for (const { incoming, nodes } of groups) {
+    for (const relation of nodes) {
+      if (relation?.type?.toLowerCase() !== 'duplicate') continue;
+      const other = incoming ? relation.issue : relation.relatedIssue;
+      const reference = other?.identifier?.trim() || other?.id?.trim();
+      if (!reference) continue;
+      const item = `linear:${/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(reference) ? reference.toUpperCase() : reference}`;
+      if (other?.id === node.id || reference.toLowerCase() === node.identifier.toLowerCase() || seen.has(item.toLowerCase())) continue;
+      seen.add(item.toLowerCase());
+      relations.push({ type: 'duplicate', item });
+    }
+  }
+  return relations.length > 0 ? relations : undefined;
+}
+
+function toWorkItem(node: LinearIssueNode, relations = recordedDuplicateRelations(node)): WorkItem {
   const description = node.description ?? '';
   return {
     source: 'linear',
@@ -156,6 +210,7 @@ function toWorkItem(node: LinearIssueNode): WorkItem {
     labels: (node.labels?.nodes ?? []).map((label) => label.name ?? '').filter(Boolean),
     acceptance: extractAcceptance(description),
     updatedAt: node.updatedAt ?? undefined,
+    relations,
   };
 }
 
@@ -174,6 +229,28 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     throw new WorkItemError('Linear provider requires a fetch implementation.');
   }
   const authHeader: string = authorization;
+
+  async function withAllDuplicateRelations(node: LinearIssueNode): Promise<WorkItem> {
+    const seen = new Set<string>();
+    const relations = recordedDuplicateRelations(node, [], seen) ?? [];
+    for (const field of ['relations', 'inverseRelations'] as const) {
+      let connection = node[field];
+      const visitedCursors = new Set<string>();
+      while (connection?.pageInfo?.hasNextPage) {
+        const after = connection.pageInfo.endCursor;
+        if (!after) throw new WorkItemError(`Linear ${field} pagination has no continuation cursor.`);
+        if (visitedCursors.has(after)) throw new WorkItemError(`Linear ${field} pagination returned a repeated cursor.`);
+        visitedCursors.add(after);
+        const data = await graphql<{
+          issue: { relations?: LinearRelationConnection | null; inverseRelations?: LinearRelationConnection | null } | null;
+        }>(RELATION_PAGE_QUERIES[field], { id: node.id, after });
+        connection = data.issue?.[field];
+        if (!connection) throw new WorkItemError(`Linear ${field} pagination returned no continuation.`);
+        recordedDuplicateRelations({ id: node.id, identifier: node.identifier, relations: null, inverseRelations: null, [field]: connection }, relations, seen);
+      }
+    }
+    return toWorkItem(node, relations.length > 0 ? relations : undefined);
+  }
 
   async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const response = await fetchImpl(endpoint, {
@@ -247,7 +324,7 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
       id: id.replace(/^linear:/, ''),
     });
     if (!data.issue) throw new WorkItemError(`Linear issue '${id}' not found.`);
-    return toWorkItem(data.issue);
+    return withAllDuplicateRelations(data.issue);
   }
 
   return {
@@ -255,11 +332,32 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
       const first = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
-      const data = await graphql<{ issues: { nodes: LinearIssueNode[] } }>(LIST_QUERY, { first });
-      let items = data.issues.nodes.map(toWorkItem);
-      if (listOptions.status) items = items.filter((item) => item.status === listOptions.status);
-      if (listOptions.limit !== undefined) items = items.slice(0, Math.max(0, listOptions.limit));
-      return items;
+      const items: WorkItem[] = [];
+      let after: string | undefined;
+      const visitedCursors = new Set<string>();
+      do {
+        const data = await graphql<{
+          issues: {
+            nodes: LinearIssueNode[];
+            pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+          };
+        }>(LIST_QUERY, {
+          // Linear's own filter cannot express this relation projection.
+          first: listOptions.duplicates === undefined ? first : 100,
+          ...(after ? { after } : {}),
+          ...(listOptions.status ? { filter: { state: { type: { eq: linearTypeForStatus(listOptions.status) } } } } : {}),
+        });
+        for (const node of data.issues.nodes) items.push(await withAllDuplicateRelations(node));
+        const pageInfo = data.issues.pageInfo;
+        if (listOptions.duplicates === undefined || !pageInfo?.hasNextPage) break;
+        if (!pageInfo.endCursor) throw new WorkItemError('Linear issue pagination has no continuation cursor.');
+        if (visitedCursors.has(pageInfo.endCursor)) throw new WorkItemError('Linear issue pagination returned a repeated cursor.');
+        visitedCursors.add(pageInfo.endCursor);
+        after = pageInfo.endCursor;
+      } while (true);
+      // Consume Linear's explicit duplicate links; never guess from titles.
+      // Apply the caller's limit and other view filters after the complete read.
+      return queryWorkItems(items, listOptions);
     },
 
     async get(id: string): Promise<WorkItem> {
@@ -287,7 +385,7 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
       if (!data.issueCreate.success || !data.issueCreate.issue) {
         throw new WorkItemError('Linear issueCreate did not succeed.');
       }
-      return toWorkItem(data.issueCreate.issue);
+      return withAllDuplicateRelations(data.issueCreate.issue);
     },
 
     async update(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
@@ -302,7 +400,7 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
         if (!data.issueUpdate.success || !data.issueUpdate.issue) {
           throw new WorkItemError('Linear issueUpdate did not succeed.');
         }
-        updated = toWorkItem(data.issueUpdate.issue);
+        updated = await withAllDuplicateRelations(data.issueUpdate.issue);
       }
       if (input.comment) {
         await graphql(COMMENT_MUTATION, { input: { issueId, body: input.comment } });

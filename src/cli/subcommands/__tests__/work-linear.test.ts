@@ -60,6 +60,8 @@ describe('dirgha work — native Linear-like CLI', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -367,6 +369,82 @@ describe('dirgha work — native Linear-like CLI', () => {
 
     const searched = await runJson(cmd, ['search', 'docs', '--provider', 'linear', '--json'], directory);
     expect((searched.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-2']);
+  });
+
+  it('filters only explicit duplicate relations in local queues and saved views', async () => {
+    const cmd = createWorkSubcommand();
+    for (const title of ['Same title', 'Different title', 'Same title again']) {
+      expect((await runJson(cmd, ['new', '--title', title, '--status', 'triage', '--json'], directory)).code).toBe(0);
+    }
+    expect((await runJson(cmd, ['relate', 'local-2', 'duplicate', 'local-1', '--json'], directory)).code).toBe(0);
+
+    const duplicates = await runJson(cmd, ['list', '--status', 'triage', '--duplicates', '--json'], directory);
+    expect((duplicates.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['local:local-1', 'local:local-2']);
+    const ordinary = await runJson(cmd, ['list', '--status', 'triage', '--duplicates', 'no', '--json'], directory);
+    expect((ordinary.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['local:local-3']);
+    const all = await runJson(cmd, ['list', '--status', 'triage', '--json'], directory);
+    expect((all.json as { items: unknown[] }).items).toHaveLength(3);
+
+    expect((await runJson(cmd, ['view', 'save', 'Recorded duplicates', '--duplicates', '--status', 'triage', '--json'], directory)).code).toBe(0);
+    const saved = await runJson(cmd, ['view', 'run', 'Recorded duplicates', '--json'], directory);
+    expect((saved.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['local:local-1', 'local:local-2']);
+  });
+
+  it('consumes recorded Linear triage duplicates through list, show and saved-view filters', async () => {
+    const original = {
+      id: 'uuid-1', identifier: 'ENG-1', title: 'Original report', state: { name: 'Triage', type: 'triage' },
+      inverseRelations: { nodes: [{ type: 'duplicate', issue: { id: 'uuid-2', identifier: 'ENG-2' } }] },
+    };
+    const duplicate = {
+      id: 'uuid-2', identifier: 'ENG-2', title: 'Different words', state: { name: 'Triage', type: 'triage' },
+      relations: { nodes: [{ type: 'duplicate', relatedIssue: { id: 'uuid-1', identifier: 'ENG-1' } }] },
+    };
+    const similarButSeparate = { ...original, id: 'uuid-3', identifier: 'ENG-3', title: 'Original report — another', inverseRelations: undefined };
+    const issues = [original, duplicate, similarButSeparate];
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      id: `uuid-${index + 101}`, identifier: `ENG-${index + 101}`, title: `Unrelated ${index + 101}`, state: { name: 'Triage', type: 'triage' },
+    }));
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: { id?: string; after?: string; first?: number } };
+      const selected = query.includes('query WorkItem(')
+        ? issues.find((entry) => entry.identifier.toLowerCase() === variables.id?.toLowerCase()) ?? null
+        : undefined;
+      const firstRead = variables.first !== 100;
+      const nodes = firstRead ? firstPage.slice(0, variables.first) : variables.after === undefined ? firstPage : issues;
+      return new Response(JSON.stringify({ data: query.includes('query WorkItem(') ? { issue: selected } : {
+        issues: { nodes, pageInfo: { hasNextPage: firstRead || variables.after === undefined, endCursor: 'cursor-2' } },
+      } }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    vi.stubEnv('LINEAR_API_KEY', 'offline-test-key');
+    const cmd = createWorkSubcommand();
+    const args = ['list', '--provider', 'linear', '--status', 'triage'];
+
+    const duplicates = await runJson(cmd, [...args, '--duplicates', '--json'], directory);
+    expect(duplicates.code).toBe(0);
+    expect((duplicates.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-1', 'linear:ENG-2']);
+    const ordinary = await runJson(cmd, [...args, '--duplicates=no', '--json'], directory);
+    expect((ordinary.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual([
+      'linear:ENG-3',
+      ...firstPage.map((entry) => `linear:${entry.identifier}`),
+    ]);
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body)).variables.after).toBe('cursor-2');
+    const unfiltered = await runJson(cmd, [...args, '--json'], directory);
+    expect((unfiltered.json as { items: unknown[] }).items).toHaveLength(25);
+
+    const shown = await runJson(cmd, ['show', 'ENG-2', '--json'], directory);
+    expect(shown.json).toMatchObject({ id: 'linear:ENG-2', status: 'triage', relations: [{ type: 'duplicate', item: 'linear:ENG-1' }] });
+    const text = await runJson(cmd, [...args, '--duplicates', '--limit', '1'], directory);
+    expect(text.stdout).toContain('linear:ENG-1');
+    expect(text.stdout).toContain('duplicate link: linear:ENG-2');
+    expect(text.stdout).not.toContain('linear:ENG-3');
+
+    const saved = await runJson(cmd, ['view', 'save', 'Recorded duplicates', '--duplicates', '--status', 'triage', '--json'], directory);
+    expect(saved.code).toBe(0);
+    const invalid = await runJson(cmd, [...args, '--duplicates=perhaps', '--json'], directory);
+    expect(invalid.code).toBe(1);
+    expect(invalid.stderr).toContain('--duplicates must be a boolean');
+    expect(saved.stdout).not.toContain('simulated');
   });
 
   it('reports local capabilities in providers', async () => {

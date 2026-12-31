@@ -100,6 +100,10 @@ export function matchesWorkItemFilter(item: WorkItem, filter: WorkItemFilter): b
     if (normalizeRef(item.parent) !== normalizeRef(filter.parent)) return false;
   }
   if (filter.repo !== undefined && lower(item.repo) !== lower(filter.repo)) return false;
+  if (filter.duplicates !== undefined) {
+    const isDuplicate = (item.relations ?? []).some((relation) => relation.type === 'duplicate');
+    if (filter.duplicates !== isDuplicate) return false;
+  }
   return true;
 }
 

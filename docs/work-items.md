@@ -64,6 +64,31 @@ dirgha work close local-1 --message "shipped"
 
 `start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
 
+## Triage and duplicate results (Linear)
+
+Triage rules, triage decisions and duplicate detection stay in Linear. Dirgha
+does not infer duplicates from titles, call a model, create links or auto-apply
+triage. The work adapter reads Linear's existing `duplicate` issue relations
+(including inverse relations) into `WorkItem.relations`.
+
+Use the existing triage queue to inspect items, then narrow it to issues Linear
+has already marked as duplicates:
+
+```bash
+dirgha work list --provider linear --status triage --duplicates
+dirgha work show ENG-123 --json
+```
+
+`--duplicates=no` selects queue items **without** a recorded duplicate link.
+Without the flag, the complete queue is returned. The filter also works with
+`--json`, local explicit duplicate relations, and saved views (`work view save
+... --duplicates`). Text lists show the linked `linear:ENG-...` reference;
+`work show --json` returns the relationship without taking any action on it.
+
+This is read-only consumption of Linear's decision. Later triage routing,
+closing or merging remains an explicit Linear operation; Dirgha does not infer
+a canonical issue or delete/merge the duplicate.
+
 ## Sync
 
 `dirgha work sync` closes the GitHub loop in both directions. Every mode is
