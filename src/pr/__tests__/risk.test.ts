@@ -49,6 +49,23 @@ describe('deterministic PR risk score', () => {
     expect(risk.reasons.map((reason) => reason.id)).toEqual(['config', 'api-contract']);
   });
 
+  it('recognizes TypeScript, ESLint and Vitest config files as medium risk', () => {
+    for (const path of [
+      'tsconfig.json',
+      'packages/lab-sdk/tsconfig.build.json',
+      'eslint.config.mjs',
+      '.eslintrc.json',
+      'vitest.config.ts',
+      'packages/lab-sdk/vitest.workspace.ts',
+    ]) {
+      expect(classifyRiskPath(path).id, path).toBe('config');
+    }
+
+    const risk = scorePrRisk({ files: [{ path: 'tsconfig.json' }] });
+    expect(risk).toMatchObject({ tier: 'medium', score: 10 });
+    expect(classifyRiskPath('src/config/eslint.ts').id).toBe('code');
+  });
+
   it('accumulates high-risk paths to very_high at the score threshold', () => {
     const risk = scorePrRisk({
       files: [{ path: 'src/auth/session.ts' }, { path: 'src/payments/charge.ts' }, { path: 'src/pii/export.ts' }],

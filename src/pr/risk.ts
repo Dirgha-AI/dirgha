@@ -39,7 +39,13 @@ export const PR_RISK_PATH_RULES: readonly RiskPathRule[] = [
   { id: 'migrations', pattern: /(\.sql$|(^|\/)migrations?\/|dbplan)/i, weight: 25, tier: 'high' },
   { id: 'infra', pattern: /(^|\/)(infra|deploy|terraform|k8s|helm|ops|\.github\/workflows)(\/|\.|-|_|$)/i, weight: 20, tier: 'high' },
   { id: 'api-contract', pattern: /(^|\/)(contract|routes|openapi)\.(ts|json|ya?ml)$/i, weight: 15, tier: 'medium' },
-  { id: 'config', pattern: /(package(-lock)?\.json|tsconfig|eslint|vitest|deny\.toml|Cargo\.(toml|lock))$/i, weight: 10, tier: 'medium' },
+  {
+    id: 'config',
+    pattern:
+      /(^|\/)(package(-lock)?\.json|tsconfig(\.[^/]+)?\.json|(eslint\.config|vitest\.(config|workspace))\.[cm]?[jt]s|\.eslintrc(\.(json|ya?ml|[cm]?js))?|deny\.toml|Cargo\.(toml|lock))$/i,
+    weight: 10,
+    tier: 'medium',
+  },
   { id: 'code', pattern: /./, weight: 2, tier: 'low' },
 ];
 
