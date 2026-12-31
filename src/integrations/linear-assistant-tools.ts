@@ -62,12 +62,16 @@ function record(value: unknown): ToolResult {
   return text(JSON.stringify(value));
 }
 
-function requiredString(input: Record<string, unknown>, name: string): string {
+function requiredString(input: Record<string, unknown>, name: string, maxLength = 12_000): string {
   const value = input[name];
   if (typeof value !== "string" || !value.trim()) {
     throw new Error(`${name} must be a non-empty string.`);
   }
-  return value.trim().slice(0, 12_000);
+  const trimmed = value.trim();
+  if (trimmed.length > maxLength) {
+    throw new Error(`${name} must be at most ${maxLength} characters.`);
+  }
+  return trimmed;
 }
 
 /** A limited GraphQL surface, not a remote arbitrary-query or shell primitive. */
@@ -94,7 +98,7 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       inputSchema: {
         type: "object",
         properties: {
-          id: { type: "string", description: "Issue UUID or identifier such as ABC-123." },
+          id: { type: "string", description: "Issue UUID or identifier such as ABC-123.", maxLength: 512 },
         },
         required: ["id"],
         additionalProperties: false,
@@ -102,7 +106,7 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       async execute(raw): Promise<ToolResult> {
         try {
           const input = raw as Record<string, unknown>;
-          const id = requiredString(input, "id");
+          const id = requiredString(input, "id", 512);
           const item = await service().get(id);
           if (!item) return text(`No Linear issue found for ${id}.`, true);
           return record({
@@ -132,10 +136,10 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       inputSchema: {
         type: "object",
         properties: {
-          id: { type: "string", description: "Issue UUID or identifier." },
+          id: { type: "string", description: "Issue UUID or identifier.", maxLength: 512 },
           status: { type: "string", enum: [...LINEAR_ASSISTANT_STATUSES] },
           priority: { type: "integer", minimum: 0, maximum: 4 },
-          assignee: { type: "string", description: "Linear user id or exact workspace username." },
+          assignee: { type: "string", description: "Linear user id or exact workspace username.", maxLength: 256 },
         },
         required: ["id"],
         additionalProperties: false,
@@ -144,7 +148,7 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       async execute(raw): Promise<ToolResult> {
         try {
           const input = raw as Record<string, unknown>;
-          const id = requiredString(input, "id");
+          const id = requiredString(input, "id", 512);
           if (!["status", "priority", "assignee"].some((key) => input[key] !== undefined)) {
             throw new Error("Supply status, priority or assignee; no empty updates.");
           }
@@ -164,10 +168,11 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
           if (input.assignee !== undefined && (typeof input.assignee !== "string" || !input.assignee.trim())) {
             throw new Error("assignee must be a non-empty string.");
           }
+          const assignee = input.assignee === undefined ? undefined : requiredString(input, "assignee", 256);
           const item = await service().update(id, {
             ...(input.status !== undefined ? { status: input.status as WorkItemStatus } : {}),
             ...(input.priority !== undefined ? { priority: input.priority as number } : {}),
-            ...(input.assignee !== undefined ? { assignee: input.assignee as string } : {}),
+            ...(assignee !== undefined ? { assignee } : {}),
           });
           if (!item) return text(`No Linear issue found for ${id}.`, true);
           return record({ source: "linear", updated: true, id: item.id, status: item.status, priority: item.priority });
@@ -183,7 +188,7 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       inputSchema: {
         type: "object",
         properties: {
-          id: { type: "string", description: "Issue UUID or identifier." },
+          id: { type: "string", description: "Issue UUID or identifier.", maxLength: 512 },
           body: { type: "string", description: "The exact comment body to post.", maxLength: 12_000 },
         },
         required: ["id", "body"],
@@ -193,7 +198,7 @@ export function createLinearTools(options: LinearAssistantToolsOptions = {}): To
       async execute(raw): Promise<ToolResult> {
         try {
           const input = raw as Record<string, unknown>;
-          const id = requiredString(input, "id");
+          const id = requiredString(input, "id", 512);
           const body = requiredString(input, "body");
           await service().comment(id, body);
           return record({ source: "linear", commented: true, id });

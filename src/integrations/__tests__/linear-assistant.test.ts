@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MockProvider } from "../../__tests__/fixtures/mock-provider.js";
 import { createNativeLinearSessionHandler } from "../linear-assistant.js";
 import { runLinearAssistant } from "../linear-assistant.js";
+import type { LinearAssistantRunRequest } from "../linear-assistant.js";
 import { ToolRegistry } from "../../tools/registry.js";
 import { createLinearTools, createLinearAssistantPolicy } from "../linear-assistant-tools.js";
 import { createToolExecutor } from "../../tools/exec.js";
@@ -109,6 +110,53 @@ describe("Linear native assistant: grounded questions, actions, summaries and dr
     await expect(pending).resolves.toEqual({ summary: "Dirgha stopped this session.", stopped: true });
     await handler.close();
   });
+  it("allows a new prompt after stopping a completed turn", async () => {
+    const runner = vi.fn(async (request: LinearAssistantRunRequest) =>
+      request.history.length === 0 ? "First answer" : "Follow-up answer");
+    const handler = createNativeLinearSessionHandler({ runner });
+    await expect(handler.onSession({ sessionId: "resume", action: "created", prompt: "First" }))
+      .resolves.toEqual({ summary: "First answer" });
+    expect(handler.stop("resume")).toBe(true);
+    await expect(handler.onSession({ sessionId: "resume", action: "prompted", prompt: "Follow up" }))
+      .resolves.toEqual({ summary: "Follow-up answer" });
+    expect(runner).toHaveBeenCalledTimes(2);
+    await handler.close();
+  });
+
+  it("aborts active work and does not start queued work during close", async () => {
+    let rejectRunner: ((error: Error) => void) | undefined;
+    const runner = vi.fn((request: LinearAssistantRunRequest) => {
+      request.signal.addEventListener("abort", () => rejectRunner?.(new Error("aborted")), { once: true });
+      return new Promise<string>((_resolve, reject) => { rejectRunner = reject; });
+    });
+    const publishActivity = vi.fn();
+    const handler = createNativeLinearSessionHandler({ runner, publishActivity });
+    const active = handler.onSession({ sessionId: "closing", action: "created", prompt: "First" });
+    const queued = handler.onSession({ sessionId: "closing", action: "prompted", prompt: "Queued" });
+    await vi.waitFor(() => expect(runner).toHaveBeenCalledOnce());
+    const closing = handler.close();
+    await expect(active).resolves.toEqual({ summary: "Dirgha stopped this session.", stopped: true });
+    await expect(queued).resolves.toEqual({ summary: "Dirgha stopped this session.", stopped: true });
+    await closing;
+    expect(runner).toHaveBeenCalledOnce();
+    expect(publishActivity).not.toHaveBeenCalled();
+    await expect(handler.onSession({ sessionId: "closing", action: "prompted", prompt: "After close" }))
+      .rejects.toThrow("shutting down");
+  });
+
+  it("retains the bounded prompt rather than the untruncated original", async () => {
+    const requests: LinearAssistantRunRequest[] = [];
+    const runner = vi.fn(async (request: LinearAssistantRunRequest) => {
+      requests.push(request);
+      return "Observed answer";
+    });
+    const handler = createNativeLinearSessionHandler({ runner });
+    const bounded = `Long ${"x".repeat(20_000)}`.slice(0, 16_000);
+    await handler.onSession({ sessionId: "bounded", action: "created", prompt: `Long ${"x".repeat(20_000)}` });
+    await handler.onSession({ sessionId: "bounded", action: "prompted", prompt: "Follow up" });
+    expect(requests[1]?.history[0]).toEqual({ role: "user", content: bounded });
+    await handler.close();
+  });
 });
 
 describe("Linear assistant issue tools and permissions", () => {
@@ -180,5 +228,17 @@ describe("Linear assistant issue tools and permissions", () => {
     });
     const policy = createLinearAssistantPolicy({ cwd, execute: false, allowNetwork: false });
     expect(policy.checkCall({ name: "shell", input: { command: "pwd" } }).allowed).toBe(false);
+  });
+
+  it("rejects oversized comments and identifiers without a partial mutation", async () => {
+    const service = { get: vi.fn(), update: vi.fn(), comment: vi.fn() };
+    const [read, , comment] = createLinearTools({ service });
+    const oversized = await comment!.execute({ id: "issue-uuid", body: "x".repeat(12_001) }, { cwd });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.content).toContain("at most 12000 characters");
+    const badId = await read!.execute({ id: "x".repeat(513) }, { cwd });
+    expect(badId.isError).toBe(true);
+    expect(service.comment).not.toHaveBeenCalled();
+    expect(service.get).not.toHaveBeenCalled();
   });
 });

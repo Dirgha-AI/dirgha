@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLinearAgentSubcommand } from "../linear-agent.js";
 import type { LinearAssistantRunRequest } from "../../../integrations/linear-assistant.js";
+import { signLinearWebhook } from "../../../integrations/linear-agent.js";
 
 function output() {
   const stdout: string[] = [];
@@ -50,7 +51,7 @@ describe("linear-agent native assistant CLI", () => {
         expect(requests[0]!.mode).toBe(mode);
         const body = JSON.parse(captured.text());
         expect(body.mode).toBe(mode);
-        expect(body.dry_run).toBe(mode !== "action");
+        expect(body.dry_run).toBe(false);
         expect(body.permissions).toEqual({
           execute: mode === "action",
           network: true,
@@ -72,7 +73,7 @@ describe("linear-agent native assistant CLI", () => {
     } finally { captured.restore(); }
   });
 
-  it("reports validation and model failures without contacting Linear", async () => {
+  it("reports validation and runner failures without contacting Linear", async () => {
     const { sub, fetchImpl } = command();
     const badMode = output();
     try {
@@ -86,5 +87,68 @@ describe("linear-agent native assistant CLI", () => {
       expect(empty.error()).toContain("requires a prompt");
     } finally { empty.restore(); }
     expect(fetchImpl).not.toHaveBeenCalled();
+    const rejected = createLinearAgentSubcommand({
+      env: {},
+      assistantRunner: async () => { throw new Error("Model unavailable (offline fixture)."); },
+    });
+    const failed = output();
+    try {
+      expect(await rejected.run(["ask", "Use the model"], { cwd: process.cwd() })).toBe(1);
+      expect(failed.error()).toContain("Model unavailable (offline fixture).");
+    } finally { failed.restore(); }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("aborts native work before draining the real receiver on shutdown", async () => {
+    let stop!: () => void;
+    let rejectRunner!: (error: Error) => void;
+    let turnSignal: AbortSignal | undefined;
+    const shutdown = new Promise<void>((resolve) => { stop = resolve; });
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_WEBHOOK_SECRET: "offline-shutdown-secret" },
+      waitForShutdown: () => shutdown,
+      assistantRunner: async (request) => {
+        turnSignal = request.signal;
+        request.signal.addEventListener("abort", () => rejectRunner(new Error("cancelled")), { once: true });
+        return new Promise<string>((_resolve, reject) => { rejectRunner = reject; });
+      },
+    });
+    const captured = output();
+    const serving = sub.run(["serve", "--native", "--dry-run", "--json", "--port", "0"], { cwd: process.cwd() });
+    try {
+      await vi.waitFor(() => {
+        const listening = captured.text().split("\n").filter(Boolean)
+          .map((line) => JSON.parse(line) as { event?: string; port?: number })
+          .find((entry) => entry.event === "listening");
+        expect(listening?.port).toBeGreaterThan(0);
+      });
+      const address = captured.text().split("\n").filter(Boolean)
+        .map((line) => JSON.parse(line) as { event?: string; port?: number })
+        .find((entry) => entry.event === "listening");
+      const body = JSON.stringify({
+        type: "AgentSessionEvent", action: "created", webhookTimestamp: Date.now(),
+        webhookId: "shutdown-test-delivery",
+        agentSession: { id: "shutdown-test-session", promptContext: "Hold this native turn" },
+      });
+      const response = await fetch(`http://127.0.0.1:${address!.port}/webhook`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "linear-signature": signLinearWebhook(body, "offline-shutdown-secret"),
+        },
+        body,
+      });
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(turnSignal).toBeDefined());
+      stop();
+      expect(await serving).toBe(0);
+      expect(turnSignal?.aborted).toBe(true);
+      expect(captured.text()).not.toContain('"type":"response"');
+      expect(captured.text()).toContain("handled");
+    } finally {
+      stop();
+      await serving;
+      captured.restore();
+    }
   });
 });

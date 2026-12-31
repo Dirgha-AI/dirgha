@@ -1,6 +1,6 @@
 # Linear Agent Integration
 
-<!-- evidence: src/integrations/__tests__/linear-agent.test.ts src/integrations/__tests__/linear-oauth.test.ts src/cli/subcommands/__tests__/linear-agent.test.ts -->
+<!-- evidence: src/integrations/__tests__/linear-agent.test.ts src/integrations/__tests__/linear-oauth.test.ts src/cli/subcommands/__tests__/linear-agent.test.ts src/cli/subcommands/__tests__/linear-assistant.test.ts -->
 
 `dirgha linear-agent` connects Dirgha to Linear's Agent Interaction protocol:
 it receives `AgentSessionEvent` webhooks, authorizes as a Linear agent
@@ -45,7 +45,7 @@ assignee updates and issue comments; it is not a general Linear workspace
 search or a claim of full Linear Agent platform parity. `--cwd` is configured
 by the operator, never by webhook content. Conversation history is retained
 per session, repeated prompts are serialized, and stop events abort the active
-turn.
+turn without permanently disabling later prompts.
 
 `--allow-network` permits bound Linear reads only when explicitly enabled;
 there is no arbitrary URL-fetch or shell tool. `--execute` permits permitted
@@ -54,7 +54,8 @@ Linear issue updates and comments. Tracker mutations require both.
 issue with `--allow-network`. `--dry-run` prevents all Linear API access,
 including reads. Every action is checked through Dirgha's headless permission
 engine; unknown tools, secret files and paths outside the workspace remain
-refused. `--json` reports observed actions alongside the one-shot response.
+refused. `--json` reports observed actions alongside the one-shot response;
+its `dry_run` field is true when Linear API access is disabled.
 
 Without `--native`, the existing echo (or explicit shell-command) handler is
 unchanged. Native mode and `--command <program>` are mutually exclusive. A
@@ -62,7 +63,8 @@ unchanged. Native mode and `--command <program>` are mutually exclusive. A
 response. The verified transport suppresses retries by Linear delivery
 identifier (or raw-body digest when no identifier is available), retains
 results for one hour, and shares in-flight work. Signatures and timestamps
-are always checked first. Server close drains outstanding activity delivery.
+are always checked first. Graceful shutdown aborts native turns before the
+server drains outstanding activity delivery.
 
 For provider configuration use `dirgha models onboard` or
 `dirgha linear-agent ask --model <provider/model>`. A model or provider

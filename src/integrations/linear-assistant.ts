@@ -245,7 +245,6 @@ interface SessionState {
   history: Message[];
   tail: Promise<void>;
   controller: AbortController | null;
-  stopped: boolean;
 }
 
 const MAX_SESSIONS = 100;
@@ -262,8 +261,9 @@ export function createNativeLinearSessionHandler(
   let closed = false;
 
   async function turn(context: LinearAgentSessionContext, session: SessionState): Promise<LinearAgentSessionOutcome> {
-    if (session.stopped) return { summary: "Dirgha stopped this session.", stopped: true };
-    const prompt = context.prompt.trim();
+    if (closed) return { summary: "Dirgha stopped this session.", stopped: true };
+    // A stop cancels the current turn; a subsequent prompted event starts new work.
+    const prompt = context.prompt.trim().slice(0, 16_000);
     if (!prompt) throw new Error("Please provide a question, task, summary request or draft prompt.");
     const controller = new AbortController();
     session.controller = controller;
@@ -274,7 +274,9 @@ export function createNativeLinearSessionHandler(
       ...(context.promptContext ? { promptContext: context.promptContext.slice(0, 30_000) } : {}),
       ...(context.guidance ? { guidance: context.guidance.slice(0, 8_000) } : {}),
     };
-    const input = `<linear_context>${JSON.stringify(contextData)}</linear_context>\n\nCurrent owner request:\n${prompt.slice(0, 16_000)}`;
+    // Retain exactly the bounded owner request sent to the model, not the
+    // unbounded original that would reappear in every subsequent turn.
+    const input = `<linear_context>${JSON.stringify(contextData)}</linear_context>\n\nCurrent owner request:\n${prompt}`;
     let progress = 0;
     try {
       const text = await runner({
@@ -327,7 +329,7 @@ export function createNativeLinearSessionHandler(
             sessions.delete(oldest);
           }
         }
-        session = { history: [], tail: Promise.resolve(), controller: null, stopped: false };
+        session = { history: [], tail: Promise.resolve(), controller: null };
         sessions.set(context.sessionId, session);
       }
       // onSession must return this turn's outcome, not a bare queue tail that
@@ -339,13 +341,16 @@ export function createNativeLinearSessionHandler(
     stop(sessionId) {
       const session = sessions.get(sessionId);
       if (!session) return false;
-      session.stopped = true;
       session.controller?.abort();
       return true;
     },
     async close() {
       closed = true;
-      for (const session of sessions.values()) session.controller?.abort();
+      for (const session of sessions.values()) {
+        // The closed flag prevents queued work from starting; abort the
+        // current real provider/tool loop before draining receiver activity.
+        session.controller?.abort();
+      }
       await Promise.all([...sessions.values()].map((session) => session.tail));
       sessions.clear();
     },

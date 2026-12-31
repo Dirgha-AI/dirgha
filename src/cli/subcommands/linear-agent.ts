@@ -247,6 +247,8 @@ export interface LinearAgentCliDeps {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   assistantRunner?: LinearAssistantRunner;
+  /** Test/embedding shutdown seam; production waits for SIGINT or SIGTERM. */
+  waitForShutdown?: () => Promise<void>;
 }
 
 export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subcommand {
@@ -335,14 +337,17 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       { event: 'listening', host: address.host, port: address.port, dry_run: dryRun },
       `Listening on http://${address.host}:${address.port}${dryRun ? ' (dry run)' : ''}`,
     );
-    await new Promise<void>((resolve) => {
+    await (deps.waitForShutdown?.() ?? new Promise<void>((resolve) => {
       process.once('SIGINT', resolve);
       process.once('SIGTERM', resolve);
-    });
+    }));
     try {
-      await server.close();
-    } finally {
+      // Abort native work first. server.close() intentionally drains pending
+      // turns and activity publication, so reversing these calls could leave
+      // a model run alive indefinitely during shutdown.
       await native?.close();
+    } finally {
+      await server.close();
     }
     return 0;
   }
@@ -386,7 +391,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
         schema: 'dirgha.linear-assistant/1',
         response: result.text,
         mode: options.mode,
-        dry_run: !(options.execute && options.allowNetwork && options.mode === 'action'),
+        dry_run: options.allowNetwork !== true,
         permissions: {
           execute: options.execute === true,
           network: options.allowNetwork === true,
