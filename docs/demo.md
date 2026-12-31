@@ -75,7 +75,7 @@ No network, no GPU, no paid API, no account. Every number below is computed
 from the bundled fixtures and the pinned Lokahi gate module.
 
 [1/7] Fixture repository  demo/fixture  3 files  sha256:c33139b07d9334ee
-[2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:53abe0b44076918a  matches
+[2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:a37b5d36399e15d3  matches
 [3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW  tool fs_read executed (749 bytes sha256:d4ff0c001102d693)
 [4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE  tool shell not executed
 [5/7] Receipt             receipt.json  7 entries  chain head 5ce4bb7a263c8ebf

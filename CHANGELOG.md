@@ -974,6 +974,7 @@ desktop package, Tauri config and Cargo manifest and lockfile are aligned at
 ### Fixed
 
 - **`doctor --json` is documented as one JSON document, not NDJSON (audit synthesis row 8).** `docs/AGENT-INTEGRATION.md` §4.4 no longer lists `doctor --json` under the NDJSON exception (it contradicted the guide's own single-document list). Test `src/cli/__tests__/docs-doctor-json.test.ts` runs `dirgha doctor --json`, parses stdout as one JSON value and fails if the guide lists doctor under the exception.
+- **`docs/demo.md` expected output matches `dirgha demo` again (audit synthesis row 5).** The documented gate-module digest was stale (`53abe0b44076918a`; actual `a37b5d36399e15d3`). `src/demo/__tests__/offline-demo.test.mjs` now asserts the whole documented output block equals the live output, so a fixture, pin or receipt change fails the test until the doc is updated; the five-vs-seven-stage mismatch from the 31 Dec audit was already reconciled on main.
 - **Headless runs report the right stop reason.** A final answer on the last
   allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
   pending is `max_turns` (exit 75) (#619).
