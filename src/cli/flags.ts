@@ -97,7 +97,11 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "native",
+  "execute",
+  "allow-network",
+  "verify",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,

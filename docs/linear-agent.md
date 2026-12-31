@@ -15,9 +15,58 @@ proactively on an issue or a comment.
 | `dirgha linear-agent verify` | Offline check of a captured webhook payload and signature. |
 | `dirgha linear-agent auth` | Prints the `actor=app` authorize URL, scopes, state and app manifest; `--code` exchanges an authorization code for tokens and prints redacted metadata. |
 | `dirgha linear-agent session create` | Prints the `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation and variables; `--apply` calls Linear. |
+| `dirgha linear-agent ask` | Native model-backed Q&A, bounded actions, summaries and drafts. |
 
-Every command that can touch Linear is a dry run by default; only `--apply` on
-`session create` (and `--code` on `auth`) sends a request.
+Transport commands remain dry-run by default. `serve` normally calls Linear to
+publish Agent Activity; opt into local delivery with `--dry-run`. The native
+assistant itself is read-only by default; details are below.
+
+## Native assistant
+
+```bash
+# Answer from the fixed local workspace. No shell, filesystem writes or network.
+dirgha linear-agent ask "What does the webhook verify?" --cwd /path/to/dirgha
+
+# Summarize or draft without modifying files or Linear state.
+dirgha linear-agent ask "Summarize the implementation" --mode summary
+dirgha linear-agent ask "Draft a response to this issue" --mode draft --json
+
+# Explicitly permit tracker access; mutations require BOTH flags.
+dirgha linear-agent ask "Set ABC-123 in progress" --mode action \
+  --allow-network --execute
+
+# Run the same assistant through the signed webhook receiver.
+dirgha linear-agent serve --native --dry-run --mode question
+```
+
+Native mode uses Dirgha's configured provider, model and real agent/tool loop.
+It supports repository reads, bounded Linear issue reads, status/priority/
+assignee updates and issue comments; it is not a general Linear workspace
+search or a claim of full Linear Agent platform parity. `--cwd` is configured
+by the operator, never by webhook content. Conversation history is retained
+per session, repeated prompts are serialized, and stop events abort the active
+turn.
+
+`--allow-network` permits bound Linear reads only when explicitly enabled;
+there is no arbitrary URL-fetch or shell tool. `--execute` permits permitted
+Linear issue updates and comments. Tracker mutations require both.
+`summary` and `draft` force mutations off, but can read an explicitly named
+issue with `--allow-network`. `--dry-run` prevents all Linear API access,
+including reads. Every action is checked through Dirgha's headless permission
+engine; unknown tools, secret files and paths outside the workspace remain
+refused. `--json` reports observed actions alongside the one-shot response.
+
+Without `--native`, the existing echo (or explicit shell-command) handler is
+unchanged. Native mode and `--command <program>` are mutually exclusive. A
+`stopped` delivery aborts the native run without publishing a success
+response. The verified transport suppresses retries by Linear delivery
+identifier (or raw-body digest when no identifier is available), retains
+results for one hour, and shares in-flight work. Signatures and timestamps
+are always checked first. Server close drains outstanding activity delivery.
+
+For provider configuration use `dirgha models onboard` or
+`dirgha linear-agent ask --model <provider/model>`. A model or provider
+failure yields an error activity; it never produces a fabricated response.
 
 ## OAuth 2.0 (`actor=app`)
 

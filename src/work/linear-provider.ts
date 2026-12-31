@@ -101,6 +101,10 @@ const COMMENT_MUTATION = `mutation CommentCreate($input: CommentCreateInput!) {
   commentCreate(input: $input) { success }
 }`;
 
+const USER_BY_NAME_QUERY = `query UserByName($name: String!) {
+  users(first: 1, filter: { name: { eq: $name } }) { nodes { id name } }
+}`;
+
 function mapLinearState(type: string | null | undefined, name: string | null | undefined): WorkItemStatus {
   switch ((type ?? '').toLowerCase()) {
     case 'triage':
@@ -242,6 +246,19 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return preferred.id;
   }
 
+  async function resolveAssigneeId(assignee: string): Promise<string> {
+    const name = assignee.trim();
+    if (!name) throw new WorkItemError('Linear assignee must be a non-empty user id or exact workspace name.');
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)) return name;
+    const data = await graphql<{ users: { nodes: Array<{ id: string; name?: string | null }> } }>(
+      USER_BY_NAME_QUERY,
+      { name },
+    );
+    const user = data.users.nodes.find((entry) => entry.name === name);
+    if (!user) throw new WorkItemError(`Linear user '${name}' not found.`);
+    return user.id;
+  }
+
   async function getItem(id: string): Promise<WorkItem> {
     const data = await graphql<{ issue: LinearIssueNode | null }>(GET_QUERY, {
       id: id.replace(/^linear:/, ''),
@@ -294,6 +311,8 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
       const issueId = id.replace(/^linear:/, '');
       const update: Record<string, unknown> = {};
       if (input.status) update.stateId = await resolveStateId(issueId, input.status);
+      if (input.priority !== undefined) update.priority = input.priority;
+      if (input.assignee !== undefined) update.assigneeId = await resolveAssigneeId(input.assignee);
       let updated: WorkItem | undefined;
       if (Object.keys(update).length > 0) {
         const data = await graphql<{

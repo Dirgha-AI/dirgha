@@ -21,7 +21,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 export * from './linear-oauth.js';
@@ -284,6 +284,9 @@ export interface LinearAgentSession {
 export interface LinearAgentSessionEvent {
   type?: string;
   action?: string;
+  /** Delivery identifier supplied by Linear for idempotent webhook retries. */
+  webhookId?: string;
+  id?: string;
   agentSession?: LinearAgentSession;
   agentActivity?: { id?: string; body?: string; type?: string };
   webhookTimestamp?: number;
@@ -305,6 +308,8 @@ export interface LinearAgentSessionOutcome {
   summary: string;
   prUrl?: string;
   externalUrls?: LinearExternalUrl[];
+  /** A stopped session is acknowledged without a success response activity. */
+  stopped?: boolean;
 }
 
 export interface HandleAgentSessionEventDeps {
@@ -312,6 +317,7 @@ export interface HandleAgentSessionEventDeps {
   onSession: (
     context: LinearAgentSessionContext,
   ) => Promise<LinearAgentSessionOutcome> | LinearAgentSessionOutcome;
+  onStop?: (sessionId: string) => void | Promise<void>;
 }
 
 export interface HandleAgentSessionEventResult {
@@ -321,6 +327,8 @@ export interface HandleAgentSessionEventResult {
   activities: number;
   externalUrls: LinearExternalUrl[];
   outcome?: LinearAgentSessionOutcome;
+  /** True when this delivery was suppressed as an already-received event. */
+  replayed?: boolean;
   error?: string;
 }
 
@@ -347,6 +355,10 @@ export async function handleAgentSessionEvent(
     throw new Error('AgentSessionEvent is missing agentSession.id.');
   }
   const action = typeof event.action === 'string' ? event.action : '';
+  if (action === 'stopped') {
+    await deps.onStop?.(session.id);
+    return { sessionId: session.id, action, handled: false, activities: 0, externalUrls: [] };
+  }
   if (action !== 'created' && action !== 'prompted') {
     return { sessionId: session.id, action, handled: false, activities: 0, externalUrls: [] };
   }
@@ -389,6 +401,11 @@ export async function handleAgentSessionEvent(
     return { sessionId: session.id, action, handled: true, activities, externalUrls: [], error: message };
   }
 
+  // An aborted native turn is not a successful response. Keep the pickup
+  // receipt, but do not publish a response after Linear has stopped it.
+  if (outcome.stopped) {
+    return { sessionId: session.id, action, handled: true, activities, externalUrls: [], outcome };
+  }
   const summary = outcome.summary.trim() || `Dirgha finished ${label}.`;
   await deps.client.createActivity({
     agentSessionId: session.id,
@@ -414,6 +431,8 @@ export async function handleAgentSessionEvent(
 export interface LinearWebhookRequest {
   headers: Record<string, string | string[] | undefined>;
   rawBody: string | Buffer;
+  /** Delivery identifier supplied by an HTTP adapter, when one exists. */
+  deliveryId?: string;
 }
 
 export interface LinearWebhookResponse {
@@ -424,6 +443,8 @@ export interface LinearWebhookResponse {
 
 export interface LinearAgentWebhookOptions extends HandleAgentSessionEventDeps {
   secret: string;
+  /** Retention for idempotent delivery results. Default: one hour. */
+  replayRetentionMs?: number;
   now?: () => number;
   toleranceMs?: number;
 }
@@ -437,6 +458,13 @@ function headerValue(headers: LinearWebhookRequest['headers'], name: string): st
 }
 
 export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptions): LinearAgentWebhookHandler {
+  const inflight = new Map<string, Promise<HandleAgentSessionEventResult>>();
+  const completed = new Map<string, { result: HandleAgentSessionEventResult; expiresAt: number }>();
+  const retentionMs = options.replayRetentionMs ?? 3_600_000;
+  const now = options.now ?? Date.now;
+  function response(result: Promise<HandleAgentSessionEventResult>, replayed = false): LinearWebhookResponse {
+    return { status: 200, body: { ok: true, accepted: true, ...(replayed ? { replayed: true } : {}) }, result };
+  }
   return function handleLinearWebhook(request: LinearWebhookRequest): LinearWebhookResponse {
     const signature = headerValue(request.headers, 'linear-signature');
     if (!verifyLinearSignature(request.rawBody, signature, options.secret)) {
@@ -452,17 +480,32 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
     if (!event || typeof event !== 'object') {
       return { status: 400, body: { ok: false, error: 'invalid_payload' } };
     }
-    const now = options.now ?? Date.now;
     if (!verifyLinearTimestamp(event.webhookTimestamp, now(), options.toleranceMs)) {
       return { status: 401, body: { ok: false, error: 'stale_timestamp' } };
     }
     if (event.type !== 'AgentSessionEvent') {
       return { status: 200, body: { ok: true, ignored: true, type: event.type ?? null } };
     }
+    for (const [key, entry] of completed) {
+      if (entry.expiresAt <= now()) completed.delete(key);
+    }
+    const headerId = headerValue(request.headers, 'linear-delivery');
+    const deliveryId = request.deliveryId ?? headerId ?? event.webhookId ?? event.id;
+    // Delivery identifiers only deduplicate already-verified events; they
+    // never substitute for signature or timestamp authentication.
+    const key = deliveryId && /^[\w.:-]{1,256}$/.test(deliveryId)
+      ? `delivery:${deliveryId}`
+      : `body:${createHash('sha256').update(request.rawBody).digest('hex')}`;
+    const cached = completed.get(key);
+    if (cached) return response(Promise.resolve({ ...cached.result, replayed: true }), true);
+    const previous = inflight.get(key);
+    if (previous) return response(previous.then((result) => ({ ...result, replayed: true })), true);
+
     const result = handleAgentSessionEvent(event, {
       client: options.client,
       onSession: options.onSession,
-    }).catch((error: unknown) => ({
+      onStop: options.onStop,
+    }).catch((error: unknown): HandleAgentSessionEventResult => ({
       sessionId: event.agentSession?.id ?? '',
       action: event.action ?? '',
       handled: false,
@@ -470,7 +513,16 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
       externalUrls: [],
       error: error instanceof Error ? error.message : String(error),
     }));
-    return { status: 200, body: { ok: true, accepted: true }, result };
+    inflight.set(key, result);
+    void result.then(
+      (value) => {
+        inflight.delete(key);
+        completed.set(key, { result: value, expiresAt: now() + retentionMs });
+        while (completed.size > 1000) completed.delete(completed.keys().next().value!);
+      },
+      () => { inflight.delete(key); },
+    );
+    return response(result);
   };
 }
 
@@ -510,16 +562,22 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
   const handler = createLinearAgentWebhookHandler(options);
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 8787;
+  const pending = new Set<Promise<void>>();
+  let closePromise: Promise<void> | undefined;
+  function track(work: Promise<void>): void {
+    pending.add(work);
+    void work.finally(() => pending.delete(work));
+  }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void (async () => {
+    track((async () => {
       try {
         const rawBody = await readRawBody(request);
         const outcome = handler({ headers: request.headers, rawBody });
         response.writeHead(outcome.status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(outcome.body));
         if (outcome.result) {
-          outcome.result
+          await outcome.result
             .then((result) => options.onResult?.(result))
             .catch((error: unknown) => options.onError?.(error));
         }
@@ -531,7 +589,7 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
         }
         options.onError?.(error);
       }
-    })();
+    })());
   });
 
   return {
@@ -548,9 +606,15 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
           }
         });
       }),
-    close: () =>
-      new Promise((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
+    close: () => {
+      closePromise ??= (async () => {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        });
+        // Wait for activity delivery and result recording before shutdown.
+        await Promise.all([...pending]);
+      })();
+      return closePromise;
+    },
   };
 }

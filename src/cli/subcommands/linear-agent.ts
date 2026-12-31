@@ -33,6 +33,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { stdout, stderr } from 'node:process';
 import { promisify } from 'node:util';
@@ -56,6 +57,17 @@ import {
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
 } from '../../integrations/linear-agent.js';
+import {
+  createNativeLinearSessionHandler,
+  runLinearAssistant,
+  resolveLinearAssistantOptions,
+  type LinearAssistantOptions,
+  type LinearAssistantRunner,
+} from '../../integrations/linear-assistant.js';
+import {
+  LINEAR_ASSISTANT_MODES,
+  type LinearAssistantMode,
+} from '../../integrations/linear-assistant-tools.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -68,6 +80,7 @@ authorize URL and app manifest, and creates agent sessions proactively.
 
 Commands:
   serve                    Start the webhook receiver.
+  ask <prompt>             Native Q&A, a tool action, summary or draft.
   verify                   Verify a captured webhook payload offline.
   auth                     Print the OAuth authorize URL, scopes, state and app
                            manifest (dry-run), or exchange --code for tokens.
@@ -78,7 +91,14 @@ Options for serve:
   --port <n>               Port to listen on (default 8787; 0 picks a free port).
   --host <addr>            Bind address (default 127.0.0.1).
   --secret-env <name>      Env var holding the signing secret (default LINEAR_WEBHOOK_SECRET).
-  --command <cmd>          Shell command run per session; receives
+  --native                 Native model/tool assistant instead of the echo/shell handler.
+  --cwd <dir>              Native assistant workspace (never read from an event).
+  --model <id>             Native model (default: project configuration).
+  --mode <name>            question | action | summary | draft (default question).
+  --max-turns <n>          Native model/tool limit (default 50; maximum 1000).
+  --execute                Enable permitted Linear issue updates and comments.
+  --allow-network          Enable Linear API access (mutations also need --execute).
+  --command <cmd>          Shell command run per session; incompatible with --native. receives
                            DIRGHA_LINEAR_SESSION_ID, DIRGHA_LINEAR_ACTION,
                            DIRGHA_LINEAR_ISSUE_ID, DIRGHA_LINEAR_ISSUE_IDENTIFIER,
                            DIRGHA_LINEAR_ISSUE_TITLE and DIRGHA_LINEAR_PROMPT.
@@ -88,6 +108,11 @@ Options for serve:
                            from the child environment.
   --dry-run                Record activities locally instead of calling Linear.
   --json                   Machine-readable output (JSON lines).
+
+Native options also apply to ask. Summary and draft modes are non-mutating even
+with --execute. Native question/action sessions default to read-only. --json prints
+the one-shot response and its observed action events. --dry-run prevents all
+Linear API access, including native tracker reads; it is not a filesystem sandbox.
 
 Options for verify:
   --body <file>            Raw webhook payload file (required).
@@ -221,6 +246,7 @@ function createEchoSessionHandler(): (context: LinearAgentSessionContext) => Lin
 export interface LinearAgentCliDeps {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  assistantRunner?: LinearAssistantRunner;
 }
 
 export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subcommand {
@@ -233,7 +259,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     return secret;
   }
 
-  async function runServe(flags: Record<string, string | boolean>): Promise<number> {
+  async function runServe(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const secret = readSecret(flags);
     const portRaw = typeof flags.port === 'string' ? flags.port : '8787';
     const port = Number(portRaw);
@@ -262,15 +288,27 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       });
     }
 
-    const onSession =
+    if (flags.native === true && typeof flags.command === 'string') {
+      throw new Error('--native cannot be combined with --command.');
+    }
+    const native = flags.native === true
+      ? createNativeLinearSessionHandler({
+          ...resolveLinearAssistantOptions(assistantOptions(flags, cwd), dryRun),
+          ...(deps.assistantRunner ? { runner: deps.assistantRunner } : {}),
+          publishActivity: (sessionId, content) => client.createActivity({ agentSessionId: sessionId, content }),
+        })
+      : undefined;
+    const onSession = native?.onSession ?? (
       typeof flags.command === 'string' && flags.command.length > 0
         ? createShellSessionHandler(flags.command, { env })
-        : createEchoSessionHandler();
+        : createEchoSessionHandler()
+    );
 
     const server = createLinearAgentServer({
       secret,
       client,
       onSession,
+      onStop: native ? (sessionId): void => { native.stop(sessionId); } : undefined,
       host,
       port,
       onResult: (result: HandleAgentSessionEventResult) => {
@@ -301,7 +339,63 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       process.once('SIGINT', resolve);
       process.once('SIGTERM', resolve);
     });
-    await server.close();
+    try {
+      await server.close();
+    } finally {
+      await native?.close();
+    }
+    return 0;
+  }
+
+  function assistantOptions(flags: Record<string, string | boolean>, cwd: string): LinearAssistantOptions {
+    const mode = flagString(flags, 'mode') ?? 'question';
+    if (!LINEAR_ASSISTANT_MODES.includes(mode as LinearAssistantMode)) {
+      throw new Error(`--mode must be one of ${LINEAR_ASSISTANT_MODES.join(', ')}.`);
+    }
+    const rawTurns = flagString(flags, 'max-turns');
+    const maxTurns = rawTurns === undefined ? undefined : Number(rawTurns);
+    if (maxTurns !== undefined && (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 1000)) {
+      throw new Error('--max-turns must be an integer between 1 and 1000.');
+    }
+    return {
+      cwd: resolve(cwd, flagString(flags, 'cwd') ?? '.'),
+      ...(flagString(flags, 'model') ? { model: flagString(flags, 'model') } : {}),
+      mode: mode as LinearAssistantMode,
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      execute: flags.execute === true,
+      allowNetwork: flags['allow-network'] === true,
+      ...(env.LINEAR_API_KEY ? { linearApiKey: env.LINEAR_API_KEY } : {}),
+      ...(env.LINEAR_ACCESS_TOKEN ? { linearAccessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+      ...(deps.fetchImpl ? { fetch: deps.fetchImpl } : {}),
+      ...(deps.assistantRunner ? { runner: deps.assistantRunner } : {}),
+      env,
+    };
+  }
+
+  async function runAsk(
+    cwd: string,
+    flags: Record<string, string | boolean>,
+    promptParts: string[],
+  ): Promise<number> {
+    const prompt = promptParts.join(' ').trim();
+    if (!prompt) throw new Error('linear-agent ask requires a prompt.');
+    const options = resolveLinearAssistantOptions(assistantOptions(flags, cwd), flags['dry-run'] === true);
+    const result = await runLinearAssistant(prompt, options);
+    if (flags.json === true) {
+      stdout.write(`${JSON.stringify({
+        schema: 'dirgha.linear-assistant/1',
+        response: result.text,
+        mode: options.mode,
+        dry_run: !(options.execute && options.allowNetwork && options.mode === 'action'),
+        permissions: {
+          execute: options.execute === true,
+          network: options.allowNetwork === true,
+        },
+        actions: result.activities.filter((activity) => activity.type === 'action'),
+      }, null, 2)}\n`);
+    } else {
+      stdout.write(`${result.text}\n`);
+    }
     return 0;
   }
 
@@ -520,7 +614,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
   return {
     name: 'linear-agent',
     description: 'Linear Agent platform receiver, OAuth (actor=app) and proactive session creation',
-    async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
+    async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {
         stdout.write(HELP);
@@ -528,7 +622,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       }
       const sub = positionals[0];
       try {
-        if (sub === 'serve') return await runServe(flags);
+        if (sub === 'serve') return await runServe(flags, ctx.cwd);
+        if (sub === 'ask') return await runAsk(ctx.cwd, flags, positionals.slice(1));
         if (sub === 'verify') return await runVerify(flags);
         if (sub === 'auth') return await runAuth(flags);
         if (sub === 'session') return await runSession(flags, positionals.slice(1));
