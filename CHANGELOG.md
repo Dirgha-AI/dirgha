@@ -14,6 +14,20 @@
 ## [Unreleased]
 
 ### Added
+- **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
+  Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
+  AKS cluster (system-assigned identity, Azure CNI, private API server by
+  default, OIDC issuer + workload identity, Key Vault secrets provider add-on,
+  one autoscaling `Standard_D2s_v5` ×1–4 node pool), an RBAC-authorized Key
+  Vault (`<cluster-without-dashes>-kv` by default, purge protection on) with
+  Secrets Officer for the applying principal and Secrets User for the kubelet
+  identity, and the master key secret `<cluster>-dirgha-master-key` when
+  `create_master_key_secret = true`. Plan-time guards mirror `aws-eks` and
+  `gcp-gke`: BYO resource group/network, explicit public API CIDRs (never
+  `0.0.0.0/0`), and a master key when the module creates the secret.
+  `terraform fmt -check` and `terraform validate` pass on Terraform 1.9.8 with
+  `hashicorp/azurerm` 4.81.0. Docs: `deploy/terraform/azure-aks/README.md`,
+  `deploy/terraform/README.md`.
 - **`dirgha deploy --target gcp --render`: GKE plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `gcp` is now a module target: the plan lists the GKE resources (VPC and
   subnet with `pods`/`services` ranges, Cloud Router + NAT, private GKE
