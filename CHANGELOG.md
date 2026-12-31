@@ -688,6 +688,16 @@
   `ModelPicker` shows "Checking model…" while the connection catalog is
   still unknown and "No model selected" when a usable provider exists but no
   model is chosen, instead of the "Configured model" fallback.
+- **CLI: top-level help now names every subcommand alias, with a guard test for manifest → help coverage (audit row 206).**
+  `CLI_HELP` gains an `Aliases:` block listing the 14 aliases the manifest
+  declares but the overview never named (`hardware: sysinfo, system`,
+  `history: h`, `gpu: gpus`, `register: reg`, `scan: arniko`,
+  `policy: lokahi`, `science: sci`, `lab: wetlab`, `cluster: cl,
+  swarm-infer`, `optimize: perf`, `digest: chief-of-staff`,
+  `codemap: repomap`, plus the session/hunk/desktop/modules aliases).
+  Every manifest verb was already named. New
+  `src/cli/subcommands/__tests__/help-manifest-coverage.test.ts` fails if a
+  manifest verb or alias stops being named in `CLI_HELP`.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and

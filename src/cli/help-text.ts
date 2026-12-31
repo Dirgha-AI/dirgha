@@ -189,6 +189,14 @@ Reference:
                                       {env:NAME} and {file:path} substitution)
   completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
 
+Aliases:
+  hardware: sysinfo, system           history: h            gpu: gpus
+  register: reg                       scan: arniko          policy: lokahi
+  science: sci                        lab: wetlab           cluster: cl, swarm-infer
+  optimize: perf                      digest: chief-of-staff  codemap: repomap
+  export-session: export              import-session: import  hunks: hunk
+  desktop: ui, workbench              modules: module
+
 Options:
   -m, --model <id>                    Model id, alias, or unique partial id (default from config)
   -t, --temperature <n>               Sampling temperature
