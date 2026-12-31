@@ -349,10 +349,11 @@ export function buildDeployPlan(
       `namespace: ${request.namespace}`,
       "helm_release: dirgha (control plane + policy gate, deploy/helm/dirgha)",
     ];
+    const awsDigestFlag = request.imageDigest ? ` --image-digest ${request.imageDigest}` : "";
     base.steps = [
       {
         step: "render the two Terraform stages",
-        command: `dirgha deploy --target aws --cluster-name ${request.clusterName} --region ${request.region} --namespace ${request.namespace} --render --out ${request.outDir}`,
+        command: `dirgha deploy --target aws --cluster-name ${request.clusterName} --region ${request.region} --namespace ${request.namespace}${awsDigestFlag} --render --out ${request.outDir}`,
       },
       {
         step: "stage 1 — create the cluster (operator-owned; the CLI never applies)",
@@ -381,10 +382,11 @@ export function buildDeployPlan(
       "helm_release: dirgha (control plane + policy gate, deploy/helm/dirgha)",
     ];
     const projectFlag = request.projectId ? ` --project-id ${request.projectId}` : "";
+    const gcpDigestFlag = request.imageDigest ? ` --image-digest ${request.imageDigest}` : "";
     base.steps = [
       {
         step: "render the two Terraform stages",
-        command: `dirgha deploy --target gcp --cluster-name ${request.clusterName} --region ${request.region} --namespace ${request.namespace}${projectFlag} --render --out ${request.outDir}`,
+        command: `dirgha deploy --target gcp --cluster-name ${request.clusterName} --region ${request.region} --namespace ${request.namespace}${projectFlag}${gcpDigestFlag} --render --out ${request.outDir}`,
       },
       {
         step: "stage 1 — create the cluster (operator-owned; the CLI never applies)",

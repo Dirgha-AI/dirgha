@@ -158,6 +158,7 @@ describe("deploy plan", () => {
     expect(resources).toContain("gce_persistent_disk_csi_driver");
     expect(plan.warnings.join("\n")).toContain("terraform apply creates billable Google Cloud resources");
     expect(plan.steps[0]!.command).toContain("--project-id dirgha-prod-123");
+    expect(plan.steps[0]!.command).toContain(`--image-digest ${DIGEST}`);
   });
 
   it("marks azure and cerebrium as not-yet-modules", () => {

@@ -59,8 +59,8 @@ function printDeployHelp(): void {
   stdout.write(`Usage: dirgha deploy --target <aws|gcp|azure|cerebrium> [options]
 
 Plan a self-hosted Dirgha deployment. Never creates cloud resources: it
-prints the plan and, for aws/gcp/azure, renders two Terraform stages: cluster/
-(deploy/terraform/aws-eks | gcp-gke | azure-aks) and release/
+prints the plan and, for aws and gcp, renders two Terraform stages: cluster/
+(deploy/terraform/aws-eks | gcp-gke) and release/
 (deploy/terraform/dirgha-release, the deploy/helm/dirgha chart: control plane
 + policy gate).
 
@@ -203,7 +203,7 @@ function terraformBinary(): string | null {
 
 export const deploySubcommand: Subcommand = {
   name: "deploy",
-  description: "Plan a self-hosted deployment target (aws EKS, gcp GKE, azure AKS modules + Helm; cerebrium spec)",
+  description: "Plan a self-hosted deployment target (aws EKS and gcp GKE modules + Helm; azure AKS, cerebrium spec)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseFlags(argv);
     const f = parsed.flags;
