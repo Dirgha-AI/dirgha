@@ -80,6 +80,8 @@ export interface DecisionDocPlan {
   documentId?: string;
   container?: DecisionDocContainer;
   reason: string;
+  /** True only when the caller passed an explicit title for an update. */
+  updateTitle?: boolean;
 }
 
 export interface DecisionDocSyncResult {
@@ -147,11 +149,13 @@ export function buildDecisionDocContainer(input: DecisionDocContainer): Decision
 export function planDecisionDocSync(input: {
   summaries: readonly WorkDecisionSummary[];
   title?: string;
+  titleExplicit?: boolean;
   existing?: LinearDocumentSummary;
   documentId?: string;
   container?: DecisionDocContainer;
 }): DecisionDocPlan {
-  const title = input.title?.trim() || DEFAULT_DECISION_DOC_TITLE;
+  const explicitTitle = typeof input.title === 'string' && input.title.trim() !== '';
+  const title = explicitTitle ? (input.title as string).trim() : DEFAULT_DECISION_DOC_TITLE;
   const content = renderDecisionLogDocument(input.summaries, { title });
   if (input.documentId) {
     return {
@@ -161,6 +165,7 @@ export function planDecisionDocSync(input: {
       documentId: input.documentId,
       ...(input.container ? { container: input.container } : {}),
       reason: `update document ${input.documentId} by explicit --doc-id`,
+      updateTitle: explicitTitle && input.titleExplicit !== false,
     };
   }
   if (!input.existing) {
@@ -199,10 +204,12 @@ export async function syncDecisionDoc(options: {
   container?: DecisionDocContainer;
   apply: boolean;
 }): Promise<DecisionDocSyncResult> {
-  const title = options.title?.trim() || DEFAULT_DECISION_DOC_TITLE;
+  const titleExplicit = typeof options.title === 'string' && options.title.trim() !== '';
+  const title = titleExplicit ? (options.title as string).trim() : DEFAULT_DECISION_DOC_TITLE;
   const planInput = {
     summaries: options.summaries,
     title,
+    titleExplicit,
     ...(options.documentId ? { documentId: options.documentId } : {}),
     ...(options.container ? { container: options.container } : {}),
   };
@@ -248,19 +255,22 @@ export async function syncDecisionDoc(options: {
       action: 'create',
       title: plan.title,
       content: plan.content,
-      document_id: created.id,
+      document_id: created.id || undefined,
       container: plan.container,
       reason: plan.reason,
       applied: true,
     };
   }
-  const updated = await client.updateDocument(plan.documentId as string, { title: plan.title, content: plan.content });
+  const updated = await client.updateDocument(plan.documentId as string, {
+    ...(plan.updateTitle ? { title: plan.title } : {}),
+    content: plan.content,
+  });
   return {
     dry_run: false,
     action: 'update',
     title: plan.title,
     content: plan.content,
-    document_id: updated.id ?? plan.documentId,
+    document_id: updated.id || plan.documentId,
     ...(plan.container ? { container: plan.container } : {}),
     reason: plan.reason,
     applied: true,

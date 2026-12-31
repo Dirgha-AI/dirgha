@@ -145,7 +145,9 @@ publishes the signed work-decision log as a Linear document (A10).
   `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
 - Creating a document needs exactly one container: `--project` (UUID or
   `P-XXX` identifier), `--team` (UUID) or `--issue` (UUID or `ENG-123`).
-  `--doc-id` updates a specific document without the title lookup.
+  `--doc-id` updates a specific document without the title lookup and always
+  writes (there is no lookup to compare against); the existing document title
+  is kept unless `--doc-title` is passed explicitly.
 - With `--verify`, receipts are checked first and an invalid receipt blocks
   the sync (`docSyncError`, exit 1).
 

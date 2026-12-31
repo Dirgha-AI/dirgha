@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkSubcommand } from '../work.js';
-import { LINEAR_DOCUMENT_CREATE_MUTATION, LINEAR_DOCUMENTS_BY_TITLE_QUERY } from '../../../work/decision-doc.js';
+import {
+  LINEAR_DOCUMENT_CREATE_MUTATION,
+  LINEAR_DOCUMENT_UPDATE_MUTATION,
+  LINEAR_DOCUMENTS_BY_TITLE_QUERY,
+} from '../../../work/decision-doc.js';
 
 function captureOutput(): { stdout: string; stderr: string; clear(): void; restore(): void } {
   const out: string[] = [];
@@ -161,5 +165,32 @@ describe('dirgha work decisions --sync-doc', () => {
     const text = await sub.run(['decisions', '--sync-doc', '--apply', '--project', 'P-LIN-123'], { cwd: dir });
     expect(text).toBe(0);
     expect(output.stdout).toContain("Synced Linear document 'Dirgha decision log' (create).");
+  });
+
+  it('updates by --doc-id without renaming and accepts LINEAR_API_KEY when DIRGHA_LINEAR_API_KEY is blank', async () => {
+    vi.stubEnv('DIRGHA_LINEAR_API_KEY', '');
+    vi.stubEnv('LINEAR_API_KEY', 'lin_api_fallback');
+    const calls: Array<{ query: string; variables: Record<string, unknown> }> = [];
+    const fetchStub = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
+      calls.push(body);
+      const data = body.query === LINEAR_DOCUMENT_UPDATE_MUTATION
+        ? { documentUpdate: { success: true, document: { id: 'doc-7', title: 'Existing handbook', content: 'x' } } }
+        : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data }) } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchStub);
+
+    const code = await sub.run(['decisions', '--sync-doc', '--apply', '--doc-id', 'doc-7', '--json'], { cwd: dir });
+    expect(code).toBe(0);
+    const parsed = JSON.parse(output.stdout) as { docSync: { action: string; applied: boolean; document_id: string; title: string } };
+    expect(parsed.docSync).toMatchObject({ action: 'update', applied: true, document_id: 'doc-7' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.query).toBe(LINEAR_DOCUMENT_UPDATE_MUTATION);
+    expect(calls[0]!.variables.id).toBe('doc-7');
+    expect(calls[0]!.variables.input).toEqual({ content: parsed.docSync && (calls[0]!.variables.input as { content: string }).content });
+    expect('title' in (calls[0]!.variables.input as Record<string, unknown>)).toBe(false);
+    const auth = (fetchStub.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
+    expect(auth.authorization).toBe('lin_api_fallback');
   });
 });

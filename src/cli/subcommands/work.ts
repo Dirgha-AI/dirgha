@@ -1407,7 +1407,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         });
         const client = apply
           ? createLinearDocumentClient({
-              apiKey: process.env.DIRGHA_LINEAR_API_KEY ?? process.env.LINEAR_API_KEY,
+              apiKey: process.env.DIRGHA_LINEAR_API_KEY || process.env.LINEAR_API_KEY,
               accessToken: process.env.DIRGHA_LINEAR_ACCESS_TOKEN,
             })
           : undefined;

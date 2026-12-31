@@ -103,6 +103,12 @@ describe('decision document planner', () => {
     expect(explicit.action).toBe('update');
     expect(explicit.documentId).toBe('doc-9');
     expect(explicit.title).toBe('Ops log');
+    expect(explicit.updateTitle).toBe(true);
+
+    const byIdOnly = planDecisionDocSync({ summaries, documentId: 'doc-9' });
+    expect(byIdOnly.action).toBe('update');
+    expect(byIdOnly.updateTitle).toBe(false);
+    expect(byIdOnly.content).toContain('# Dirgha decision log');
   });
 });
 
@@ -156,6 +162,30 @@ describe('decision document sync', () => {
     const sameResult = await syncDecisionDoc({ summaries: [summary()], client: same.client, apply: true });
     expect(sameResult).toMatchObject({ action: 'unchanged', applied: false, document_id: 'doc-1' });
     expect(same.calls.map((call) => call.op)).toEqual(['find']);
+  });
+
+  it('updates by --doc-id without renaming unless a title was given, and falls back to the requested id', async () => {
+    const calls: Array<{ id: string; input: { title?: string; content?: string } }> = [];
+    const client: LinearDocumentClient = {
+      async findDocumentByTitle() {
+        throw new Error('find must not be called with --doc-id');
+      },
+      async createDocument() {
+        throw new Error('create must not be called');
+      },
+      async updateDocument(id, input) {
+        calls.push({ id, input });
+        return { id: '', title: 'kept', content: input.content ?? '' };
+      },
+    };
+    const byId = await syncDecisionDoc({ summaries: [summary()], client, apply: true, documentId: 'doc-9' });
+    expect(byId).toMatchObject({ action: 'update', applied: true, document_id: 'doc-9' });
+    expect(calls[0]).toEqual({ id: 'doc-9', input: { content: renderDecisionLogDocument([summary()]) } });
+    expect('title' in calls[0]!.input).toBe(false);
+
+    const renamed = await syncDecisionDoc({ summaries: [summary()], client, apply: true, documentId: 'doc-9', title: 'Ops log' });
+    expect(renamed.title).toBe('Ops log');
+    expect(calls[1]).toEqual({ id: 'doc-9', input: { title: 'Ops log', content: renderDecisionLogDocument([summary()], { title: 'Ops log' }) } });
   });
 
   it('apply refuses to create without a container or without a client', async () => {
