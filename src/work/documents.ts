@@ -10,6 +10,8 @@
  */
 
 import { mkdir, open, readFile, readdir, rename, rm, stat as statFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { createLocalProvider, localWorkFilePath } from './local-provider.js';
 import { WorkItemError, type WorkItem, type WorkItemProvider } from './types.js';
@@ -20,6 +22,8 @@ export const WORK_DOCUMENT_TYPES = ['spec', 'prd', 'note', 'decision'] as const;
 export type WorkDocumentType = (typeof WORK_DOCUMENT_TYPES)[number];
 export const WORK_DOCUMENT_BUNDLE_SCHEMA = 'dirgha.work-documents.v1' as const;
 export const WORK_DOCUMENT_STORE_VERSION = 1 as const;
+// Leave room for the counter's successor; another create must fail, not write an unsafe ID.
+const LAST_DOCUMENT_ID = Number.MAX_SAFE_INTEGER - 1;
 
 export interface WorkDocumentSource {
   kind: 'local' | 'agent' | 'bundle';
@@ -106,12 +110,14 @@ export interface WorkDocumentImportOptions {
   format?: 'markdown' | 'bundle';
   parentId?: string;
   project?: string | null;
-  /** Apply an explicit priority override; otherwise retain shared priorities. */
-  priority?: WorkItemPriority;
+  /** Apply an explicit priority override, null to clear, or undefined to retain shared priorities. */
+  priority?: WorkItemPriority | null;
   documentType?: WorkDocumentType;
   workItemId?: string | null;
   agent?: string;
   title?: string;
+  /** Replace shared labels when supplied; otherwise retain shared labels. */
+  labels?: readonly string[];
 }
 
 interface DocumentStore {
@@ -197,13 +203,13 @@ function normalizeDocument(value: unknown): WorkDocument {
   const id = requiredString(value.id, 'id');
   if (!/^doc-[1-9]\d*$/.test(id)) throw new WorkItemError(`Invalid document id '${id}'.`);
   const idNumber = documentIdNumber(id);
-  if (!Number.isSafeInteger(idNumber) || idNumber >= Number.MAX_SAFE_INTEGER) throw new WorkItemError(`Document id '${id}' exceeds the supported counter range.`);
+  if (!Number.isSafeInteger(idNumber) || idNumber > LAST_DOCUMENT_ID) throw new WorkItemError(`Document id '${id}' exceeds the supported counter range.`);
   const externalId = requiredString(value.externalId, 'externalId');
   if (externalId !== `DOC-${idNumber}`) throw new WorkItemError(`Document ${id} has an inconsistent externalId.`);
   const title = cleanTitle(requiredString(value.title, 'title'));
   if (typeof value.body !== 'string') throw new WorkItemError(`Document ${id} body must be a string.`);
   if (!isRecord(value.source)) throw new WorkItemError(`Document ${id} source must be an object.`);
-  if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1 || (value.revision as number) >= Number.MAX_SAFE_INTEGER) {
+  if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1 || (value.revision as number) > LAST_DOCUMENT_ID) {
     throw new WorkItemError(`Document ${id} revision must be a positive integer.`);
   }
   const document: WorkDocument = {
@@ -257,14 +263,23 @@ function assertAcyclic(documents: readonly WorkDocument[]): void {
 /** Include nested folders but never follow directory symlinks out of the root. */
 async function markdownFiles(root: string): Promise<string[]> {
   const files: string[] = [];
+  const maxFiles = 1000;
+  const maxEntries = 10_000;
+  let visited = 0;
   const walk = async (directory: string): Promise<void> => {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue;
+      visited += 1;
+      if (visited > maxEntries) throw new WorkItemError(`Directory import is limited to ${maxEntries} visited entries.`);
       const path = join(directory, entry.name);
       if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile() && ['.md', '.markdown'].includes(extname(entry.name).toLowerCase())) files.push(path);
+      else if (entry.isFile() && ['.md', '.markdown'].includes(extname(entry.name).toLowerCase())) {
+        files.push(path);
+        // Stop at the boundary rather than traversing and retaining an unbounded tree.
+        if (files.length > maxFiles) throw new WorkItemError(`Directory import is limited to ${maxFiles} Markdown files.`);
+      }
     }
   };
   await walk(root);
@@ -381,9 +396,41 @@ export class LocalWorkDocuments {
     return { version: WORK_DOCUMENT_STORE_VERSION, nextId, documents };
   }
 
+  private async mutate<T>(operation: () => Promise<T>): Promise<T> {
+    await mkdir(dirname(this.file), { recursive: true });
+    const lockPath = `${this.file}.lock`;
+    const token = `${process.pid}-${randomUUID()}`;
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        // Keep the descriptor open for the entire mutation. A process crash
+        // closes it, but a stale lock file may require explicit operator cleanup.
+        const handle = await open(lockPath, 'wx', 0o600);
+        try {
+          await handle.writeFile(token, 'utf8');
+          return await operation();
+        } finally {
+          // Removing this inode while its descriptor is open cannot remove a
+          // successor's separately-created lock file.
+          try {
+            await rm(lockPath, { force: true });
+          } finally {
+            await handle.close();
+          }
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (Date.now() >= deadline) {
+          throw new WorkItemError(`Timed out waiting for the local document store lock '${lockPath}'; no documents were changed. If no document command is running, remove the stale lock and retry.`);
+        }
+        await delay(20 + Math.floor(Math.random() * 20));
+      }
+    }
+  }
+
   private async write(store: DocumentStore): Promise<void> {
     await mkdir(dirname(this.file), { recursive: true });
-    const temporary = join(dirname(this.file), `.documents.json.${process.pid}.${Date.now()}.tmp`);
+    const temporary = join(dirname(this.file), `.documents.json.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
     try {
       const handle = await open(temporary, 'wx', 0o600);
       try {
@@ -426,15 +473,19 @@ export class LocalWorkDocuments {
   }
 
   public async create(input: WorkDocumentCreate): Promise<WorkDocument> {
+    return this.mutate(() => this.createUnlocked(input));
+  }
+
+  private async createUnlocked(input: WorkDocumentCreate): Promise<WorkDocument> {
     const store = await this.read();
     const references = await this.assertReferences({ project: input.project, workItemId: input.workItemId });
     let parentId: string | undefined;
     if (input.parentId) parentId = this.requireDocument(store, input.parentId).id;
     const at = new Date().toISOString();
-    const id = `doc-${store.nextId}`;
+    const id = allocateDocumentId(store);
     const document: WorkDocument = {
       id,
-      externalId: `DOC-${store.nextId}`,
+      externalId: `DOC-${store.nextId - 1}`,
       title: cleanTitle(input.title),
       documentType: cleanType(input.documentType),
       body: input.body ?? '',
@@ -449,7 +500,6 @@ export class LocalWorkDocuments {
     if (document.priority === undefined) delete document.priority;
     if (typeof document.body !== 'string') throw new WorkItemError('Document body must be a string.');
     store.documents.push(document);
-    store.nextId += 1;
     await this.write(store);
     return structuredClone(document);
   }
@@ -526,6 +576,10 @@ export class LocalWorkDocuments {
   }
 
   public async update(id: string, input: WorkDocumentUpdate): Promise<WorkDocument> {
+    return this.mutate(() => this.updateUnlocked(id, input));
+  }
+
+  private async updateUnlocked(id: string, input: WorkDocumentUpdate): Promise<WorkDocument> {
     const store = await this.read();
     const document = this.requireDocument(store, id);
     const references = await this.assertReferences({ project: input.project, workItemId: input.workItemId });
@@ -559,6 +613,7 @@ export class LocalWorkDocuments {
     }
     if (input.labels !== undefined) document.labels = cleanLabels(input.labels);
     if (JSON.stringify(document) === JSON.stringify(original)) return structuredClone(document);
+    if (document.revision >= LAST_DOCUMENT_ID) throw new WorkItemError(`Document '${document.id}' revision cannot be incremented safely.`);
     document.revision += 1;
     document.updatedAt = new Date().toISOString();
     await this.write(store);
@@ -582,6 +637,10 @@ export class LocalWorkDocuments {
   }
 
   public async import(options: WorkDocumentImportOptions): Promise<{ documents: WorkDocument[]; roots: string[] }> {
+    return this.mutate(() => this.importUnlocked(options));
+  }
+
+  private async importUnlocked(options: WorkDocumentImportOptions): Promise<{ documents: WorkDocument[]; roots: string[] }> {
     if ((options.input === undefined) === (options.text === undefined)) {
       throw new WorkItemError('Import requires exactly one input path or inline text.');
     }
@@ -606,8 +665,10 @@ export class LocalWorkDocuments {
       additions = [];
       for (const entry of bundle.documents) {
         const references = await this.assertReferences({
-          project: options.project === undefined ? entry.project : options.project,
-          workItemId: options.workItemId === undefined ? entry.workItemId : options.workItemId,
+          // Workspace-local IDs cannot establish cross-workspace identity. Even
+          // an equal recipient ID may belong to an entirely different object.
+          project: options.project !== undefined ? options.project : (entry.project ? assertExplicitSharedReference(entry, 'project') : undefined),
+          workItemId: options.workItemId !== undefined ? options.workItemId : (entry.workItemId ? assertExplicitSharedReference(entry, 'workItemId') : undefined),
         });
         const parentId = entry.parentId && ids.has(entry.parentId)
           ? entry.parentId
@@ -618,8 +679,11 @@ export class LocalWorkDocuments {
         delete addition.workItemId;
         Object.assign(addition, cleanOptionalReferences({ parentId, project: references.project, workItemId: references.workItemId }));
         if (options.priority !== undefined) {
-          addition.priority = cleanPriority(options.priority);
+          addition.priority = cleanPriority(options.priority ?? undefined);
+          if (addition.priority === undefined) delete addition.priority;
         }
+        if (options.documentType !== undefined) addition.documentType = cleanType(options.documentType);
+        if (options.labels !== undefined) addition.labels = cleanLabels(options.labels);
         addition.source = cleanSource({ kind: 'bundle', agent: options.agent, path: file ? basename(file) : 'stdin' });
         additions.push(addition);
       }
@@ -650,7 +714,7 @@ export class LocalWorkDocuments {
       if (!stat.isDirectory() && !['.md', '.markdown'].includes(extname(input).toLowerCase())) {
         throw new WorkItemError('Markdown import expects a .md or .markdown file (use .json for a share bundle).');
       }
-      if (files.length > 1000) throw new WorkItemError('Directory import is limited to 1000 Markdown files.');
+      // Directory walks enforce the cap as they discover matching files.
       additions = [];
       roots = [];
       const directoryPages = new Map<string, string>();
@@ -681,10 +745,12 @@ export class LocalWorkDocuments {
           }
         }
         const body = await readFile(file, 'utf8');
-        const title = markdownTitle(body, file, options.title);
+        const markdown = markdownDocument(body, file, options.title);
         const document = await this.createDraft(store, {
-          title, documentType: options.documentType, body: removeFirstTitle(body),
+          ...markdown,
+          documentType: options.documentType,
           parentId, project: options.project, workItemId: options.workItemId,
+          ...(options.labels !== undefined ? { labels: cleanLabels(options.labels) } : {}),
           priority: options.priority, agent: options.agent, sourcePath: origin,
         });
         store.documents.push(document);
@@ -699,6 +765,9 @@ export class LocalWorkDocuments {
     assertAcyclic(combined);
     if (format !== 'markdown' || options.text !== undefined) store.documents.push(...additions);
     store.nextId = Math.max(store.nextId, ...store.documents.map((document) => documentIdNumber(document.id) + 1));
+    if (!Number.isSafeInteger(store.nextId) || store.nextId > Number.MAX_SAFE_INTEGER) {
+      throw new WorkItemError('Document id counter exhausted its supported range; nothing changed.');
+    }
     await this.write(store);
     if (format === 'markdown') {
       roots = additions.filter((entry) => entry.parentId === destinationParent).map((entry) => entry.id);
@@ -717,14 +786,15 @@ export class LocalWorkDocuments {
     parentId?: string;
     project?: string | null;
     workItemId?: string | null;
-    priority?: WorkItemPriority;
+    priority?: WorkItemPriority | null;
     agent?: string;
+    /** Apply the same labels to every imported Markdown document. */
+    labels?: readonly string[];
     sourcePath: string;
   }): Promise<WorkDocument> {
     const references = await this.assertReferences({ project: input.project, workItemId: input.workItemId });
     const at = new Date().toISOString();
-    const id = `doc-${store.nextId}`;
-    store.nextId += 1;
+    const id = allocateDocumentId(store);
     const document: WorkDocument = {
       id,
       externalId: `DOC-${id.slice(4)}`,
@@ -732,8 +802,8 @@ export class LocalWorkDocuments {
       documentType: cleanType(input.documentType),
       body: input.body,
       ...cleanOptionalReferences({ parentId: input.parentId, project: references.project, workItemId: references.workItemId }),
-      priority: cleanPriority(input.priority),
-      labels: [],
+      priority: cleanPriority(input.priority ?? undefined),
+      labels: cleanLabels(input.labels ?? []),
       source: cleanSource({ kind: 'agent', agent: input.agent, path: input.sourcePath }),
       revision: 1,
       createdAt: at,
@@ -742,6 +812,24 @@ export class LocalWorkDocuments {
     if (document.priority === undefined) delete document.priority;
     return document;
   }
+}
+
+function allocateDocumentId(store: DocumentStore): string {
+  if (!Number.isSafeInteger(store.nextId) || store.nextId < 1 || store.nextId > LAST_DOCUMENT_ID) {
+    throw new WorkItemError('Document id counter exhausted its supported range; no document was created.');
+  }
+  const number = store.nextId++;
+  return `doc-${number}`;
+}
+
+function assertExplicitSharedReference(document: WorkDocument, field: 'project' | 'workItemId'): never {
+  const option = field === 'project' ? '--project <id-or-name>' : '--item <WORK-id>';
+  const clear = field === 'project' ? '--project none' : '--item none';
+  throw new WorkItemError(
+    `Document ${document.id} carries ${field} '${document[field]}'. ` +
+    'Shared workspace-local IDs cannot be re-bound automatically; explicitly use ' +
+    `${option} to bind a recipient object or ${clear} to detach.`,
+  );
 }
 
 function cleanOptionalReferences(input: { parentId?: string | null; project?: string | null; workItemId?: string | null }): {
@@ -756,12 +844,36 @@ function cleanOptionalReferences(input: { parentId?: string | null; project?: st
   };
 }
 
-function markdownTitle(body: string, file: string, override?: string): string {
-  if (override !== undefined) return cleanTitle(override);
-  const heading = /^#\s+(.+?)\s*$/m.exec(body);
-  return cleanTitle(heading?.[1] ?? basename(file).replace(/\.(md|markdown)$/i, '').replace(/[-_]+/g, ' '));
+function markdownDocument(body: string, file: string, override?: string): { title: string; body: string } {
+  if (override !== undefined) return { title: cleanTitle(override), body };
+  const heading = firstMarkdownHeading(body);
+  const fallback = basename(file).replace(/\.(md|markdown)$/i, '').replace(/[-_]+/g, ' ');
+  return {
+    title: cleanTitle(heading?.title ?? fallback),
+    body: heading ? body.slice(0, heading.start) + body.slice(heading.end) : body,
+  };
 }
 
-function removeFirstTitle(body: string): string {
-  return body.replace(/^#\s+.+?(?:\r?\n|$)/, '').replace(/^\r?\n/, '');
+/** Locate the first non-indented H1 outside backtick/tilde fenced code blocks. */
+function firstMarkdownHeading(body: string): { title: string; start: number; end: number } | undefined {
+  let offset = 0;
+  let fence: { marker: string; length: number } | undefined;
+  for (const match of body.matchAll(/.*(?:\r\n|\n|\r|$)/g)) {
+    const line = match[0];
+    if (!line) break;
+    const text = line.replace(/(?:\r\n|\n|\r)$/, '');
+    const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    if (fence) {
+      if (boundary && boundary[1]![0] === fence.marker && boundary[1]!.length >= fence.length && !boundary[2]!.trim()) {
+        fence = undefined;
+      }
+    } else if (boundary) {
+      fence = { marker: boundary[1]![0]!, length: boundary[1]!.length };
+    } else {
+      const heading = /^ {0,3}#[ \t]+(.+?)[ \t]*$/.exec(text);
+      if (heading) return { title: heading[1]!, start: offset, end: offset + line.length };
+    }
+    offset += line.length;
+  }
+  return undefined;
 }

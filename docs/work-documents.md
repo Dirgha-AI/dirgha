@@ -78,14 +78,18 @@ In another repository or workspace, import the bundle explicitly:
 dirgha work doc import ./search-documents.json --json
 ```
 
-Bundle import retains document IDs, revisions, bodies, type, labels, linked
-references and the subtree. An exported root retains its original parent only
-in the export itself; because that parent is outside the subtree, the imported
-root is detached unless `--parent <DOC-id>` is supplied. Every other nested
-relation must remain inside the bundle. Missing project/work-item references
-are rejected; use `--project` or `--item` to override them explicitly.
-`--agent <name>` records the importing session in the resulting local source
-metadata. No original source path is followed on import.
+Bundle import retains document IDs, revisions, bodies, type, labels and the
+subtree. Project and work-item IDs are workspace-local: even an equal ID in
+the recipient may refer to a different object. Re-bind shared references
+explicitly with `--project`/`--item`, or detach them with the value `none`;
+imports never trust a colliding recipient ID automatically. An exported root
+retains its original parent only in the export itself; because that parent is
+outside the subtree, the imported root is detached unless `--parent <DOC-id>`
+is supplied. Every other nested relation must remain inside the bundle.
+`--kind`, `--labels` and `--priority` replace metadata on every imported page;
+`--priority none` clears shared priorities. `--agent <name>` records the
+importing session in the resulting local source metadata. No original source
+path is followed on import.
 
 Import is atomic: malformed JSON/schema values, duplicate or missing IDs,
 cycles, sideways branches, unknown links, and ID collisions are rejected
@@ -105,27 +109,37 @@ printf '# Decision\nUse the local tracker.\n' |
 dirgha work doc import ./agent-drafts --agent session/abc123 --kind spec
 ```
 
-For file and directory imports, the first Markdown `# Heading` becomes the
-title and is removed from the body; the rest is retained verbatim. With no
-heading, the filename without its extension supplies the title. Inline stdin
-retains its text as the body and therefore requires an explicit `--title`.
-Do not use `--title` for directory imports: each file keeps its own name.
+For file and directory imports, the first real Markdown `# Heading` outside a
+fenced code block becomes the title and only that heading line is removed from
+the body; whitespace and all other content are retained verbatim. With an
+explicit `--title`, the entire original file stays in the body. With no usable
+heading, the filename without its extension supplies the title, with runs of
+`-` or `_` replaced by spaces. Inline stdin retains its text as the body and
+therefore requires an explicit `--title`. Do not use `--title` for directory
+imports: each file keeps its own name.
 
 A directory import recursively includes `.md` and `.markdown` files, sorted by
 path. Relative folders become empty `note` container pages so nesting is
 preserved. `node_modules` and `.git` are always excluded, non-Markdown files
-and symlinks are not followed, an empty directory writes nothing, and at most
-1,000 source files may be imported in one operation. `--kind` overrides the
-type of imported file pages; generated directory containers remain notes.
+and nested symlinks are not followed, an empty directory writes nothing, and
+traversal stops at 1,000 Markdown files or 10,000 visited directory entries.
+`--kind` overrides the type of imported file pages; generated directory
+containers remain notes.
 `--parent` attaches the roots of the imported hierarchy. `--project`, `--item`
 and `--priority` apply to imported Markdown pages and generated folder pages.
 Original directory structure is not exposed as a remote path: `source.path`
 records a relative origin hint only.
 
-To import a bundle through stdin instead of Markdown, use `--bundle`;
-`--title` does not apply to bundle import. `--from <path>` is an alternative
-to the positional source. Import parses file contents as inert data: no
-Markdown link, embedded command or agent field causes execution.
+To import a bundle through stdin instead of Markdown, use `--bundle`,
+`--format bundle` or `--format json`. `--markdown`, `--format markdown` and
+`--format md` explicitly select Markdown; explicit Markdown input must be one
+file, not a directory. Markdown is otherwise the default except for paths
+ending in `.json`. `--title` does not apply to bundle import. `--from <path>`
+is an alternative to the positional source. Concurrent document mutations
+are serialized with a bounded local lock; if an interrupted command leaves a
+stale lock, stop document commands and remove only that lock before retrying.
+Import parses file contents as inert data: no Markdown link, embedded command
+or agent field causes execution.
 
 ## Provider boundary and storage upgrades
 

@@ -87,6 +87,11 @@ describe('dirgha work doc (A10)', () => {
     expect(await run(['doc', 'update', 'DOC-1', '--title', 'Renamed PRD', '--json'])).toBe(0);
     expect(json<WorkDocument>(output.stdout)).toMatchObject({ title: 'Renamed PRD', labels: ['design', 'agent'], revision: 2 });
     output.clear();
+    expect(await run(['doc', 'update', 'DOC-1', '--project', 'none', '--json'])).toBe(0);
+    const detachedProject = json<WorkDocument>(output.stdout);
+    expect(detachedProject.revision).toBe(3);
+    expect(detachedProject.project).toBeUndefined();
+    output.clear();
     expect(await run(['doc', 'list', '--provider', 'linear'])).toBe(1);
     expect(output.stderr).toContain('always uses the local workspace');
   });
@@ -99,7 +104,9 @@ describe('dirgha work doc (A10)', () => {
     await writeFile(join(input, 'README.md'), '# Imported notes\n\n**Keep provenance.**\n');
     await writeFile(join(input, 'decisions', 'local-first.md'), '# Local first\n\nChosen for offline use.\n');
     await writeFile(join(input, 'decisions', 'excluded.txt'), 'ignore');
-    expect(await run(['doc', 'import', input, '--agent', 'session/abc', '--item', 'local-1', '--priority', '2', '--json']), output.stderr).toBe(0);
+    const directoryImport = await run(['doc', 'import', input, '--agent', 'session/abc', '--item', 'local-1', '--priority', '2', '--json']);
+    if (directoryImport !== 0) throw new Error(`Directory import failed: ${output.stdout}${output.stderr}`);
+    expect(directoryImport).toBe(0);
     const imported = json<{ documents: WorkDocument[]; roots: string[] }>(output.stdout);
     expect(imported.documents).toHaveLength(3);
     expect(imported.documents.find((document) => document.title === 'decisions')).toMatchObject({ documentType: 'note', workItemId: 'local:local-1', priority: 2 });
@@ -172,6 +179,27 @@ describe('dirgha work doc (A10)', () => {
       id: 'doc-1', body: '# Generated\n\nOffline body.', source: { kind: 'bundle', agent: 'bundle/stdin' },
     });
     bundleInput.mockRestore();
+  });
+
+  it('reads body files verbatim and applies bundle metadata overrides from the CLI', async () => {
+    const body = '\n# Authored heading\n\nKeep every byte.\n';
+    const bodyFile = join(other, 'body.md');
+    await writeFile(bodyFile, body);
+    expect(await run(['doc', 'create', '--title', 'Body file', '--body-file', bodyFile, '--json']), output.stderr).toBe(0);
+    expect(json<WorkDocument>(output.stdout).body).toBe(body);
+    output.clear();
+    expect(await run(['doc', 'share', 'DOC-1', '--out', join(other, 'metadata.json')])).toBe(0);
+    const bundle = json<WorkDocumentBundle>(await readFile(join(other, 'metadata.json'), 'utf8'));
+    bundle.documents[0]!.documentType = 'spec';
+    bundle.documents[0]!.priority = 4;
+    bundle.documents[0]!.labels = ['original'];
+    const overridden = join(other, 'metadata-overrides.json');
+    await writeFile(overridden, JSON.stringify(bundle));
+    output.clear();
+    expect(await run(['doc', 'import', overridden, '--kind', 'decision', '--labels', 'received,local', '--priority', 'none', '--json'], other), output.stderr).toBe(0);
+    const imported = json<{ documents: WorkDocument[] }>(output.stdout).documents[0]!;
+    expect(imported).toMatchObject({ body, documentType: 'decision', labels: ['received', 'local'] });
+    expect(imported.priority).toBeUndefined();
   });
 
   it('fails closed on invalid refs, duplicate imports and existing share paths', async () => {

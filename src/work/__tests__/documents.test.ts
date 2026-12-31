@@ -152,8 +152,11 @@ describe('local work documents (A10)', () => {
     const file = join(other, 'clear-references.json');
     await store.share(branch.id, file);
     const recipient = new LocalWorkDocuments(other);
+    const recipientProvider = createLocalProvider({ cwd: other });
+    await recipientProvider.createProject!({ name: 'Unrelated recipient project' });
+    await recipientProvider.create({ title: 'Unrelated recipient item', description: '' });
     await recipient.create({ title: 'Destination' });
-    await expect(recipient.import({ input: file, parentId: 'doc-1' })).rejects.toThrow(/Unknown project/);
+    await expect(recipient.import({ input: file, parentId: 'doc-1' })).rejects.toThrow(/re-bound automatically/);
     const imported = await recipient.import({ input: file, parentId: 'doc-1', project: null, workItemId: null, priority: 3, agent: 'recipient' });
     expect(imported.roots).toEqual([branch.id]);
     expect(imported.documents).toMatchObject([
@@ -164,6 +167,14 @@ describe('local work documents (A10)', () => {
       expect(document.project).toBeUndefined();
       expect(document.workItemId).toBeUndefined();
     }
+
+    const reboundCwd = join(other, 'rebinding-recipient');
+    const rebound = new LocalWorkDocuments(reboundCwd);
+    const reboundProvider = createLocalProvider({ cwd: reboundCwd });
+    await reboundProvider.createProject!({ name: 'Explicit recipient project' });
+    const reboundItem = await reboundProvider.create({ title: 'Explicit recipient item', description: '' });
+    const explicitlyRebound = await rebound.import({ input: file, project: 'Explicit recipient project', workItemId: reboundItem.id });
+    expect(explicitlyRebound.documents[0]).toMatchObject({ project: 'project-1', workItemId: reboundItem.id });
   });
 
   it('rejects a bundle whose exported root cycles back through a descendant', async () => {
@@ -260,10 +271,10 @@ describe('local work documents (A10)', () => {
     const api = all.find((entry) => entry.title === 'api')!;
     const readme = all.find((entry) => entry.title === 'Product notes')!;
     const spec = all.find((entry) => entry.title === 'Search specification')!;
-    expect(readme).toMatchObject({ parentId: parent.id, documentType: 'note', body: 'Keep this **Markdown**.\n' });
+    expect(readme).toMatchObject({ parentId: parent.id, documentType: 'note', body: '\nKeep this **Markdown**.\n' });
     expect(api.parentId).toBe(specs.id);
     expect(api.priority).toBe(2);
-    expect(spec).toMatchObject({ parentId: api.id, body: 'Acceptance: offline search.\n' });
+    expect(spec).toMatchObject({ parentId: api.id, body: '\nAcceptance: offline search.\n' });
     expect(spec.source.path).toBe('specs/api/search.md');
     expect(all.some((entry) => entry.body === 'not Markdown')).toBe(false);
     expect(imported.roots).toEqual(['doc-2', 'doc-3']);
@@ -309,6 +320,65 @@ describe('local work documents (A10)', () => {
     await writeFile(join(cwd, '.dirgha/work/documents.json'), '{malformed');
     await expect(store.list()).rejects.toThrow(/not valid JSON/);
     await writeFile(join(cwd, '.dirgha/work/documents.json'), JSON.stringify({ version: 1, nextId: 1, documents: [{ id: 'doc-1' }] }));
+    await expect(store.list()).rejects.toThrow(/externalId must be a string/);
+    await expect(store.create({ title: 'Must not write' })).rejects.toThrow(/externalId must be a string/);
+    expect((JSON.parse(await readFile(join(cwd, '.dirgha/work/documents.json'), 'utf8')) as { documents: unknown[] }).documents).toEqual([{ id: 'doc-1' }]);
+  });
+
+  it('preserves Markdown content while selecting only a real heading outside fences', async () => {
+    const file = join(other, 'leading-blanks.md');
+    const source = '\nIntroductory prose.\n```markdown\n# Example code, not a title\n```\n# Actual title\nBody stays.\n';
+    await writeFile(file, source);
+    const imported = await store.import({ input: file });
+    expect(imported.documents[0]).toMatchObject({
+      title: 'Actual title',
+      body: '\nIntroductory prose.\n```markdown\n# Example code, not a title\n```\nBody stays.\n',
+    });
+    const overridden = await store.import({ input: file, title: 'Explicit title' });
+    expect(overridden.documents[0]).toMatchObject({ title: 'Explicit title', body: source });
+  });
+
+  it('refuses unsafe imported counters and revisions without corrupting the store', async () => {
+    const root = await store.create({ title: 'Boundary source' });
+    const shared = await store.share(root.id, join(other, 'boundary-source.json'));
+    const bundle = JSON.parse(await readFile(shared.path, 'utf8')) as WorkDocumentBundle;
+    const boundary = { ...bundle.documents[0]!, id: `doc-${Number.MAX_SAFE_INTEGER - 1}`, externalId: `DOC-${Number.MAX_SAFE_INTEGER - 1}` };
+    const unsupported = { ...boundary, id: `doc-${Number.MAX_SAFE_INTEGER}`, externalId: `DOC-${Number.MAX_SAFE_INTEGER}` };
+    const bad = join(other, 'unsupported-counter.json');
+    await writeFile(bad, JSON.stringify({ ...bundle, rootDocumentId: unsupported.id, documents: [unsupported] }));
+    await expect(store.import({ input: bad })).rejects.toThrow(/counter range/);
+    const good = join(other, 'safe-boundary.json');
+    await writeFile(good, JSON.stringify({ ...bundle, rootDocumentId: boundary.id, documents: [boundary] }));
+    await store.import({ input: good });
+    const before = await readFile(join(cwd, '.dirgha/work/documents.json'), 'utf8');
+    await expect(store.create({ title: 'No unsafe next id' })).rejects.toThrow(/exhausted/);
+    expect(await readFile(join(cwd, '.dirgha/work/documents.json'), 'utf8')).toBe(before);
+  });
+
+  it('allows explicit bundle overrides to replace or clear imported metadata', async () => {
+    await store.create({ title: 'Shared metadata', documentType: 'spec', priority: 4, labels: ['original'] });
+    const shared = await store.share('doc-1', join(other, 'metadata.json'));
+    const recipient = new LocalWorkDocuments(join(other, 'recipient'));
+    const imported = await recipient.import({ input: shared.path, priority: null, documentType: 'decision', labels: ['received', 'local'] });
+    expect(imported.documents[0]).toMatchObject({ documentType: 'decision', labels: ['received', 'local'] });
+    expect(imported.documents[0]?.priority).toBeUndefined();
+  });
+
+  it('serializes concurrent store mutations and preserves every created document', async () => {
+    const created = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+      new LocalWorkDocuments(cwd).create({ title: `Concurrent ${index}` }),
+    ));
+    expect(new Set(created.map((entry) => entry.id)).size).toBe(20);
+    expect(await store.list()).toHaveLength(20);
+    expect(await readFile(join(cwd, '.dirgha/work/documents.json.lock'), 'utf8').catch(() => '')).toBe('');
+  });
+
+  it('stops directory traversal at the Markdown-file limit without writing', async () => {
+    const input = join(other, 'many-files');
+    await mkdir(input, { recursive: true });
+    await Promise.all(Array.from({ length: 1001 }, (_, index) => writeFile(join(input, `${String(index).padStart(4, '0')}.md`), `# ${index}`)));
+    await expect(store.import({ input })).rejects.toThrow(/limited to 1000/);
+    await expect(store.list()).resolves.toEqual([]);
   });
 
   it('preserves custom work-file paths while storing documents beside default items', () => {

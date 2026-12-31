@@ -92,4 +92,14 @@ describe("parseFlags", () => {
       expect(parsed.unknownFlags).toEqual([]);
     }
   });
+
+  it("lets Swarm keep --root <id> without changing document-root parsing", () => {
+    const root = parseFlags(["--root", "prompt"]);
+    expect(root.flags.root).toBe(true);
+    expect(root.positionals).toEqual(["prompt"]);
+    const swarm = parseFlags(["status", "--root", "root-demo"], { valueFlags: ["root"] });
+    expect(swarm.flags.root).toBe("root-demo");
+    expect(swarm.positionals).toEqual(["status"]);
+    expect(swarm.unknownFlags).toEqual([]);
+  });
 });

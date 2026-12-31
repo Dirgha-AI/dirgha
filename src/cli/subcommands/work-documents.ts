@@ -42,14 +42,17 @@ Documents are local even when the work-item tracker uses a remote provider.
   import [<Markdown-file>|<directory>|<bundle.json>|--stdin] [--bundle]
          [--title <text>] [--kind <kind>] [--parent <DOC-id>|--root]
          [--project <id-or-name>] [--item <WORK-id>] [--priority 0-4]
-         [--agent <session-or-agent>] [--json]
+         [--agent <session-or-agent>] [--labels a,b] [--json]
 
 --format markdown explicitly selects a Markdown file, not a directory.
+--markdown selects the same format; --format json is an alias for --bundle.
 Import creates agent provenance; it never executes document content. Directory
 imports preserve relative folders as note pages and do not follow symlinks.
 --stdin imports Markdown unless --bundle is given; it requires --title for
 Markdown. Bundle imports retain ids, revisions and subtree structure; duplicate
-ids are rejected atomically. --project/--item override shared references, and
+ids are rejected atomically. Explicitly re-bind any shared --project/--item
+reference or use 'none' to detach; equal recipient IDs are not trusted.
+--kind/--labels/--priority override bundle metadata; --priority none clears it.
 --parent attaches a subtree whose root had an out-of-bundle parent. Sharing
 creates a local, private-by-default JSON file, not a public URL or remote sync.
 `;
@@ -90,6 +93,11 @@ function nullable(flags: Flags, key: string): string | null | undefined {
   const value = optional(flags, key);
   if (value?.trim().toLowerCase() === 'none') return null;
   return value;
+}
+
+function nullablePriority(flags: Flags): number | null | undefined {
+  if (optional(flags, 'priority')?.trim().toLowerCase() === 'none') return null;
+  return integer(flags, 'priority');
 }
 
 function inputFormat(flags: Flags, input?: string): 'markdown' | 'bundle' | undefined {
@@ -203,10 +211,13 @@ export async function runWorkDocuments(args: string[], flags: Flags, cwd: string
         if (!id) throw new WorkItemError('A DOC-id is required. Usage: dirgha work doc update <DOC-id> [options]');
         const input: WorkDocumentUpdate = common(flags);
         if (optional(flags, 'title') !== undefined) input.title = optional(flags, 'title');
-        if (optional(flags, 'parent') !== undefined || flags.root === true) input.parentId = flags.root === true ? null : nullable(flags, 'parent');
+        if (optional(flags, 'parent') !== undefined || flags.root === true) {
+          if (optional(flags, 'parent') !== undefined && flags.root === true) throw new WorkItemError('Use only one of --parent or --root.');
+          input.parentId = flags.root === true ? null : nullable(flags, 'parent');
+        }
         if (flags.project !== undefined) input.project = nullable(flags, 'project');
         if (flags.item !== undefined) input.workItemId = nullable(flags, 'item');
-        if (flags.priority !== undefined) input.priority = optional(flags, 'priority') === 'none' ? null : integer(flags, 'priority') as WorkDocumentUpdate['priority'];
+        if (flags.priority !== undefined) input.priority = nullablePriority(flags) as WorkDocumentUpdate['priority'];
         if (flags.labels !== undefined) input.labels = parseListFlag(flags.labels) ?? [];
         input.body = await bodyFrom(flags, cwd, false);
         const document = await store.update(id, input);
@@ -229,11 +240,14 @@ export async function runWorkDocuments(args: string[], flags: Flags, cwd: string
           throw new WorkItemError('Import accepts exactly one Markdown, directory or bundle source.');
         }
         const explicitFormat = flags.bundle === true || flags.markdown === true || flags.format !== undefined;
-        const format = explicitFormat ? inputFormat(flags, input) : undefined;
-        if (format === 'bundle' && optional(flags, 'title') !== undefined) throw new WorkItemError('--title applies to Markdown, not bundle import.');
+        const declaredFormat = inputFormat(flags, input);
+        if (declaredFormat === 'bundle' && optional(flags, 'title') !== undefined) {
+          throw new WorkItemError('--title applies to Markdown, not bundle import.');
+        }
         if (input !== undefined && flags.stdin === true) throw new WorkItemError('Use an import path or --stdin, not both.');
         if (!input && flags.stdin !== true) throw new WorkItemError('Import requires a path or --stdin.');
-        if (format === 'bundle' && optional(flags, 'title') !== undefined) throw new WorkItemError('--title applies to Markdown, not bundle import.');
+        if (flags.root === true && flags.parent !== undefined) throw new WorkItemError('Use only one of --parent or --root.');
+        const format = explicitFormat ? declaredFormat : undefined;
         const imported = await store.import({
           ...(flags.stdin === true ? { text: await readStdin() } : { input }),
           format,
@@ -243,7 +257,7 @@ export async function runWorkDocuments(args: string[], flags: Flags, cwd: string
           ...common(flags),
           project: flags.project === undefined ? undefined : nullable(flags, 'project'),
           workItemId: flags.item === undefined ? undefined : nullable(flags, 'item'),
-          priority: optional(flags, 'priority') === 'none' ? undefined : integer(flags, 'priority') as WorkDocumentCreate['priority'],
+          priority: nullablePriority(flags),
         });
         return output(imported, flags, () =>
           `Imported ${imported.documents.length} document(s): ${imported.roots.join(', ')}\n${imported.documents.map((document) => line(document)).join('\n')}`,

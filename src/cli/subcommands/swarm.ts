@@ -148,7 +148,7 @@ function formatVerify(result: SwarmVerifyResult): string {
 }
 
 export async function runSwarmCli(argv: string[], ctx: SubcommandCtx, deps: SwarmCliDeps = {}): Promise<number> {
-  const { flags, positionals, unknownFlags } = parseFlags(argv);
+  const { flags, positionals, unknownFlags } = parseFlags(argv, { valueFlags: ['root'] });
   const cwd = ctx?.cwd ?? process.cwd();
   const env = deps.env ?? process.env;
   if (flags.help === true || flags.h === true || positionals.length === 0) {

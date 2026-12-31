@@ -437,8 +437,9 @@ const VALUE_FLAGS = new Set<string>([
  */
 const VALUE_SHORT_FLAGS = new Set<string>(["a", "m", "t", "s"]);
 
-export function parseFlags(argv: string[]): ParsedFlags {
+export function parseFlags(argv: string[], options?: { valueFlags?: Iterable<string> }): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
+  const valueOverrides = new Set(options?.valueFlags);
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
 
@@ -454,11 +455,11 @@ export function parseFlags(argv: string[]): ParsedFlags {
         flags[arg.slice(2, eq)] = arg.slice(eq + 1);
       } else {
         const key = arg.slice(2);
-        if (BOOLEAN_FLAGS.has(key)) {
+        if (!valueOverrides.has(key) && BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
           continue;
         }
-        if (VALUE_FLAGS.has(key)) {
+        if (VALUE_FLAGS.has(key) || valueOverrides.has(key)) {
           const next = argv[i + 1];
           if (next !== undefined && !next.startsWith("-")) {
             flags[key] = next;
