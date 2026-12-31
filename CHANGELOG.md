@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **Linear AgentSession lifecycle coverage.** The Linear integration exposes
+  `pending`, `active`, `error`, `awaitingInput`, `complete`, and `stale`
+  statuses. Webhook outcomes can elicit input without completing the session;
+  activities project server-owned state without attempting to mutate it.
+  `LinearAgentClient.getSessionStatus()` and
+  `dirgha linear-agent session status <id>` read authoritative Linear status,
+  and webhook context/results distinguish observed from projected state.
+  Server-observed stale sessions are not run or revived locally. Delivery
+  failures preserve the last successful activity projection and activity count.
+  Covered by offline unit, GraphQL-mock, CLI, and HTTP webhook tests; no live
+  Linear account was used. Docs: `docs/linear-agent.md`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

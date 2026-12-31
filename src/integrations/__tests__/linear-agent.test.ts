@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  LINEAR_AGENT_SESSION_ACTIVITY_STATUS,
+  LINEAR_AGENT_SESSION_STATUSES,
+  LINEAR_AGENT_SESSION_STATUS_QUERY,
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
   buildLinearAuthorizeUrl,
@@ -61,6 +64,9 @@ function recordingClient(): LinearAgentClient & {
     async updateSession(input) {
       sessions.push(input);
     },
+    async getSessionStatus(sessionId) {
+      return { id: sessionId, status: 'pending', statusSource: 'observed' };
+    },
     async createSessionOnIssue(issueId) {
       created.push({ target: 'issue', id: issueId });
       return { sessionId: `session-issue-${issueId}` };
@@ -102,6 +108,63 @@ describe('Linear webhook signatures', () => {
     expect(verifyLinearTimestamp(undefined, NOW)).toBe(false);
     expect(verifyLinearTimestamp(Number.NaN, NOW)).toBe(false);
     expect(verifyLinearTimestamp(String(NOW) as unknown as number, NOW)).toBe(false);
+  });
+});
+
+describe('AgentSession lifecycle', () => {
+  it('covers the six documented statuses and their activity projections', () => {
+    expect([...LINEAR_AGENT_SESSION_STATUSES].sort()).toEqual(
+      ['active', 'awaitingInput', 'complete', 'error', 'pending', 'stale'].sort(),
+    );
+    expect(LINEAR_AGENT_SESSION_ACTIVITY_STATUS).toEqual({
+      thought: 'active',
+      action: 'active',
+      elicitation: 'awaitingInput',
+      response: 'complete',
+      error: 'error',
+    });
+    expect(LINEAR_AGENT_SESSION_STATUS_QUERY).toContain('agentSession(id: $id)');
+    expect(LINEAR_AGENT_SESSION_STATUS_QUERY).toContain('status');
+  });
+
+  it.each([...LINEAR_AGENT_SESSION_STATUSES, 'stopping'])(
+    'reads the authoritative Linear status: %s',
+    async (status) => {
+      const calls: Array<{ url: string; init: RequestInit }> = [];
+      const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init: init ?? {} });
+        return new Response(JSON.stringify({ data: { agentSession: { id: 'session-1', status } } }), {
+          status: 200,
+        });
+      }) as unknown as typeof fetch;
+      const client = createLinearAgentClient({ accessToken: 'tok-status', fetchImpl });
+      await expect(client.getSessionStatus(' session-1 ')).resolves.toEqual({
+        id: 'session-1',
+        status,
+        statusSource: 'observed',
+      });
+      expect(calls).toHaveLength(1);
+      const payload = JSON.parse(String(calls[0].init.body)) as { query: string; variables: { id: string } };
+      expect(payload.query).toBe(LINEAR_AGENT_SESSION_STATUS_QUERY);
+      expect(payload.variables).toEqual({ id: 'session-1' });
+      expect(String(payload.query)).not.toContain('agentSessionUpdate');
+    },
+  );
+
+  it('fails closed for missing sessions, blank state and invalid ids', async () => {
+    const client = (body: unknown) => {
+      const fetchImpl = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+      return { client: createLinearAgentClient({ apiKey: 'tok', fetchImpl }), fetchImpl };
+    };
+    const missing = client({ data: { agentSession: null } });
+    await expect(missing.client.getSessionStatus('missing')).rejects.toThrow(/did not return an agent session id/);
+    const blank = client({ data: { agentSession: { id: 's1', status: '  ' } } });
+    await expect(blank.client.getSessionStatus('s1')).rejects.toThrow(/did not return a non-empty status/);
+    const empty = client({ data: { agentSession: { id: 's1', status: 'pending' } } });
+    await expect(empty.client.getSessionStatus(' ')).rejects.toThrow(/non-empty agent session id/);
+    expect(empty.fetchImpl).not.toHaveBeenCalled();
+    const error = client({ errors: [{ message: 'Session is not visible' }] });
+    await expect(error.client.getSessionStatus('s1')).rejects.toThrow(/Session is not visible/);
   });
 });
 
@@ -372,6 +435,102 @@ describe('Linear OAuth re-exports', () => {
 });
 
 describe('handleAgentSessionEvent', () => {
+  it('surfaces the initial server state, then projects active and completed', async () => {
+    const client = recordingClient();
+    const seen: Array<{ status?: string; activities: number }> = [];
+    const event = sessionEvent();
+    if (event.agentSession) event.agentSession.status = 'pending';
+    const result = await handleAgentSessionEvent(event, {
+      client,
+      onSession: (context) => {
+        seen.push({ status: context.status, activities: client.activities.length });
+        return { summary: 'Done.' };
+      },
+    });
+    expect(seen).toEqual([{ status: 'pending', activities: 1 }]);
+    expect(client.activities.map((entry) => entry.content.type)).toEqual(['thought', 'response']);
+    expect(LINEAR_AGENT_SESSION_ACTIVITY_STATUS.thought).toBe('active');
+    expect(result).toMatchObject({ status: 'complete', statusSource: 'projected' });
+  });
+
+  it('signals awaitingInput, then resumes on a prompted event and completes', async () => {
+    const client = recordingClient();
+    const waiting = sessionEvent();
+    if (waiting.agentSession) waiting.agentSession.status = 'active';
+    const result = await handleAgentSessionEvent(waiting, {
+      client,
+      onSession: () => ({ kind: 'awaitingInput', summary: 'Which repository should I use?' }),
+    });
+    expect(client.activities.map((entry) => entry.content)).toEqual([
+      { type: 'thought', body: 'Dirgha picked up ENG-123.' },
+      { type: 'elicitation', body: 'Which repository should I use?' },
+    ]);
+    expect(result).toMatchObject({ status: 'awaitingInput', statusSource: 'projected', activities: 2 });
+
+    const resumed = await handleAgentSessionEvent(
+      sessionEvent({
+        action: 'prompted',
+        agentSession: { id: 'session-1', status: 'awaitingInput' },
+        agentActivity: { id: 'a2', type: 'user_prompt', body: 'Use acme/checkout.' },
+      }),
+      {
+        client,
+        onSession: () => ({ kind: 'complete', summary: 'Using acme/checkout; the fix is complete.' }),
+      },
+    );
+    expect(resumed).toMatchObject({ status: 'complete', statusSource: 'projected' });
+    expect(client.activities.map((entry) => entry.content.type)).toEqual([
+      'thought',
+      'elicitation',
+      'thought',
+      'response',
+    ]);
+  });
+
+  it.each(['created', 'prompted'] as const)(
+    'does not run or project away from an observed stale session: %s',
+    async (action) => {
+      const client = recordingClient();
+      const onSession = vi.fn(() => ({ summary: 'must not run' }));
+      const result = await handleAgentSessionEvent(
+        sessionEvent({
+          action,
+          agentSession: { id: 'session-1', status: 'stale' },
+          agentActivity: { type: 'prompt', body: 'Late reply' },
+        }),
+        { client, onSession },
+      );
+      expect(result).toMatchObject({ status: 'stale', statusSource: 'observed', handled: false, activities: 0 });
+      expect(onSession).not.toHaveBeenCalled();
+      expect(client.activities).toHaveLength(0);
+      expect(client.sessions).toHaveLength(0);
+    },
+  );
+
+  it('preserves observed stale state without guessing or writing a session status', async () => {
+    const client = recordingClient();
+    const result = await handleAgentSessionEvent(
+      sessionEvent({ action: 'removed', agentSession: { id: 'session-1', status: 'stale' } }),
+      { client, onSession: () => ({ summary: 'unused' }) },
+    );
+    expect(result).toMatchObject({ status: 'stale', statusSource: 'observed', handled: false });
+    expect(client.activities).toHaveLength(0);
+    expect(client.sessions).toHaveLength(0);
+  });
+
+  it('uses an elicitation with a useful fallback and does not complete awaitingInput', async () => {
+    const client = recordingClient();
+    const result = await handleAgentSessionEvent(sessionEvent(), {
+      client,
+      onSession: () => ({ kind: 'awaitingInput', summary: '  ' }),
+    });
+    expect(client.activities[1].content).toEqual({
+      type: 'elicitation',
+      body: 'Dirgha needs more information for ENG-123.',
+    });
+    expect(result.status).toBe('awaitingInput');
+  });
+
   it('emits thought then response and attaches the pull request URL on created', async () => {
     const client = recordingClient();
     const seen: Array<{ action: string; prompt: string; guidance?: string }> = [];
@@ -463,8 +622,39 @@ describe('handleAgentSessionEvent', () => {
     });
     expect(client.activities.map((entry) => entry.content.type)).toEqual(['thought', 'error']);
     expect(client.activities[1].content.body).toContain('repository not configured');
-    expect(result).toMatchObject({ handled: true, activities: 2, error: 'repository not configured' });
+    expect(result).toMatchObject({
+      status: 'error',
+      statusSource: 'projected',
+      handled: true,
+      activities: 2,
+      error: 'repository not configured',
+    });
     expect(client.sessions).toHaveLength(0);
+  });
+
+  it('keeps the active projection and real accepted count when the error activity fails', async () => {
+    const client = recordingClient();
+    vi.spyOn(client, 'createActivity').mockImplementation(async ({ content }) => {
+      if (content.type === 'error') throw new Error('Linear rejected the error activity');
+    });
+    await expect(
+      handleAgentSessionEvent(sessionEvent(), {
+        client,
+        onSession: () => {
+          throw new Error('agent input failed');
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: 'AgentSessionProcessingFailure',
+      result: {
+        handled: false,
+        status: 'active',
+        statusSource: 'projected',
+        activities: 1,
+        error: 'Linear rejected the error activity',
+      },
+      cause: { message: 'Linear rejected the error activity' },
+    });
   });
 
   it('ignores unknown actions and rejects payloads without a session id', async () => {
@@ -566,6 +756,95 @@ describe('createLinearAgentWebhookHandler', () => {
       { label: 'Pull request', url: 'https://github.com/acme/repo/pull/9' },
     ]);
   });
+
+  it.each([
+    {
+      failureAt: 'thought',
+      kind: 'complete',
+      statusSource: 'unavailable',
+      status: undefined,
+      activities: 0,
+    },
+    {
+      failureAt: 'final',
+      kind: 'complete',
+      statusSource: 'projected',
+      status: 'active',
+      activities: 1,
+    },
+    {
+      failureAt: 'externalUrls',
+      kind: 'complete',
+      statusSource: 'projected',
+      status: 'complete',
+      activities: 2,
+    },
+    {
+      failureAt: 'externalUrls',
+      kind: 'awaitingInput',
+      statusSource: 'projected',
+      status: 'awaitingInput',
+      activities: 2,
+    },
+  ])(
+    'preserves delivery provenance when $failureAt fails for $kind',
+    async ({ failureAt, kind, statusSource, status, activities }) => {
+      const client = recordingClient();
+      client.createActivity = vi.fn(async ({ content }: { agentSessionId: string; content: LinearActivityContent }) => {
+        if (failureAt === 'thought' && content.type === 'thought') {
+          throw new Error('thought delivery failed');
+        }
+        if (failureAt === 'final' && ['response', 'elicitation', 'error'].includes(content.type)) {
+          throw new Error('final activity delivery failed');
+        }
+        client.activities.push({ agentSessionId: 'session-1', content });
+      });
+      if (failureAt === 'externalUrls') {
+        client.updateSession = vi.fn(async () => {
+          throw new Error('URL attachment failed');
+        });
+      }
+      const onSession = vi.fn(
+        (): LinearAgentSessionOutcome => ({
+          kind,
+          summary: kind === 'awaitingInput' ? 'Which repository should I use?' : 'Finished the repository fix.',
+          externalUrls: [{ label: 'PR', url: 'https://github.com/acme/repo/pull/14' }],
+        }),
+      );
+      const handler = createLinearAgentWebhookHandler({ secret: SECRET, client, onSession, now: () => NOW });
+      const response = handler(signedRequest(sessionEvent()));
+      expect(response.status).toBe(200);
+      const result = await response.result;
+      expect(result).toEqual({
+        sessionId: 'session-1',
+        action: 'created',
+        handled: false,
+        statusSource,
+        ...(status !== undefined ? { status } : {}),
+        activities,
+        externalUrls: [],
+        error:
+          failureAt === 'thought'
+            ? 'thought delivery failed'
+            : failureAt === 'final'
+              ? 'final activity delivery failed'
+              : 'URL attachment failed',
+      });
+      if (failureAt === 'thought') {
+        expect(onSession).not.toHaveBeenCalled();
+        expect(client.activities).toHaveLength(0);
+      } else if (failureAt === 'final') {
+        expect(onSession).toHaveBeenCalledTimes(1);
+        expect(client.activities.map((entry) => entry.content.type)).toEqual(['thought']);
+      } else {
+        expect(client.activities.map((entry) => entry.content.type)).toEqual([
+          'thought',
+          kind === 'awaitingInput' ? 'elicitation' : 'response',
+        ]);
+        expect(client.updateSession).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it('acknowledges non-AgentSessionEvent webhooks without processing', () => {
     const client = recordingClient();

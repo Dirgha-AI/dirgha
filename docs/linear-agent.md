@@ -4,8 +4,8 @@
 
 `dirgha linear-agent` connects Dirgha to Linear's Agent Interaction protocol:
 it receives `AgentSessionEvent` webhooks, authorizes as a Linear agent
-application with OAuth 2.0 (`actor=app`), and can create agent sessions
-proactively on an issue or a comment.
+application with OAuth 2.0 (`actor=app`), and can create and inspect agent
+sessions.
 
 ## Commands
 
@@ -15,9 +15,87 @@ proactively on an issue or a comment.
 | `dirgha linear-agent verify` | Offline check of a captured webhook payload and signature. |
 | `dirgha linear-agent auth` | Prints the `actor=app` authorize URL, scopes, state and app manifest; `--code` exchanges an authorization code for tokens and prints redacted metadata. |
 | `dirgha linear-agent session create` | Prints the `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation and variables; `--apply` calls Linear. |
+| `dirgha linear-agent session status <id>` | Reads Linear's authoritative AgentSession `status`, including `pending` and `stale`. |
 
-Every command that can touch Linear is a dry run by default; only `--apply` on
-`session create` (and `--code` on `auth`) sends a request.
+Every command that can write to Linear is a dry run by default; only `--apply`
+on `session create` (and `--code` on `auth`) writes. `session status` is a
+read-only GraphQL query that requires credentials and makes a network call.
+
+## AgentSession lifecycle
+
+Linear, not Dirgha, owns the session state machine. The six statuses covered
+by this integration are `pending`, `active`, `error`, `awaitingInput`,
+`complete` and `stale`. `agentSessionUpdate` changes only `externalUrls`;
+Dirgha never attempts to write a status directly or invent a local stale timer.
+
+`LINEAR_AGENT_SESSION_ACTIVITY_STATUS` records the status projected after a
+successfully emitted Agent Activity:
+
+| Activity | Projected status |
+|---|---|
+| `thought` or `action` | `active` |
+| `elicitation` | `awaitingInput` |
+| `response` | `complete` |
+| `error` | `error` |
+
+A new session is observed through `session status`, normally starting at
+`pending`. Each accepted `created` or `prompted` webhook first emits a
+`thought`, making the session active. A `created` or `prompted` event already
+carrying the observed `stale` status is acknowledged without running the
+callback or emitting an activity, so Dirgha does not locally revive a session
+that Linear has retired. A normal outcome emits `response`;
+a runner exception emits `error` instead. These projections come from Linear's
+latest-activity semantics, not from a separate local copy of session state.
+
+To pause for user input, the session callback returns a structured outcome
+rather than a completed response:
+
+```ts
+{
+  kind: 'awaitingInput',
+  summary: 'Which repository should I use?'
+}
+```
+
+The handler then emits an `elicitation` with that question and reports
+`awaitingInput`. The next `prompted` webhook carries the user's reply in its
+activity body, resumes work, and can finish with the usual
+`{ kind: 'complete', summary }` (or `{ summary }`, which defaults to
+`complete`). Existing callback signatures remain supported.
+
+`HandleAgentSessionEventResult` exposes `status` plus `statusSource`:
+`observed` means Linear returned the state, `projected` means it follows from
+an activity Dirgha emitted, and `unavailable` means no trustworthy status is
+known. The `onSession` context also carries the optional server status from
+the incoming webhook. Observed stale sessions, including accepted `created`
+and `prompted` events, remain stale and do not invoke the callback. If an
+activity is accepted but a later operation fails, the failure result retains
+the last successful activity's projected status and the successful activity
+count; it never reports work that failed to reach Linear as completed.
+
+### Reading status
+
+```bash
+dirgha linear-agent session status <agent-session-id>
+dirgha linear-agent session status <agent-session-id> --json
+```
+
+The command uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY` and posts exactly
+this read-only GraphQL query to `https://api.linear.app/graphql`:
+
+```graphql
+query AgentSessionStatus($id: String!) {
+  agentSession(id: $id) {
+    id
+    status
+  }
+}
+```
+
+The JSON result is `{ operation, session_id, status, status_source:
+"observed" }`. It preserves unexpected non-empty server values for forward
+compatibility, and rejects missing sessions and blank statuses rather than
+reporting a fabricated state.
 
 ## OAuth 2.0 (`actor=app`)
 
@@ -146,8 +224,8 @@ With `--apply` it uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY`.
 | Variable | Used by | Purpose |
 |---|---|---|
 | `LINEAR_WEBHOOK_SECRET` | `serve`, `verify` | Webhook signing secret (override with `--secret-env`) |
-| `LINEAR_ACCESS_TOKEN` | `serve`, `session create --apply` | OAuth access token for the agent application |
-| `LINEAR_API_KEY` | `serve`, `session create --apply` | API key alternative to the access token |
+| `LINEAR_ACCESS_TOKEN` | `serve`, `session create --apply`, `session status` | OAuth access token for the agent application |
+| `LINEAR_API_KEY` | `serve`, `session create --apply`, `session status` | API key alternative to the access token |
 | `LINEAR_CLIENT_ID` | `auth` | OAuth client id when `--client-id` is omitted |
 | `LINEAR_CLIENT_SECRET` | `auth --code` | OAuth client secret (override with `--client-secret-env`, which must start with `LINEAR_` or `DIRGHA_LINEAR_`) |
 | `LINEAR_REDIRECT_URI` | `auth` | Callback URL when `--redirect-uri` is omitted |

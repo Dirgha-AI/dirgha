@@ -16,6 +16,7 @@
  *                            [--name <name>] [--description <text>] [--json]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
+ *   dirgha linear-agent session status <id> [--json]
  *
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
@@ -27,7 +28,8 @@
  * authorization code with `--code` and prints redacted token metadata.
  * `session create` prints the `agentSessionCreateOnIssue` or
  * `agentSessionCreateOnComment` mutation and variables (dry-run), and calls
- * Linear only with `--apply`.
+ * Linear only with `--apply`. `session status` reads Linear-owned lifecycle
+ * state; activities may project it but never set it directly.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -73,6 +75,7 @@ Commands:
                            manifest (dry-run), or exchange --code for tokens.
   session create           Print the agent-session mutation and variables
                            (dry-run), or call Linear with --apply.
+  session status <id>      Read the authoritative Linear lifecycle status.
 
 Options for serve:
   --port <n>               Port to listen on (default 8787; 0 picks a free port).
@@ -114,6 +117,9 @@ Options for session create:
   --issue <id>             Create an agent session on this Linear issue.
   --comment <id>           Create an agent session on this Linear comment.
   --apply                  Call Linear; without it, print the mutation and variables.
+  --json                   Machine-readable output.
+
+Options for session status:
   --json                   Machine-readable output.
 
 Environment:
@@ -188,6 +194,9 @@ function createDryRunClient(log: (event: Record<string, unknown>, line: string) 
         { event: 'session_update', dry_run: true, session_id: agentSessionId, external_urls: externalUrls },
         `[dry-run] externalUrls on ${agentSessionId}: ${externalUrls.map((entry) => `${entry.label}=${entry.url}`).join(', ')}`,
       );
+    },
+    async getSessionStatus(sessionId) {
+      throw new Error(`Linear status query requires network access (${sessionId}); do not use a dry-run client.`);
     },
     async createSessionOnIssue(issueId) {
       log(
@@ -281,10 +290,12 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
             action: result.action,
             handled: result.handled,
             activities: result.activities,
+            ...(result.status !== undefined ? { status: result.status } : {}),
+            status_source: result.statusSource,
             external_urls: result.externalUrls,
             ...(result.error ? { error: result.error } : {}),
           },
-          `[session ${result.sessionId}] ${result.action}: ${result.handled ? 'handled' : 'ignored'} (${result.activities} activities${result.error ? `, error: ${result.error}` : ''})`,
+          `[session ${result.sessionId}] ${result.action}: ${result.handled ? 'handled' : 'ignored'} (${result.activities} activities${result.status !== undefined ? `, status: ${result.status} (${result.statusSource})` : ''}${result.error ? `, error: ${result.error}` : ''})`,
         );
       },
       onError: (error: unknown) => {
@@ -337,7 +348,9 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       return fail('stale_timestamp', 'timestamp is missing or outside the 60-second window');
     }
     const handled =
-      event.type === 'AgentSessionEvent' && (event.action === 'created' || event.action === 'prompted');
+      event.type === 'AgentSessionEvent' &&
+      (event.action === 'created' || event.action === 'prompted') &&
+      event.agentSession?.status !== 'stale';
     const summary = {
       valid: true,
       type: event.type ?? null,
@@ -459,9 +472,38 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     flags: Record<string, string | boolean>,
     positionals: string[],
   ): Promise<number> {
+    const json = flags.json === true;
+    if (positionals[0] === 'status') {
+      if (positionals.length !== 2 || positionals[1].trim().length === 0) {
+        throw new Error('linear-agent session status requires exactly one non-empty session id.');
+      }
+      if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
+        throw new Error(
+          'Missing Linear credentials for a session status query: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY.',
+        );
+      }
+      const client = createLinearAgentClient({
+        ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+        ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      });
+      const session = await client.getSessionStatus(positionals[1]);
+      const result = {
+        operation: 'agentSession',
+        session_id: session.id,
+        status: session.status,
+        status_source: session.statusSource,
+      };
+      if (json) {
+        stdout.write(`${JSON.stringify(result)}\n`);
+      } else {
+        stdout.write(`Linear agent session ${session.id}: ${session.status} (${session.statusSource}).\n`);
+      }
+      return 0;
+    }
     if (positionals[0] !== 'create') {
       throw new Error(
-        "Unknown linear-agent session command. Use 'dirgha linear-agent session create (--issue <id> | --comment <id>) [--apply] [--json]'.",
+        "Unknown linear-agent session command. Use 'dirgha linear-agent session create (--issue <id> | --comment <id>) [--apply] [--json]' or 'dirgha linear-agent session status <id> [--json]'.",
       );
     }
     const issueId = flagString(flags, 'issue');
@@ -470,7 +512,6 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       ...(issueId !== undefined ? { issueId } : {}),
       ...(commentId !== undefined ? { commentId } : {}),
     });
-    const json = flags.json === true;
     const apply = flags.apply === true;
     if (!apply) {
       const result = {
@@ -519,7 +560,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
 
   return {
     name: 'linear-agent',
-    description: 'Linear Agent platform receiver, OAuth (actor=app) and proactive session creation',
+    description:
+      'Linear Agent platform receiver, OAuth (actor=app), proactive session creation and lifecycle status',
     async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {

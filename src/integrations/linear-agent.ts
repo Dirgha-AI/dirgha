@@ -8,6 +8,10 @@
  *     UNIX milliseconds) must be within 60 seconds of now.
  *   - `agentActivityCreate` emits `thought`, `action`, `elicitation`,
  *     `response` and `error` activities on an AgentSession.
+ *   - `agentSession` reads Linear's lifecycle status. `thought`/`action`
+ *     project `active`, `elicitation` projects `awaitingInput`, `response`
+ *     projects `complete` and `error` projects `error`; `pending` and
+ *     `stale` are observed from Linear, never guessed locally.
  *   - `agentSessionUpdate` sets `externalUrls` (for example the pull request
  *     URL) so Linear can render review artifacts in Workbench.
  *   - `agentSessionCreateOnIssue` and `agentSessionCreateOnComment` create
@@ -31,6 +35,31 @@ export const LINEAR_WEBHOOK_TOLERANCE_MS = 60_000;
 export const LINEAR_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 
 export type LinearActivityType = 'thought' | 'action' | 'elicitation' | 'response' | 'error';
+
+/** Linear's documented AgentSession statuses at the time this contract was written. */
+export const LINEAR_AGENT_SESSION_STATUSES = [
+  'pending',
+  'active',
+  'error',
+  'awaitingInput',
+  'complete',
+  'stale',
+] as const;
+
+/**
+ * Linear owns session status; unknown values are preserved for forward compatibility.
+ * Applications project status from activities, never write it with agentSessionUpdate.
+ */
+export type LinearAgentSessionStatus = (typeof LINEAR_AGENT_SESSION_STATUSES)[number] | (string & {});
+export type LinearAgentStatusSource = 'observed' | 'projected' | 'unavailable';
+
+export const LINEAR_AGENT_SESSION_ACTIVITY_STATUS = {
+  thought: 'active',
+  action: 'active',
+  elicitation: 'awaitingInput',
+  response: 'complete',
+  error: 'error',
+} as const satisfies Record<LinearActivityType, LinearAgentSessionStatus>;
 
 export interface LinearActivityContent {
   type: LinearActivityType;
@@ -61,9 +90,16 @@ export type LinearSessionCreateRequest =
       variables: { input: { commentId: string; externalUrls?: LinearExternalUrl[] } };
     };
 
+export interface LinearAgentSessionLifecycle {
+  id: string;
+  status: LinearAgentSessionStatus;
+  statusSource: 'observed';
+}
+
 export interface LinearAgentClient {
   createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
+  getSessionStatus(sessionId: string): Promise<LinearAgentSessionLifecycle>;
   createSessionOnIssue(
     issueId: string,
     options?: { externalUrls?: LinearExternalUrl[] },
@@ -93,6 +129,60 @@ const AGENT_SESSION_UPDATE = `mutation AgentSessionUpdate($id: String!, $input: 
     success
   }
 }`;
+
+export const LINEAR_AGENT_SESSION_STATUS_QUERY = `query AgentSessionStatus($id: String!) {
+  agentSession(id: $id) {
+    id
+    status
+  }
+}`;
+
+interface LinearGraphQLResponse<T> {
+  data?: T;
+  errors?: Array<{ message?: string }>;
+}
+
+async function queryLinearGraphQL<T>(
+  options: LinearAgentClientOptions,
+  query: string,
+  variables: Record<string, unknown>,
+): Promise<LinearGraphQLResponse<T>> {
+  const accessToken = options.accessToken;
+  const apiKey = options.apiKey;
+  if (!accessToken && !apiKey) {
+    throw new Error('Linear agent client requires an API key or OAuth access token.');
+  }
+  const response = await (options.fetchImpl ?? fetch)(options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: accessToken ? `Bearer ${accessToken}` : apiKey,
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (!response.ok) {
+    throw new Error(`Linear GraphQL request failed with HTTP ${response.status}`);
+  }
+  const body = (await response.json()) as LinearGraphQLResponse<T>;
+  if (body.errors && body.errors.length > 0) {
+    const detail = body.errors.map((entry) => entry.message ?? 'unknown error').join('; ');
+    throw new Error(`Linear GraphQL error: ${detail}`);
+  }
+  return body;
+}
+
+function validateSessionId(sessionId: string): string {
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!id) throw new Error('A non-empty agent session id is required.');
+  return id;
+}
+
+function validateSessionStatus(status: unknown): LinearAgentSessionStatus {
+  if (typeof status !== 'string' || status.trim().length === 0) {
+    throw new Error('Linear agentSession did not return a non-empty status.');
+  }
+  return status.trim();
+}
 
 export const LINEAR_AGENT_SESSION_CREATE_ON_ISSUE_MUTATION = `mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!) {
   agentSessionCreateOnIssue(input: $input) {
@@ -153,37 +243,16 @@ export function buildLinearAgentSessionCreate(input: {
 }
 
 export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentClient {
-  const accessToken = options.accessToken;
-  const apiKey = options.apiKey;
-  if (!accessToken && !apiKey) throw new Error('Linear agent client requires an API key or OAuth access token.');
-  const authorization = accessToken ? `Bearer ${accessToken}` : (apiKey as string);
-  const endpoint = options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  if (!options.accessToken && !options.apiKey) {
+    throw new Error('Linear agent client requires an API key or OAuth access token.');
+  }
 
   async function graphql<T extends { success?: boolean }>(
     field: string,
     query: string,
     variables: Record<string, unknown>,
   ): Promise<T> {
-    const response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization,
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-    if (!response.ok) {
-      throw new Error(`Linear GraphQL request failed with HTTP ${response.status}`);
-    }
-    const payload = (await response.json()) as {
-      data?: Record<string, unknown>;
-      errors?: Array<{ message?: string }>;
-    };
-    if (payload.errors && payload.errors.length > 0) {
-      const detail = payload.errors.map((entry) => entry.message ?? 'unknown error').join('; ');
-      throw new Error(`Linear GraphQL error: ${detail}`);
-    }
+    const payload = await queryLinearGraphQL<Record<string, unknown>>(options, query, variables);
     const result = payload.data?.[field] as T | undefined;
     if (!result || result.success !== true) {
       throw new Error(`Linear ${field} did not succeed.`);
@@ -215,6 +284,18 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
         id: agentSessionId,
         input: { externalUrls },
       });
+    },
+    async getSessionStatus(sessionId) {
+      const payload = await queryLinearGraphQL<{ agentSession?: { id?: string; status?: string } | null }>(
+        options,
+        LINEAR_AGENT_SESSION_STATUS_QUERY,
+        { id: validateSessionId(sessionId) },
+      );
+      const session = payload.data?.agentSession;
+      if (!session || typeof session.id !== 'string' || session.id.length === 0) {
+        throw new Error('Linear agentSession did not return an agent session id.');
+      }
+      return { id: session.id, status: validateSessionStatus(session.status), statusSource: 'observed' };
     },
     async createSessionOnIssue(issueId, sessionOptions) {
       return createSession(
@@ -274,6 +355,8 @@ export interface LinearAgentSessionIssue {
 
 export interface LinearAgentSession {
   id: string;
+  /** Server state when the webhook was delivered; never infer freshness from timestamps. */
+  status?: string | null;
   issue?: LinearAgentSessionIssue;
   comment?: { id?: string; body?: string };
   previousComments?: Array<{ id?: string; body?: string }>;
@@ -295,6 +378,7 @@ export interface LinearAgentSessionEvent {
 export interface LinearAgentSessionContext {
   sessionId: string;
   action: 'created' | 'prompted';
+  status?: LinearAgentSessionStatus;
   issue?: LinearAgentSessionIssue;
   prompt: string;
   promptContext?: string;
@@ -302,6 +386,8 @@ export interface LinearAgentSessionContext {
 }
 
 export interface LinearAgentSessionOutcome {
+  /** A complete response by default; awaitingInput emits an elicitation instead. */
+  kind?: 'complete' | 'awaitingInput';
   summary: string;
   prUrl?: string;
   externalUrls?: LinearExternalUrl[];
@@ -318,6 +404,8 @@ export interface HandleAgentSessionEventResult {
   sessionId: string;
   action: string;
   handled: boolean;
+  status?: LinearAgentSessionStatus;
+  statusSource: LinearAgentStatusSource;
   activities: number;
   externalUrls: LinearExternalUrl[];
   outcome?: LinearAgentSessionOutcome;
@@ -338,6 +426,26 @@ function mergeExternalUrls(outcome: LinearAgentSessionOutcome): LinearExternalUr
   return urls;
 }
 
+function observedSessionStatus(status: string | null | undefined): LinearAgentSessionStatus | undefined {
+  if (status === undefined || status === null) return undefined;
+  return validateSessionStatus(status);
+}
+
+/** Keep delivery failures tied to the work Linear actually accepted, not the work merely attempted. */
+class AgentSessionProcessingFailure extends Error {
+  constructor(
+    readonly result: HandleAgentSessionEventResult,
+    cause: unknown,
+  ) {
+    super(result.error ?? 'Linear agent session processing failed.', { cause });
+    this.name = 'AgentSessionProcessingFailure';
+  }
+}
+
+function activityError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export async function handleAgentSessionEvent(
   event: LinearAgentSessionEvent,
   deps: HandleAgentSessionEventDeps,
@@ -347,8 +455,18 @@ export async function handleAgentSessionEvent(
     throw new Error('AgentSessionEvent is missing agentSession.id.');
   }
   const action = typeof event.action === 'string' ? event.action : '';
-  if (action !== 'created' && action !== 'prompted') {
-    return { sessionId: session.id, action, handled: false, activities: 0, externalUrls: [] };
+  const observedStatus = observedSessionStatus(session.status);
+  // Never revive a session that Linear has already marked stale.
+  if ((action !== 'created' && action !== 'prompted') || observedStatus === 'stale') {
+    return {
+      sessionId: session.id,
+      action,
+      handled: false,
+      statusSource: observedStatus === undefined ? 'unavailable' : 'observed',
+      activities: 0,
+      externalUrls: [],
+      ...(observedStatus !== undefined ? { status: observedStatus } : {}),
+    };
   }
   const label = session.issue?.identifier ?? session.id;
   const prompt =
@@ -357,58 +475,85 @@ export async function handleAgentSessionEvent(
       : (session.promptContext ?? session.issue?.description ?? '').trim();
 
   let activities = 0;
-  await deps.client.createActivity({
-    agentSessionId: session.id,
-    content: {
+  let projectedStatus: LinearAgentSessionStatus | undefined;
+  const emitActivity = async (content: LinearActivityContent): Promise<void> => {
+    await deps.client.createActivity({ agentSessionId: session.id, content });
+    activities += 1;
+    projectedStatus = LINEAR_AGENT_SESSION_ACTIVITY_STATUS[content.type];
+  };
+
+  try {
+    await emitActivity({
       type: 'thought',
       body:
         action === 'created'
           ? `Dirgha picked up ${label}.`
           : `Dirgha received a follow-up on ${label}.`,
-    },
-  });
-  activities += 1;
+    });
 
-  let outcome: LinearAgentSessionOutcome;
-  try {
-    outcome = await deps.onSession({
+    let outcome: LinearAgentSessionOutcome;
+    try {
+      outcome = await deps.onSession({
+        sessionId: session.id,
+        action,
+        ...(observedStatus !== undefined ? { status: observedStatus } : {}),
+        issue: session.issue,
+        prompt,
+        promptContext: session.promptContext,
+        guidance: session.guidance,
+      });
+    } catch (error) {
+      const message = activityError(error);
+      await emitActivity({ type: 'error', body: `Dirgha could not complete this session: ${message}` });
+      return {
+        sessionId: session.id,
+        action,
+        handled: true,
+        status: LINEAR_AGENT_SESSION_ACTIVITY_STATUS.error,
+        statusSource: 'projected',
+        activities,
+        externalUrls: [],
+        error: message,
+      };
+    }
+
+    const activityType = outcome.kind === 'awaitingInput' ? 'elicitation' : 'response';
+    const fallback =
+      outcome.kind === 'awaitingInput' ? `Dirgha needs more information for ${label}.` : `Dirgha finished ${label}.`;
+    const summary = outcome.summary.trim() || fallback;
+    await emitActivity({ type: activityType, body: summary });
+
+    const externalUrls = mergeExternalUrls(outcome);
+    if (externalUrls.length > 0) {
+      await deps.client.updateSession({ agentSessionId: session.id, externalUrls });
+    }
+
+    return {
       sessionId: session.id,
       action,
-      issue: session.issue,
-      prompt,
-      promptContext: session.promptContext,
-      guidance: session.guidance,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await deps.client.createActivity({
-      agentSessionId: session.id,
-      content: { type: 'error', body: `Dirgha could not complete this session: ${message}` },
-    });
-    activities += 1;
-    return { sessionId: session.id, action, handled: true, activities, externalUrls: [], error: message };
+      handled: true,
+      status: LINEAR_AGENT_SESSION_ACTIVITY_STATUS[activityType],
+      statusSource: 'projected',
+      activities,
+      externalUrls,
+      outcome,
+    };
+  } catch (cause) {
+    // A final activity may have succeeded even if its subsequent URL update failed.
+    throw new AgentSessionProcessingFailure(
+      {
+        sessionId: session.id,
+        action,
+        handled: false,
+        statusSource: projectedStatus === undefined ? 'unavailable' : 'projected',
+        ...(projectedStatus !== undefined ? { status: projectedStatus } : {}),
+        activities,
+        externalUrls: [],
+        error: activityError(cause),
+      },
+      cause,
+    );
   }
-
-  const summary = outcome.summary.trim() || `Dirgha finished ${label}.`;
-  await deps.client.createActivity({
-    agentSessionId: session.id,
-    content: { type: 'response', body: summary },
-  });
-  activities += 1;
-
-  const externalUrls = mergeExternalUrls(outcome);
-  if (externalUrls.length > 0) {
-    await deps.client.updateSession({ agentSessionId: session.id, externalUrls });
-  }
-
-  return {
-    sessionId: session.id,
-    action,
-    handled: true,
-    activities,
-    externalUrls,
-    outcome,
-  };
 }
 
 export interface LinearWebhookRequest {
@@ -462,14 +607,18 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
     const result = handleAgentSessionEvent(event, {
       client: options.client,
       onSession: options.onSession,
-    }).catch((error: unknown) => ({
-      sessionId: event.agentSession?.id ?? '',
-      action: event.action ?? '',
-      handled: false,
-      activities: 0,
-      externalUrls: [],
-      error: error instanceof Error ? error.message : String(error),
-    }));
+    }).catch((error: unknown): HandleAgentSessionEventResult => {
+      if (error instanceof AgentSessionProcessingFailure) return error.result;
+      return {
+        sessionId: event.agentSession?.id ?? '',
+        action: event.action ?? '',
+        handled: false,
+        statusSource: 'unavailable',
+        activities: 0,
+        externalUrls: [],
+        error: activityError(error),
+      };
+    });
     return { status: 200, body: { ok: true, accepted: true }, result };
   };
 }
