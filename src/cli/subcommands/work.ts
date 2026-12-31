@@ -56,6 +56,8 @@ import { execCommandRunner, type CommandRunner } from '../../git/runner.js';
 import { EvidenceLedger, evidenceLedgerPath } from '../../evidence/index.js';
 import { getOrCreateAuditKeyPair } from '../../gateway/audit/audit-keypair.js';
 import type { Decision } from '../../modules/decisions.js';
+import { payloadSha256 } from '../../receipts/index.js';
+import { verifyPrMergeDecision } from '../../pr/receipt.js';
 import {
   WORK_DECISION_VALUES,
   PROJECT_STATUSES,
@@ -121,6 +123,7 @@ import {
   type WorkRelationType,
   type WorkflowActorKind,
   type WorkflowEvent,
+  type WorkflowMergeDecisionRecord,
   type WorkflowPullRequestRef,
   type WorkflowReviewRecord,
   type WorkflowReviewVerdict,
@@ -244,6 +247,7 @@ Commands:
       [--reason <text>] [--run-id <id>] [--branch <b>] [--dag-node <n>]
       [--dag-run <r>] [--pr <n> --repo <owner/name> --head-sha <sha>]
       [--reviewer <name> --verdict approve|reject|abstain]
+      [--merge-decision <receipt.json> --public-key <public.pem>]
       [--provider ...] [--key <private.pem> --key-id <id>] [--apply] [--json]
       Evaluate one work-item workflow transition. Dry-run by default; --apply
       signs a dirgha.receipt/v1 (work.transition) receipt, appends the
@@ -1577,6 +1581,48 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
+  /**
+   * Load and verify a signed `pr.merge.decision` receipt so the `merge`
+   * transition can satisfy its `merge_decision_allow` guard from the CLI.
+   */
+  async function loadMergeDecision(
+    receiptPath: string,
+    publicKey: string | KeyObject,
+  ): Promise<WorkflowMergeDecisionRecord> {
+    let receipt: unknown;
+    try {
+      receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    } catch (error) {
+      throw new Error(
+        `--merge-decision could not be read as JSON (${error instanceof Error ? error.message : String(error)}).`,
+      );
+    }
+    const verification = verifyPrMergeDecision(receipt, { publicKey });
+    if (!verification.ok) {
+      throw new Error(
+        `--merge-decision receipt failed verification (${verification.reason || 'invalid'}).`,
+      );
+    }
+    const payload = (verification.payload ?? {}) as Record<string, unknown>;
+    const verdict = payload.verdict;
+    if (verdict !== 'allow' && verdict !== 'refuse') {
+      throw new Error('--merge-decision receipt has no allow|refuse verdict.');
+    }
+    const headSha = typeof payload.head_sha === 'string' ? payload.head_sha.toLowerCase() : '';
+    if (!/^[0-9a-f]{40}$/.test(headSha)) {
+      throw new Error('--merge-decision receipt has no 40-hex head_sha.');
+    }
+    const repo = typeof payload.repo === 'string' && payload.repo ? payload.repo : undefined;
+    const pr = typeof payload.pr === 'number' && Number.isInteger(payload.pr) ? payload.pr : undefined;
+    return {
+      verdict,
+      head_sha: headSha,
+      ...(repo ? { repo } : {}),
+      ...(pr !== undefined ? { pr } : {}),
+      receipt_sha256: payloadSha256(verification.payload),
+    };
+  }
+
   async function runTransition(
     positionals: string[],
     flags: Record<string, string | boolean>,
@@ -1632,6 +1678,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ...(typeof flags['artifact-sha256'] === 'string' ? { artifact_sha256: flags['artifact-sha256'] } : {}),
       };
     }
+    let mergeDecision: WorkflowMergeDecisionRecord | undefined;
+    if (typeof flags['merge-decision'] === 'string') {
+      const publicKey =
+        typeof flags['public-key'] === 'string'
+          ? await readFile(flags['public-key'], 'utf8')
+          : getOrCreateAuditKeyPair(cwd).publicKey;
+      mergeDecision = await loadMergeDecision(flags['merge-decision'], publicKey);
+    }
     const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
     const key = await resolveWorkflowKey(flags, cwd);
     const result = await applyWorkflowTransition({
@@ -1645,6 +1699,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       ...(run ? { run } : {}),
       ...(pr ? { pr } : {}),
       ...(review ? { review } : {}),
+      ...(mergeDecision ? { mergeDecision } : {}),
       key: { privateKey: key.privateKey, keyId: key.keyId },
       apply: flags.apply === true,
     });

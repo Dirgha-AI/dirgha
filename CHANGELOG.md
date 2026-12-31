@@ -370,6 +370,15 @@
 
 ### Added
 
+- **`dirgha work transition --merge-decision <receipt.json>`.** The `merge`
+  transition can now satisfy its `merge_decision_allow` guard from the CLI: the
+  flag loads a signed `pr.merge.decision` receipt, verifies it against
+  `--public-key` (or the workspace audit key), requires an `allow` verdict with
+  a 40-hex head SHA, and passes the verdict, head, repo, PR number and receipt
+  payload digest to the workflow engine. Tests:
+  `src/cli/subcommands/__tests__/work-workflow.test.ts`; docs:
+  `docs/DEVELOPER-WORKFLOW.md`.
+
 - **Work-item lifecycle state machine with signed transition receipts.**
   `src/work/state-machine.ts` defines the canonical states (`triage` →
   `planned` → `in_progress` → `in_review` → `done`, plus `canceled`), the

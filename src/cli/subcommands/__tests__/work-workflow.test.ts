@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkSubcommand } from '../work.js';
 import { createLocalProvider } from '../../../work/index.js';
+import { buildPrMergeDecisionPayload, signPrMergeDecision } from '../../../pr/receipt.js';
 
 const SHA = 'a'.repeat(40);
 
@@ -202,6 +203,85 @@ describe('dirgha work workflow state-machine CLI', () => {
     const refusedJson = JSON.parse(refused.stdout) as { evaluation: { allowed: boolean; code: string } };
     expect(refusedJson.evaluation.allowed).toBe(false);
     expect(refusedJson.evaluation.code).toBe('guard_failed');
+  });
+
+  it('satisfies the merge guard from a signed pr.merge.decision receipt', async () => {
+    await run(['transition', itemId, '--event', 'accept', '--actor-kind', 'human', '--actor', 'salik', '--key', keyFile, '--key-id', 'k1', '--apply']);
+    await run(['transition', itemId, '--event', 'start', '--actor-kind', 'agent', '--actor', 'maker-1', '--run-id', 'run-1', '--key', keyFile, '--key-id', 'k1', '--apply']);
+    await run([
+      'transition', itemId, '--event', 'submit', '--actor-kind', 'agent', '--actor', 'maker-1',
+      '--pr', '12', '--repo', 'Dirgha-AI/dirgha', '--head-sha', SHA, '--key', keyFile, '--key-id', 'k1', '--apply',
+    ]);
+    await run([
+      'review', itemId, '--verdict', 'approve', '--reviewer', 'reviewer-1', '--head-sha', SHA,
+      '--key', keyFile, '--key-id', 'k1', '--apply',
+    ]);
+
+    const writeReceipt = async (headSha: string, name: string): Promise<string> => {
+      const receipt = signPrMergeDecision(
+        buildPrMergeDecisionPayload({
+          repo: 'Dirgha-AI/dirgha',
+          pr: 12,
+          headSha,
+          base: 'main',
+          verdict: 'allow',
+          gates: [{ id: 'ci-fast', status: 'pass', detail: 'green at head' }],
+        }),
+        await readFile(keyFile, 'utf8'),
+        { keyId: 'k1' },
+      );
+      const path = join(directory, name);
+      await writeFile(path, JSON.stringify(receipt), 'utf8');
+      return path;
+    };
+
+    const wrongHead = await writeReceipt('b'.repeat(40), 'wrong-head.json');
+    const refused = await run([
+      'transition', itemId, '--event', 'merge', '--actor-kind', 'dag', '--actor', 'workflow-scheduler',
+      '--merge-decision', wrongHead, '--public-key', pubFile, '--key', keyFile, '--key-id', 'k1', '--apply', '--json',
+    ]);
+    expect(refused.code).toBe(1);
+    const refusedJson = JSON.parse(refused.stdout) as { evaluation: { allowed: boolean; guards: Array<{ id: string; passed: boolean }> } };
+    expect(refusedJson.evaluation.allowed).toBe(false);
+    expect(refusedJson.evaluation.guards.find((guard) => guard.id === 'merge_decision_allow')?.passed).toBe(false);
+
+    const allow = await writeReceipt(SHA, 'allow.json');
+    const merged = await run([
+      'transition', itemId, '--event', 'merge', '--actor-kind', 'dag', '--actor', 'workflow-scheduler',
+      '--merge-decision', allow, '--public-key', pubFile, '--key', keyFile, '--key-id', 'k1', '--apply', '--json',
+    ]);
+    expect(merged.code, merged.stderr).toBe(0);
+    const mergedJson = JSON.parse(merged.stdout) as {
+      applied: boolean;
+      state: string;
+      receipt: { kind: string };
+      entry: { merge_decision: { verdict: string; head_sha: string; receipt_sha256: string } };
+    };
+    expect(mergedJson.applied).toBe(true);
+    expect(mergedJson.state).toBe('done');
+    expect(mergedJson.receipt.kind).toBe('work.transition');
+    expect(mergedJson.entry.merge_decision).toMatchObject({ verdict: 'allow', head_sha: SHA });
+    expect(mergedJson.entry.merge_decision.receipt_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('rejects a tampered merge-decision receipt', async () => {
+    const receipt = signPrMergeDecision(
+      buildPrMergeDecisionPayload({
+        repo: 'Dirgha-AI/dirgha', pr: 12, headSha: SHA, base: 'main', verdict: 'allow',
+        gates: [{ id: 'ci-fast', status: 'pass', detail: 'green' }],
+      }),
+      await readFile(keyFile, 'utf8'),
+      { keyId: 'k1' },
+    );
+    const tampered = join(directory, 'tampered.json');
+    receipt.payload.verdict = 'refuse';
+    await writeFile(tampered, JSON.stringify(receipt), 'utf8');
+    const result = await run([
+      'transition', itemId, '--event', 'merge', '--actor-kind', 'dag', '--actor', 'workflow-scheduler',
+      '--merge-decision', tampered, '--public-key', pubFile, '--key', keyFile, '--key-id', 'k1',
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('--merge-decision receipt failed verification');
   });
 
   it('records a signed review and verifies the whole journal offline', async () => {

@@ -142,6 +142,7 @@ dirgha work transition <id> --event <accept|start|fail|submit|changes_requested|
   [--run-id <id>] [--branch <b>] [--dag-node <n>] [--dag-run <r>] \
   [--pr <n> --repo <owner/name> --head-sha <sha>] [--reason <text>] \
   [--reviewer <name> --verdict approve|reject|abstain] \
+  [--merge-decision <receipt.json> --public-key <public.pem>] \
   [--key <private.pem> --key-id <id>] [--apply] [--json]
 dirgha work review <id> --verdict <approve|reject|abstain> --reviewer <name> \
   [--reviewer-kind <human|agent|dag>] [--head-sha <sha>] [--artifact-sha256 <hex>] \
@@ -151,7 +152,11 @@ dirgha work history <id> [--verify] [--public-key <public.pem>] [--json]
 
 `transition` is dry-run by default: it prints the evaluation, guards and
 outcome, and writes nothing until `--apply`. `review` and `history --verify`
-follow the same receipt and offline-verification model.
+follow the same receipt and offline-verification model. For the `merge`
+event, pass `--merge-decision <receipt.json>` with a signed `pr.merge.decision`
+receipt; it is verified against `--public-key` (default: the workspace audit
+key), must carry an `allow` verdict at the PR's head SHA, and its payload
+digest is recorded as `receipt_sha256` in the transition receipt and journal.
 
 ## 8. Data files
 

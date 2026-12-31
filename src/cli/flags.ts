@@ -393,6 +393,8 @@ const VALUE_FLAGS = new Set<string>([
   "dag-node",
   "dag-run",
   "artifact-sha256",
+  // dirgha work transition: signed pr.merge.decision receipt for the merge guard.
+  "merge-decision",
 
   "proposals",
   "policy-reason",
