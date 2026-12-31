@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import http.server
+import json
 import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
@@ -116,15 +122,15 @@ def test_list_pull_requests_maps_summary(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         git_panel,
         "_fetch_json",
-        lambda url, token: (200, {"login": "alice"} if url.endswith("/user") else payload if "pulls?" in url and "/files" not in url else []),
+        lambda url, token, **_kwargs: (200, {"login": "alice"} if url.endswith("/user") else payload if "pulls?" in url and "/files" not in url else []),
     )
     monkeypatch.setattr(
         git_panel,
         "_checks_for",
-        lambda *a: {"status": "success", "conclusion": "success", "total": 2,
+        lambda *a, **_kwargs: {"status": "success", "conclusion": "success", "total": 2,
                     "succeeded": 2, "failed": 0, "pending": 0},
     )
-    monkeypatch.setattr(git_panel, "_review_for", lambda *a: "APPROVED")
+    monkeypatch.setattr(git_panel, "_review_for", lambda *a, **_kwargs: "APPROVED")
     result = git_panel.list_pull_requests("/repo", token=None)
     assert result["available"] is True
     pr = result["pullRequests"][0]
@@ -139,7 +145,7 @@ def test_list_pull_requests_maps_summary(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_list_pull_requests_denied_by_github(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git_panel, "_github_remote", lambda root: ("o", "r"))
-    monkeypatch.setattr(git_panel, "_fetch_json", lambda url, token: (403, None))
+    monkeypatch.setattr(git_panel, "_fetch_json", lambda url, token, **_kwargs: (403, None))
     result = git_panel.list_pull_requests("/repo", token=None)
     assert result["available"] is False
     assert "denied" in result["reason"]
@@ -149,7 +155,7 @@ def test_pull_request_queue_asks_for_open_prs(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(git_panel, "_github_remote", lambda root: ("o", "r"))
     urls = []
 
-    def fetch(url, token):
+    def fetch(url, token, **_kwargs):
         urls.append(url)
         return 200, []
 
@@ -177,3 +183,108 @@ def test_list_pull_request_files_rejects_missing_repo(
     monkeypatch.setattr(git_panel, "_github_remote", lambda root: None)
     with pytest.raises(git_panel.GitPanelError, match="no GitHub origin remote"):
         git_panel.list_pull_request_files("/repo", 7)
+
+
+class _TrickleForge(http.server.ThreadingHTTPServer):
+    """A local-only forge fixture with a genuinely slow follow-up response."""
+
+    daemon_threads = True
+
+    def __init__(self, rows: list[dict]) -> None:
+        super().__init__(("127.0.0.1", 0), _TrickleHandler)
+        self.rows = rows
+        self.paths: list[str] = []
+
+
+class _TrickleHandler(http.server.BaseHTTPRequestHandler):
+    server: _TrickleForge
+
+    def log_message(self, *_args) -> None:
+        """Keep the one-request test server quiet."""
+
+    def do_GET(self) -> None:  # noqa: N802 - required http.server callback
+        self.server.paths.append(self.path)
+        slow = self.path == "/trickle" or "/check-runs" in self.path
+        if "/pulls?" in self.path:
+            body = json.dumps(self.server.rows).encode("utf-8")
+        elif self.path == "/user":
+            body = b'{"login":"alice"}'
+        elif slow:
+            body = b'{"slow":true}'
+        else:
+            body = b"[]"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if not slow:
+            self.wfile.write(body)
+            return
+        for offset in range(len(body)):
+            try:
+                self.wfile.write(body[offset:offset + 1])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            time.sleep(0.08)
+
+
+@contextmanager
+def _local_forge(rows: list[dict] | None = None) -> Iterator[_TrickleForge]:
+    server = _TrickleForge(rows or [])
+    thread = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.01), daemon=True,
+    )
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+
+
+def test_cumulative_deadline_interrupts_a_real_trickled_body() -> None:
+    with _local_forge() as server:
+        url = f"http://127.0.0.1:{server.server_port}/trickle"
+        started = time.monotonic()
+        with pytest.raises(git_panel._DeadlineExceeded, match="shared network read budget"):
+            git_panel._fetch_json(
+                url, None, timeout=15, deadline=started + 0.20,
+            )
+        # Thirteen individually delivered bytes take over 1s without a watchdog.
+        # This exercises the socket, not a fake parser or a fake elapsed clock.
+        assert time.monotonic() - started < 1.5
+
+
+def test_queue_returns_open_rows_when_optional_followup_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [{
+        "number": number, "title": f"PR {number}", "state": "open",
+        "html_url": f"https://github.test/o/r/pull/{number}",
+        "head": {"ref": f"feature-{number}", "sha": f"sha-{number}"},
+        "base": {"ref": "main"}, "user": {"login": "author"},
+        "requested_reviewers": [],
+    } for number in range(1, 31)]
+    monkeypatch.setattr(git_panel, "_github_remote", lambda root: ("o", "r"))
+    monkeypatch.setattr(git_panel, "QUEUE_REQUEST_SECONDS", 0.20)
+    with _local_forge(rows) as server:
+        monkeypatch.setattr(
+            git_panel, "_GITHUB_API", f"http://127.0.0.1:{server.server_port}",
+        )
+        started = time.monotonic()
+        result = git_panel.list_pull_requests("/repo", token="fixture-token")
+        assert time.monotonic() - started < 1.5
+    assert result["available"] is True
+    assert result["viewer"] == "alice"
+    assert len(result["pullRequests"]) == 30
+    assert all(pr["number"] == number for number, pr in enumerate(result["pullRequests"], 1))
+    assert all(pr["checks"]["status"] == "unknown" for pr in result["pullRequests"])
+    assert all(pr["checks"]["total"] == 0 for pr in result["pullRequests"])
+    assert all(pr["reviewState"] is None for pr in result["pullRequests"])
+    # Once the first optional call consumes the budget, the remaining 29 rows
+    # are returned without initiating another serial 15-second network wait.
+    assert sum("/check-runs" in path for path in server.paths) == 1
+    assert not any("/reviews" in path for path in server.paths)

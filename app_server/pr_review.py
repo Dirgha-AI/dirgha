@@ -143,7 +143,11 @@ def _read_page(
     if remaining <= 0:
         raise GitPanelError("GitHub did not answer within the 20-second review read budget; retry the diff.")
     if fetch is _fetch_json:
-        return fetch(url, token, limit=limit, timeout=min(remaining, 15.0))
+        # The transport closes the active socket at this absolute deadline;
+        # urlopen's per-operation timeout alone does not bound a slow body.
+        return fetch(
+            url, token, limit=limit, timeout=min(remaining, 15.0), deadline=deadline,
+        )
     return fetch(url, token, limit=limit)
 
 

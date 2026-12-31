@@ -49,7 +49,13 @@ Personal assignments require an authenticated GitHub identity. Direct reviewer
 requests are matched against that identity; team membership is not inferred. If the
 viewer request fails, the personal filters are disabled and the failure is visible.
 Inline patches are bounded to 300 files and 2,000,000 UTF-8 patch bytes in
-total, with 400,000 bytes per file.
+total, with 400,000 bytes per file. Queue listing and optional identity, check
+and review reads share one 20-second network budget, below the normal RPC
+timeout. If optional reads consume that budget, the fetched open rows remain
+available with unknown checks, no asserted check count, and an unavailable
+viewer rather than discarding the queue. Diff network reads share a separate
+20-second absolute deadline; a watchdog closes only the active connection at
+expiry, including during a slowly trickled body.
 
 This is a UI integration boundary, not completion of the entire B4 row. Review
 assignments, comments and approvals remain forge-owned. This view does not load
