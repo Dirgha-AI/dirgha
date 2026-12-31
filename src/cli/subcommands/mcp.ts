@@ -29,7 +29,37 @@ function usage(): string {
     "usage: dirgha mcp serve",
     "  Serve Dirgha's built-in tools over MCP stdio (JSON-RPC 2.0).",
     "  A host spawns this command; nothing is printed to stdout except MCP frames.",
+    "",
+    "Options:",
+    "  -h, --help    Show this help (no value: --help=true is rejected)",
   ].join("\n");
+}
+
+/**
+ * `mcp serve` takes no options beyond help. Report anything flag-shaped
+ * instead of ignoring it, so a misspelled option never silently reaches the
+ * MCP loop.
+ */
+export function mcpServeOptionError(args: readonly string[]): string | null {
+  let literal = false;
+  for (const arg of args) {
+    if (!literal && arg === "--") {
+      literal = true;
+      continue;
+    }
+    if (literal) continue;
+    if (arg === "--help" || arg === "-h") continue;
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+      return eq > 0
+        ? `flag_takes_no_value: --${name} does not take a value`
+        : `unknown_option: --${name}`;
+    }
+    if (arg.startsWith("-") && arg.length > 1) return `unknown_option: ${arg}`;
+    return `unexpected argument: ${arg}`;
+  }
+  return null;
 }
 
 export interface ServeDirghaMcpOptions {
@@ -123,7 +153,8 @@ export const mcpSubcommand: Subcommand = {
       stderr.write(`${usage()}\n`);
       return argv.length === 0 ? 1 : 0;
     }
-    if (argv.includes("--help") || argv.includes("-h")) {
+    // Only a bare --help/-h is help; --help=true is a boolean given a value.
+    if (argv.some((arg) => arg === "--help" || arg === "-h")) {
       stdout.write(`${usage()}\n`);
       return 0;
     }
@@ -131,6 +162,11 @@ export const mcpSubcommand: Subcommand = {
     if (op !== "serve") {
       stderr.write(`Unknown mcp command "${op}".\n${usage()}\n`);
       return 1;
+    }
+    const optionError = mcpServeOptionError(argv.slice(1));
+    if (optionError) {
+      stderr.write(`dirgha mcp serve: ${optionError}\n${usage()}\n`);
+      return 2;
     }
     const handle = serveDirghaMcp({ cwd: ctx.cwd });
     await new Promise<void>((resolve) => {
