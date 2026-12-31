@@ -1,9 +1,37 @@
+import { useState } from "react";
+
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../../app/i18n";
 import { PendingQueue, type PendingQueueProps } from "./PendingQueue";
-import { steerAvailability, type QueuedMessage } from "./queueModel";
+import {
+  moveMessage,
+  removeMessage,
+  steerAvailability,
+  type QueuedMessage,
+} from "./queueModel";
+
+function StatefulQueue({ initial }: { initial: QueuedMessage[] }) {
+  const [items, setItems] = useState(initial);
+  return (
+    <PendingQueue
+      items={items}
+      running
+      availability={steerAvailability({ advertised: true, running: true })}
+      busy={false}
+      disabledReason={null}
+      onEdit={vi.fn()}
+      onRemove={(id) => setItems((previous) => removeMessage(previous, id))}
+      onMove={(id, delta) =>
+        setItems((previous) => moveMessage(previous, id, delta))
+      }
+      onSteer={vi.fn()}
+      onSendNow={vi.fn()}
+      onRetry={vi.fn()}
+    />
+  );
+}
 
 const WIDTHS = [320, 768, 1440] as const;
 
@@ -280,5 +308,44 @@ describe("pending queue actions", () => {
     const list = screen.getByRole("list", { name: "Queued messages" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+});
+
+describe("pending queue focus policy", () => {
+  it("returns focus to the edited row's Edit button when Escape keeps the message", () => {
+    renderQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Edit message 1" }));
+    const field = screen.getByLabelText("Edit queued message 1");
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit message 1" }),
+    );
+  });
+
+  it("returns focus to the edited row's Edit button after saving", () => {
+    renderQueue();
+    fireEvent.click(screen.getByRole("button", { name: "Edit message 1" }));
+    const field = screen.getByLabelText("Edit queued message 1");
+    fireEvent.change(field, { target: { value: "Run the wide suite" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit message 1" }),
+    );
+  });
+
+  it("keeps focus on the moved row when the moved row's action becomes disabled", () => {
+    render(
+      <StatefulQueue
+        initial={[message("q-1", "First"), message("q-2", "Second")]}
+      />,
+    );
+    const later = screen.getByRole("button", { name: "Move message 1 later" });
+    later.focus();
+    fireEvent.click(later);
+    // q-1 is now the last row, so its Move later button is disabled; focus
+    // must land on the moved row's still-enabled Edit action, not drop.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit message 2" }),
+    );
   });
 });

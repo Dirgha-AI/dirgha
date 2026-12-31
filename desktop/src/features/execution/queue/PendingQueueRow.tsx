@@ -32,7 +32,7 @@ export interface PendingQueueRowProps {
   reasonId: string;
   editing: boolean;
   draft: string;
-  registerPrimary(id: string, node: HTMLButtonElement | null): void;
+  registerRow(id: string, node: HTMLElement | null): void;
   onDraft(text: string): void;
   onRowKeys(event: KeyboardEvent<HTMLElement>, item: QueuedMessage): void;
   onEditKeys(
@@ -63,7 +63,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
     reasonId,
     editing,
     draft,
-    registerPrimary,
+    registerRow,
     onDraft,
     onRowKeys,
     onEditKeys,
@@ -87,6 +87,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
 
   return (
     <li
+      ref={(node) => registerRow(item.id, node)}
       className={styles.row}
       data-status={item.status}
       onKeyDown={(event) => onRowKeys(event, item)}
@@ -137,7 +138,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             {running ? (
               <button
                 type="button"
-                ref={(node) => registerPrimary(item.id, node)}
+                data-queue-action="primary"
                 className={styles.primary}
                 aria-label={steeredLabel}
                 aria-describedby={availability.supported ? undefined : reasonId}
@@ -157,7 +158,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             ) : (
               <button
                 type="button"
-                ref={(node) => registerPrimary(item.id, node)}
+                data-queue-action="primary"
                 className={styles.primary}
                 aria-label={t(
                   "composer.queue.sendLabel",
@@ -173,6 +174,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             )}
             <button
               type="button"
+              data-queue-action="edit"
               className={styles.action}
               aria-label={t("composer.queue.editLabel", "Edit message {{number}}", {
                 number,
@@ -185,6 +187,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             </button>
             <button
               type="button"
+              data-queue-action="earlier"
               className={styles.action}
               aria-label={t(
                 "composer.queue.earlierLabel",
@@ -198,6 +201,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             </button>
             <button
               type="button"
+              data-queue-action="later"
               className={styles.action}
               aria-label={t(
                 "composer.queue.laterLabel",
@@ -211,6 +215,7 @@ export function PendingQueueRow(props: PendingQueueRowProps) {
             </button>
             <button
               type="button"
+              data-queue-action="cancel"
               className={styles.action}
               aria-label={t(
                 "composer.queue.cancelLabel",
