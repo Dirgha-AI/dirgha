@@ -101,7 +101,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   // dirgha deploy: plan/render switches (never apply).
   "render",
   "terraform-plan",
-  "list-targets",]);
+  "list-targets",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,

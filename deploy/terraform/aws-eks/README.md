@@ -19,6 +19,7 @@ a thin root around it; you review and run `terraform`.
 | `kubernetes_storage_class_v1.gp3` | `<cluster_name>-gp3`, encrypted, `WaitForFirstConsumer`, `Retain` |
 | `kubernetes_namespace_v1.dirgha` | the release namespace |
 | `kubernetes_secret_v1.master_key` | only when `master_key` is set and no existing Secret is named |
+| `terraform_data.guards` | plan-time preconditions: a master key is supplied, a public API endpoint has explicit CIDRs, and bring-your-own-VPC names its VPC and subnets |
 | `helm_release.dirgha` | `deploy/helm/dirgha`, one replica, `profile = "enterprise"` adds the org policy lock |
 
 ## Usage
@@ -32,7 +33,7 @@ module "dirgha" {
   namespace    = "dirgha"
   image_digest = "sha256:<digest from scripts/cloud-smoke.sh>"
 
-  existing_master_key_secret = "dirgha-master-key" # created out of band
+  existing_master_key_secret = "dirgha-master-key" # already in the namespace
 }
 ```
 
@@ -49,10 +50,26 @@ terraform apply          # operator-owned; creates billable AWS resources
 
 ## Secrets
 
-Prefer `existing_master_key_secret` (a Secret you create with External
-Secrets, Sealed Secrets, or `kubectl create secret generic dirgha-master-key
---from-literal=master-key=$(openssl rand -hex 32)`). Setting `master_key`
-writes the key into Terraform state, so it is sensitive but not free.
+The module refuses to install the release without a master key (the chart
+fails closed without `DIRGHA_MASTER_KEY`). Pick one:
+
+- `master_key = "<64 hex chars>"` — the module creates the Secret in the new
+  namespace. Sensitive, but it lands in Terraform state.
+- `existing_master_key_secret = "<name>"` — a Secret that already exists in
+  `var.namespace`. On a first apply the namespace does not exist yet, so
+  either pre-create the namespace and Secret (for example with External
+  Secrets or `kubectl -n dirgha create secret generic dirgha-master-key
+  --from-literal=master-key=$(openssl rand -hex 32)`) or apply in two steps:
+  first with `-target=module.eks -target=kubernetes_namespace_v1.dirgha`,
+  create the Secret, then apply the rest.
+
+## Region and endpoint
+
+The module sets its own `aws` provider to `var.region`, so every resource
+lands in that region regardless of the ambient provider. The EKS API endpoint
+is private by default. Turning on `cluster_endpoint_public_access` requires
+explicit `cluster_endpoint_public_access_cidrs`; the module refuses to open
+the endpoint to `0.0.0.0/0`.
 
 ## Accessing the control plane
 
@@ -73,8 +90,11 @@ curl -fsS http://127.0.0.1:4100/api/health
   `private_subnet_ids`. The subnets need route-table NAT egress for image
   pulls and AWS API calls.
 - Provider credentials come from the standard AWS chain. The module configures
-  the `kubernetes` and `helm` providers from the cluster it creates, so the
-  root needs no separate provider blocks.
+  its own `aws`, `kubernetes` and `helm` providers from `var.region` and the
+  cluster it creates, so the root needs no provider blocks. That is a
+  deliberate trade-off for the single-cluster root `dirgha deploy --render`
+  writes; a multi-cluster root should instead call the resources with provider
+  aliases passed in.
 - `terraform validate` passes on Terraform 1.9.8 with provider versions pinned
   in `versions.tf`. No cloud credentials were used to build it; the first
   real `apply` is the operator's call.

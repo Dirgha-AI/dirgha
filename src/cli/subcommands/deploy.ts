@@ -60,7 +60,8 @@ Options:
   --image-digest <d>    sha256:<64 hex> pin for the control-plane image
   --out <dir>           render directory (default: dirgha-deploy/<target>)
   --ref <git-ref>       module git ref when not in a repo checkout (default: main)
-  --render              write the Terraform root (aws only)
+  --render              write the Terraform root (aws only); refuses to overwrite
+  --force               allow --render to overwrite files in --out
   --terraform-plan      render, then run terraform init/plan (never apply)
   --list-targets        print the target table
   --json                one JSON envelope on stdout
@@ -123,11 +124,26 @@ function printRenderSummary(files: string[], outDir: string): void {
   );
 }
 
-function renderTo(outDir: string, request: DeployRequest, cwd: string): string[] {
-  const moduleSource = resolveAwsModuleSource(cwd, request.ref, (rel) =>
+class RenderConflictError extends Error {
+  constructor(public readonly existing: string[]) {
+    super(
+      `refusing to overwrite existing files in the render directory: ${existing.join(", ")} (pass --force to overwrite)`,
+    );
+  }
+}
+
+function renderTo(
+  outDir: string,
+  request: DeployRequest,
+  cwd: string,
+  force: boolean,
+): string[] {
+  const moduleSource = resolveAwsModuleSource(cwd, request.ref, outDir, (rel) =>
     existsSync(resolve(cwd, rel)),
   );
   const files = renderAwsTerraformRoot(request, moduleSource);
+  const existing = files.filter((f) => existsSync(join(outDir, f.name))).map((f) => f.name);
+  if (existing.length > 0 && !force) throw new RenderConflictError(existing);
   mkdirSync(outDir, { recursive: true });
   for (const f of files) writeFileSync(join(outDir, f.name), f.content, "utf-8");
   return files.map((f) => f.name);
@@ -192,7 +208,18 @@ export const deploySubcommand: Subcommand = {
     }
 
     let renderedFiles: string[] = [];
-    if (wantsRender) renderedFiles = renderTo(outDir, request, ctx.cwd);
+    if (wantsRender) {
+      try {
+        renderedFiles = renderTo(outDir, request, ctx.cwd, f.force === true);
+      } catch (err) {
+        if (err instanceof RenderConflictError) {
+          if (asJson) emitJson(fail("CONFLICT", err.message, "pass --force to overwrite"));
+          else stderr.write(`${err.message}\n`);
+          return 2;
+        }
+        throw err;
+      }
+    }
 
     if (f["terraform-plan"] === true) {
       const bin = terraformBinary();
@@ -213,11 +240,18 @@ export const deploySubcommand: Subcommand = {
         ["init", "-input=false"],
         ["plan", "-input=false"],
       ]) {
-        const run = spawnSync(bin, args, { cwd: outDir, stdio: "inherit" });
-        if (run.status !== 0) {
-          const code = run.status ?? 1;
-          if (asJson) emitJson(fail("INTERNAL", `${bin} ${args.join(" ")} exited ${code}`));
-          return code;
+        if (asJson) {
+          const run = spawnSync(bin, args, { cwd: outDir, encoding: "utf-8" });
+          if (run.stdout) stderr.write(run.stdout);
+          if (run.stderr) stderr.write(run.stderr);
+          if (run.status !== 0) {
+            const code = run.status ?? 1;
+            emitJson(fail("INTERNAL", `${bin} ${args.join(" ")} exited ${code}`));
+            return code;
+          }
+        } else {
+          const run = spawnSync(bin, args, { cwd: outDir, stdio: "inherit" });
+          if (run.status !== 0) return run.status ?? 1;
         }
       }
     }

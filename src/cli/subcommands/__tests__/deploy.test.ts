@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { deploySubcommand } from "../deploy.js";
 import {
   buildDeployPlan,
@@ -48,8 +48,19 @@ describe("deploy request validation", () => {
     expect(resolveDeployRequest({ target: "aws", imageDigest: "sha256:abc", cwd: "/tmp" }).ok).toBe(false);
     expect(resolveDeployRequest({ target: "aws", imageDigest: `sha256:${"A".repeat(64)}`, cwd: "/tmp" }).ok).toBe(false);
     expect(resolveDeployRequest({ target: "aws", clusterName: "-bad", cwd: "/tmp" }).ok).toBe(false);
+    expect(resolveDeployRequest({ target: "aws", clusterName: "ab", cwd: "/tmp" }).ok).toBe(false);
     expect(resolveDeployRequest({ target: "aws", namespace: "Bad_NS", cwd: "/tmp" }).ok).toBe(false);
     expect(resolveDeployRequest({ target: "aws", imageDigest: DIGEST, cwd: "/tmp" }).ok).toBe(true);
+  });
+
+  it("rejects a git ref outside the safe character set", () => {
+    for (const ref of ["main&x=1", "a?b", "../evil", "main;rm", ""]) {
+      const r = resolveDeployRequest({ target: "aws", ref, cwd: "/tmp" });
+      if (ref === "") expect(r.ok).toBe(true);
+      else expect(r.ok).toBe(false);
+    }
+    expect(resolveDeployRequest({ target: "aws", ref: "v2.1.4", cwd: "/tmp" }).ok).toBe(true);
+    expect(resolveDeployRequest({ target: "aws", ref: "release/2.1", cwd: "/tmp" }).ok).toBe(true);
   });
 });
 
@@ -92,9 +103,12 @@ describe("deploy plan", () => {
 });
 
 describe("terraform root rendering", () => {
-  it("prefers a local checkout and falls back to the pinned git source", () => {
-    expect(resolveAwsModuleSource("/repo", "main", () => true)).toBe("./deploy/terraform/aws-eks");
-    expect(resolveAwsModuleSource("/elsewhere", "v2.1.4", () => false)).toBe(
+  it("resolves a local checkout relative to the render directory and falls back to the pinned git source", () => {
+    expect(resolveAwsModuleSource("/repo", "main", "/repo/dirgha-deploy/aws", () => true)).toBe(
+      "../../deploy/terraform/aws-eks",
+    );
+    expect(resolveAwsModuleSource("/repo", "main", "/repo", () => true)).toBe("./deploy/terraform/aws-eks");
+    expect(resolveAwsModuleSource("/elsewhere", "v2.1.4", "/elsewhere/out", () => false)).toBe(
       "git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/aws-eks?ref=v2.1.4",
     );
   });
@@ -113,9 +127,13 @@ describe("terraform root rendering", () => {
     expect(Object.keys(byName).sort()).toEqual(["main.tf", "terraform.tfvars", "variables.tf"]);
     expect(byName["main.tf"]).toContain('source = "git::https://example.invalid//mod?ref=main"');
     expect(byName["main.tf"]).toContain("module.dirgha.plan");
+    expect(byName["main.tf"]).toContain("master_key                 = var.master_key");
+    expect(byName["variables.tf"]).toContain('variable "master_key"');
+    expect(byName["variables.tf"]).toContain('variable "existing_master_key_secret"');
     expect(byName["terraform.tfvars"]).toContain('cluster_name = "dirgha-prod"');
     expect(byName["terraform.tfvars"]).toContain('region       = "eu-west-1"');
     expect(byName["terraform.tfvars"]).toContain(DIGEST);
+    expect(byName["terraform.tfvars"]).toContain("master_key                 = null");
   });
 });
 
@@ -155,16 +173,72 @@ describe("dirgha deploy subcommand", () => {
     expect(tfvars).toContain('cluster_name = "dirgha-prod"');
   });
 
-  it("uses a local module path when the repo checkout is the cwd", async () => {
+  it("uses a local module path that resolves from the render directory", async () => {
     const dir = await workdir();
     await mkdir(join(dir, "deploy", "terraform", "aws-eks"), { recursive: true });
+    const outDir = join(dir, "out");
     const { code } = await capture(() =>
-      deploySubcommand.run(["--target", "aws", "--render", "--out", join(dir, "out")], { cwd: dir }),
+      deploySubcommand.run(["--target", "aws", "--render", "--out", outDir], { cwd: dir }),
     );
     expect(code).toBe(0);
-    const main = await readFile(join(dir, "out", "main.tf"), "utf8");
-    expect(main).toContain('source = "${path.root}/deploy/terraform/aws-eks"');
+    const main = await readFile(join(outDir, "main.tf"), "utf8");
+    expect(main).toContain('source = "../deploy/terraform/aws-eks"');
+    expect(existsSync(resolve(outDir, "../deploy/terraform/aws-eks"))).toBe(true);
   });
+
+  it("refuses to overwrite an existing render directory unless --force is passed", async () => {
+    const dir = await workdir();
+    const outDir = join(dir, "out");
+    const first = await capture(() =>
+      deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--json"], { cwd: dir }),
+    );
+    expect(first.code).toBe(0);
+    await writeFile(join(outDir, "terraform.tfvars"), "# operator edit\n", "utf-8");
+
+    const second = await capture(() =>
+      deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--json"], { cwd: dir }),
+    );
+    expect(second.code).toBe(2);
+    expect(JSON.parse(second.out).error.code).toBe("CONFLICT");
+    expect(await readFile(join(outDir, "terraform.tfvars"), "utf8")).toBe("# operator edit\n");
+
+    const forced = await capture(() =>
+      deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--force", "--json"], {
+        cwd: dir,
+      }),
+    );
+    expect(forced.code).toBe(0);
+    expect(await readFile(join(outDir, "terraform.tfvars"), "utf8")).toContain('cluster_name = "dirgha"');
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps stdout to one JSON envelope when --terraform-plan runs a terraform binary",
+    async () => {
+      const dir = await workdir();
+      const binDir = join(dir, "bin");
+      await mkdir(binDir, { recursive: true });
+      const fake = join(binDir, "terraform");
+      await writeFile(fake, "#!/bin/sh\necho \"fake terraform $*\"\nexit 0\n", "utf-8");
+      await chmod(fake, 0o755);
+      const savedPath = process.env.PATH ?? "";
+      process.env.PATH = `${binDir}:${savedPath}`;
+      try {
+        const outDir = join(dir, "out");
+        const { code, out, err } = await capture(() =>
+          deploySubcommand.run(["--target", "aws", "--terraform-plan", "--out", outDir, "--json"], {
+            cwd: dir,
+          }),
+        );
+        expect(code).toBe(0);
+        const lines = out.trim().split("\n");
+        expect(lines).toHaveLength(1);
+        expect(JSON.parse(lines[0]).ok).toBe(true);
+        expect(err).toContain("fake terraform init");
+      } finally {
+        process.env.PATH = savedPath;
+      }
+    },
+  );
 
   it("refuses --apply", async () => {
     const dir = await workdir();

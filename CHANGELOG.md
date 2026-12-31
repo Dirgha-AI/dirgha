@@ -21,7 +21,11 @@
   cluster, the EBS CSI driver with IRSA, a gp3 StorageClass and a Helm release
   of `deploy/helm/dirgha` (control plane + policy gate, org policy lock on by
   default). It never applies: `--apply` is refused, `--render` writes only
-  files, and `--terraform-plan` runs the operator's own `terraform plan`.
+  files (refusing to overwrite an existing render directory unless `--force`
+  is passed), and `--terraform-plan` runs the operator's own `terraform plan`.
+  The module sets its AWS provider to `region`, requires a master key
+  (`master_key` or `existing_master_key_secret`) before installing the
+  release, and refuses a public EKS endpoint without explicit CIDRs.
   `gcp` and `azure` are roadmap targets on the same Helm chart;
   `cerebrium` is a written adapter design (cold start, isolation, H100 / A100 /
   RTX scaling, pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`.

@@ -1,3 +1,7 @@
+provider "aws" {
+  region = var.region
+}
+
 locals {
   vpc_id             = var.create_vpc ? module.vpc[0].vpc_id : var.vpc_id
   private_subnet_ids = var.create_vpc ? module.vpc[0].private_subnets : var.private_subnet_ids
@@ -7,7 +11,9 @@ locals {
     var.existing_master_key_secret != "" ? var.existing_master_key_secret : var.master_key_secret_name
   )
 
-  azs = slice(data.aws_availability_zones.available.names, 0, 3)
+  azs = var.create_vpc ? slice(data.aws_availability_zones.available[0].names, 0, 3) : []
+
+  public_access_cidrs = var.cluster_endpoint_public_access ? var.cluster_endpoint_public_access_cidrs : []
 
   values = {
     replicaCount = 1
@@ -48,7 +54,29 @@ locals {
 }
 
 data "aws_availability_zones" "available" {
+  count = var.create_vpc ? 1 : 0
   state = "available"
+}
+
+resource "terraform_data" "guards" {
+  input = var.cluster_name
+
+  lifecycle {
+    precondition {
+      condition     = var.master_key != null || var.existing_master_key_secret != ""
+      error_message = "Set master_key (64 hex chars, written to Terraform state) or existing_master_key_secret (a Secret already present in var.namespace); the chart fails closed without DIRGHA_MASTER_KEY."
+    }
+
+    precondition {
+      condition     = !var.cluster_endpoint_public_access || length(var.cluster_endpoint_public_access_cidrs) > 0
+      error_message = "cluster_endpoint_public_access = true requires explicit cluster_endpoint_public_access_cidrs; the module does not open the EKS API endpoint to 0.0.0.0/0 by default."
+    }
+
+    precondition {
+      condition     = var.create_vpc || (var.vpc_id != "" && length(var.private_subnet_ids) > 0)
+      error_message = "create_vpc = false requires vpc_id and private_subnet_ids."
+    }
+  }
 }
 
 module "vpc" {
@@ -93,7 +121,7 @@ module "eks" {
 
   cluster_endpoint_private_access      = true
   cluster_endpoint_public_access       = var.cluster_endpoint_public_access
-  cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access ? (length(var.cluster_endpoint_public_access_cidrs) > 0 ? var.cluster_endpoint_public_access_cidrs : ["0.0.0.0/0"]) : []
+  cluster_endpoint_public_access_cidrs = local.public_access_cidrs
 
   enable_irsa = true
 
@@ -203,7 +231,7 @@ resource "helm_release" "dirgha" {
   wait       = true
   atomic     = true
   values     = [yamlencode(local.values)]
-  depends_on = [aws_eks_addon.ebs_csi_driver, kubernetes_secret_v1.master_key]
+  depends_on = [terraform_data.guards, aws_eks_addon.ebs_csi_driver, kubernetes_secret_v1.master_key]
 
   lifecycle {
     precondition {

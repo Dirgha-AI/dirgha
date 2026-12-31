@@ -9,7 +9,7 @@ variable "cluster_name" {
 }
 
 variable "region" {
-  description = "AWS region. Used for the account lookup and the `aws eks get-token` kubeconfig auth."
+  description = "AWS region. The module sets its own `aws` provider to this region, so every resource it creates lands here."
   type        = string
   default     = "us-east-1"
 }
@@ -63,7 +63,7 @@ variable "cluster_endpoint_public_access" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "Allowed CIDRs when cluster_endpoint_public_access is true. Empty means 0.0.0.0/0."
+  description = "Allowed CIDRs when cluster_endpoint_public_access is true. Required in that case: the module refuses an open 0.0.0.0/0 endpoint."
   type        = list(string)
   default     = []
 }
