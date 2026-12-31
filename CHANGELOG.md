@@ -95,6 +95,9 @@
   `docs/experience/SCREENS-AND-FLOWS.md` no longer calls Policy, Members,
   Billing, Activity and Audit log unavailable placeholders; a test compares
   the table with `settingsSectionMeta.ts`.
+- **Docs: built-in tool counts removed (1 Jan 2027).** `docs/ENTERPRISE_STACK.md`,
+  `docs/windows-installation.md` and the standalone build comment no longer
+  hard-code a built-in tool count; a test guards the docs against the registry.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
