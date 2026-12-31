@@ -143,6 +143,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
   entry("db", async () => (await import("./db.js")).dbSubcommand),
+  entry("swarm", async () => (await import("./swarm.js")).swarmSubcommand),
   entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
   entry("loop", async () => (await import("./loop.js")).loopSubcommand),
   entry("automations", async () => (await import("./automations.js")).automationsSubcommand),
