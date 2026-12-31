@@ -24,7 +24,8 @@
   font: var(--weight-semibold) var(--text-lg) var(--font-ui);
 }
 
-.body {
+.body,
+.detail {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-sm);
@@ -32,7 +33,6 @@
 }
 
 .detail {
-  margin: 0;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
