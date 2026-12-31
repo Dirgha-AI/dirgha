@@ -59,6 +59,10 @@ function browserReport(
   return null;
 }
 
+// App Server pipe and OS errors: the technical detail stays in diagnostics.
+const TRANSPORT_FAILURE =
+  /pipe is being closed|broken pipe|EPIPE|os error \d+|could not (?:write to|read from) the App Server/i;
+
 /** The title and text of the runtime banner. */
 export function runtimeNoticeText(
   code: string | null | undefined,
@@ -74,6 +78,15 @@ export function runtimeNoticeText(
       t(
         "runtime.startupTimeoutHelp",
         "It did not answer within 15 seconds. Retry; if it keeps happening, open Settings → General → Diagnostics and export a report.",
+      ),
+    ];
+  }
+  if (TRANSPORT_FAILURE.test(serviceMessage)) {
+    return [
+      t("runtime.serviceUnavailable", "Local service unavailable"),
+      t(
+        "runtime.transportClosed",
+        "The local service stopped answering. Restart the service to reconnect.",
       ),
     ];
   }

@@ -410,6 +410,7 @@ export const ZH_CN: Record<string, string> = {
   "runtime.connectionLost": "与 Dirgha 的连接已断开",
   "runtime.serviceUnavailable": "本地服务不可用",
   "runtime.requestFailed": "请求失败",
+  "runtime.transportClosed": "本地服务已停止响应。请重启服务以重新连接。",
   "runtime.connectionLostHelp": "连接已断开，服务可能仍在运行。",
   "runtime.connectionLostOffline": "服务不可用。等它就绪后再重新连接。",
   "runtime.responseTimeout": "Dirgha 没有回应",
