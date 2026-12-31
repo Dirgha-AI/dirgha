@@ -92,15 +92,19 @@ refused `pr merge` routes. No live external PR is modified by these tests.
 `src/merge/__tests__/gate.test.ts` covers latest reviewer decisions and the
 requested-change override regression.
 
-**Final relevant suite: 169 tests in 17 files passed**, covering all `src/pr`,
-`src/merge`, and PR/merge CLI tests. ESLint passed for all changed TypeScript
-files. The changed production files also passed a focused TypeScript check;
-an ambient declaration for the unrelated optional `kokoro-js` package was
-needed because the shared dependency set lacks it. Tests used bounded
-concurrency and the hermetic offline-home setup. The full repository test
-suite, full repository typecheck/build, and live GitHub review submission are
-not claimed as completed. The independent read-only re-review found no
-remaining P1/P2 correctness findings after the provenance and dismissal fixes.
+**Final relevant suite: 215 tests in 25 files passed** against the rebased
+review implementation and full SHA test fixtures. This covers all `src/pr`,
+`src/merge`, and PR/merge CLI tests, including native review and gate
+regressions and the `pr fix` re-review fixture. Changed-file ESLint passed on
+the updated base. The changed production files also passed a focused
+TypeScript check at rebased commit `33c028d0`; an ambient declaration for the
+unrelated optional `kokoro-js` package was needed because the shared
+dependency set lacks it while `src/tools/studio.ts` is retained through a
+transitive CLI import. Tests used bounded concurrency and the hermetic
+offline-home setup. The full repository test suite, full repository
+typecheck/build, and live GitHub review submission are not claimed as
+completed. The independent read-only re-review found no remaining P1/P2
+correctness findings after the provenance and dismissal fixes.
 
 Validation uses the repository's installed shared dependencies through
 temporary, untracked local resolver configs because this checkout's
