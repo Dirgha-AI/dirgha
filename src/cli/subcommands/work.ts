@@ -80,6 +80,10 @@ import {
   providerForRef,
   listWorkDecisions,
   recordWorkDecision,
+  buildDecisionDocContainer,
+  createLinearDocumentClient,
+  syncDecisionDoc,
+  type DecisionDocSyncResult,
   verifyWorkDecisions,
   workDecisionSummary,
   queryWorkItems,
@@ -177,6 +181,14 @@ Commands:
       provider-prefixed (local:local-1) id. --verify checks every receipt
       against --public-key (or the workspace audit key) and exits 1 on any
       failure.
+  decisions --sync-doc [--doc-title <title>] [--doc-id <id>]
+            [--project <id> | --team <id> | --issue <id>] [--verify]
+            [--apply] [--json]
+      Publish the signed decision log as a Linear document. Dry-run by
+      default: prints the planned action and never calls Linear; --apply
+      creates the document (needs one container: --project, --team or
+      --issue) or updates the existing document with the same title when its
+      content differs. With --verify, an invalid receipt blocks the sync.
   close <id> [--message <text>] [--provider ...] [--json]
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
@@ -1388,8 +1400,47 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           : getOrCreateAuditKeyPair(cwd).publicKey;
       verification = verifyWorkDecisions(receipts, publicKey);
     }
+    let docSync: DecisionDocSyncResult | undefined;
+    let docRefusal: string | undefined;
+    if (flags['sync-doc'] === true) {
+      if (verification && !verification.ok) {
+        docRefusal = `refusing to sync an unverified decision log: ${verification.failures.length} of ${summaries.length} receipt(s) invalid`;
+      } else {
+        const apply = flags.apply === true;
+        const container = buildDecisionDocContainer({
+          ...(typeof flags.project === 'string' ? { projectId: flags.project } : {}),
+          ...(typeof flags.team === 'string' ? { teamId: flags.team } : {}),
+          ...(typeof flags.issue === 'string' ? { issueId: flags.issue } : {}),
+        });
+        const client = apply
+          ? createLinearDocumentClient({
+              apiKey: process.env.DIRGHA_LINEAR_API_KEY || process.env.LINEAR_API_KEY,
+              accessToken: process.env.DIRGHA_LINEAR_ACCESS_TOKEN,
+            })
+          : undefined;
+        docSync = await syncDecisionDoc({
+          summaries,
+          ...(client ? { client } : {}),
+          ...(typeof flags['doc-title'] === 'string' ? { title: flags['doc-title'] } : {}),
+          ...(typeof flags['doc-id'] === 'string' ? { documentId: flags['doc-id'] } : {}),
+          ...(container ? { container } : {}),
+          apply,
+        });
+      }
+    }
     if (flags.json) {
-      stdout.write(`${JSON.stringify({ decisions: summaries, ...(verification ? { verification } : {}) }, null, 2)}\n`);
+      stdout.write(
+        `${JSON.stringify(
+          {
+            decisions: summaries,
+            ...(verification ? { verification } : {}),
+            ...(docSync ? { docSync } : {}),
+            ...(docRefusal ? { docSyncError: docRefusal } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
     } else {
       if (summaries.length === 0) stdout.write('No work decisions recorded.\n');
       for (const summary of summaries) {
@@ -1404,8 +1455,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             : `Verification failed: ${verification.failures.length} of ${summaries.length} receipt(s) invalid.\n`,
         );
       }
+      if (docRefusal) stderr.write(`${docRefusal}\n`);
+      if (docSync) {
+        const target = docSync.document_id ? ` (${docSync.document_id})` : '';
+        stdout.write(`Decision document: ${docSync.action} '${docSync.title}'${target} — ${docSync.reason}\n`);
+        if (docSync.dry_run) stdout.write('Dry run: nothing sent to Linear; pass --apply to sync.\n');
+        else if (docSync.applied) stdout.write(`Synced Linear document '${docSync.title}' (${docSync.action}).\n`);
+      }
     }
-    return verification && !verification.ok ? 1 : 0;
+    return (verification && !verification.ok) || docRefusal ? 1 : 0;
   }
 
   function runProviders(flags: Record<string, string | boolean>): number {

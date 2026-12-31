@@ -28,6 +28,7 @@ export * from './linear-provider.js';
 export * from './github-provider.js';
 export * from './gitlab-provider.js';
 export * from './decisions.js';
+export * from './decision-doc.js';
 export * from './board.js';
 export * from './tui.js';
 export * from './agent.js';
