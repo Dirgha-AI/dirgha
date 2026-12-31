@@ -14,6 +14,14 @@
 ## [Unreleased]
 
 ### Added
+- **Local CI: `make ci-local` maps changed files to the checks they owe and posts the gh-signoff `signoff` status (`Makefile`, `scripts/ci-local.mjs`, `scripts/__tests__/ci-local.test.mjs`, `.github/workflows/ci-local.yml`).**
+  The mapping covers `lint`, `typecheck`, `unit`, `launcher`, `lab`,
+  `control-plane`, `rust`, `docs` and `scripts`; unmapped files fall back to
+  `lint` + `typecheck`. On green the target runs `gh signoff`
+  (`basecamp/gh-signoff`); `make ci-local-status` wraps `gh signoff status`
+  and `make ci-local-map` prints the plan. The `ci-local` workflow runs the
+  same mapping on pull requests and reports the head commit's signoff status.
+  Tests: `scripts/__tests__/ci-local.test.mjs` (4 pass).
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
