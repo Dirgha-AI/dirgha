@@ -90,6 +90,8 @@ export interface HeadlessRunOptions {
   maxTurns?: number;
   outputFormat?: RunOutputFormat;
   sessionId?: string;
+  /** Earlier session messages replayed before the new prompt (`--continue`). */
+  history?: Message[];
   stdout?: (chunk: string) => void;
   stderr?: (chunk: string) => void;
   audit?: LifecycleHookRunnerOptions["audit"];
@@ -649,6 +651,7 @@ async function runHeadlessWithStop(
 
   const messages: Message[] = [];
   if (opts.system) messages.push({ role: "system", content: opts.system });
+  if (opts.history?.length) messages.push(...opts.history);
   messages.push({ role: "user", content: opts.prompt });
   // Persist the user prompt before the turn so a crash mid-stream still leaves
   // a recoverable transcript prefix (the loop persists the rest once). The
