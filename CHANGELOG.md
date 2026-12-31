@@ -135,6 +135,10 @@
   event history twice per append. Legacy manifests fall back to a full scan once and pick up
   the offset on the next append. Test: `durable.test.ts` — 50 appends drop from 2,550 re-read
   events to under 200, with a contiguous event sequence.
+- **Desktop: "Set a Goal" explains why it is disabled (`desktop/src/features/goal/GoalRail.tsx`).**
+  The empty Goal row now uses the composer's `disabledReason` (for example "Trust this folder
+  before agent execution.") or the busy message as its tooltip, so a greyed row tells the user
+  how to enable it.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
