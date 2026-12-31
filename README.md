@@ -141,6 +141,7 @@ Dirgha is one product built from modules. Some ship inside this binary and some 
 <!-- modules:end -->
 
 The gate also ships inside `@dirgha/code` at [`src/sdk`](src/sdk) as `DirghaGate`, `DirghaStreamGuard` and adapters for Vercel AI and MCP, so an agent you already run can call it without installing anything else.
+The control-plane SDK client `@dirgha/sdk` ([`packages/sdk`](packages/sdk)) is a private, source-only package (0.1.0, not published to npm).
 
 Module sources:
 
