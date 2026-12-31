@@ -101,7 +101,13 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "verify",
+  // dirgha deploy: plan/render switches (never apply).
+  "render",
+  "terraform-plan",
+  "list-targets",
+  "existing-namespace",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -408,6 +414,19 @@ const VALUE_FLAGS = new Set<string>([
   "licences",
   "output-dir",
   "trainer-script",
+  // dirgha kiln loop: dataset registry, sealed eval, serving policy, endpoint.
+  "store",
+  "eval",
+  "manifest",
+  "baseline-predictions",
+  "candidate-predictions",
+  "gate-file",
+  "run-receipt",
+  "run-public-key",
+  "eval-report",
+  "map",
+  "predictor",
+  "deploy-receipt",
   "receipt-out",
   "provider-id",
   "price",
@@ -422,6 +441,12 @@ const VALUE_FLAGS = new Set<string>([
   "expected-state",
   "issue",
   "region",
+  // dirgha deploy: target request fields.
+  "cluster-name",
+  "namespace",
+  "image-digest",
+  "master-key-env",
+  "master-key-secret",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

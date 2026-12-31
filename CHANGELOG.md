@@ -14,6 +14,46 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
+  The CLI plans a self-hosted deployment, validates the request (target,
+  cluster name, namespace, image digest, master-key source) and, for `aws`,
+  renders two Terraform stages: `cluster/` calls `deploy/terraform/aws-eks`
+  (VPC, EKS, EBS CSI with IRSA); `release/` reads the applied cluster with
+  `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`, configures the
+  `kubernetes`/`helm` providers from them, and calls
+  `deploy/terraform/dirgha-release` (the `deploy/helm/dirgha` release:
+  control plane + fail-closed policy gate, org policy lock for
+  `profile = enterprise`). Two stages because those providers cannot be
+  configured from values unknown at plan time. It never applies: `--apply` is
+  refused, `--render` writes only files (refusing to overwrite an existing
+  render directory unless `--force` is passed), and `--terraform-plan` runs
+  the operator's own `terraform plan` in `cluster/`. `--master-key-env <VAR>`
+  writes the key to `release/terraform.tfvars` with mode 0600 (also on a
+  `--force` rewrite) and never echoes it; `--master-key-secret <name>` and
+  `--existing-namespace` render `create_namespace = false`. The release
+  refuses to install without a master key and a pinned digest (plan-time
+  preconditions), and the cluster module refuses a public EKS endpoint
+  without explicit non-`0.0.0.0/0` CIDRs. `gcp` and
+  `azure` are roadmap targets on the same release module; `cerebrium` is a
+  written adapter design (cold start, isolation, H100 / A100 / RTX scaling,
+  pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`. Spec:
+  `docs/deploy/multi-cloud.md`. Tests:
+  `src/cli/subcommands/__tests__/deploy.test.ts`.
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
 - **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
   `dirgha pr review --import=<sarif|json>` merges external findings with tool
   attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
@@ -45,6 +85,20 @@
   the sync when any receipt fails verification. Docs: `docs/work-items.md`;
   tests: `src/work/__tests__/decision-doc.test.ts`,
   `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
+- **GitLab work-item provider (`dirgha work --provider gitlab`, D4).**
+  `createGitLabProvider` (`src/work/gitlab-provider.ts`) implements
+  `WorkItemProvider` over the GitLab REST API v4 (`/api/v4/projects/:id/issues`
+  and issue notes) with a personal, project or group token (`PRIVATE-TOKEN`;
+  `GITLAB_TOKEN` / `DIRGHA_GITLAB_TOKEN` / `GITLAB_PRIVATE_TOKEN`),
+  `--repo group/project` (or `GITLAB_PROJECT`) and `GITLAB_URL` /
+  `DIRGHA_GITLAB_URL` for self-managed instances. Issues map to work items
+  with id `gitlab:<project>#<iid>`; status maps to scoped labels
+  `status::<status>` plus the opened/closed state, and `create`, `update`,
+  `comment` and `close` require a token. `--provider gitlab`, `gitlab:` refs
+  and `work providers` are wired; `fetchImpl` is injectable so tests run
+  offline. Docs: `docs/work-items.md`; tests:
+  `src/work/__tests__/gitlab-provider.test.ts`,
+  `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and
@@ -95,6 +149,12 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
+  Each checkpointed GPU attempt writes a hash-chained receipt naming its
+  checkpoints and the pre-interrupt checkpoint it restored from; the verifier
+  fails closed on a tampered receipt, a broken checkpoint or receipt link, and
+  any step or loss discontinuity across a resume. Tests:
+  `src/fleet/__tests__/gpu-checkpoint.test.ts`.
 - **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
   Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
   `dag claim --box-labels` places a GPU node only on a box whose labels match

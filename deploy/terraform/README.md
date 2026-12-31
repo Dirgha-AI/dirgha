@@ -1,0 +1,20 @@
+# Terraform modules
+
+The CLI entry point is `dirgha deploy --target <aws|gcp|azure|cerebrium>`.
+The plan is in [`docs/deploy/multi-cloud.md`](../../docs/deploy/multi-cloud.md).
+
+| Module | What it is | Status |
+|---|---|---|
+| [`aws-eks/`](aws-eks/README.md) | VPC + EKS cluster + EBS CSI driver (AWS provider only) | written |
+| [`dirgha-release/`](dirgha-release/README.md) | the `deploy/helm/dirgha` release + namespace + `/data` StorageClass + master-key Secret; inherits `kubernetes`/`helm` providers from the root | written |
+| `gcp-gke/` | GKE cluster module; pairs with `dirgha-release` | roadmap |
+| `azure-aks/` | AKS cluster module; pairs with `dirgha-release` | roadmap |
+| Cerebrium | serverless GPU adapter, not Terraform | design: [`docs/deploy/cerebrium-adapter.md`](../../docs/deploy/cerebrium-adapter.md) |
+
+`dirgha deploy --target aws --render` writes two stages: `cluster/` calls the
+cluster module with `provider "aws" { region }`; `release/` reads the applied
+cluster with `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`,
+configures `kubernetes`/`helm` from them, and calls the release module. Two
+stages because those providers cannot be configured from values unknown at
+plan time. A cloud module only has to produce a cluster; the release module
+is shared.

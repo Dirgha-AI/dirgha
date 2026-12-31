@@ -139,6 +139,17 @@
       }
     },
     {
+      "file": "src/cli/subcommands/deploy.ts",
+      "category": "deploy",
+      "entryPoint": "dirgha deploy --target: plan + Terraform render only; --apply refused",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "render",
+        "guard": "never applies",
+        "test": "src/cli/subcommands/__tests__/deploy.test.ts"
+      }
+    },
+    {
       "file": "src/cli/subcommands/stack.ts",
       "category": "deploy",
       "entryPoint": "dirgha stack up --dry-run",
