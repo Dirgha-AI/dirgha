@@ -1,5 +1,5 @@
 import { FolderGit2, FolderX, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isRecoveredHistoryProject } from "../../app/projectPresentation";
@@ -42,6 +42,28 @@ function phaseLabel(
   }
 }
 
+/** One short sentence per meaningful phase change; polling ticks stay silent. */
+function phaseAnnouncement(
+  phase: SidecarStatus["phase"],
+  t: (key: string, defaultValue: string) => string,
+): string {
+  switch (phase) {
+    case "ready":
+      return t("shell.status.announce.ready", "Runtime ready.");
+    case "starting":
+      return t("shell.status.announce.starting", "Runtime starting…");
+    case "stopping":
+      return t("shell.status.announce.stopping", "Runtime stopping…");
+    case "stopped":
+      return t("shell.status.announce.stopped", "Runtime stopped.");
+    case "crashed":
+      return t(
+        "shell.status.announce.crashed",
+        "Runtime stopped unexpectedly.",
+      );
+  }
+}
+
 /**
  * The host/checkout status bar (T-235): one always-visible line naming where
  * Dirgha is running (host kind + service phase), which checkout the current
@@ -58,6 +80,13 @@ export function StatusBar({
   trailing,
 }: StatusBarProps) {
   const { t } = useTranslation();
+  const [announcement, setAnnouncement] = useState("");
+  const previousPhase = useRef(runtime.phase);
+  useEffect(() => {
+    if (previousPhase.current === runtime.phase) return;
+    previousPhase.current = runtime.phase;
+    setAnnouncement(phaseAnnouncement(runtime.phase, t));
+  }, [runtime.phase, t]);
   const hostLabel =
     hostKind === "browser"
       ? t("shell.status.hostBrowser", "Browser host")
@@ -147,6 +176,14 @@ export function StatusBar({
         </span>
       ) : null}
       {trailing ? <span className={styles.trailing}>{trailing}</span> : null}
+      <p
+        className={styles.srOnly}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </p>
     </footer>
   );
 }
