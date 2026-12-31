@@ -6,8 +6,8 @@ after moving a doc or adding a test.
 
 - Docs indexed: 200
 - Test files scanned: 1528
-- Docs with at least one test: 199
-- Orphans (no test found): 1 (budget 0)
+- Docs with at least one test: 200
+- Orphans (no test found): 0 (budget 0)
 - Excluded records: 77
 - Broken evidence pointers: 0
 
@@ -89,7 +89,7 @@ after moving a doc or adding a test.
 | `docs/computer-use-spike.md` | `src/cli/subcommands/__tests__/computer.test.ts` |
 | `docs/demo.md` | `src/demo/__tests__/next-steps.test.mjs`<br>`src/demo/__tests__/offline-demo.test.mjs` |
 | `docs/deploy/cerebrium-adapter.md` | `src/cli/subcommands/__tests__/deploy.test.ts` |
-| `docs/deploy/multi-cloud.md` | **orphan** |
+| `docs/deploy/multi-cloud.md` | `src/cli/subcommands/__tests__/deploy.test.ts` |
 | `docs/design/ha-topology.md` | `scripts/__tests__/ha-topology-doc.test.mjs` |
 | `docs/design/store-ha-design.md` | `scripts/store-claims.test.mjs` |
 | `docs/desktop-agent-panel.md` | `src/__tests__/agent-a2a.test.ts` |
@@ -216,7 +216,7 @@ after moving a doc or adding a test.
 
 ## Orphans (feature doc without a test)
 
-- `docs/deploy/multi-cloud.md`
+None.
 
 ## Excluded records
 
