@@ -40,6 +40,24 @@ describe("fleet dag plane", () => {
     expect(fleetRootId("add auth", "run1")).toBe("fleet-add-auth-run1");
   });
 
+  it("carries GPU placement labels on the node doc and passes box labels on claim", async () => {
+    const repoId = stableRepoId("/work/dirgha");
+    const gpuDoc = buildFleetNodeDoc({ nodeId: "fleet-gpu-node", title: "train", repoId, scopePath: "fleet/gpu/", box: "gpu-box", labels: { gpu: "a100", gpu_count: 1, vram_gb: 40, capabilities: ["cuda"] } });
+    expect(gpuDoc.labels).toEqual({ gpu: "a100", gpu_count: 1, vram_gb: 40, capabilities: ["cuda"] });
+    expect("labels" in buildFleetNodeDoc({ nodeId: "fleet-cpu-node", title: "cpu", repoId, scopePath: "fleet/cpu/", box: "cpu-box" })).toBe(false);
+    const seen: string[][] = [];
+    const exec: DagExec = async (argv) => {
+      seen.push(argv);
+      const command = argv.slice(3).join(" ");
+      if (command.startsWith("claim")) return fail("gpu_label_mismatch", "node needs a100 but box offers l4");
+      return fail("unknown_command", command);
+    };
+    const plane = new DagPlane({ stateDir: "/tmp/dag", exec });
+    await expect(plane.claim({ workerId: "w1", nodeId: "n1", box: "b1", policyPath: "/p.json", boxLabels: { gpu: "l4", vram_gb: 24 } })).rejects.toMatchObject({ code: "gpu_label_mismatch" });
+    const claimArgv = seen[0];
+    expect(claimArgv[claimArgv.indexOf("--box-labels") + 1]).toBe(JSON.stringify({ gpu: "l4", vram_gb: 24 }));
+  });
+
   it("creates a 0600 per-worker Ed25519 key and a stable did:key", () => {
     const dir = mkdtempSync(join(tmpdir(), "fleet-keys-"));
     const first = ensureWorkerIdentity("worker-01", dir);

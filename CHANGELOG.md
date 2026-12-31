@@ -25,6 +25,67 @@
   and the CLI's signed review workflow remain separate.
   The app-server adds `git/pull-request/diff`, reuses the existing GitHub token
   resolution, and bounds inline patches without checking out or applying changes.
+- **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
+  The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
+  validation and wave planning, shared-host runtime, run-store status and
+  offline attempt-receipt verification through
+  `dag_ctl --state-dir <dir> --json swarm ...`, keeping the backend's error
+  codes and validation details (`validation_error`, `budget_exceeded`,
+  `export_verify_failed`) and failing closed on non-JSON output. State resolves
+  from `--state-dir`, `DIRGHA_DAG_STATE_DIR`, then `.dirgha/swarm`;
+  `DIRGHA_DAG_BIN` selects an installed `dag` executable instead of
+  `python3 -m dag_ctl`. Docs: `docs/SWARM.md`; tests:
+  `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
+  output and error paths, plus live Python validate/plan when pyyaml and
+  jsonschema are present).
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  switchover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
+- **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
+  Reads `dirgha.receipt/v1` receipts and computes per-service availability,
+  nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
+  configurable window, with published SLI definitions and targets (0.999
+  availability, 1000 ms p95, 30-day window). A `--status-out` file feeds
+  `scripts/status-page.mjs` so the dashboard reads measured data. Missing data
+  is `unknown`, never 1.0 or zero latency; malformed receipts are counted and
+  skipped. Tests: `scripts/__tests__/slo-from-receipts.test.mjs` (seeded
+  receipts, breach, no-data, malformed, CLI and status-page render), wired
+  into `npm run test:ops`.
+- **Signed-installer CI pipeline with certificate drop-in stubs
+  (`scripts/sign-installer.mjs`, `.github/workflows/signed-installer.yml`,
+  `docs/release/SIGNED-INSTALLERS.md`).** macOS codesign + notarytool +
+  stapler, Windows signtool Authenticode and Linux GPG detached-signature
+  plans behind `--mode signed|dry-run|unsigned`; missing certificates fail
+  closed with a named reason (`macos_signing_certificate_missing`,
+  `macos_notarization_credentials_missing`,
+  `windows_signing_certificate_missing`, `linux_gpg_key_missing`,
+  `artifact_missing`), an unsigned artefact can never be labelled signed, and
+  a dry-run with certificates present writes the command plan plus an
+  Ed25519-signed `dirgha.signing-receipt/v1` receipt (`artifact_signed: false`,
+  `receipt_signed: true`). Signed execution substitutes real credentials from
+  the environment while plans and receipts keep placeholders; the workflow
+  imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
+  `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
+  `npm run test:ops`).
+- **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
+  Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
+  `dag claim --box-labels` places a GPU node only on a box whose labels match
+  the GPU type, meet VRAM and capability requirements and fit the whole
+  `gpu_count` gang — any mismatch fails closed (`gpu_label_missing`,
+  `gpu_label_mismatch`, `vram_insufficient`, `capability_missing`,
+  `gpu_gang_unavailable`, `gpu_lease_busy`). A box holds one active GPU lease
+  at a time (`gpu_leases`), released or expired with the lease. The fleet DAG
+  plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
+  Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
+  `src/fleet/__tests__/dag-plane.test.ts`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
