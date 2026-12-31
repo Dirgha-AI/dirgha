@@ -526,7 +526,10 @@ if (flags.otel === true) {
       let tail =
         verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
       const helpScoped = isHelpTail(tail);
-      if (!helpScoped) await ensureStage1();
+      // Profile inspection is intentionally inert: no provider hydration,
+      // update check, extension loading or telemetry precedes the local read.
+      const inertScoped = helpScoped || (verb === "linear-code" && tail[0] === "list");
+      if (!inertScoped) await ensureStage1();
       const cmd = await loadSubcommand(verb);
       if (cmd) {
       // Propagate top-level --mode=<value> into the subcommand's argv so
@@ -553,9 +556,9 @@ if (flags.otel === true) {
       // false. Events that don't land within 1s drop silently — the
       // sender's internal 8s budget keeps the request alive in case
       // Node's event loop survives long enough for it to flush.
-      // Help-scoped invocations skip telemetry entirely (T-395): printing
-      // usage must not import the telemetry sender graph.
-      if (!helpScoped) {
+      // Inert invocations skip telemetry too (T-395): inspecting local state
+      // must not import the sender graph or trigger unrelated network work.
+      if (!inertScoped) {
         try {
           const { trackCommand } = await import("../telemetry/sender.js");
           await Promise.race([

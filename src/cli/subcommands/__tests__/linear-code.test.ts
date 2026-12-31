@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { createInternalLinearCodeAgent, createLinearCodeSubcommand, LINEAR_CODE_USAGE, normalizeLinearCodeArgv, resolveLinearCodeModel } from '../linear-code.js';
-import { runLinearCodeArgv } from '../../../integrations/linear-code.js';
+import { runLinearCodeArgv, linearCodeLaunch } from '../../../integrations/linear-code.js';
 import type { LinearCodeCommandInput } from '../../../integrations/linear-code.js';
 import type { HeadlessRunOptions } from '../headless-run.js';
 import type { DirghaConfig } from '../config.js';
@@ -86,6 +86,11 @@ describe('linear-code CLI', () => {
     expect(cli.agent.mock.calls[1]![0].argv[1]).toContain('ENG-42');
     expect(cli.agent.mock.calls[1]![0].argv[1]).toContain('Keep working');
     expect(await cli.run(['test', '--session-id', 'eng-42', '--reprepare', '--config', '/missing'])).toBe(2);
+    const beforeInit = harness(home);
+    expect(await beforeInit.run(['test', '--config', config, '--session-id', 'not-created', '--worktree-root', worktrees, '--reprepare', '--json'])).toBe(2);
+    expect(beforeInit.err).toHaveBeenCalledWith(expect.stringContaining('--reprepare requires an existing session'));
+    expect(beforeInit.agent).not.toHaveBeenCalled();
+    expect(beforeInit.out).not.toHaveBeenCalled();
   }, 15_000);
 
   it('returns 3 for real test failures and does not claim success', async () => {
@@ -163,6 +168,18 @@ describe('linear-code CLI', () => {
     expect(result.stdout).toBe(';echo SHOULD_NOT_RUN');
     await expect(runLinearCodeArgv({ phase: 'test', argv: [process.execPath, '-e', 'process.stdout.write("x".repeat(1024 * 1024 + 1))'], cwd: root, env: { PATH: process.env.PATH }, timeoutMs: 2000 })).rejects.toThrow(/output limit/);
   });
+  it('translates Windows npm to Node and rejects other batch files without a shell', () => {
+    expect(linearCodeLaunch(['npm', 'test', '--', 'a;b'], 'win32', 'C:\\Program Files\\nodejs\\node.exe')).toEqual({
+      executable: 'C:\\Program Files\\nodejs\\node.exe',
+      args: ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', 'test', '--', 'a;b'],
+    });
+    expect(linearCodeLaunch(['npm.cmd', 'test'], 'win32', 'C:\\nodejs\\node.exe')).toEqual({ executable: 'C:\\nodejs\\node.exe', args: ['C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', 'test'] });
+    expect(linearCodeLaunch(['npm', 'test'], 'linux')).toEqual({ executable: 'npm', args: ['test'] });
+    for (const command of ['pnpm.cmd', 'yarn.bat']) {
+      expect(() => linearCodeLaunch([command, 'test'], 'win32')).toThrow(/Invoke its executable or JavaScript entrypoint/);
+    }
+  });
+
   it('kills the process tree after a command timeout', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'dirgha-linear-code-process-group-')));
     const script = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => require(\\"node:fs\\").writeFileSync(\\"grandchild.txt\\", \\"late\\"), 500)"]); setTimeout(() => {}, 5000)';

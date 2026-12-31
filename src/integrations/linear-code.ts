@@ -20,7 +20,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative as pathRelative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative as pathRelative, resolve, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { stderr } from 'node:process';
 import { safeEnvironment } from '../utils/env.js';
@@ -415,7 +415,16 @@ export function validateLinearCodeSessionId(sessionId: string): string {
 }
 
 async function git(repository: string, args: string[]): Promise<string> {
-  return (await execFileAsync('git', args, { cwd: repository })).stdout.trim();
+  const env = { ...process.env };
+  // A caller's shell (or a supervising agent) may already be operating in a
+  // different Git worktree. Never let those variables select a repository or
+  // index other than the explicitly configured, checked checkout.
+  for (const name of Object.keys(env)) {
+    if (/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|IMPLICIT_WORK_TREE)$/i.test(name)) {
+      delete env[name];
+    }
+  }
+  return (await execFileAsync('git', args, { cwd: repository, env })).stdout.trim();
 }
 
 function tail(value: string): string { return value.slice(-OUTPUT_TAIL_CHARS); }
@@ -592,7 +601,7 @@ export async function allocateLinearCodeSession(
   if (!samePath(executable, environment.repository)) {
     throw new LinearCodeError(`Environment ${environment.id} must name the repository root (canonical path: ${JSON.stringify(executable)}).`);
   }
-  await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', workspace, baseCommit], { cwd: environment.repository });
+  await git(environment.repository, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', workspace, baseCommit]);
   const allocation: LinearCodeExecution = {
     environmentId: environment.id, repository: environment.repository, workspace, baseCommit,
     ...(input.issue !== undefined ? { issue: normalizeIssue(input.issue) } : {}),
@@ -703,8 +712,29 @@ export async function withLinearCodeSessionLock<T>(
   }
 }
 
+/** Resolve direct executable argv without invoking a command interpreter. */
+export function linearCodeLaunch(
+  argv: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  nodePath = process.execPath,
+): { executable: string; args: string[] } {
+  const [executable = '', ...args] = argv;
+  if (platform === 'win32') {
+    const basename = executable.toLowerCase().replaceAll('\\', '/').split('/').at(-1);
+    // npm ships a .cmd shim beside the standard Windows Node installation.
+    // Node deliberately rejects .cmd with shell:false; running its JS CLI
+    // directly preserves argument boundaries without enabling shell syntax.
+    if (basename === 'npm' || basename === 'npm.cmd') {
+      return { executable: nodePath, args: [win32.join(win32.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...args] };
+    }
+    if (basename?.endsWith('.cmd') || basename?.endsWith('.bat')) {
+      throw new LinearCodeError(`Command ${JSON.stringify(executable)} is a Windows batch shim, not a directly executable argv program. Invoke its executable or JavaScript entrypoint instead; Linear Code does not run an implicit shell.`);
+    }
+  }
+  return { executable, args };
+}
+
 export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<LinearCodeCommandOutput> {
-  const [executable, ...args] = input.argv;
   return new Promise((resolveCommand, rejectCommand) => {
     let stdout = '';
     let stderr = '';
@@ -715,7 +745,8 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
     let terminationTimer: NodeJS.Timeout | undefined;
     // Use spawn rather than execFile here: execFile does not forward detached
     // to its own spawn call, so it cannot establish the promised process group.
-    const child = spawn(executable!, args, {
+    const { executable, args } = linearCodeLaunch(input.argv);
+    const child = spawn(executable, args, {
       cwd: input.cwd, env: input.env, shell: false, windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     });

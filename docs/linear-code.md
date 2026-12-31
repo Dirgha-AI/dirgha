@@ -76,7 +76,10 @@ configuration is for the local operator, not an untrusted issue field.
   `{{guidance}}` each expand within one argument. The prompt is appended as a
   separate final argument if no `{{prompt}}` placeholder is used. Test commands
   never receive an implicit prompt argument; use an explicit placeholder only
-  when needed.
+  when needed. On Windows, `npm` / `npm.cmd` is launched through Node's
+  `node_modules/npm/bin/npm-cli.js` beside `process.execPath`, without a
+  command interpreter. Other `.cmd` / `.bat` commands are rejected: configure
+  their direct executable or JavaScript entrypoint instead.
 - Commands execute with the session checkout as cwd, bounded output capture,
   and a timeout. On POSIX, timeouts also kill the command's spawned process
   group. On Windows, `taskkill /T /F` targets the process tree. Failure settles
@@ -96,7 +99,8 @@ configuration is for the local operator, not an untrusted issue field.
 ## Run an issue
 
 ```sh
-# Inspect profiles without starting a provider, network service, or command.
+# Inspect profiles without provider credentials, updates, extensions,
+# telemetry, or command execution.
 dirgha linear-code list --config ~/.dirgha/linear-code.json
 
 # Read-only investigation. Same-session resume does not run preparation again.
@@ -127,6 +131,9 @@ tasks or guarantee that they have drained. Do not treat completion as a
 quiescence guarantee for background work; stop or supervise it in the agent's
 own configuration before relying on a separately run test.
 
+All Git operations use the configured local repository or allocated worktree,
+not inherited `GIT_DIR`, `GIT_WORK_TREE`, or other repository-selector variables.
+
 `--json` includes the environment, source repository, allocated worktree, base
 commit, phase results, and `testExecuted` in addition to the session id. Without
 it the human-readable summary prints those coordinates explicitly. Errors from
@@ -141,8 +148,8 @@ source repository's current branch now points. A symlinked worktree root is
 canonicalized before allocation so its sessions resume at the same address. The
 root must resolve outside
 the selected repository. `--reprepare` explicitly reruns preparation for a
-known `--session-id`; its existing worktree is retained. A session lock rejects
-concurrent runs. A crashed process may leave a `.lock` file; inspect that file
+known `--session-id`; the session must already exist, and its existing worktree
+is retained. A session lock rejects concurrent runs. A crashed process may leave a `.lock` file; inspect that file
 and the retained session before manually clearing a confirmed stale lock.
 
 Command stdout/stderr is diagnostic output, not a secret-storage boundary: a

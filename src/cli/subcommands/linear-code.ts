@@ -217,6 +217,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
         const maxTurns = positiveInteger(flags, 'max-turns');
         const worktreeRoot = stringFlag(flags, 'worktree-root');
         const environmentId = stringFlag(flags, 'environment');
+        const reprepare = enabled(flags.reprepare);
         const options: LinearCodeRunOptions = {
           ...(deps.env ? { env: deps.env } : {}),
           ...(deps.homeDir ? { homeDir } : {}),
@@ -229,6 +230,9 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
         // Always return the callback result: a validation return must still
         // pass through the lock's finally and release it for subsequent runs.
         return await withLinearCodeSessionLock(input, options, async (): Promise<number> => {
+          if (reprepare && !(await loadLinearCodeSessionState(config, input, options))) {
+            return fail(`--reprepare requires an existing session (${input.sessionId}); none was created.`, true);
+          }
           if (mode === 'test') {
             const previous = await loadLinearCodeSessionState(config, input, options);
             const environment = previous
@@ -239,7 +243,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
             }
           }
           const allocation = await allocateLinearCodeSession(config, input, options);
-          if (enabled(flags.reprepare)) allocation.prepared = false;
+          if (reprepare) allocation.prepared = false;
           const result = await runLinearCodeSession(config, allocation, input, options);
           if (enabled(flags.json)) out(`${JSON.stringify({ ...result, sessionId: input.sessionId, local: true })}\n`);
           else {

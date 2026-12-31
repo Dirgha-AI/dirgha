@@ -289,6 +289,30 @@ describe('Linear Code session allocation and execution', () => {
     const config = configuration(nested);
     await expect(allocateLinearCodeSession(config, input(), { worktreeRoot: await temporary('dirgha-linear-code-outside-') })).rejects.toThrow(/must name the repository root/);
   });
+  it('uses the configured repository despite inherited Git and GIT_* selectors', async () => {
+    const root = await repository();
+    const otherRoot = await repository();
+    const previousSelectors = {
+      GIT_DIR: process.env.GIT_DIR,
+      GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+      GIT_COMMON_DIR: process.env.GIT_COMMON_DIR,
+      GIT: process.env.GIT,
+    };
+    Object.assign(process.env, { GIT: 'definitely-not-git', GIT_DIR: path.join(otherRoot, '.git'), GIT_WORK_TREE: otherRoot, GIT_COMMON_DIR: path.join(otherRoot, '.git') });
+    try {
+      const config = configuration(root);
+      const worktreeRoot = await temporary('dirgha-linear-code-git-env-');
+      const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot });
+      expect(allocation.baseCommit).toBe((await exec('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim());
+      expect(await readFile(path.join(allocation.workspace, 'tracked.txt'), 'utf8')).toBe('base\n');
+    } finally {
+      for (const [name, value] of Object.entries(previousSelectors)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
   it('runs a real argv subprocess in the worktree and interpolates no shell syntax', async () => {
     const root = await repository();
     const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
