@@ -57,13 +57,15 @@ describe('deterministic PR risk score', () => {
       '.eslintrc.json',
       'vitest.config.ts',
       'packages/lab-sdk/vitest.workspace.ts',
+      'packages/lab-sdk/vitest.workspace.json',
     ]) {
       expect(classifyRiskPath(path).id, path).toBe('config');
     }
 
     const risk = scorePrRisk({ files: [{ path: 'tsconfig.json' }] });
     expect(risk).toMatchObject({ tier: 'medium', score: 10 });
-    expect(classifyRiskPath('src/config/eslint.ts').id).toBe('code');
+    expect(classifyRiskPath('fixtures/sample-package.json').id).toBe('code');
+    expect(classifyRiskPath('fixtures/my-tsconfig.json').id).toBe('code');
   });
 
   it('accumulates high-risk paths to very_high at the score threshold', () => {

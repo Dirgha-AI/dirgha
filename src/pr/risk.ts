@@ -42,7 +42,7 @@ export const PR_RISK_PATH_RULES: readonly RiskPathRule[] = [
   {
     id: 'config',
     pattern:
-      /(^|\/)(package(-lock)?\.json|tsconfig(\.[^/]+)?\.json|(eslint\.config|vitest\.(config|workspace))\.[cm]?[jt]s|\.eslintrc(\.(json|ya?ml|[cm]?js))?|deny\.toml|Cargo\.(toml|lock))$/i,
+      /(^|\/)(package(-lock)?\.json|tsconfig(\.[^/]+)?\.json|(eslint\.config|vitest\.config)\.[cm]?[jt]s|vitest\.workspace\.(json|[cm]?[jt]s)|\.eslintrc(\.(json|ya?ml|[cm]?js))?|deny\.toml|Cargo\.(toml|lock))$/i,
     weight: 10,
     tier: 'medium',
   },
