@@ -101,6 +101,9 @@
 - **First-run CTA names unified (1 Jan 2027, D8).** The launchpad and the
   first-run checklist now use one name for the model step ("Set up a model")
   and one for the folder step ("Open a folder") instead of three variants.
+- **Setup checklist can be restored (1 Jan 2027, D9).** Settings → General now
+  has "Show setup checklist again", which clears the skipped checklist state
+  and remounts the first-run checklist.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration

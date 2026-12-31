@@ -19,6 +19,7 @@ import type { SettingsSectionProps } from "../settingsSections";
 import { LanguageCard } from "./LanguageCard";
 import { DiagnosticsCard } from "./DiagnosticsCard";
 import { PermissionCard } from "./PermissionCard";
+import { OnboardingResetCard } from "./OnboardingResetCard";
 import { ServiceCard } from "./ServiceCard";
 import { UpdatesCard } from "./UpdatesCard";
 import styles from "../../management/ManagementWorkspace.module.css";
@@ -65,6 +66,7 @@ export function GeneralSection(props: SettingsSectionProps) {
         scope={scope}
         onUpdate={onUpdate}
       />
+      <OnboardingResetCard />
       <LanguageCard />
       <AppearanceSettings />
 <InlineCompletionsCard

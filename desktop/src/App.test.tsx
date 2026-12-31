@@ -2033,6 +2033,42 @@ describe("desktop command center", () => {
     );
   });
 
+  it("shows the setup checklist again from Settings after skipping it", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({ ...provider })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 15_000 },
+    );
+    fireEvent.click(
+      within(settingsRail(dialog)).getByRole("button", { name: "General" }),
+    );
+    fireEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Show setup checklist again",
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+  });
+
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
     const runtime = new TestRuntime();
     runtime.settingsState = {
