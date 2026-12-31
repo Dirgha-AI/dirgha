@@ -65,6 +65,8 @@ describe("AppServerGitClient", () => {
             return { branch: "feat/x", changed: true };
           case "git/pull-request/files":
             return { files: [] };
+          case "git/pull-request/diff":
+            return { number: 3, files: [] };
           default:
             return {};
         }
@@ -76,6 +78,7 @@ describe("AppServerGitClient", () => {
     expect((await client.branches())).toHaveLength(1);
     expect((await client.pullRequests()).available).toBe(false);
     expect(await client.checkout("feat/x")).toEqual({ branch: "feat/x", changed: true });
+    expect((await client.pullRequestDiff(3)).files).toEqual([]);
     expect(await client.pullRequestFiles(3)).toEqual([]);
 
     expect(calls.map(([method]) => method)).toEqual([
@@ -83,11 +86,13 @@ describe("AppServerGitClient", () => {
       "git/branch/list",
       "git/pull-request/list",
       "git/branch/checkout",
+      "git/pull-request/diff",
       "git/pull-request/files",
     ]);
     // Every request is bound to the thread and carries its specific params.
     expect(calls[0][1]).toEqual({ threadId: "t1" });
     expect(calls[3][1]).toEqual({ threadId: "t1", branch: "feat/x" });
     expect(calls[4][1]).toEqual({ threadId: "t1", number: 3 });
+    expect(calls[5][1]).toEqual({ threadId: "t1", number: 3 });
   });
 });

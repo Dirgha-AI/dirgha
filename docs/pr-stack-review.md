@@ -33,6 +33,29 @@ dirgha pr stack restack --apply    # perform rebases
 - `restack` is implemented with an injectable `CommandRunner`; tests cover a
   fake runner and one real temporary repository.
 
+## Desktop pull-request queue and diff view
+
+The desktop Git panel also provides a read-only view of the forge-owned PR queue.
+Its **All open**, **Created by me**, and **Review requested** filters use the real
+GitHub user and direct review-request assignments (when authenticated). Selecting a
+PR reads that
+PR's files from GitHub, never the local working-tree diff, and offers unified
+and split display with lightweight structural highlighting. `.gitattributes`
+generated/documentation/vendored labels are read only for paths in the selected
+PR. Missing binary patches and patches over the inline size limit remain
+visible and link back to the forge.
+
+Personal assignments require an authenticated GitHub identity. Direct reviewer
+requests are matched against that identity; team membership is not inferred. If the
+viewer request fails, the personal filters are disabled and the failure is visible.
+Inline patches are bounded to 300 files and 2,000,000 UTF-8 patch bytes in
+total, with 400,000 bytes per file.
+
+This is a UI integration boundary, not completion of the entire B4 row. Review
+assignments, comments and approvals remain forge-owned. This view does not load
+`dirgha pr review` artifacts or verify signed `pr.review` receipts; those CLI
+workflows are unchanged, and no duplicate review record is created in the UI.
+
 ## Guided review
 
 ```bash

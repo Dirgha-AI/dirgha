@@ -32,7 +32,7 @@ class GitPanelError(Exception):
 
 
 def _run(
-    root: str, *arguments: str, check: bool = True
+    root: str, *arguments: str, check: bool = True, input_data: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run ``git`` in ``root`` with the same hardening as the Changes view."""
     environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
@@ -43,6 +43,7 @@ def _run(
             capture_output=True,
             text=True,
             env=environment,
+            input=input_data,
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -139,8 +140,11 @@ def _github_remote(root: str) -> tuple[str, str] | None:
     return None
 
 
-def _fetch_json(url: str, token: str | None) -> Any:
-    """A minimal GitHub REST GET. ``status``/body pair surfaces failures."""
+def _fetch_json(
+    url: str, token: str | None, *, limit: int = 512 * 1024,
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
+) -> Any:
+    """Read one bounded GitHub REST GET, returning a ``status``/body pair."""
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -150,9 +154,9 @@ def _fetch_json(url: str, token: str | None) -> Any:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-            raw = response.read(512 * 1024 + 1)
-            if len(raw) > 512 * 1024:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(limit + 1)
+            if len(raw) > limit:
                 return 429, None
             return response.status, json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
@@ -239,6 +243,8 @@ def _map_pull_request(row: Any, owner: str, repo: str, token: str | None) -> dic
         "updatedAt": row.get("updated_at") if isinstance(row.get("updated_at"), str) else "",
         "checks": checks,
         "reviewState": _review_for(owner, repo, number, token),
+        "draft": row.get("draft") is True,
+        "requestedReviewers": [reviewer["login"] for reviewer in row.get("requested_reviewers", []) if isinstance(reviewer, dict) and isinstance(reviewer.get("login"), str)],
     }
 
 
@@ -252,7 +258,7 @@ def list_pull_requests(root: str, token: str | None = None) -> dict[str, Any]:
     token = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     status, payload = _fetch_json(
         f"{_GITHUB_API}/repos/{owner}/{repo}/pulls"
-        f"?state=all&sort=updated&direction=desc&per_page={MAX_PULL_REQUESTS}",
+        f"?state=open&sort=updated&direction=desc&per_page={MAX_PULL_REQUESTS}",
         token,
     )
     if status == 401 or status == 403:
@@ -266,10 +272,13 @@ def list_pull_requests(root: str, token: str | None = None) -> dict[str, Any]:
         return {"available": False, "source": "api",
                 "reason": f"GitHub returned HTTP {status}", "pullRequests": []}
     rows = [row for row in payload if isinstance(row, dict)]
+    identity_status, identity = _fetch_json(f"{_GITHUB_API}/user", token)
+    user = identity if isinstance(identity, dict) and identity_status == 200 else {}
+    viewer = user.get("login") if isinstance(user.get("login"), str) else None
     pull_requests = [
         _map_pull_request(row, owner, repo, token) for row in rows[:MAX_PULL_REQUESTS]
     ]
-    return {"available": True, "source": "api",
+    return {"available": True, "source": "api", "viewer": viewer,
             "reason": None, "pullRequests": pull_requests}
 
 

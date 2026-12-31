@@ -753,6 +753,9 @@
         "git/pull-request/list": {
           "$ref": "#/definitions/ThreadReadParams"
         },
+        "git/pull-request/diff": {
+          "$ref": "#/definitions/GitPullRequestDiffParams"
+        },
         "git/pull-request/files": {
           "$ref": "#/definitions/GitPullRequestFilesParams"
         },
@@ -904,6 +907,7 @@
         "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/diff",
         "git/pull-request/files",
         "git/pull-request/list",
         "git/status",
@@ -3994,6 +3998,68 @@
         "number"
       ]
     },
+    "GitPullRequestDiffParams": {
+      "type": "object",
+      "description": "Read one PR's remote changed files. Thread selection only resolves its repository.",
+      "properties": {
+        "threadId": { "type": "string" },
+        "number": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["threadId", "number"]
+    },
+    "GitPullRequestDiffSummary": {
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer" }, "title": { "type": "string" },
+        "url": { "type": "string" }, "headRefName": { "type": ["string", "null"] },
+        "baseRefName": { "type": ["string", "null"] }, "headSha": { "type": "string" },
+        "author": { "type": "string" }, "draft": { "type": "boolean" },
+        "state": { "type": "string" }, "createdAt": { "type": "string" }
+      },
+      "required": ["number", "title", "url", "headRefName", "baseRefName", "headSha", "author", "draft", "state", "createdAt"]
+    },
+    "GitReviewDiffLine": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["add", "delete", "context", "no-newline"] },
+        "text": { "type": "string" },
+        "oldLine": { "type": ["integer", "null"] }, "newLine": { "type": ["integer", "null"] }
+      },
+      "required": ["kind", "text", "oldLine", "newLine"]
+    },
+    "GitReviewDiffHunk": {
+      "type": "object",
+      "properties": {
+        "oldStart": { "type": "integer" }, "oldLines": { "type": "integer" },
+        "newStart": { "type": "integer" }, "newLines": { "type": "integer" },
+        "heading": { "type": "string" },
+        "lines": { "type": "array", "items": { "$ref": "#/definitions/GitReviewDiffLine" } }
+      },
+      "required": ["oldStart", "oldLines", "newStart", "newLines", "heading", "lines"]
+    },
+    "GitPullRequestDiffFile": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" }, "oldPath": { "type": ["string", "null"] },
+        "status": { "type": "string" },
+        "additions": { "type": "integer" }, "deletions": { "type": "integer" },
+        "categories": { "type": "array", "items": { "type": "string" } },
+        "binary": { "type": "boolean", "description": "The forge supplied no text patch; this may be a binary or an omitted patch." }, "truncated": { "type": "boolean" },
+        "hunks": { "type": "array", "items": { "$ref": "#/definitions/GitReviewDiffHunk" } }
+      },
+      "required": ["path", "oldPath", "status", "additions", "deletions", "categories", "binary", "truncated", "hunks"]
+    },
+    "GitPullRequestDiff": {
+      "type": "object",
+      "description": "Read-only forge review integration. Patches are bounded to 300 files, 400000 UTF-8 bytes per file and 2000000 UTF-8 bytes total, with an encoded response limit. The forge retains all review decisions.",
+      "properties": {
+        "pullRequest": { "$ref": "#/definitions/GitPullRequestDiffSummary" },
+        "files": { "type": "array", "items": { "$ref": "#/definitions/GitPullRequestDiffFile" } },
+        "truncated": { "type": "boolean" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["pullRequest", "files", "truncated", "warnings"]
+    },
     "GitBranch": {
       "type": "object",
       "properties": {
@@ -4103,7 +4169,9 @@
             "string",
             "null"
           ]
-        }
+        },
+        "draft": { "type": "boolean" },
+        "requestedReviewers": { "type": "array", "items": { "type": "string" } }
       },
       "required": [
         "number",
@@ -4138,6 +4206,7 @@
             "null"
           ]
         },
+        "viewer": { "type": ["string", "null"] },
         "pullRequests": {
           "type": "array",
           "items": {
@@ -5388,6 +5457,7 @@
         "git/pull-request/list": {
           "$ref": "#/definitions/GitPullRequestListResult"
         },
+        "git/pull-request/diff": { "$ref": "#/definitions/GitPullRequestDiff" },
         "git/pull-request/files": {
           "type": "object",
           "properties": {
@@ -5640,6 +5710,7 @@
         "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/diff",
         "git/pull-request/files",
         "git/pull-request/list",
         "git/status",

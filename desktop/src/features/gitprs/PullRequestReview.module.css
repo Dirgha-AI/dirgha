@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.layout { min-height: 0; height: 100%; display: grid; grid-template-rows: minmax(0, auto) minmax(10rem, 1fr); overflow: hidden; }
+.queue { overflow: auto; max-height: min(320px, 40vh); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); }
+.queueHeader { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 10px; }
+.title { margin: 0; padding: 0 0 8px; font-size: 12px; font-weight: 650; color: var(--color-text); }
+.meta { font-size: 10px; color: var(--color-text-muted); }
+.queueActions { display: flex; gap: 6px; }
+.queueActions input { min-width: 0; flex: 1; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; color: var(--color-text); font-size: 11px; }
+.queueActions select { max-width: 120px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-bg); color: var(--color-text); font-size: 10px; padding: 0 4px; }
+.row { display: flex; align-items: center; width: 100%; gap: 8px; border: 0; border-top: 1px solid var(--color-border); background: transparent; color: var(--color-text); padding: 9px 10px; text-align: left; cursor: pointer; }
+.row[aria-selected="true"] { background: var(--color-accent-subtle); box-shadow: inset 2px 0 var(--color-accent); }
+.rowTitle { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 550; line-height: 1.4; }
+.rowMeta { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 5px; color: var(--color-text-muted); font-size: 10px; }
+.draft, .reviewState, .check { border-radius: 4px; padding: 1px 4px; }
+.reviewState { color: var(--color-warning); background: var(--color-warning-bg); }
+.approved { color: var(--color-success); background: var(--color-success-bg); }
+.check { color: var(--color-success); background: var(--color-success-bg); }
+.check[data-status="failure"] { color: var(--color-danger); background: var(--color-danger-bg); }
+.detail { margin-top: 10px; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; background: var(--color-bg); }
+.detailHeader { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px; border-bottom: 1px solid var(--color-border); }
+.description { min-width: 0; font-size: 11px; line-height: 1.5; }
+.description > div:not(:last-child) { margin-bottom: 4px; }
+.description a { display: inline-flex; align-items: center; gap: 4px; color: var(--color-text); font-weight: 600; }
+.commit { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.external { flex: 0 0 auto; width: 27px; height: 27px; border: 1px solid var(--color-border); border-radius: 5px; background: var(--color-surface); color: var(--color-text); display: grid; place-items: center; }
+.refresh { border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font-size: 10px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
+.pick { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); padding: 7px 10px; background: var(--color-surface); overflow: auto; }
+.pick select { flex: 1; min-width: 140px; }
+.fileBrowser { display: flex; gap: 4px; max-width: 100%; overflow-x: auto; }
+.file { border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--color-text-muted); padding: 4px 6px; font-size: 10px; white-space: nowrap; cursor: pointer; }
+.file[aria-selected="true"] { color: var(--color-text); border-color: var(--color-border); background: var(--color-bg); }
+.category { color: var(--color-warning); padding-left: 4px; }
+.viewToolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); padding: 6px 10px; }
+.refresh:focus-visible, .row:focus-visible, .file:focus-visible, .external:focus-visible, .queueActions input:focus-visible, .queueActions select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.scroll { min-height: 0; overflow: auto; flex: 1; }
+.status { padding: 20px 12px; font-size: 11px; color: var(--color-text-muted); display: flex; align-items: center; gap: 8px; }
+.status[role="alert"] { color: var(--color-danger); }
+.warnings { margin: 0; padding: 8px 10px 8px 28px; font-size: 10px; line-height: 1.5; color: var(--color-warning); background: var(--color-warning-bg); }

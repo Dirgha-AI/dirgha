@@ -14,7 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import marketplace, savvy, telemetry_consent, worktree_list
+from . import marketplace, savvy, telemetry_consent, worktree_list, pr_review
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -603,6 +603,11 @@ class AppServer:
     ) -> dict[str, Any]:
         if method == "git/branch/list":
             return {"branches": git_panel.list_branches(self._git_root(thread_id))}
+        if method == "git/pull-request/diff":
+            number = params.get("number")
+            if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
+                raise self._typed_error("INVALID_REQUEST", "git/pull-request/diff requires a positive number", -32602)
+            return pr_review.list_pr_diff(self._git_root(thread_id), number)
         if method == "git/branch/checkout":
             branch = params.get("branch")
             if not isinstance(branch, str) or not branch.strip():
@@ -807,6 +812,8 @@ class AppServer:
         if method == "git/pull-request/list":
             return self._git_panel(params, method)
         if method == "git/pull-request/files":
+            return self._git_panel(params, method)
+        if method == "git/pull-request/diff":
             return self._git_panel(params, method)
         # Desktop RPC parity: the 70 methods that used to delegate to the
         # pinned upstream app-server dispatcher are implemented locally in

@@ -16,6 +16,9 @@ SLOW_METHOD_TIMEOUTS = {
     "mcp/probe": 330.0,
     # Runs the Dirgha CLI's `computer setup` (pip install + doctor/demo).
     "savvy/setup": 420.0,
+    # Remote forge pages share a 20s socket budget, with room for local Git
+    # attribute reads and serialization. Slow reads run beside other RPCs.
+    "git/pull-request/diff": 60.0,
 }
 DEFAULT_TIMEOUT = 25.0
 

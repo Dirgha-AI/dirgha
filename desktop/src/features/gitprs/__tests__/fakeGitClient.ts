@@ -87,8 +87,14 @@ export function makeFakeClient(): FakeGitClient {
     }),
   );
   const pullRequestFiles = vi.fn(
-    async (number: number): Promise<GitPullRequestFile[]> => [makePrFile()],
+    async (number: number): Promise<GitPullRequestFile[]> => [makePrFile({ path: `desktop/Pr${number}.tsx` })],
   );
+  const pullRequestDiff = vi.fn(async (number: number): Promise<import("../../../generated/app-server").GitPullRequestDiff> => ({
+    pullRequest: { number, title: "Add git panel", url: `https://github.test/o/r/pull/${number}`, headRefName: "feat/git", baseRefName: "main", headSha: "abc123def456", author: "alice", draft: false, state: "open", createdAt: "2026-12-20T00:00:00Z" },
+    files: [{ path: "desktop/App.tsx", oldPath: null, status: "modified", additions: 1, deletions: 1, categories: ["generated"], binary: false, truncated: false, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, heading: "function App", lines: [{ kind: "delete", text: "old", oldLine: 1, newLine: null }, { kind: "add", text: "const enabled = true", oldLine: null, newLine: 1 }] }] }],
+    truncated: false,
+    warnings: [],
+  }));
 
-  return { status, branches, pullRequests, checkout, pullRequestFiles };
+  return { status, branches, pullRequests, checkout, pullRequestFiles, pullRequestDiff };
 }

@@ -6,7 +6,7 @@
  * the shared `ClientRuntime` (native IPC or browser HTTP) to the `git/*`
  * methods: `git/status` for working-tree state, `git/branch/list` and
  * `git/branch/checkout` for branches, and `git/pull-request/list` /
- * `git/pull-request/files` for pull requests.
+ * `git/pull-request/diff` for the forge-owned review queue.
  *
  * "Git unavailable" is a first-class outcome, never a fabricated empty list:
  * a repository with no GitHub remote, a missing Git binary, or a disconnected
@@ -17,6 +17,7 @@
 import type {
   GitBranch,
   GitPullRequestFile,
+  GitPullRequestDiff,
   GitPullRequestListResult,
   GitPullRequestSummary,
   GitStatus,
@@ -30,7 +31,7 @@ export type {
   GitPullRequestSummary,
   GitStatus,
 };
-export type { GitPullRequestListResult };
+export type { GitPullRequestListResult, GitPullRequestDiff };
 
 /** The surface the Git panel depends on; fakes implement it in tests. */
 export interface GitWorkspaceClient {
@@ -42,7 +43,9 @@ export interface GitWorkspaceClient {
   pullRequests(): Promise<GitPullRequestListResult>;
   /** Check out a branch by name. */
   checkout(branch: string): Promise<{ branch: string; changed: boolean }>;
-  /** Changed files of one pull request. */
+  /** The remote PR and its bounded changed-file diff. */
+  pullRequestDiff(number: number): Promise<GitPullRequestDiff>;
+  /** Changed files of one pull request, retained by the existing PR summary. */
   pullRequestFiles(number: number): Promise<GitPullRequestFile[]>;
 }
 
@@ -105,6 +108,10 @@ export class AppServerGitClient implements GitWorkspaceClient {
       threadId: this.threadId,
       branch,
     });
+  }
+
+  pullRequestDiff(number: number): Promise<GitPullRequestDiff> {
+    return this.runtime.request("git/pull-request/diff", { threadId: this.threadId, number });
   }
 
   pullRequestFiles(number: number): Promise<GitPullRequestFile[]> {

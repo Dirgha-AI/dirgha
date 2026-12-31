@@ -108,6 +108,7 @@ def test_list_pull_requests_maps_summary(monkeypatch: pytest.MonkeyPatch) -> Non
         "head": {"ref": "feat/git", "sha": "abc123"},
         "base": {"ref": "main"},
         "user": {"login": "alice"},
+        "requested_reviewers": [{"login": "bob"}],
         "additions": 12,
         "deletions": 3,
         "updated_at": "2026-12-20T00:00:00Z",
@@ -115,7 +116,7 @@ def test_list_pull_requests_maps_summary(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         git_panel,
         "_fetch_json",
-        lambda url, token: (200, payload if "pulls?" in url and "/files" not in url else []),
+        lambda url, token: (200, {"login": "alice"} if url.endswith("/user") else payload if "pulls?" in url and "/files" not in url else []),
     )
     monkeypatch.setattr(
         git_panel,
@@ -132,6 +133,8 @@ def test_list_pull_requests_maps_summary(monkeypatch: pytest.MonkeyPatch) -> Non
     assert pr["state"] == "open"
     assert pr["checks"]["conclusion"] == "success"
     assert pr["reviewState"] == "APPROVED"
+    assert pr["requestedReviewers"] == ["bob"]
+    assert result["viewer"] == "alice"
 
 
 def test_list_pull_requests_denied_by_github(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,6 +143,20 @@ def test_list_pull_requests_denied_by_github(monkeypatch: pytest.MonkeyPatch) ->
     result = git_panel.list_pull_requests("/repo", token=None)
     assert result["available"] is False
     assert "denied" in result["reason"]
+
+
+def test_pull_request_queue_asks_for_open_prs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(git_panel, "_github_remote", lambda root: ("o", "r"))
+    urls = []
+
+    def fetch(url, token):
+        urls.append(url)
+        return 200, []
+
+    monkeypatch.setattr(git_panel, "_fetch_json", fetch)
+    assert git_panel.list_pull_requests("/repo")["pullRequests"] == []
+    assert "state=open" in urls[0]
+    assert "state=all" not in urls[0]
 
 
 def test_list_pull_request_files(monkeypatch: pytest.MonkeyPatch) -> None:

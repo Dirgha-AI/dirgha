@@ -102,6 +102,19 @@ describe("GitPanel", () => {
     expect(screen.getByTestId("git-status-line").textContent).toContain("main");
   });
 
+  it("opens the bounded review workspace without replacing the existing file view", async () => {
+    const client = makeFakeClient();
+    render(<GitPanel client={client} workspaceKey="t1" />);
+    await screen.findByText(/Add git panel/);
+    expect(screen.queryByRole("heading", { name: /Review queue/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review queue and diff" }));
+    expect(await screen.findByRole("heading", { name: /Review queue/ })).toBeTruthy();
+    expect(await screen.findByText("desktop/App.tsx")).toBeTruthy();
+    expect(client.pullRequestDiff).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByRole("button", { name: "View files" }));
+    expect(client.pullRequestFiles).toHaveBeenCalledWith(1);
+  });
+
   it("opens a pull request in the browser via its htmlUrl", async () => {
     const client = makeFakeClient();
     render(<GitPanel client={client} workspaceKey="t1" />);

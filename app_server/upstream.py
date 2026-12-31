@@ -45,6 +45,7 @@ LOCAL_METHODS: tuple[str, ...] = (
     "git/branch/checkout",
     "git/branch/list",
     "git/pull-request/files",
+    "git/pull-request/diff",
     "git/pull-request/list",
     "savvy/status",
     "savvy/set-enabled",

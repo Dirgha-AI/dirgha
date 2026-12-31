@@ -193,6 +193,7 @@ export interface MethodParams {
   "git/branch/list": ThreadReadParams;
   "git/branch/checkout": GitBranchCheckoutParams;
   "git/pull-request/list": ThreadReadParams;
+  "git/pull-request/diff": GitPullRequestDiffParams;
   "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
@@ -834,6 +835,13 @@ export interface GitBranchCheckoutParams {
   threadId: string;
   branch: string;
 }
+/**
+ * Read one PR's remote changed files. Thread selection only resolves its repository.
+ */
+export interface GitPullRequestDiffParams {
+  threadId: string;
+  number: number;
+}
 export interface GitPullRequestFilesParams {
   threadId: string;
   number: number;
@@ -1246,6 +1254,7 @@ export interface MethodResults {
   };
   "git/branch/checkout": GitBranchCheckoutResult;
   "git/pull-request/list": GitPullRequestListResult;
+  "git/pull-request/diff": GitPullRequestDiff;
   "git/pull-request/files": {
     files: GitPullRequestFile[];
   };
@@ -2778,6 +2787,7 @@ export interface GitPullRequestListResult {
   available: boolean;
   source: string | null;
   reason: string | null;
+  viewer?: string | null;
   pullRequests: GitPullRequestSummary[];
 }
 export interface GitPullRequestSummary {
@@ -2793,6 +2803,8 @@ export interface GitPullRequestSummary {
   updatedAt: string;
   checks: GitPullRequestChecks;
   reviewState: string | null;
+  draft?: boolean;
+  requestedReviewers?: string[];
 }
 export interface GitPullRequestChecks {
   status: string;
@@ -2801,6 +2813,55 @@ export interface GitPullRequestChecks {
   succeeded: number;
   failed: number;
   pending: number;
+}
+/**
+ * Read-only forge review integration. Patches are bounded to 300 files, 400000 UTF-8 bytes per file and 2000000 UTF-8 bytes total, with an encoded response limit. The forge retains all review decisions.
+ */
+export interface GitPullRequestDiff {
+  pullRequest: GitPullRequestDiffSummary;
+  files: GitPullRequestDiffFile[];
+  truncated: boolean;
+  warnings: string[];
+}
+export interface GitPullRequestDiffSummary {
+  number: number;
+  title: string;
+  url: string;
+  headRefName: string | null;
+  baseRefName: string | null;
+  headSha: string;
+  author: string;
+  draft: boolean;
+  state: string;
+  createdAt: string;
+}
+export interface GitPullRequestDiffFile {
+  path: string;
+  oldPath: string | null;
+  status: string;
+  additions: number;
+  deletions: number;
+  categories: string[];
+  /**
+   * The forge supplied no text patch; this may be a binary or an omitted patch.
+   */
+  binary: boolean;
+  truncated: boolean;
+  hunks: GitReviewDiffHunk[];
+}
+export interface GitReviewDiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  heading: string;
+  lines: GitReviewDiffLine[];
+}
+export interface GitReviewDiffLine {
+  kind: "add" | "delete" | "context" | "no-newline";
+  text: string;
+  oldLine: number | null;
+  newLine: number | null;
 }
 export interface GitPullRequestFile {
   path: string;

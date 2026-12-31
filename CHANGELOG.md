@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **Read-only pull-request review queue and diff viewer (Linear B4 UI integration).**
+  The desktop Git panel opens the forge's pull-request queue, filters PRs created by the
+  authenticated user or assigned to them for review, and displays the selected PR's
+  GitHub files in unified or split view with line numbers and structural highlighting.
+  `.gitattributes` generated/documentation/vendored labels cover only paths in
+  the PR. Missing or oversized patches have explicit fallbacks and
+  links to the forge; no identity is inferred when the forge viewer cannot be read.
+  The view never substitutes the checkout's working-tree diff. Forge review actions
+  and the CLI's signed review workflow remain separate.
+  The app-server adds `git/pull-request/diff`, reuses the existing GitHub token
+  resolution, and bounds inline patches without checking out or applying changes.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

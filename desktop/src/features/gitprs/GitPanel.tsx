@@ -9,6 +9,7 @@
  * renders no branches, status, or pull requests — it never fabricates data.
  */
 
+import { useState } from "react";
 import { GitBranch as GitBranchIcon, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +20,7 @@ import type {
 } from "../../generated/app-server";
 import type { GitWorkspaceClient } from "./client";
 import { useGitWorkspace } from "./useGitWorkspace";
+import { PullRequestReview } from "./PullRequestReview";
 import styles from "./GitPanel.module.css";
 
 // Kept as a re-export so existing imports keep working; callers that only
@@ -132,6 +134,8 @@ export function GitPanel({ client, workspaceKey }: GitPanelProps) {
               <PullRequestsSection
                 prList={workspace.prList}
                 prUnavailableReason={workspace.prUnavailableReason}
+                client={client}
+                onRefresh={() => void workspace.refresh()}
                 prFiles={workspace.prFiles}
                 prFilesNumber={workspace.prFilesNumber}
                 pendingFiles={workspace.pendingAction === "files"}
@@ -200,6 +204,8 @@ function BranchesSection({ branches, pending, onCheckout }: BranchesSectionProps
 interface PullRequestsSectionProps {
   prList: import("../../generated/app-server").GitPullRequestListResult | null;
   prUnavailableReason: string | null;
+  client: GitWorkspaceClient | null;
+  onRefresh(): void;
   prFiles: import("../../generated/app-server").GitPullRequestFile[] | null;
   prFilesNumber: number | null;
   pendingFiles: boolean;
@@ -209,12 +215,15 @@ interface PullRequestsSectionProps {
 function PullRequestsSection({
   prList,
   prUnavailableReason,
+  client,
+  onRefresh,
   prFiles,
   prFilesNumber,
   pendingFiles,
   onToggleFiles,
 }: PullRequestsSectionProps) {
   const { t } = useTranslation();
+  const [reviewOpen, setReviewOpen] = useState(false);
   // `source: null` is the app-server's own signal that the workspace has no
   // GitHub origin remote, as opposed to a remote read that failed. The two
   // deserve different words: nothing is broken in the first case.
@@ -239,7 +248,17 @@ function PullRequestsSection({
       {prList?.available && prList.pullRequests.length === 0 ? (
         <p className={styles.state}>{t("git.pr.empty", "No open pull requests.")}</p>
       ) : null}
-      {prList?.pullRequests.length ? (
+      {prList?.available && prList.pullRequests.length > 0 ? (
+        <button type="button" className={styles.filesToggle} aria-expanded={reviewOpen} aria-controls="pull-request-review" onClick={() => setReviewOpen((value) => !value)}>
+          Review queue and diff
+        </button>
+      ) : null}
+      {reviewOpen && prList?.available && prList.pullRequests.length > 0 ? (
+        <div className={styles.review} id="pull-request-review">
+          <PullRequestReview client={client} pullRequests={prList.pullRequests} viewer={prList.viewer ?? null} onRefresh={onRefresh} />
+        </div>
+      ) : null}
+      {prList && prList.pullRequests.length > 0 ? (
         <ul className={styles.list}>
           {prList.pullRequests.map((pr) => (
             <li key={pr.number} className={styles.prRow}>

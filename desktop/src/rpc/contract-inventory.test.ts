@@ -48,6 +48,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "git/apply-hunk",
   "git/branch/checkout",
   "git/branch/list",
+  "git/pull-request/diff",
   "git/pull-request/files",
   "git/pull-request/list",
   "git/status",
@@ -159,43 +160,19 @@ const EXPECTED_DECLARED: readonly string[] = [
 
 /** Declared methods the desktop UI does not call yet (sorted). */
 const EXPECTED_UNCALLED: readonly string[] = [
-  "browser/proof/list",
-  "browser/proof/read",
   "gate/check",
-  "git/branch/checkout",
-  "git/branch/list",
-  "git/pull-request/files",
-  "git/pull-request/list",
-  "git/worktree/create",
   "git/worktree/list",
-  "git/worktree/remove",
   "hooks/approve",
   "mcp/oauth/cancel",
-  "mcp/oauth/logout",
-  "mcp/oauth/start",
-  "mcp/preset/add",
   "model/reasoning",
   "project/read",
   "project/remove",
-  "provider/login/cancel",
-  "provider/login/poll",
-  "provider/login/start",
   "skills/reload",
+  "telemetry/consent/get",
+  "telemetry/consent/set",
   "thread/context/clear",
   "thread/context/compact",
   "thread/execution/read",
-  "thread/execution/update",
-  "thread/goal/checks/confirm",
-  "thread/goal/checks/dismiss",
-  "thread/goal/clear",
-  "thread/goal/continue",
-  "thread/goal/get",
-  "thread/goal/pause",
-  "thread/goal/resume",
-  "telemetry/consent/get",
-  "telemetry/consent/set",
-  "thread/goal/set",
-  "thread/permission/update",
   "thread/read",
   "turn/input/read",
   "turn/list",
@@ -229,7 +206,7 @@ function calledMethods(declared: readonly string[]): string[] {
       }
       if (!/\.tsx?$/.test(entry) || entry.includes(".test.")) continue;
       const text = readFileSync(full, "utf8");
-      for (const match of text.matchAll(/"([a-z][a-z0-9-]*\/[a-z][a-z0-9-]*)"/g)) {
+      for (const match of text.matchAll(/"([a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)+)"/g)) {
         if (declared.includes(match[1]!)) called.add(match[1]!);
       }
     }
@@ -249,5 +226,8 @@ describe("desktop RPC contract inventory", () => {
     const called = calledMethods(EXPECTED_DECLARED);
     const uncalled = EXPECTED_DECLARED.filter((m) => !called.includes(m));
     expect(uncalled).toEqual([...EXPECTED_UNCALLED].sort());
+    // Includes three-segment methods; a missing diff call must not make it
+    // disappear from both the called set and the expected uncalled set.
+    expect(called).toEqual(expect.arrayContaining(["git/pull-request/diff", "git/pull-request/files"]));
   });
 });

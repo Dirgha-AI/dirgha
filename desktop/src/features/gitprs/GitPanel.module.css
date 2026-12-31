@@ -94,6 +94,17 @@
   gap: 0.25rem;
 }
 
+.review {
+  height: min(36rem, 65vh);
+  min-height: 22rem;
+  display: flex;
+}
+
+.review > div {
+  flex: 1;
+  min-width: 0;
+}
+
 .sectionTitle {
   margin: 0;
   font-size: 0.78rem;
