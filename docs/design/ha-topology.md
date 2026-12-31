@@ -1,8 +1,13 @@
 # High-availability reference topology
 
 <!-- evidence: scripts/__tests__/ha-topology-doc.test.mjs -->
+<!-- store-claim: proposed-design -->
 
-Status: **target state design**. This page documents the reference topology for
+<!-- evidence: scripts/__tests__/ha-topology-doc.test.mjs -->
+
+Status: **Proposed design, not implemented — target state design**. This page
+is a short topology summary companion to [store-ha-design.md](store-ha-design.md)
+(the fuller Postgres store and HA design note). It documents the reference topology for
 running the Dirgha control plane with no single point of failure. Components
 described as *target state* are not shipped in this repository yet; the
 current single-host baseline is described first so the gap is explicit.
@@ -15,7 +20,7 @@ current single-host baseline is described first so the gap is explicit.
   no automatic failover`).
 - Recovery is a backup-and-restore exercise: `scripts/backup-control-plane.mjs`,
   `scripts/restore-control-plane.mjs` and the measured drill in
-  [RTO-RPO-DRILL.md](RTO-RPO-DRILL.md) (same-host, ~203 MB database: median
+  [RTO-RPO-DRILL.md](../operations/RTO-RPO-DRILL.md) (same-host, ~203 MB database: median
   1,166 ms from `SIGKILL` to healthy, 5 runs).
 - `GET /api/health` and `GET /api/v1/health` exist for load-balancer and
   deploy probes (`packages/control-plane/src/health/routes.ts`).
@@ -62,7 +67,7 @@ flowchart LR
 
 All numbers in this table are **targets**, not measured results. The only
 measured recovery number in this repository is the single-host drill in
-[RTO-RPO-DRILL.md](RTO-RPO-DRILL.md).
+[RTO-RPO-DRILL.md](../operations/RTO-RPO-DRILL.md).
 
 ## Data replication (target state)
 
@@ -82,10 +87,10 @@ measured recovery number in this repository is the single-host drill in
 | Probe | Endpoint or command | Used by |
 | --- | --- | --- |
 | Liveness | `GET /api/health` | Load balancer and orchestrator restart policy |
-| Readiness | `GET /api/v1/health` returning `database: ok` | Load balancer, so an instance is removed while its database is unreachable |
+| Readiness | `GET /api/v1/health` returning `{ checks: { database: "ok" } }` | Load balancer, so an instance is removed while its database is unreachable |
 | Database replication | Primary/standby replication lag metric | Alerting; stale standby blocks promotion |
 | Backup restorability | `scripts/backup-control-plane.mjs` then `scripts/restore-control-plane.mjs` | Quarterly drill and after schema changes |
-| SLOs | Receipt-derived latency and availability measurement (target state harness) | Status dashboard ([SLO.md](SLO.md), [STATUS-PAGE.md](STATUS-PAGE.md)) |
+| SLOs | Receipt-derived latency and availability measurement (target state harness) | Status dashboard ([SLO.md](../operations/SLO.md), [STATUS-PAGE.md](../operations/STATUS-PAGE.md)) |
 
 ## Testability
 

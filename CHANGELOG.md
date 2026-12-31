@@ -14,12 +14,13 @@
 ## [Unreleased]
 
 ### Added
-- **High-availability reference topology design (`docs/operations/HA-TOPOLOGY.md`).**
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
   Documents the shipped single-host baseline and the target topology
   (health-checked load balancer, stateless control-plane instances,
-  PostgreSQL primary with synchronous standby and asynchronous replica,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
   replicated object storage and secret manager), with failure domains,
-  failover expectations, replication and health checks. Every target
+  switchover expectations, replication and health checks. Every target
   requirement is marked target state; the only measured recovery number is
   the single-host drill. Test:
   `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
