@@ -25,6 +25,24 @@
   and the CLI's signed review workflow remain separate.
   The app-server adds `git/pull-request/diff`, reuses the existing GitHub token
   resolution, and bounds inline patches without checking out or applying changes.
+- **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
+  `dirgha pr review --import=<sarif|json>` merges external findings with tool
+  attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
+  touches and failing closed on malformed input (`src/pr/import-findings.ts`).
+  `--triage F1=dismissed,...` moves findings between `open`, `resolved`,
+  `dismissed` and `acknowledged` (`src/pr/triage.ts`); only open high/critical
+  findings fail the merge gate and count toward `open_high` in the signed
+  `pr.review` receipt, and artifact summaries gain `byTriage`.
+  `scorePrRisk` (`src/pr/risk.ts`) scores risk deterministically from changed
+  paths and labels; `dirgha merge check --risk auto` (default) uses that tier
+  and records `risk` in the `pr.merge.decision` receipt. `--observe` runs the
+  auto-approval rules (low risk, no open high/critical findings, green checks,
+  ≤ 10 files and ≤ 400 changed lines) and records `would_auto_approve` and each
+  rule in the receipt without changing the verdict. Docs:
+  `docs/pr-stack-review.md`; tests: `src/pr/__tests__/risk.test.ts`,
+  `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
+  `src/merge/__tests__/auto-approve.test.ts`,
+  `src/cli/subcommands/__tests__/review-risk.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

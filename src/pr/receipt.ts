@@ -28,6 +28,8 @@ import {
 import type { CanonicalReceipt, ReceiptVerification } from '../receipts/schema.js';
 import type { CryptoKeyInput } from '../receipts/canonical.js';
 import type { ReviewArtifact, ReviewFinding } from './types.js';
+import { triageStateOf } from './triage.js';
+import type { PrRiskScore } from './risk.js';
 
 export const PR_REVIEW_RECEIPT_SCHEMA = 'dirgha.pr.review-receipt/v1' as const;
 export const PR_MERGE_DECISION_SCHEMA = 'dirgha.pr.merge-decision/v1' as const;
@@ -56,8 +58,16 @@ export interface PrFindingsSummary {
   total: number;
   by_severity: Record<string, number>;
   by_category: Record<string, number>;
-  /** High + critical findings present in the artifact (all are open at review time). */
+  /** Open high + critical findings (triaged findings do not block). */
   open_high: number;
+  /** Finding counts per triage state. */
+  by_triage: Record<string, number>;
+}
+
+/** Observe-mode auto-approval outcome recorded in a merge decision receipt. */
+export interface PrAutoApprovalRecord {
+  would_auto_approve: boolean;
+  rules: Array<{ id: string; pass: boolean; detail: string }>;
 }
 
 export interface PrReviewReceiptPayload {
@@ -104,6 +114,8 @@ export interface PrMergeDecisionPayload {
   review_artifact_sha256?: string;
   work_item?: PrWorkItemRef;
   approver?: string;
+  risk?: PrRiskScore;
+  observe?: PrAutoApprovalRecord;
   issued_at: string;
 }
 
@@ -119,6 +131,8 @@ export interface PrMergeDecisionInput {
   reviewArtifactSha256?: string;
   workItem?: PrWorkItemRef;
   approver?: string;
+  risk?: PrRiskScore;
+  observe?: PrAutoApprovalRecord;
   issuedAt?: string;
 }
 
@@ -168,13 +182,22 @@ export function reviewArtifactSha256(artifact: ReviewArtifact): string {
 export function summarizeFindings(findings: readonly ReviewFinding[]): PrFindingsSummary {
   const bySeverity: Record<string, number> = {};
   const byCategory: Record<string, number> = {};
+  const byTriage: Record<string, number> = {};
   let openHigh = 0;
   for (const finding of findings) {
     bySeverity[finding.severity] = (bySeverity[finding.severity] ?? 0) + 1;
     byCategory[finding.category] = (byCategory[finding.category] ?? 0) + 1;
-    if (finding.severity === 'high' || finding.severity === 'critical') openHigh += 1;
+    const triage = triageStateOf(finding);
+    byTriage[triage] = (byTriage[triage] ?? 0) + 1;
+    if (triage === 'open' && (finding.severity === 'high' || finding.severity === 'critical')) openHigh += 1;
   }
-  return { total: findings.length, by_severity: bySeverity, by_category: byCategory, open_high: openHigh };
+  return {
+    total: findings.length,
+    by_severity: bySeverity,
+    by_category: byCategory,
+    open_high: openHigh,
+    by_triage: byTriage,
+  };
 }
 
 export function buildPrReviewReceiptPayload(input: PrReviewReceiptInput): PrReviewReceiptPayload {
@@ -273,6 +296,8 @@ export function buildPrMergeDecisionPayload(input: PrMergeDecisionInput): PrMerg
   if (input.reviewArtifactSha256) payload.review_artifact_sha256 = input.reviewArtifactSha256;
   if (input.workItem) payload.work_item = input.workItem;
   if (input.approver) payload.approver = input.approver;
+  if (input.risk) payload.risk = input.risk;
+  if (input.observe) payload.observe = input.observe;
   return payload;
 }
 
