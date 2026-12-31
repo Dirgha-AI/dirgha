@@ -280,7 +280,8 @@ export function createShellSessionHandler(
       else context.signal?.addEventListener('abort', abort, { once: true });
     });
     const text = String(out).trim();
-    const prMatches = text.match(/https:\/\/github\.com\/[^\s)]+\/pull\/\d+/g) ?? [];
+    const prMatches =
+      text.match(/https:\/\/github\.com(?!@|\/\/)\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+(?![A-Za-z0-9_%-]|\.[A-Za-z0-9])/g) ?? [];
     const prUrls = [...new Set(prMatches)].map((url) => ({ label: 'Pull request', url }));
     const label = context.issue?.identifier ?? context.sessionId;
     return {

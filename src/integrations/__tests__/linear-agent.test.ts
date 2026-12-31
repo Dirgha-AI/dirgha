@@ -784,7 +784,10 @@ describe('C4 externalUrls session delivery', () => {
       host: '127.0.0.1',
       port: 0,
     });
-    const address = await receiver.listen();
+    const address = await receiver.listen().catch(async (error: unknown) => {
+      await new Promise<void>((resolve, reject) => api.close((closeError) => (closeError ? reject(closeError) : resolve())));
+      throw error;
+    });
     try {
       const body = JSON.stringify(sessionEvent({ webhookTimestamp: Date.now() }));
       const accepted = await fetch(`http://127.0.0.1:${address.port}/webhook`, {

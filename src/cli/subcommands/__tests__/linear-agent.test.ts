@@ -499,7 +499,7 @@ describe('createShellSessionHandler', () => {
 
   it('extracts the PR URL without sentence punctuation or unrelated path segments', async () => {
     const handler = createShellSessionHandler(
-      'printf "Opened (https://github.com/acme/repo/pull/17). See https://github.com/acme/repo/pull/18/files."',
+      'printf "Opened https://github.com/acme/repo/pull/17. See https://github.com/acme/repo/pull/18/files."',
       { env: { PATH: process.env.PATH ?? '' } },
     );
     const outcome = await handler({ sessionId: 'session-pr', action: 'created', prompt: '' });
@@ -519,6 +519,43 @@ describe('createShellSessionHandler', () => {
     expect(outcome.externalUrls).toEqual([
       { label: 'Pull request', url: 'https://github.com/acme/repo/pull/17' },
       { label: 'Pull request', url: 'https://github.com/acme/repo/pull/18' },
+    ]);
+  });
+
+  it('separates pull request URLs in compact JSON and comma-delimited output', async () => {
+    const expected = [
+      { label: 'Pull request', url: 'https://github.com/acme/repo/pull/17' },
+      { label: 'Pull request', url: 'https://github.com/acme/repo/pull/18' },
+    ];
+    for (const text of [
+      '["https://github.com/acme/repo/pull/17","https://github.com/acme/repo/pull/18"]',
+      'https://github.com/acme/repo/pull/17,https://github.com/acme/repo/pull/18',
+    ]) {
+      const handler = createShellSessionHandler(`printf '%s' '${text}'`, {
+        env: { PATH: process.env.PATH ?? '' },
+      });
+      const outcome = await handler({ sessionId: 'session-json', action: 'created', prompt: '' });
+      expect(outcome.externalUrls).toEqual(expected);
+    }
+  });
+
+  it('rejects encoded or userinfo components instead of publishing misleading PR URLs', async () => {
+    const handler = createShellSessionHandler(
+      [
+        "printf '%s\\n' ",
+        "'https://github.com/acme%2Frepo/pull/17'",
+        "'https://github.com/acme/repo/pull/18.22'",
+        "'https://github.com/acme/repo/pull/18%22'",
+        "'https://github.com%2Facme/repo/pull/19'",
+        "'https://github.com@evil.example/acme/repo/pull/20'",
+        "'https://github.com/acme/repo/pull/21/files'",
+      ].join(''),
+      { env: { PATH: process.env.PATH ?? '' } },
+    );
+    const outcome = await handler({ sessionId: 'session-safe-links', action: 'created', prompt: '' });
+    expect(outcome.prUrl).toBe('https://github.com/acme/repo/pull/21');
+    expect(outcome.externalUrls).toEqual([
+      { label: 'Pull request', url: 'https://github.com/acme/repo/pull/21' },
     ]);
   });
 
@@ -554,5 +591,6 @@ describe('createShellSessionHandler', () => {
     });
     expect(outcome.summary).toBe('Dirgha finished ENG-7.');
     expect(outcome.prUrl).toBeUndefined();
+    expect(outcome.externalUrls).toBeUndefined();
   });
 });
