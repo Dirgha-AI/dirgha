@@ -33,6 +33,7 @@ import { transactionalWriteTool } from "./transactional-write.js";
 import { dbWorkspaceInfoTool } from "./db-workspace-info.js";
 import { hostExecTool } from "./host-exec.js";
 import { webFetchTool } from "./webfetch.js";
+import { webSearchTool } from "./websearch.js";
 
 import { agentServerTool } from "./agent-server.js";
 import { gpuComputeTool } from "./gpu-compute.js";
@@ -69,6 +70,7 @@ export * from "./lsp-code-actions.js";
 export const builtInTools: Tool[] = [
   hostExecTool,
   webFetchTool,
+  webSearchTool,
   fsReadTool,
   fsWriteTool,
   fsEditTool,
@@ -111,6 +113,7 @@ export {
   shellBgStopTool,
 } from "./shell-bg.js";
 export { webFetchTool } from "./webfetch.js";
+export { webSearchTool } from "./websearch.js";
 export {
   fsReadTool,
   fsWriteTool,
