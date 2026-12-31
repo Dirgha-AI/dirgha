@@ -212,6 +212,15 @@ start, isolation, H100 / A100 / RTX scaling and pay-per-second accounting.
 
 ## 7. Verification done for this change
 
+`node scripts/acceptance-deploy.mjs --require-tools` (also the
+`deploy-acceptance.yml` CI job) renders each module target with the built CLI,
+checks the two-stage output, runs `terraform fmt -check` / `init -backend=false`
+/ `validate` on every module and every rendered stage, and dry-runs
+`helm lint` + `helm template` per cloud with the cloud's StorageClass. Last
+local run: 14 checks passed for `aws` and `gcp` (Terraform 1.9.8, Helm 3.16.3;
+providers initialised with `-backend=false`). No cloud credentials were used; a
+real `terraform plan` needs cloud credentials and is the operator's first step.
+
 - `terraform fmt -check` and `terraform validate` on `deploy/terraform/aws-eks`,
   `deploy/terraform/gcp-gke`, `deploy/terraform/dirgha-release`, and both
   rendered stages (`cluster/` and `release/`) for `aws` and `gcp` (Terraform
