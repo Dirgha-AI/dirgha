@@ -79,17 +79,43 @@ export function gitlabStatusLabel(status: WorkItemStatus): string {
   return `${GITLAB_STATUS_LABEL_PREFIX}${STATUS_LABELS[status]}`;
 }
 
-/** True for labels the provider owns as status markers. */
+/** Status values the provider writes or recognizes; other `status::` labels are user-owned. */
+const OWNED_STATUS_VALUES: ReadonlySet<string> = new Set([
+  ...Object.keys(LABEL_STATUS),
+  'triage',
+  'backlog',
+  'planned',
+  'in_progress',
+  'in_review',
+  'done',
+  'canceled',
+  'cancelled',
+]);
+
+/** Status suffix of a `status::<value>` (or `status:<value>`) label, lowercased. */
+function statusLabelSuffix(label: string): string | undefined {
+  const match = /^status::?(.+)$/i.exec(label.trim());
+  return match ? match[1]!.trim().toLowerCase() : undefined;
+}
+
+/**
+ * True only for labels the provider owns as status markers: a `status::`
+ * prefix whose value is one the provider writes or maps. A project's own
+ * `status::blocked` or `status::icebox` labels are left untouched.
+ */
 export function isGitLabStatusLabel(label: string): boolean {
-  return /^status(:|::)/i.test(label.trim());
+  const suffix = statusLabelSuffix(label);
+  return suffix !== undefined && OWNED_STATUS_VALUES.has(suffix);
 }
 
 /** Map a GitLab issue state and labels to a work status. */
 export function statusFromGitLabIssue(issue: Pick<GitLabIssue, 'state' | 'labels'>): WorkItemStatus {
   const labels = (issue.labels ?? []).map((label) => label.trim().toLowerCase());
   const statusLabel = labels
-    .filter((label) => label.startsWith(GITLAB_STATUS_LABEL_PREFIX))
-    .map((label) => LABEL_STATUS[label.slice(GITLAB_STATUS_LABEL_PREFIX.length)])
+    .map((label) => {
+      const suffix = statusLabelSuffix(label);
+      return suffix ? LABEL_STATUS[suffix] : undefined;
+    })
     .find(Boolean);
   if (statusLabel === 'canceled') return 'canceled';
   if (labels.some((label) => ['canceled', 'cancelled', 'status:canceled', 'status:cancelled'].includes(label))) {
@@ -100,6 +126,13 @@ export function statusFromGitLabIssue(issue: Pick<GitLabIssue, 'state' | 'labels
   if (labels.includes('triage')) return 'triage';
   if (labels.includes('backlog')) return 'backlog';
   return 'planned';
+}
+
+/** Join labels for GitLab, quoting labels that contain a comma or quote. */
+export function formatGitLabLabels(labels: readonly string[]): string {
+  return labels
+    .map((label) => (/[,"]/.test(label) ? `"${label.replace(/"/g, '\\"')}"` : label))
+    .join(',');
 }
 
 function projectPath(project: string): string {
@@ -200,9 +233,10 @@ export function createGitLabProvider(options: GitLabProviderOptions): WorkItemPr
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
       const limit = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
+      const perPage = listOptions.status ? 100 : limit;
       const issues = await request<GitLabIssue[]>(
         'GET',
-        `${issuesPath}?per_page=${limit}&state=all&order_by=updated_at`,
+        `${issuesPath}?per_page=${perPage}&state=all&order_by=updated_at`,
       );
       let items = (Array.isArray(issues) ? issues : []).map((issue) => toWorkItem(project, issue));
       if (listOptions.status) items = items.filter((item) => item.status === listOptions.status);
@@ -223,7 +257,7 @@ export function createGitLabProvider(options: GitLabProviderOptions): WorkItemPr
       const created = await request<GitLabIssue>('POST', issuesPath, {
         title: input.title.trim(),
         description: input.description ?? '',
-        labels: labels.join(','),
+        labels: formatGitLabLabels(labels),
       });
       return toWorkItem(project, created);
     },
@@ -238,7 +272,7 @@ export function createGitLabProvider(options: GitLabProviderOptions): WorkItemPr
       if (input.title !== undefined) body.title = input.title;
       if (input.description !== undefined) body.description = input.description;
       if (input.status !== undefined || input.labels !== undefined) {
-        body.labels = nextGitLabLabels(current.labels ?? [], input.status, input.labels).join(',');
+        body.labels = formatGitLabLabels(nextGitLabLabels(current.labels ?? [], input.status, input.labels));
       }
       if (input.status !== undefined) {
         const state = (current.state ?? 'opened').toLowerCase();

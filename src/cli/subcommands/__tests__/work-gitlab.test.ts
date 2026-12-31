@@ -83,9 +83,10 @@ describe('dirgha work with the gitlab provider', () => {
     expect(calls[0]!.headers['PRIVATE-TOKEN']).toBe('glpat-test');
   });
 
-  it('shows a gitlab-prefixed item and reports gitlab in work providers', async () => {
+  it('shows a gitlab-prefixed item without --repo and reports gitlab in work providers', async () => {
     vi.stubEnv('GITLAB_TOKEN', 'glpat-test');
-    vi.stubEnv('GITLAB_PROJECT', 'group/project');
+    vi.stubEnv('GITLAB_PROJECT', '');
+    vi.stubEnv('DIRGHA_WORK_REPO', 'owner/github-repo');
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify(ISSUE) }) as unknown as Response),
@@ -99,7 +100,13 @@ describe('dirgha work with the gitlab provider', () => {
     const providers = await sub.run(['providers', '--json'], { cwd: dir });
     expect(providers).toBe(0);
     const list = JSON.parse(output.stdout) as { providers: Array<{ source: string; configured: boolean }> };
-    expect(list.providers.find((entry) => entry.source === 'gitlab')).toMatchObject({ configured: true });
+    expect(list.providers.find((entry) => entry.source === 'gitlab')).toMatchObject({ configured: false });
+
+    vi.stubEnv('GITLAB_PROJECT', 'group/project');
+    output.clear();
+    expect(await sub.run(['providers', '--json'], { cwd: dir })).toBe(0);
+    const configured = JSON.parse(output.stdout) as { providers: Array<{ source: string; configured: boolean }> };
+    expect(configured.providers.find((entry) => entry.source === 'gitlab')).toMatchObject({ configured: true });
   });
 
   it('names gitlab in the unknown-provider error and requires --repo for gitlab', async () => {

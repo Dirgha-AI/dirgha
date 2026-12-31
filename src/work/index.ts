@@ -83,18 +83,18 @@ export function createWorkItemProvider(options: CreateWorkProviderOptions): Work
       return createGitHubProvider({ repo, runner: options.runner, cwd: options.cwd });
     }
     case 'gitlab': {
-      const project = options.repo ?? process.env.DIRGHA_WORK_REPO ?? process.env.GITLAB_PROJECT;
+      const project = options.repo || process.env.GITLAB_PROJECT;
       if (!project) {
         throw new WorkItemError('GitLab provider requires --repo group/project (or GITLAB_PROJECT).');
       }
       return createGitLabProvider({
         project,
         token:
-          options.gitlab?.token ??
-          process.env.DIRGHA_GITLAB_TOKEN ??
-          process.env.GITLAB_TOKEN ??
+          options.gitlab?.token ||
+          process.env.DIRGHA_GITLAB_TOKEN ||
+          process.env.GITLAB_TOKEN ||
           process.env.GITLAB_PRIVATE_TOKEN,
-        baseUrl: options.gitlab?.baseUrl ?? process.env.DIRGHA_GITLAB_URL ?? process.env.GITLAB_URL,
+        baseUrl: options.gitlab?.baseUrl || process.env.DIRGHA_GITLAB_URL || process.env.GITLAB_URL,
         fetchImpl: options.gitlab?.fetchImpl,
       });
     }
@@ -104,6 +104,12 @@ export function createWorkItemProvider(options: CreateWorkProviderOptions): Work
 }
 
 /** Resolve the provider for a work-item reference, honouring an explicit override. */
+/** Project path embedded in a `gitlab:group/project#12` ref, when present. */
+export function gitlabProjectFromRef(id: string): string | undefined {
+  const match = /^([^#\s]+)#\d+$/.exec(id.trim());
+  return match ? match[1] : undefined;
+}
+
 export function providerForRef(
   ref: string,
   explicitSource: WorkItemSource | undefined,
@@ -111,5 +117,7 @@ export function providerForRef(
 ): { provider: WorkItemProvider; id: string } {
   const parsed = parseWorkItemRef(ref);
   const source = explicitSource ?? parsed.source ?? 'local';
-  return { provider: createWorkItemProvider({ ...options, source }), id: parsed.id };
+  const repo =
+    options.repo ?? (source === 'gitlab' && options.repo === undefined ? gitlabProjectFromRef(parsed.id) : undefined);
+  return { provider: createWorkItemProvider({ ...options, ...(repo ? { repo } : {}), source }), id: parsed.id };
 }

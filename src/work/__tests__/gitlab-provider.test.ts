@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createGitLabProvider,
+  formatGitLabLabels,
   gitlabStatusLabel,
   isGitLabStatusLabel,
   nextGitLabLabels,
@@ -62,6 +63,9 @@ describe('GitLab status mapping', () => {
     expect(statusFromGitLabIssue({ state: 'closed', labels: ['status::triage'] })).toBe('done');
     expect(statusFromGitLabIssue({ state: 'opened', labels: ['triage'] })).toBe('triage');
     expect(statusFromGitLabIssue({ state: 'opened', labels: ['backlog'] })).toBe('backlog');
+    expect(statusFromGitLabIssue({ state: 'opened', labels: ['status::blocked'] })).toBe('planned');
+    expect(statusFromGitLabIssue({ state: 'closed', labels: ['status::blocked'] })).toBe('done');
+    expect(statusFromGitLabIssue({ state: 'opened', labels: ['status:in_review'] })).toBe('in_review');
   });
 
   it('builds and swaps provider-owned status labels', () => {
@@ -71,7 +75,17 @@ describe('GitLab status mapping', () => {
     expect(isGitLabStatusLabel('status:done')).toBe(true);
     expect(isGitLabStatusLabel('status')).toBe(false);
     expect(isGitLabStatusLabel('bug')).toBe(false);
+    expect(isGitLabStatusLabel('status::blocked')).toBe(false);
+    expect(isGitLabStatusLabel('status::icebox')).toBe(false);
+    expect(isGitLabStatusLabel('status:urgent')).toBe(false);
     expect(nextGitLabLabels(['bug', 'status::planned'], 'in_review', undefined)).toEqual(['bug', 'status::in_review']);
+    expect(nextGitLabLabels(['bug', 'status::blocked', 'status::planned'], 'in_review', undefined)).toEqual([
+      'bug',
+      'status::blocked',
+      'status::in_review',
+    ]);
+    expect(nextGitLabLabels(['bug', 'status:done'], 'backlog', undefined)).toEqual(['bug', 'status::backlog']);
+    expect(formatGitLabLabels(['bug', 'ui, ux', 'say "hi"'])).toBe('bug,"ui, ux","say \\"hi\\""');
     expect(nextGitLabLabels(['bug', 'status::planned'], undefined, ['docs'])).toEqual(['docs']);
     expect(nextGitLabLabels(['bug'], 'done', ['docs', 'docs'])).toEqual(['docs', 'status::done']);
     expect(nextGitLabLabels([' bug ', ''], undefined, undefined)).toEqual(['bug']);
@@ -109,6 +123,7 @@ describe('GitLab provider', () => {
 
     const closed = await provider.list({ status: 'done' });
     expect(closed.map((item) => item.iid ?? item.externalId)).toEqual(['13']);
+    expect(calls[1]!.url).toContain("per_page=100");
   });
 
   it('reads a single issue by project path or numeric id and rejects malformed ids', async () => {
@@ -233,5 +248,29 @@ describe('GitLab provider registry', () => {
     expect(resolved.provider.source).toBe('gitlab');
     expect(resolved.id).toBe('group/project#12');
     expect(() => createWorkItemProvider({ source: 'gitlab', cwd: '/tmp' })).toThrow(WorkItemError);
+
+    const fromRef = providerForRef('gitlab:group/project#12', undefined, { cwd: '/tmp', gitlab: { token: 't', fetchImpl: impl } });
+    expect((await fromRef.provider.get(fromRef.id)).id).toBe('gitlab:group/project#12');
+    expect(calls[calls.length - 1]!.url).toBe('https://gitlab.com/api/v4/projects/group%2Fproject/issues/12');
+  });
+
+  it('does not reuse DIRGHA_WORK_REPO for gitlab and skips blank env values', async () => {
+    const saved = { ...process.env };
+    try {
+      process.env.DIRGHA_WORK_REPO = 'owner/github-repo';
+      delete process.env.GITLAB_PROJECT;
+      expect(() => createWorkItemProvider({ source: 'gitlab', cwd: '/tmp' })).toThrow(/requires --repo group\/project/);
+
+      process.env.GITLAB_PROJECT = 'group/project';
+      process.env.DIRGHA_GITLAB_TOKEN = '';
+      process.env.GITLAB_TOKEN = 'glpat-from-gitlab-token';
+      const { impl, calls } = fakeFetch(() => ({ body: ISSUE }));
+      const provider = createWorkItemProvider({ source: 'gitlab', cwd: '/tmp', gitlab: { fetchImpl: impl } });
+      await provider.get('gitlab:group/project#12');
+      expect(calls[0]!.headers['PRIVATE-TOKEN']).toBe('glpat-from-gitlab-token');
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
   });
 });

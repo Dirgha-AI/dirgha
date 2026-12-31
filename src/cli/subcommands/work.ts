@@ -630,7 +630,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         provider.source === 'linear'
           ? Boolean(process.env.LINEAR_API_KEY)
           : provider.source === 'gitlab'
-            ? Boolean(process.env.GITLAB_TOKEN ?? process.env.DIRGHA_GITLAB_TOKEN ?? process.env.GITLAB_PRIVATE_TOKEN)
+            ? Boolean(process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN)
             : true,
     });
     const apply = flags.apply === true;
@@ -1442,8 +1442,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       {
         source: 'gitlab',
         configured: Boolean(
-          (process.env.DIRGHA_WORK_REPO ?? process.env.GITLAB_PROJECT) &&
-            (process.env.GITLAB_TOKEN ?? process.env.DIRGHA_GITLAB_TOKEN ?? process.env.GITLAB_PRIVATE_TOKEN),
+          process.env.GITLAB_PROJECT &&
+            (process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN),
         ),
         detail: '--repo group/project (or GITLAB_PROJECT) and GITLAB_TOKEN (or DIRGHA_GITLAB_TOKEN)',
       },

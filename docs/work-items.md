@@ -228,11 +228,15 @@ providers are configured.
   `GITLAB_PROJECT`) accepts a numeric project id or a `group/project` path;
   `GITLAB_TOKEN`, `DIRGHA_GITLAB_TOKEN` or `GITLAB_PRIVATE_TOKEN` is sent as
   `PRIVATE-TOKEN`; `GITLAB_URL` / `DIRGHA_GITLAB_URL` overrides
-  `https://gitlab.com`. Issues map to work items with id
-  `gitlab:<project>#<iid>`, assignee name, labels and acceptance criteria;
-  status maps to GitLab scoped labels `status::<status>` plus the
-  opened/closed state (`closed` → `done` unless a canceled status label is
-  present), so statuses round-trip. `create`, `update`, `comment` and `close`
+  `https://gitlab.com`. A `gitlab:group/project#12` ref carries its own
+  project, so `work show gitlab:group/project#12` needs no `--repo`. Issues
+  map to work items with id `gitlab:<project>#<iid>`, assignee name, labels
+  and acceptance criteria; status maps to GitLab scoped labels
+  `status::<status>` plus the opened/closed state (`closed` → `done` unless a
+  canceled status label is present), so statuses round-trip. Only the
+  provider's own status values are swapped on update — a project's
+  `status::blocked` or `status::icebox` labels are left in place — and labels
+  containing commas are quoted. `create`, `update`, `comment` and `close`
   need a token and fail closed without one; reads work without a token for
   public projects. The provider is built on the MIT-licensed GitLab API
   shape; no GitLab code was copied.
