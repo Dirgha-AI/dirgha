@@ -271,3 +271,62 @@ it("maps a raw connection error to a sentence with a next step", async () => {
   );
   expect(screen.queryByText(/ConnectError/)).toBeNull();
 });
+
+it("labels the refresh control with a tooltip and names why it is unavailable", async () => {
+  render(
+    <ModelPicker
+      runtime={catalogRuntime()}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) =>
+      name.startsWith("Session model:") && name.includes("No model connected"),
+  });
+  fireEvent.click(trigger);
+
+  const blockedRefresh = await screen.findByRole("button", {
+    name: "Refresh model catalog",
+  });
+  expect((blockedRefresh as HTMLButtonElement).disabled).toBe(true);
+  expect(blockedRefresh.getAttribute("title")).toBe(
+    "Connect a model provider to refresh",
+  );
+});
+
+it("tooltips the refresh control with its action when a model can be refreshed", async () => {
+  const usableCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: freshCatalog.connections.map((connection) =>
+      connection.id === "openai"
+        ? { ...connection, configured: true, credentialSource: "credential_store" }
+        : connection,
+    ),
+  };
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: usableCatalog })}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+  });
+  fireEvent.click(trigger);
+
+  const refresh = await screen.findByRole("button", { name: "Refresh model catalog" });
+  expect(refresh.getAttribute("title")).toBe("Refresh model catalog");
+  await waitFor(() =>
+    expect((refresh as HTMLButtonElement).disabled).toBe(false),
+  );
+});
