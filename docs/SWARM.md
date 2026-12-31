@@ -10,7 +10,6 @@ pre-write edit gate, the message router, route in-flight caps and offline
 attempt-receipt verification. Each verb forwards to
 `dag_ctl --state-dir <dir> --json swarm ...` and formats the JSON result, so
 both surfaces run the same backend code.
-
 ## Usage
 
 ```bash
@@ -33,7 +32,6 @@ dirgha swarm verify --dir export-bundle
 
 `--json` prints the backend result verbatim as JSON. Exit codes: `0`
 success, `1` backend or verification failure, `2` usage error.
-
 ## Commands
 
 | Command | Backend call | Result |
@@ -48,7 +46,6 @@ success, `1` backend or verification failure, `2` usage error.
 `--workers <n>` (default 1 local, 2 shared-host), `--workdir <dir>` (default
 `<state-dir>/work`), `--repo <dir>` for worker worktrees, `--ttl-s <n>`
 (default 30) and `--timeout-s <n>` (default 120).
-
 ## State directory and backend
 
 The control plane keeps its SQLite store at `<state-dir>/db`, resolved from
