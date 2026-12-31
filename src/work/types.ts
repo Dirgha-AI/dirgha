@@ -174,6 +174,39 @@ export interface WorkCycleCreateInput {
   endDate?: string;
 }
 
+export type WorkProjectHealth = 'on_track' | 'at_risk' | 'off_track';
+export type WorkProjectMilestoneStatus = 'planned' | 'in_progress' | 'completed' | 'canceled';
+
+export interface WorkProjectMilestone {
+  id: string;
+  name: string;
+  description?: string;
+  status: WorkProjectMilestoneStatus;
+  targetDate?: string;
+  createdAt: string;
+  updatedAt?: string;
+  completedAt?: string;
+}
+
+export interface WorkProjectUpdate {
+  id: string;
+  body: string;
+  /** Health at the time this update was posted. */
+  health?: WorkProjectHealth;
+  author: string;
+  createdAt: string;
+}
+
+/** A project-linked Markdown document, stored locally without a remote service. */
+export interface WorkProjectDocument {
+  id: string;
+  title: string;
+  content: string;
+  author: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface WorkProject {
   id: string;
   name: string;
@@ -181,6 +214,12 @@ export interface WorkProject {
   lead?: string;
   status: 'planned' | 'started' | 'paused' | 'completed' | 'canceled';
   targetDate?: string;
+  /** Current manually-reported health; lifecycle status is tracked separately. */
+  health?: WorkProjectHealth;
+  milestones?: WorkProjectMilestone[];
+  /** Append-only project updates; health may change over time. */
+  updates?: WorkProjectUpdate[];
+  documents?: WorkProjectDocument[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -191,6 +230,7 @@ export interface WorkProjectCreateInput {
   lead?: string;
   status?: WorkProject['status'];
   targetDate?: string;
+  health?: WorkProjectHealth;
 }
 
 export interface WorkProjectUpdateInput {
@@ -198,7 +238,40 @@ export interface WorkProjectUpdateInput {
   description?: string;
   lead?: string;
   status?: WorkProject['status'];
+  /** `null` clears the target date. */
+  targetDate?: string | null;
+  /** `null` clears manually-reported health without changing lifecycle status. */
+  health?: WorkProjectHealth | null;
+}
+
+export interface WorkProjectMilestoneCreateInput {
+  name: string;
+  description?: string;
+  status?: WorkProjectMilestoneStatus;
   targetDate?: string;
+}
+
+export interface WorkProjectMilestoneUpdateInput {
+  name?: string;
+  description?: string;
+  status?: WorkProjectMilestoneStatus;
+  /** `null` clears the target date. */
+  targetDate?: string | null;
+}
+
+export interface WorkProjectUpdateCreateInput {
+  body: string;
+  health?: WorkProjectHealth;
+}
+
+export interface WorkProjectDocumentCreateInput {
+  title: string;
+  content?: string;
+}
+
+export interface WorkProjectDocumentUpdateInput {
+  title?: string;
+  content?: string;
 }
 
 export interface WorkView {
@@ -237,6 +310,23 @@ export interface WorkItemProvider {
   getProject?(idOrName: string): Promise<WorkProject>;
   createProject?(input: WorkProjectCreateInput): Promise<WorkProject>;
   updateProject?(idOrName: string, input: WorkProjectUpdateInput): Promise<WorkProject>;
+  listProjectMilestones?(project: string): Promise<WorkProjectMilestone[]>;
+  createProjectMilestone?(project: string, input: WorkProjectMilestoneCreateInput): Promise<WorkProjectMilestone>;
+  updateProjectMilestone?(
+    project: string,
+    milestone: string,
+    input: WorkProjectMilestoneUpdateInput,
+  ): Promise<WorkProjectMilestone>;
+  listProjectUpdates?(project: string): Promise<WorkProjectUpdate[]>;
+  createProjectUpdate?(project: string, input: WorkProjectUpdateCreateInput): Promise<WorkProjectUpdate>;
+  listProjectDocuments?(project: string): Promise<WorkProjectDocument[]>;
+  getProjectDocument?(project: string, document: string): Promise<WorkProjectDocument>;
+  createProjectDocument?(project: string, input: WorkProjectDocumentCreateInput): Promise<WorkProjectDocument>;
+  updateProjectDocument?(
+    project: string,
+    document: string,
+    input: WorkProjectDocumentUpdateInput,
+  ): Promise<WorkProjectDocument>;
   listViews?(): Promise<WorkView[]>;
   getView?(name: string): Promise<WorkView>;
   saveView?(input: { name: string; filter: WorkItemFilter; sort?: WorkItemSort }): Promise<WorkView>;

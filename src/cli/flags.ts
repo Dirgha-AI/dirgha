@@ -329,6 +329,8 @@ const VALUE_FLAGS = new Set<string>([
   "start",
   "end",
   "target-date",
+  "health",
+  "content",
   "lead",
   "command",
   "add-label",

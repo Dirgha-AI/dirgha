@@ -14,7 +14,7 @@ existing TypeScript stack.
 | Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
 | Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
 | Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
-| Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
+| Projects | String field only | `work project create/list/show/update` with lead, lifecycle status, separate health, target date and progress; milestones, dated project updates, Markdown documents and explicit issue links |
 | Labels | String array | String array with add/remove/replace flags and label filters; no colour registry |
 | Priorities | 0–4 field | 0–4 with validation, sorting and filtering |
 | Assignees | String field | String field with filtering; no user registry or permissions |
@@ -36,7 +36,7 @@ diffed and committed:
 
 - `items.json` — `{ "version": 1, "items": [...] }` (backward compatible)
 - `cycles.json` — `{ "version": 1, "cycles": [...] }`
-- `projects.json` — `{ "version": 1, "projects": [...] }`
+- `projects.json` — `{ "version": 1, "projects": [...] }`; milestones, append-only project updates and Markdown documents are nested in each project
 - `views.json` — `{ "version": 1, "views": [...] }`
 - `activity.jsonl` — one activity entry per line
 - `plans/<item>.json` — plan artifacts written by `work start` / `work agent`
@@ -50,7 +50,20 @@ dirgha work list --query parser --label bug --sort priority --order asc
 dirgha work update local-1 --status in_progress --add-label urgent --message "picked up"
 dirgha work relate local-1 blocks local-2
 dirgha work cycle create --name "Sprint 1" --start 2026-12-20 --end 2027-01-02
-dirgha work project create --name Parser --lead salik --status started
+dirgha work project create --name Parser --lead salik --status started \
+  --health on_track --target-date 2027-01-15
+dirgha work project milestone create Parser --name "Recursive descent" --target-date 2027-01-08
+dirgha work project milestone update Parser milestone-1 --status completed
+dirgha work project milestone update Parser milestone-1 --target-date none
+dirgha work project post-update Parser --body "Parser passes the disabled-by-default corpus" --health at_risk
+dirgha work project updates Parser
+dirgha work project doc create Parser --title "Design" --content "## Scope"
+dirgha work project doc update Parser document-1 --content "## Scope\n\nLinear-like project parsing"
+dirgha work project doc show Parser document-1
+dirgha work project link Parser local-1
+dirgha work project show Parser
+dirgha work project unlink Parser local-1
+dirgha work project update Parser --target-date none --health none
 dirgha work view save "Salik bugs" --label bug --assignee salik --sort priority
 dirgha work view run "Salik bugs"
 dirgha work board
@@ -63,6 +76,23 @@ dirgha work close local-1 --message "shipped"
 ```
 
 `start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
+
+### Projects
+
+Project lifecycle status and reported health are independent. `--health`
+accepts `on_track`, `at_risk` or `off_track`; `project post-update` adds an
+append-only update and records any supplied health as the project's current
+health. Earlier updates keep their original health. Project and milestone
+`--target-date` accepts an ISO date, and `none` clears it on update.
+
+Milestones have their own `planned`, `in_progress`, `completed` or `canceled`
+status; completing one records `completedAt`. Documents are local Markdown
+records, not remote uploads. `work new --project`, `work update --project` and
+`work project link` assign issue membership; `project unlink` removes only the
+membership, not the issue or project. `project show` returns the project,
+progress, linked items, milestones, updates and documents. All commands accept
+`--json` for deterministic automation. Existing version-1 `projects.json`
+files do not require migration; absent collections read as empty arrays.
 
 ## Sync
 

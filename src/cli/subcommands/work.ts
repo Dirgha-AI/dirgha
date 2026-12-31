@@ -28,7 +28,8 @@
  *   dirgha work relate <id> <blocks|blocked_by|related|duplicate> <other>
  *                   [--remove] [--json]
  *   dirgha work cycle <create|list|current|show|close|add> ...
- *   dirgha work project <create|list|show|update> ...
+ *   dirgha work project <create|list|show|update|milestone> ...
+ *   dirgha work project <post-update|updates|doc|link|unlink> ...
  *   dirgha work view <save|list|show|run|delete> ...
  *   dirgha work board [filters] [--tui] [--json]
  *   dirgha work tui [filters]
@@ -57,6 +58,8 @@ import { getOrCreateAuditKeyPair } from '../../gateway/audit/audit-keypair.js';
 import type { Decision } from '../../modules/decisions.js';
 import {
   WORK_DECISION_VALUES,
+  PROJECT_HEALTH_VALUES,
+  PROJECT_MILESTONE_STATUSES,
   PROJECT_STATUSES,
   WORK_ITEM_STATUSES,
   WORK_SORT_FIELDS,
@@ -103,6 +106,7 @@ import {
   type WorkItemStatus,
   type WorkItemUpdateInput,
   type WorkProject,
+  type WorkProjectMilestone,
   type WorkRelationType,
 } from '../../work/index.js';
 
@@ -182,8 +186,21 @@ Commands:
   cycle list|current|show <id|name>|close <id|name>|add <item> --cycle <id|name>
   project create --name <name> [--description <d>] [--lead <who>]
           [--status planned|started|paused|completed|canceled]
-          [--target-date <iso>] [--json]
+          [--health on_track|at_risk|off_track] [--target-date <iso>] [--json]
   project list|show <id|name>|update <id|name> ...
+      Project health is separate from lifecycle status. --target-date none and
+      --health none clear the corresponding values on update.
+  project milestone create <project> --name <name> [--description <d>]
+          [--target-date <iso>] [--status planned|in_progress|completed|canceled]
+  project milestone list <project>|update <project> <milestone> ...
+  project post-update <project> --body <text> [--health on_track|at_risk|off_track]
+  project updates <project>
+      Append a project update and, when supplied, record its health as current.
+  project doc create <project> --title <title> [--content <markdown>]
+  project doc list <project>|show <project> <document>|update <project> <document> ...
+  project link|unlink <project> <item>
+      Link work items explicitly; show includes milestones, updates, documents,
+      linked items and progress. Documents store Markdown locally.
   view save <name> [filters] [--sort <field>] [--order asc|desc] [--json]
   view list|show <name>|run <name> [--limit N]|delete <name>
   board [filters] [--sort <field>] [--order asc|desc] [--tui] [--json]
@@ -270,6 +287,24 @@ function asProjectStatus(value: string | boolean | undefined): WorkProject['stat
   return value as WorkProject['status'];
 }
 
+function asProjectHealth(value: string | boolean | undefined): WorkProject['health'] | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (!PROJECT_HEALTH_VALUES.includes(value as NonNullable<WorkProject['health']>)) {
+    throw new Error(`Unknown project health '${value}'. Use ${PROJECT_HEALTH_VALUES.join(', ')}.`);
+  }
+  return value as WorkProject['health'];
+}
+
+function asProjectMilestoneStatus(
+  value: string | boolean | undefined,
+): WorkProjectMilestone['status'] | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (!PROJECT_MILESTONE_STATUSES.includes(value as WorkProjectMilestone['status'])) {
+    throw new Error(`Unknown milestone status '${value}'. Use ${PROJECT_MILESTONE_STATUSES.join(', ')}.`);
+  }
+  return value as WorkProjectMilestone['status'];
+}
+
 /** Collect every value for a repeatable value flag (`--name v`, `--name=v`). */
 function repeatedFlagValues(argv: readonly string[], name: string): string[] {
   const values: string[] = [];
@@ -340,6 +375,7 @@ function printProject(project: WorkProject, progress?: ReturnType<typeof project
   const suffix = progress ? `  ${progress.percent}% (${progress.done}/${progress.total})` : '';
   stdout.write(`${project.id}  ${project.name}  [${project.status}]${suffix}\n`);
   if (project.lead) stdout.write(`  lead: ${project.lead}\n`);
+  if (project.health) stdout.write(`  health: ${project.health}\n`);
   if (project.targetDate) stdout.write(`  target: ${project.targetDate}\n`);
   if (project.description) stdout.write(`  ${project.description}\n`);
 }
@@ -1029,6 +1065,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         : typeof flags.target === 'string'
           ? flags.target
           : undefined;
+    const updatedTargetDate = targetDate === 'none' ? null : targetDate;
+    const health = flags.health === 'none' ? undefined : asProjectHealth(flags.health);
     switch (sub) {
       case 'create': {
         const name = typeof flags.name === 'string' ? flags.name : rest[0];
@@ -1039,6 +1077,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           lead: typeof flags.lead === 'string' ? flags.lead : undefined,
           status: asProjectStatus(flags.status),
           targetDate,
+          health,
         });
         if (flags.json) stdout.write(`${JSON.stringify(project, null, 2)}\n`);
         else stdout.write(`Created ${project.id}: ${project.name} [${project.status}]\n`);
@@ -1059,9 +1098,32 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         const project = await provider.getProject(ref);
         const items = await provider.list({ project: project.name });
         const progress = projectProgress(items, project.name);
-        if (flags.json) stdout.write(`${JSON.stringify({ project, progress, items }, null, 2)}\n`);
-        else {
+        if (flags.json) {
+          stdout.write(
+            `${JSON.stringify(
+              {
+                project,
+                progress,
+                items,
+                milestones: project.milestones ?? [],
+                updates: project.updates ?? [],
+                documents: project.documents ?? [],
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
           printProject(project, progress);
+          for (const milestone of project.milestones ?? []) {
+            stdout.write(`  milestone ${milestone.id}: ${milestone.name} [${milestone.status}]${milestone.targetDate ? ` target=${milestone.targetDate}` : ''}\n`);
+          }
+          for (const update of project.updates ?? []) {
+            stdout.write(`  update ${update.id} (${update.createdAt}${update.health ? `, ${update.health}` : ''}): ${update.body}\n`);
+          }
+          for (const document of project.documents ?? []) {
+            stdout.write(`  document ${document.id}: ${document.title}\n`);
+          }
           for (const item of items) printItem(item);
         }
         return 0;
@@ -1074,14 +1136,178 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           ...(typeof flags.description === 'string' ? { description: flags.description } : {}),
           ...(typeof flags.lead === 'string' ? { lead: flags.lead } : {}),
           ...(flags.status !== undefined ? { status: asProjectStatus(flags.status) } : {}),
-          ...(targetDate !== undefined ? { targetDate } : {}),
+          ...(health !== undefined ? { health } : {}),
+          ...(flags.health === 'none' ? { health: null } : {}),
+          ...(updatedTargetDate !== undefined ? { targetDate: updatedTargetDate } : {}),
         });
         if (flags.json) stdout.write(`${JSON.stringify(project, null, 2)}\n`);
         else stdout.write(`Updated ${project.id}: ${project.name} [${project.status}]\n`);
         return 0;
       }
+      case 'milestone': {
+        if (!provider.listProjectMilestones || !provider.createProjectMilestone || !provider.updateProjectMilestone) {
+          throw new Error(
+            'Local provider does not expose project milestones. Rebuild Dirgha if the work project feature is out of date.',
+          );
+        }
+        const action = rest[0];
+        const projectRef = rest[1];
+        if (!projectRef) throw new Error(`work project milestone ${action ?? ''} requires a project id or name.`);
+        switch (action) {
+          case 'create': {
+            const name = typeof flags.name === 'string' ? flags.name : rest[2];
+            if (!name) throw new Error('work project milestone create requires --name <name>.');
+            const milestone = await provider.createProjectMilestone(projectRef, {
+              name,
+              description: typeof flags.description === 'string' ? flags.description : undefined,
+              status: asProjectMilestoneStatus(flags.status),
+              targetDate,
+            });
+            if (flags.json) stdout.write(`${JSON.stringify(milestone, null, 2)}\n`);
+            else stdout.write(`Created ${milestone.id}: ${milestone.name} [${milestone.status}]\n`);
+            return 0;
+          }
+          case 'list': {
+            const project = await provider.getProject(projectRef);
+            const milestones = await provider.listProjectMilestones(projectRef);
+            if (flags.json) stdout.write(`${JSON.stringify({ project: project.id, milestones }, null, 2)}\n`);
+            else if (milestones.length === 0) stdout.write(`No milestones in ${project.name}.\n`);
+            else {
+              for (const milestone of milestones) {
+                stdout.write(
+                  `${milestone.id}  ${milestone.name}  [${milestone.status}]${milestone.targetDate ? `  target=${milestone.targetDate}` : ''}\n`,
+                );
+              }
+            }
+            return 0;
+          }
+          case 'update': {
+            const milestoneRef = rest[2];
+            if (!milestoneRef) {
+              throw new Error('work project milestone update requires a project and milestone id or name.');
+            }
+            const milestone = await provider.updateProjectMilestone(projectRef, milestoneRef, {
+              ...(typeof flags.name === 'string' ? { name: flags.name } : {}),
+              ...(typeof flags.description === 'string' ? { description: flags.description } : {}),
+              ...(asProjectMilestoneStatus(flags.status) !== undefined
+                ? { status: asProjectMilestoneStatus(flags.status)! }
+                : {}),
+              ...(updatedTargetDate !== undefined ? { targetDate: updatedTargetDate } : {}),
+            });
+            if (flags.json) stdout.write(`${JSON.stringify(milestone, null, 2)}\n`);
+            else stdout.write(`Updated ${milestone.id}: ${milestone.name} [${milestone.status}]\n`);
+            return 0;
+          }
+          default:
+            throw new Error(`Unknown work project milestone command '${action ?? ''}'. Use create, list or update.`);
+        }
+      }
+      case 'post-update': {
+        if (!provider.createProjectUpdate) throw new Error('Local provider does not expose project updates.');
+        const projectRef = rest[0];
+        const body = typeof flags.body === 'string' ? flags.body : typeof flags.message === 'string' ? flags.message : undefined;
+        if (!projectRef || body === undefined) {
+          throw new Error('work project post-update requires a project and --body <text>.');
+        }
+        const update = await provider.createProjectUpdate(projectRef, { body, ...(health !== undefined ? { health } : {}) });
+        if (flags.json) stdout.write(`${JSON.stringify(update, null, 2)}\n`);
+        else stdout.write(`Posted ${update.id} to ${projectRef}${update.health ? ` [${update.health}]` : ''}\n`);
+        return 0;
+      }
+      case 'updates': {
+        if (!provider.listProjectUpdates) throw new Error('Local provider does not expose project updates.');
+        const projectRef = rest[0];
+        if (!projectRef) throw new Error('work project updates requires a project id or name.');
+        const project = await provider.getProject(projectRef);
+        const updates = await provider.listProjectUpdates(projectRef);
+        if (flags.json) stdout.write(`${JSON.stringify({ project: project.id, updates }, null, 2)}\n`);
+        else if (updates.length === 0) stdout.write(`No updates in ${project.name}.\n`);
+        else {
+          for (const update of updates) {
+            stdout.write(
+              `${update.id}  ${update.createdAt}  ${update.author}${update.health ? `  [${update.health}]` : ''}\n  ${update.body}\n`,
+            );
+          }
+        }
+        return 0;
+      }
+      case 'doc':
+      case 'document': {
+        if (
+          !provider.listProjectDocuments ||
+          !provider.getProjectDocument ||
+          !provider.createProjectDocument ||
+          !provider.updateProjectDocument
+        ) {
+          throw new Error('Local provider does not expose project documents.');
+        }
+        const action = rest[0];
+        const projectRef = rest[1];
+        if (!projectRef) throw new Error(`work project doc ${action ?? ''} requires a project id or name.`);
+        const content = typeof flags.content === 'string' ? flags.content : typeof flags.body === 'string' ? flags.body : undefined;
+        switch (action) {
+          case 'create': {
+            const title = typeof flags.title === 'string' ? flags.title : rest[2];
+            if (!title) throw new Error('work project doc create requires a project and --title <title>.');
+            const document = await provider.createProjectDocument(projectRef, { title, ...(content !== undefined ? { content } : {}) });
+            if (flags.json) stdout.write(`${JSON.stringify(document, null, 2)}\n`);
+            else stdout.write(`Created ${document.id}: ${document.title}\n`);
+            return 0;
+          }
+          case 'list': {
+            const project = await provider.getProject(projectRef);
+            const documents = await provider.listProjectDocuments(projectRef);
+            if (flags.json) stdout.write(`${JSON.stringify({ project: project.id, documents }, null, 2)}\n`);
+            else if (documents.length === 0) stdout.write(`No documents in ${project.name}.\n`);
+            else for (const document of documents) stdout.write(`${document.id}  ${document.title}\n`);
+            return 0;
+          }
+          case 'show': {
+            const documentRef = rest[2];
+            if (!documentRef) throw new Error('work project doc show requires a project and document id or title.');
+            const document = await provider.getProjectDocument(projectRef, documentRef);
+            if (flags.json) stdout.write(`${JSON.stringify(document, null, 2)}\n`);
+            else {
+              stdout.write(`${document.id}  ${document.title}  ${document.author}  ${document.createdAt}\n`);
+              if (document.content) stdout.write(`${document.content}\n`);
+            }
+            return 0;
+          }
+          case 'update': {
+            const documentRef = rest[2];
+            if (!documentRef) throw new Error('work project doc update requires a project and document id or title.');
+            const document = await provider.updateProjectDocument(projectRef, documentRef, {
+              ...(typeof flags.title === 'string' ? { title: flags.title } : {}),
+              ...(content !== undefined ? { content } : {}),
+            });
+            if (flags.json) stdout.write(`${JSON.stringify(document, null, 2)}\n`);
+            else stdout.write(`Updated ${document.id}: ${document.title}\n`);
+            return 0;
+          }
+          default:
+            throw new Error(`Unknown work project doc command '${action ?? ''}'. Use create, list, show or update.`);
+        }
+      }
+      case 'link':
+      case 'unlink': {
+        const projectRef = rest[0];
+        const itemRef = rest[1];
+        if (!projectRef || !itemRef) throw new Error(`work project ${sub} requires a project and work item id.`);
+        const project = await provider.getProject(projectRef);
+        const item = await provider.get(itemRef);
+        const linked = (item.project ?? '').toLowerCase() === project.name.toLowerCase();
+        if (sub === 'unlink' && !linked) {
+          throw new Error(`Work item '${item.id}' is not linked to project '${project.name}'.`);
+        }
+        const updated = await provider.update(item.id, { project: sub === 'link' ? project.name : '' });
+        if (flags.json) stdout.write(`${JSON.stringify(updated, null, 2)}\n`);
+        else stdout.write(`${sub === 'link' ? 'Linked' : 'Unlinked'} ${updated.id} ${sub === 'link' ? 'to' : 'from'} ${project.name}.\n`);
+        return 0;
+      }
       default:
-        throw new Error(`Unknown work project command '${sub ?? ''}'. Use create, list, show or update.`);
+        throw new Error(
+          `Unknown work project command '${sub ?? ''}'. Use create, list, show, update, milestone, post-update, updates, doc, link or unlink.`,
+        );
     }
   }
 
@@ -1411,6 +1637,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           'items',
           'cycles',
           'projects',
+          'project-milestones',
+          'project-updates',
+          'project-documents',
           'relations',
           'sub-items',
           'comments',

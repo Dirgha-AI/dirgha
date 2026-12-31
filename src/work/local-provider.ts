@@ -7,7 +7,7 @@
  *
  *   items.json     work items (version 1, backward compatible)
  *   cycles.json    cycles / sprints
- *   projects.json  projects with lead, status and target date
+ *   projects.json  projects, milestones, updates, health and documents
  *   views.json     saved filters and sorts
  *   activity.jsonl append-only activity log
  *
@@ -32,6 +32,16 @@ import {
   type WorkItemUpdateInput,
   type WorkProject,
   type WorkProjectCreateInput,
+  type WorkProjectDocument,
+  type WorkProjectDocumentCreateInput,
+  type WorkProjectDocumentUpdateInput,
+  type WorkProjectHealth,
+  type WorkProjectMilestone,
+  type WorkProjectMilestoneCreateInput,
+  type WorkProjectMilestoneStatus,
+  type WorkProjectMilestoneUpdateInput,
+  type WorkProjectUpdate,
+  type WorkProjectUpdateCreateInput,
   type WorkProjectUpdateInput,
   type WorkRelation,
   type WorkRelationType,
@@ -189,8 +199,8 @@ function assertStatus(status: string): asserts status is WorkItemStatus {
   }
 }
 
-function assertDate(name: string, value: string | undefined): void {
-  if (value === undefined) return;
+function assertDate(name: string, value: string | null | undefined): void {
+  if (value === undefined || value === null) return;
   if (Number.isNaN(Date.parse(value))) {
     throw new WorkItemError(`--${name} must be an ISO date (got '${value}').`);
   }
@@ -247,6 +257,44 @@ function wouldCreateParentCycle(items: WorkItem[], itemIndex: number, parentInde
     cursor = next >= 0 ? next : undefined;
   }
   return false;
+}
+
+function assertProjectHealth(health: string): asserts health is WorkProjectHealth {
+  if (!PROJECT_HEALTH_VALUES.includes(health as WorkProjectHealth)) {
+    throw new WorkItemError(`Unknown project health '${health}'. Use ${PROJECT_HEALTH_VALUES.join(', ')}.`);
+  }
+}
+
+function assertMilestoneStatus(status: string): asserts status is WorkProjectMilestoneStatus {
+  if (!PROJECT_MILESTONE_STATUSES.includes(status as WorkProjectMilestoneStatus)) {
+    throw new WorkItemError(`Unknown milestone status '${status}'. Use ${PROJECT_MILESTONE_STATUSES.join(', ')}.`);
+  }
+}
+
+function assertProjectDate(value: string | null | undefined): void {
+  if (value === undefined || value === null) return;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00.000Z`) : undefined;
+  if (
+    date === undefined ||
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value
+  ) {
+    throw new WorkItemError(`Project target date must be an ISO calendar date (YYYY-MM-DD; got '${value}').`);
+  }
+}
+
+function findProjectMilestone(project: WorkProject, ref: string): WorkProjectMilestone | undefined {
+  const wanted = ref.trim().toLowerCase();
+  return (project.milestones ?? []).find(
+    (milestone) => milestone.id.toLowerCase() === wanted || milestone.name.toLowerCase() === wanted,
+  );
+}
+
+function findProjectDocument(project: WorkProject, ref: string): WorkProjectDocument | undefined {
+  const wanted = ref.trim().toLowerCase();
+  return (project.documents ?? []).find(
+    (document) => document.id.toLowerCase() === wanted || document.title.toLowerCase() === wanted,
+  );
 }
 
 export function createLocalProvider(options: LocalProviderOptions): WorkItemProvider {
@@ -763,6 +811,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         throw new WorkItemError(`Unknown project status '${status}'. Use ${PROJECT_STATUSES.join(', ')}.`);
       }
       assertDate('target', input.targetDate);
+      assertProjectDate(input.targetDate);
+      if (input.health !== undefined) assertProjectHealth(input.health);
       const data = await loadProjects();
       const { id } = nextNumberedId('project', data.projects.map((project) => project.id));
       const timestamp = now().toISOString();
@@ -773,11 +823,13 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         lead: input.lead,
         status,
         targetDate: input.targetDate,
+        health: input.health,
         createdAt: timestamp,
         updatedAt: timestamp,
       };
       data.projects.push(project);
       await writeFileAtomic(projectsPath, data);
+      await appendActivity({ item: project.id, type: 'project_created', detail: project.name });
       return project;
     },
 
@@ -793,15 +845,24 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         throw new WorkItemError(`Unknown project status '${input.status}'. Use ${PROJECT_STATUSES.join(', ')}.`);
       }
       assertDate('target', input.targetDate);
+      assertProjectDate(input.targetDate);
+      if (input.health !== undefined && input.health !== null) assertProjectHealth(input.health);
       const updated: WorkProject = {
         ...current,
         ...(input.name !== undefined ? { name: input.name.trim() } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.lead !== undefined ? { lead: input.lead } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
-        ...(input.targetDate !== undefined ? { targetDate: input.targetDate } : {}),
         updatedAt: now().toISOString(),
       };
+      if (input.targetDate !== undefined) {
+        if (input.targetDate === null || input.targetDate.trim() === '') delete updated.targetDate;
+        else updated.targetDate = input.targetDate;
+      }
+      if (input.health !== undefined) {
+        if (input.health === null) delete updated.health;
+        else updated.health = input.health;
+      }
       if (!updated.name) throw new WorkItemError('Project name is required.');
       const oldName = current.name;
       data.projects[index] = updated;
@@ -819,6 +880,241 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         }
         if (changed) await writeFileAtomic(path, itemsData);
       }
+      await appendActivity({ item: updated.id, type: 'project_updated', detail: updated.name });
+      return updated;
+    },
+
+    async listProjectMilestones(idOrName: string): Promise<WorkProjectMilestone[]> {
+      const project = await provider.getProject!(idOrName);
+      return [...(project.milestones ?? [])];
+    },
+
+    async createProjectMilestone(
+      idOrName: string,
+      input: WorkProjectMilestoneCreateInput,
+    ): Promise<WorkProjectMilestone> {
+      if (!input.name || !input.name.trim()) throw new WorkItemError('Milestone name is required.');
+      const status = input.status ?? 'planned';
+      assertDate('target', input.targetDate);
+      assertProjectDate(input.targetDate);
+      assertMilestoneStatus(status);
+      const data = await loadProjects();
+      const wanted = idOrName.trim().toLowerCase();
+      const index = data.projects.findIndex(
+        (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+      );
+      if (index < 0) throw new WorkItemError(`Project '${idOrName}' not found in ${projectsPath}.`);
+      const project = data.projects[index]!;
+      const { id } = nextNumberedId(
+        'milestone',
+        data.projects.flatMap((entry) => (entry.milestones ?? []).map((milestone) => milestone.id)),
+      );
+      const timestamp = now().toISOString();
+      const milestone: WorkProjectMilestone = {
+        id,
+        name: input.name.trim(),
+        description: input.description,
+        status,
+        targetDate: input.targetDate,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        ...(status === 'completed' ? { completedAt: timestamp } : {}),
+      };
+      data.projects[index] = {
+        ...project,
+        milestones: [...(project.milestones ?? []), milestone],
+        updatedAt: timestamp,
+      };
+      await writeFileAtomic(projectsPath, data);
+      await appendActivity({
+        item: project.id,
+        type: 'milestone_created',
+        detail: milestone.name,
+        data: { milestone: milestone.id },
+      });
+      return milestone;
+    },
+
+    async updateProjectMilestone(
+      idOrName: string,
+      milestoneRef: string,
+      input: WorkProjectMilestoneUpdateInput,
+    ): Promise<WorkProjectMilestone> {
+      assertDate('target', input.targetDate);
+      assertProjectDate(input.targetDate);
+      if (input.status !== undefined) assertMilestoneStatus(input.status);
+      const data = await loadProjects();
+      const wanted = idOrName.trim().toLowerCase();
+      const projectIndex = data.projects.findIndex(
+        (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+      );
+      if (projectIndex < 0) throw new WorkItemError(`Project '${idOrName}' not found in ${projectsPath}.`);
+      const project = data.projects[projectIndex]!;
+      const current = findProjectMilestone(project, milestoneRef);
+      if (!current) {
+        throw new WorkItemError(`Milestone '${milestoneRef}' not found in project '${project.name}'.`);
+      }
+      if (input.name !== undefined && !input.name.trim()) throw new WorkItemError('Milestone name is required.');
+      const timestamp = now().toISOString();
+      const updated: WorkProjectMilestone = {
+        ...current,
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        updatedAt: timestamp,
+      };
+      if (input.targetDate !== undefined) {
+        if (input.targetDate === null || input.targetDate.trim() === '') delete updated.targetDate;
+        else updated.targetDate = input.targetDate;
+      }
+      if (input.status === 'completed') updated.completedAt = current.completedAt ?? timestamp;
+      else if (input.status !== undefined) delete updated.completedAt;
+      const milestones = (project.milestones ?? []).map((milestone) =>
+        milestone.id === current.id ? updated : milestone,
+      );
+      data.projects[projectIndex] = { ...project, milestones, updatedAt: timestamp };
+      await writeFileAtomic(projectsPath, data);
+      await appendActivity({
+        item: project.id,
+        type: 'milestone_updated',
+        detail: updated.name,
+        data: { milestone: updated.id, status: updated.status },
+      });
+      return updated;
+    },
+
+    async listProjectUpdates(idOrName: string): Promise<WorkProjectUpdate[]> {
+      const project = await provider.getProject!(idOrName);
+      return [...(project.updates ?? [])];
+    },
+
+    async createProjectUpdate(idOrName: string, input: WorkProjectUpdateCreateInput): Promise<WorkProjectUpdate> {
+      if (!input.body || !input.body.trim()) throw new WorkItemError('Project update body is required.');
+      if (input.health !== undefined) assertProjectHealth(input.health);
+      const data = await loadProjects();
+      const wanted = idOrName.trim().toLowerCase();
+      const projectIndex = data.projects.findIndex(
+        (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+      );
+      if (projectIndex < 0) throw new WorkItemError(`Project '${idOrName}' not found in ${projectsPath}.`);
+      const project = data.projects[projectIndex]!;
+      const { id } = nextNumberedId(
+        'project-update',
+        data.projects.flatMap((entry) => (entry.updates ?? []).map((update) => update.id)),
+      );
+      const timestamp = now().toISOString();
+      const update: WorkProjectUpdate = {
+        id,
+        body: input.body.trim(),
+        ...(input.health !== undefined ? { health: input.health } : {}),
+        author: actor,
+        createdAt: timestamp,
+      };
+      data.projects[projectIndex] = {
+        ...project,
+        ...(input.health !== undefined ? { health: input.health } : {}),
+        updates: [...(project.updates ?? []), update],
+        updatedAt: timestamp,
+      };
+      await writeFileAtomic(projectsPath, data);
+      await appendActivity({
+        item: project.id,
+        type: 'project_update_posted',
+        detail: update.body,
+        data: { update: update.id, ...(update.health !== undefined ? { health: update.health } : {}) },
+      });
+      return update;
+    },
+
+    async listProjectDocuments(idOrName: string): Promise<WorkProjectDocument[]> {
+      const project = await provider.getProject!(idOrName);
+      return [...(project.documents ?? [])];
+    },
+
+    async getProjectDocument(idOrName: string, documentRef: string): Promise<WorkProjectDocument> {
+      const project = await provider.getProject!(idOrName);
+      const document = findProjectDocument(project, documentRef);
+      if (!document) {
+        throw new WorkItemError(`Document '${documentRef}' not found in project '${project.name}'.`);
+      }
+      return document;
+    },
+
+    async createProjectDocument(
+      idOrName: string,
+      input: WorkProjectDocumentCreateInput,
+    ): Promise<WorkProjectDocument> {
+      if (!input.title || !input.title.trim()) throw new WorkItemError('Document title is required.');
+      const data = await loadProjects();
+      const wanted = idOrName.trim().toLowerCase();
+      const projectIndex = data.projects.findIndex(
+        (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+      );
+      if (projectIndex < 0) throw new WorkItemError(`Project '${idOrName}' not found in ${projectsPath}.`);
+      const project = data.projects[projectIndex]!;
+      const { id } = nextNumberedId(
+        'document',
+        data.projects.flatMap((entry) => (entry.documents ?? []).map((document) => document.id)),
+      );
+      const timestamp = now().toISOString();
+      const document: WorkProjectDocument = {
+        id,
+        title: input.title.trim(),
+        content: input.content ?? '',
+        author: actor,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      data.projects[projectIndex] = {
+        ...project,
+        documents: [...(project.documents ?? []), document],
+        updatedAt: timestamp,
+      };
+      await writeFileAtomic(projectsPath, data);
+      await appendActivity({
+        item: project.id,
+        type: 'document_created',
+        detail: document.title,
+        data: { document: document.id },
+      });
+      return document;
+    },
+
+    async updateProjectDocument(
+      idOrName: string,
+      documentRef: string,
+      input: WorkProjectDocumentUpdateInput,
+    ): Promise<WorkProjectDocument> {
+      if (input.title !== undefined && !input.title.trim()) throw new WorkItemError('Document title is required.');
+      const data = await loadProjects();
+      const wanted = idOrName.trim().toLowerCase();
+      const projectIndex = data.projects.findIndex(
+        (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+      );
+      if (projectIndex < 0) throw new WorkItemError(`Project '${idOrName}' not found in ${projectsPath}.`);
+      const project = data.projects[projectIndex]!;
+      const current = findProjectDocument(project, documentRef);
+      if (!current) {
+        throw new WorkItemError(`Document '${documentRef}' not found in project '${project.name}'.`);
+      }
+      const timestamp = now().toISOString();
+      const updated: WorkProjectDocument = {
+        ...current,
+        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.content !== undefined ? { content: input.content } : {}),
+        updatedAt: timestamp,
+      };
+      const documents = (project.documents ?? []).map((document) =>
+        document.id === current.id ? updated : document,
+      );
+      data.projects[projectIndex] = { ...project, documents, updatedAt: timestamp };
+      await writeFileAtomic(projectsPath, data);
+      await appendActivity({
+        item: project.id,
+        type: 'document_updated',
+        detail: updated.title,
+        data: { document: updated.id },
+      });
       return updated;
     },
 
@@ -891,6 +1187,15 @@ export const PROJECT_STATUSES: readonly WorkProject['status'][] = [
   'planned',
   'started',
   'paused',
+  'completed',
+  'canceled',
+];
+
+export const PROJECT_HEALTH_VALUES: readonly WorkProjectHealth[] = ['on_track', 'at_risk', 'off_track'];
+
+export const PROJECT_MILESTONE_STATUSES: readonly WorkProjectMilestoneStatus[] = [
+  'planned',
+  'in_progress',
   'completed',
   'canceled',
 ];
