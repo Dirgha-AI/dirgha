@@ -668,6 +668,12 @@
   from source. The root README names it as a private, source-only package.
   `scripts/docs-truth-sdk.test.mjs` guards both claims and that README SDK
   links resolve.
+- **Desktop: "Trust folder" is recorded locally first and survives an App Server failure (audit row 11, S1).**
+  Trusting a folder now writes the decision to local storage and marks the
+  project trusted before the `project/update` round-trip; if the server call
+  fails the folder stays trusted (the server copy syncs on the next trusted
+  call) and the composer hint reads "Trusted — start the service to continue."
+  Local trust is overlaid on later `project/list` results.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
