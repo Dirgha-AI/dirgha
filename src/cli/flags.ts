@@ -457,6 +457,7 @@ const VALUE_FLAGS = new Set<string>([
   "image-digest",
   "master-key-env",
   "master-key-secret",
+  "project-id",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

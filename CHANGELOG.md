@@ -14,6 +14,25 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha deploy --target gcp --render`: GKE plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
+  `gcp` is now a module target: the plan lists the GKE resources (VPC and
+  subnet with `pods`/`services` ranges, Cloud Router + NAT, private GKE
+  cluster with workload identity and PD CSI, Secret Manager master key,
+  `<cluster>-pd` StorageClass, Helm release) and `--render` writes the same
+  two stages as AWS: `cluster/` calls `deploy/terraform/gcp-gke` with
+  `provider "google"`, and `release/` reads the applied cluster with
+  `data "google_container_cluster"` + `data "google_client_config"`, reads the
+  master key from Secret Manager
+  (`data "google_secret_manager_secret_version"`) unless `--master-key-secret`
+  names a pre-created Kubernetes Secret, and calls `dirgha-release` once with
+  `pd.csi.storage.gke.io` and `<cluster>-pd`. New `--project-id` flag (gcp
+  only; empty uses the provider default). `--master-key-env` writes the key to
+  `cluster/terraform.tfvars` with mode 0600 (the cluster stage stores it in
+  Secret Manager); `--master-key-secret` renders
+  `create_master_key_secret = false` and `existing_master_key_secret`. Docs:
+  `docs/deploy/multi-cloud.md` §1–§4, `deploy/terraform/gcp-gke/README.md`,
+  `deploy/README.md`. Tests: `src/cli/subcommands/__tests__/deploy.test.ts`
+  (30 cases).
 - **GCP GKE cluster Terraform module (`deploy/terraform/gcp-gke/`).**
   Creates the VPC, node subnet with `pods`/`services` secondary ranges, Cloud
   Router + NAT, a private GKE Standard cluster (release channel, workload

@@ -7,6 +7,7 @@ import { deploySubcommand } from "../deploy.js";
 import {
   buildDeployPlan,
   renderAwsTerraformRoot,
+  renderGcpTerraformRoot,
   resolveAwsModuleSource,
   resolveDeployRequest,
   resolveModuleSource,
@@ -46,6 +47,7 @@ describe("deploy request validation", () => {
       masterKeyEnv: null,
       existingNamespace: false,
       profile: "enterprise",
+      projectId: "",
     });
   });
 
@@ -88,6 +90,17 @@ describe("deploy request validation", () => {
     expect(secret.ok).toBe(true);
     if (secret.ok) expect(secret.request.existingNamespace).toBe(true);
   });
+
+  it("validates --project-id for the gcp target only", () => {
+    const gcp = resolveDeployRequest({ target: "gcp", projectId: "dirgha-prod-123", cwd: "/tmp" });
+    expect(gcp.ok).toBe(true);
+    if (gcp.ok) expect(gcp.request.projectId).toBe("dirgha-prod-123");
+    expect(resolveDeployRequest({ target: "gcp", projectId: "Bad_Project", cwd: "/tmp" }).ok).toBe(false);
+    expect(resolveDeployRequest({ target: "gcp", projectId: "abc", cwd: "/tmp" }).ok).toBe(false);
+    const wrongTarget = resolveDeployRequest({ target: "aws", projectId: "dirgha-prod-123", cwd: "/tmp" });
+    expect(wrongTarget.ok).toBe(false);
+    if (!wrongTarget.ok) expect(wrongTarget.error).toContain("only applies to --target gcp");
+  });
 });
 
 describe("deploy plan", () => {
@@ -128,14 +141,32 @@ describe("deploy plan", () => {
     expect(buildDeployPlan(r.request).release.masterKey).toBe("secret");
   });
 
-  it("marks gcp, azure and cerebrium as not-yet-modules", () => {
-    for (const target of ["gcp", "azure"]) {
-      const r = resolveDeployRequest({ target, cwd: "/tmp" });
-      if (!r.ok) throw new Error(r.error);
-      const plan = buildDeployPlan(r.request);
-      expect(plan.status).toBe("roadmap");
-      expect(plan.terraform).toBeNull();
-    }
+  it("plans the gcp GKE target around the shared release module", () => {
+    const r = resolveDeployRequest({ target: "gcp", projectId: "dirgha-prod-123", imageDigest: DIGEST, cwd: "/tmp" });
+    if (!r.ok) throw new Error(r.error);
+    const plan = buildDeployPlan(r.request);
+    expect(plan.status).toBe("module");
+    expect(plan.terraform?.modules).toEqual([
+      "deploy/terraform/gcp-gke",
+      "deploy/terraform/dirgha-release",
+    ]);
+    expect(plan.terraform?.stages).toEqual(["cluster", "release"]);
+    const resources = plan.resources.join("\n");
+    expect(resources).toContain("helm_release: dirgha");
+    expect(resources).toContain("storageclass: dirgha-pd");
+    expect(resources).toContain("Secret Manager");
+    expect(resources).toContain("gce_persistent_disk_csi_driver");
+    expect(plan.warnings.join("\n")).toContain("terraform apply creates billable Google Cloud resources");
+    expect(plan.steps[0]!.command).toContain("--project-id dirgha-prod-123");
+    expect(plan.steps[0]!.command).toContain(`--image-digest ${DIGEST}`);
+  });
+
+  it("marks azure and cerebrium as not-yet-modules", () => {
+    const azure = resolveDeployRequest({ target: "azure", cwd: "/tmp" });
+    if (!azure.ok) throw new Error(azure.error);
+    const aplan = buildDeployPlan(azure.request);
+    expect(aplan.status).toBe("roadmap");
+    expect(aplan.terraform).toBeNull();
     const c = resolveDeployRequest({ target: "cerebrium", cwd: "/tmp" });
     if (!c.ok) throw new Error(c.error);
     const cplan = buildDeployPlan(c.request);
@@ -222,6 +253,77 @@ describe("terraform root rendering", () => {
     );
   });
 
+  it("renders a GCP two-stage root: GKE cluster, then release reading Secret Manager", async () => {
+    const r = resolveDeployRequest({
+      target: "gcp",
+      clusterName: "dirgha-prod",
+      region: "europe-west1",
+      projectId: "dirgha-prod-123",
+      imageDigest: DIGEST,
+      masterKeyEnv: "DIRGHA_TEST_KEY",
+      cwd: "/tmp",
+    });
+    if (!r.ok) throw new Error(r.error);
+    const files = renderGcpTerraformRoot(r.request, {
+      clusterSource: "../../deploy/terraform/gcp-gke",
+      releaseSource: "../../deploy/terraform/dirgha-release",
+      masterKey: "0123456789abcdef0123456789abcdef",
+    });
+    const byName = Object.fromEntries(files.map((f) => [f.name, f.content]));
+    expect(Object.keys(byName).sort()).toEqual([
+      "README.md",
+      "cluster/main.tf",
+      "cluster/terraform.tfvars",
+      "cluster/variables.tf",
+      "release/main.tf",
+      "release/terraform.tfvars",
+      "release/variables.tf",
+    ]);
+    const cluster = byName["cluster/main.tf"];
+    expect(cluster).toContain('source = "../../deploy/terraform/gcp-gke"');
+    expect(cluster).toContain('provider "google"');
+    expect(cluster).not.toContain("helm");
+    expect(byName["cluster/terraform.tfvars"]).toContain('project_id               = "dirgha-prod-123"');
+    expect(byName["cluster/terraform.tfvars"]).toContain("create_master_key_secret = true");
+    expect(byName["cluster/terraform.tfvars"]).toContain('master_key = "0123456789abcdef0123456789abcdef"');
+    expect(files.find((f) => f.name === "cluster/terraform.tfvars")?.mode).toBe(0o600);
+    expect(byName["cluster/variables.tf"]).toContain('variable "master_key"');
+    const release = byName["release/main.tf"];
+    expect(release).toContain('source = "../../deploy/terraform/dirgha-release"');
+    expect(release).toContain('data "google_container_cluster" "dirgha"');
+    expect(release).toContain('data "google_client_config" "current"');
+    expect(release).toContain('data "google_secret_manager_secret_version" "master_key"');
+    expect(release).toContain("pd.csi.storage.gke.io");
+    expect(release).toContain('storage_class_name  = "\${var.cluster_name}-pd"');
+    expect(release).toContain('provider "kubernetes"');
+    expect(release).toContain('provider "helm"');
+    expect(release).not.toContain("module.cluster");
+    expect(byName["release/terraform.tfvars"]).toContain('project_id             = "dirgha-prod-123"');
+    expect(byName["release/terraform.tfvars"]).toContain(DIGEST);
+    expect(byName["release/terraform.tfvars"]).not.toContain("0123456789abcdef0123456789abcdef");
+    expect(byName["README.md"]).toContain("cd cluster");
+    expect(byName["README.md"]).toContain("cd ../release");
+  });
+
+  it("renders a pre-existing GCP master-key Secret without creating a Secret Manager secret", async () => {
+    const r = resolveDeployRequest({
+      target: "gcp",
+      imageDigest: DIGEST,
+      masterKeySecret: "dirgha-master-key",
+      cwd: "/tmp",
+    });
+    if (!r.ok) throw new Error(r.error);
+    const files = renderGcpTerraformRoot(r.request, {
+      clusterSource: "./gcp-gke",
+      releaseSource: "./dirgha-release",
+    });
+    const byName = Object.fromEntries(files.map((f) => [f.name, f.content]));
+    expect(byName["cluster/terraform.tfvars"]).toContain("create_master_key_secret = false");
+    expect(byName["cluster/terraform.tfvars"]).toContain("master_key = null");
+    expect(byName["release/terraform.tfvars"]).toContain('existing_master_key_secret = "dirgha-master-key"');
+    expect(byName["release/terraform.tfvars"]).toContain("create_namespace       = false");
+  });
+
   it("writes a master key from the environment into tfvars with mode 0600 and escapes HCL templates", async () => {
     const request = await awsRequest({ masterKeyEnv: "DIRGHA_TEST_KEY", imageDigest: DIGEST });
     const files = renderAwsTerraformRoot(request, {
@@ -303,6 +405,44 @@ describe("dirgha deploy subcommand", () => {
     expect(release).toContain('source = "../../deploy/terraform/dirgha-release"');
     expect(existsSync(resolve(outDir, "cluster", "../../deploy/terraform/aws-eks"))).toBe(true);
     expect(existsSync(resolve(outDir, "release", "../../deploy/terraform/dirgha-release"))).toBe(true);
+  });
+
+  it("renders the gcp root into --out with the gcp-gke module and a private master key", async () => {
+    const dir = await workdir();
+    await mkdir(join(dir, "deploy", "terraform", "gcp-gke"), { recursive: true });
+    await mkdir(join(dir, "deploy", "terraform", "dirgha-release"), { recursive: true });
+    const outDir = join(dir, "out");
+    process.env.DIRGHA_TEST_MASTER_KEY = "0123456789abcdef0123456789abcdef";
+    try {
+      const { code, out } = await capture(() =>
+        deploySubcommand.run(
+          [
+            "--target", "gcp", "--render", "--out", outDir,
+            "--project-id", "dirgha-prod-123", "--image-digest", DIGEST,
+            "--master-key-env", "DIRGHA_TEST_MASTER_KEY", "--json",
+          ],
+          { cwd: dir },
+        ),
+      );
+      expect(code).toBe(0);
+      expect(out).not.toContain("0123456789abcdef0123456789abcdef");
+      const env = JSON.parse(out) as { ok: boolean; data: { rendered: string[]; terraform: { modules: string[] } } };
+      expect(env.ok).toBe(true);
+      expect(env.data.terraform.modules).toEqual(["deploy/terraform/gcp-gke", "deploy/terraform/dirgha-release"]);
+      const cluster = await readFile(join(outDir, "cluster", "main.tf"), "utf8");
+      expect(cluster).toContain('source = "../../deploy/terraform/gcp-gke"');
+      const release = await readFile(join(outDir, "release", "main.tf"), "utf8");
+      expect(release).toContain('source = "../../deploy/terraform/dirgha-release"');
+      expect(release).toContain("data.google_secret_manager_secret_version.master_key[0].secret_data");
+      const tfvars = await readFile(join(outDir, "release", "terraform.tfvars"), "utf8");
+      expect(tfvars).toContain('project_id             = "dirgha-prod-123"');
+      if (process.platform !== "win32") {
+        const info = await stat(join(outDir, "cluster", "terraform.tfvars"));
+        expect(info.mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      delete process.env.DIRGHA_TEST_MASTER_KEY;
+    }
   });
 
   it("refuses to overwrite an existing render directory unless --force is passed", async () => {
@@ -412,11 +552,11 @@ describe("dirgha deploy subcommand", () => {
     expect(missing.code).toBe(2);
     expect(JSON.parse(missing.out).error.code).toBe("INVALID_ARGUMENT");
 
-    const gcp = await capture(() =>
-      deploySubcommand.run(["--target", "gcp", "--render", "--json"], { cwd: dir }),
+    const azure = await capture(() =>
+      deploySubcommand.run(["--target", "azure", "--render", "--json"], { cwd: dir }),
     );
-    expect(gcp.code).toBe(2);
-    expect(JSON.parse(gcp.out).error.message).toContain("no Terraform module");
+    expect(azure.code).toBe(2);
+    expect(JSON.parse(azure.out).error.message).toContain("no Terraform module");
   });
 
   it.skipIf(process.platform === "win32")(
