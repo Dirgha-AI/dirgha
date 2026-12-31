@@ -14,6 +14,52 @@
 ## [Unreleased]
 
 ### Added
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
+- **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
+  `dirgha pr review --import=<sarif|json>` merges external findings with tool
+  attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
+  touches and failing closed on malformed input (`src/pr/import-findings.ts`).
+  `--triage F1=dismissed,...` moves findings between `open`, `resolved`,
+  `dismissed` and `acknowledged` (`src/pr/triage.ts`); only open high/critical
+  findings fail the merge gate and count toward `open_high` in the signed
+  `pr.review` receipt, and artifact summaries gain `byTriage`.
+  `scorePrRisk` (`src/pr/risk.ts`) scores risk deterministically from changed
+  paths and labels; `dirgha merge check --risk auto` (default) uses that tier
+  and records `risk` in the `pr.merge.decision` receipt. `--observe` runs the
+  auto-approval rules (low risk, no open high/critical findings, green checks,
+  ≤ 10 files and ≤ 400 changed lines) and records `would_auto_approve` and each
+  rule in the receipt without changing the verdict. Docs:
+  `docs/pr-stack-review.md`; tests: `src/pr/__tests__/risk.test.ts`,
+  `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
+  `src/merge/__tests__/auto-approve.test.ts`,
+  `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

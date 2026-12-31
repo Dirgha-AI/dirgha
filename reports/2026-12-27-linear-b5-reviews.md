@@ -75,48 +75,58 @@ reused instead. No unrelated user files were deleted.
 
 ## Tests and evidence
 
-Focused offline tests cover the submit helper, existing review/diff behavior,
-merge-gate semantics and the public CLI with injected git/forge runners:
+Offline tests cover the atomic submit helper, existing review/diff behavior,
+merge-gate semantics, MCP workflow output, flag parsing and the public CLI with
+injected git/forge runners. The final relevant suite after integrating
+`origin/main` at `72052ca4`:
 
 ```bash
-/data/home/dirgha/node_modules/.bin/vitest run --config .local-b5-vitest.config.ts \
-  --pool=threads --maxWorkers=1 --no-file-parallelism --no-isolate --silent=true
+TMPDIR=.local-b5-validation-tmp \
+NODE_OPTIONS=--max-old-space-size=512 \
+/data/home/dirgha/node_modules/.bin/vitest run \
+  --config .local-b5-vitest.config.ts --pool=threads --maxWorkers=1 \
+  --no-file-parallelism --silent=true \
+  src/pr src/merge src/mcp src/cli/subcommands src/cli/__tests__/flags.test.ts
 ```
 
-`src/pr/__tests__/review-submit.test.ts` checks dry-run call counts, payload
-commit/event/comment binding, attribution, endpoints and enterprise hosts,
-malformed/mismatched/forged metadata refused before POST, forge errors and
-cleanup of the process-private request body.
-`src/cli/subcommands/__tests__/pr-review-submit.test.ts` runs the public CLI:
-legacy single comments, native request-changes with an agent-signed receipt,
-an approval dry run without forge calls, invalid flags/heads, and allowed and
-refused `pr merge` routes. No live external PR is modified by these tests.
-`src/merge/__tests__/gate.test.ts` covers latest reviewer decisions and the
-requested-change override regression.
+**Test Files 32 passed (32); Tests 272 passed (272); exit 0.** The 12 workflow
+tests include all eleven merge-gate IDs. The 13 native-submit tests cover dry-run
+call counts, payload commit/event/comment binding, attribution, endpoints and
+enterprise hosts, malformed/mismatched/forged metadata refused before POST,
+wrong/stale bases, old-side rename comments, forge errors, timeout handling and
+cleanup of the process-private request body. CLI tests cover legacy comments,
+native request-changes with signed base/head receipts, dry runs without forge
+calls, invalid flags and allowed/refused merge routes. `--as-agent review-bot`
+has a dedicated parse regression. Gate tests cover outstanding requests,
+latest decisions, requested-change precedence, dismissal and stale reapproval;
+`pr ship` has an explicit no-formal-review-delegation assertion. No live
+external PR is modified by these tests.
 
-**Final relevant suite: 215 tests in 25 files passed** after integrating
-updated `origin/main` at `b7078b0d`. This covers all `src/pr`, `src/merge`,
-and PR/merge CLI tests, including native review and gate regressions and the
-`pr fix` re-review fixture. A separate post-integration workflow run passed
-**12/12 MCP tests**, including the eleven-gate assertion. Changed-file ESLint
-passed on the updated base. The changed production files also passed a focused
-Source-file TypeScript check at the earlier integrated commit `33c028d0`;
-the authoritative repository-wide CI typecheck passed at `40ff4e47` as below.
-An ambient declaration for the unrelated optional `kokoro-js` package was needed because the shared dependency
-set lacks it while `src/tools/studio.ts` is retained through a transitive CLI
-import. Tests used bounded concurrency and the hermetic offline-home setup.
+A preceding expanded run had one `EPERM` while linking a temporary workflow ledger on
+`/insta_volume`; the successful rerun kept test state inside the worktree.
+No product assertion was relaxed to obtain that result.
 
-At integrated head `40ff4e4793edb4121cadaf943d3c10b0981f98de`, **all 10 CI
-checks passed**, including repository-wide lint/typecheck and the full offline
-unit job ([CI run](https://github.com/Dirgha-AI/dirgha/actions/runs/52905440270)).
-No full local repository test suite, full local typecheck/build, or live
-GitHub review/merge is claimed. The independent read-only re-review found no
-remaining P1/P2 correctness findings after the provenance and dismissal fixes.
+Changed-file ESLint completed with no diagnostics. Full production
+`tsc -p tsconfig.json --noEmit --pretty false`, with a bounded 768 MiB Node heap,
+completed with no compiler diagnostics at the merged tree. This is the repository's
+production TypeScript check, not a test-only or declaration-shimmed replacement.
+The focused local suite is not a claim to have run the entire repository, Rust or
+packaging suite. GitHub CI remains the independent verification for the final
+pushed head.
 
-Validation used the repository's installed shared dependencies through
-temporary, untracked local resolver configs because this checkout's
-`node_modules` symlink is dangling. Those configs were removed after the
-checks and are not part of the product or PR.
+At the earlier PR head `40ff4e4793edb4121cadaf943d3c10b0981f98de`, **all 10 CI
+checks passed** ([CI run](https://github.com/Dirgha-AI/dirgha/actions/runs/52905440270)).
+That result does not certify the later provenance revision or `origin/main`
+integration. A read-only re-review of the earlier integrated implementation
+found no remaining P1/P2 findings; base-provenance findings prompted the subsequent
+binding and regression work above. A final independent read-only check of the
+base-provenance fix and merged conflict resolution found no findings. It was a
+static check, not another test run or live-forge validation.
+
+Validation used the repository's installed shared dependencies because this
+checkout's `node_modules` symlink is unusable. A temporary, untracked config
+selects only the normal Vitest setup project for bounded, isolated execution;
+no optional-type shims or unrelated Studio changes are part of this patch.
 
 ## Residual scope disposition
 

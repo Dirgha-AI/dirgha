@@ -77,12 +77,16 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-color",
   // Work GitHub sync (SANC-681 D2/D3): pull issues instead of syncing a PR.
   "issues",
+  // Work decisions (SANC-681 A10): publish the signed decision log as a Linear document.
+  "sync-doc",
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
   // PR review security pass switches.
   "security",
   "security-external",
+  // Merge gate observe mode (G3).
+  "observe",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -133,8 +137,14 @@ const VALUE_FLAGS = new Set<string>([
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",
+  // dirgha pr review: finding triage transitions and external findings import (G3).
+  "triage",
+  "import",
   // dirgha work metrics: reporting window start (ISO date).
   "since",
+  // dirgha work decisions: Linear document title and explicit document id.
+  "doc-title",
+  "doc-id",
   // dirgha work sync: issue sync direction and PR base-branch status rules.
   "direction",
   "rule",
@@ -401,6 +411,19 @@ const VALUE_FLAGS = new Set<string>([
   "licences",
   "output-dir",
   "trainer-script",
+  // dirgha kiln loop: dataset registry, sealed eval, serving policy, endpoint.
+  "store",
+  "eval",
+  "manifest",
+  "baseline-predictions",
+  "candidate-predictions",
+  "gate-file",
+  "run-receipt",
+  "run-public-key",
+  "eval-report",
+  "map",
+  "predictor",
+  "deploy-receipt",
   "receipt-out",
   "provider-id",
   "price",

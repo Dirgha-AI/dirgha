@@ -81,6 +81,11 @@ import {
   type ReviewSubmissionResult,
   renderReviewMarkdown,
   renderShipResult,
+  importExternalFindings,
+  parseTriageSpec,
+  applyFindingTriage,
+  type ImportedFindings,
+  type FindingTriageTransition,
   renderStackStatus,
   resolvePullRequestNumber,
   restackStacks,
@@ -123,18 +128,23 @@ Commands:
          [--as-agent=<name>] [--head-sha=<full reviewed SHA>]
          [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
          [--security] [--security-external]
+         [--import=<sarif|json>] [--triage=<F1=dismissed,F2=acknowledged>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact with globally indexed review steps.
-      --post defaults to the original single PR comment (including --out
-      findings, which cannot become inline). --inline submits one native review
-      and fails if any finding is not on a hunk line. --approve or
-      --request-changes submits that formal review event; these options imply
-      native review submission and require --post. Live submission requires
-      --head-sha=<full reviewed commit SHA> and refuses if the remote PR head
-      changed. It resolves --head (or the current branch) to that commit before
-      generating the diff, and rejects a mismatch. An arbitrary --diff file may
-      be reviewed or formally dry-run but cannot be submitted as a live formal
-      review because its commit provenance cannot be verified.
+      --import merges external findings from a SARIF 2.1.0 log or JSON list
+      (attributed to the tool, filtered to files the diff touches). --triage
+      moves findings between open, resolved, dismissed and acknowledged; only
+      open high/critical findings block a merge. --post defaults to the
+      original single PR comment (including --out findings, which cannot
+      become inline). --inline submits one native review and fails if any
+      finding is not on a hunk line. --approve or --request-changes submits
+      that formal review event; these options imply native review submission
+      and require --post. Live submission requires --head-sha=<full reviewed
+      commit SHA>. It resolves --base and --head (or the current branch) to
+      immutable commits before generating the diff, and refuses if the
+      reviewed endpoints do not match the PR's current remote base and head.
+      An arbitrary --diff file may be reviewed or formally dry-run but cannot
+      be submitted live because its commit provenance cannot be verified.
       Inline comments are versioned PR code comments, not pre-existing
       GitHub server comments. --dry-run does not call the forge.
       --as-agent=<name> visibly attributes a CLI-authored review as an agent
@@ -143,14 +153,15 @@ Commands:
       human review; models record model/provider attribution automatically.
       --model runs the model review adapter (requires DIRGHA_REVIEW_BASE_URL or
       OPENAI_BASE_URL and DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed
-      bug finder over the diff and adds findings with source: model (never
-      auto-applied); --bug-finder --dry-run prints the prompt without calling
-      the model. --security redacts guided patches; --security-external also
+      bug finder over the diff through the provider registry and adds findings
+      with source: model (never auto-applied); --bug-finder --dry-run prints
+      the prompt without calling the model. --security runs the built-in
+      secret scanner and redacts guided patches; --security-external also
       runs local external scanners and keeps findings on added diff lines.
   merge --pr=<n> --review=<file> [--reviewer=<name>] [--apply] [--json]
       Alias for 'dirgha merge check', the deterministic merge gate. Dry-run by
       default; --apply squash-merges only when every deterministic gate passes.
-      'dirgha merge --help' for independent-review, policy and receipt options.
+      See 'dirgha merge --help' for independent-review, policy and receipt options.
 
   from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
                [--apply] [--json]
@@ -370,6 +381,29 @@ export async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (flags.import === true) {
+      throw new Error('--import requires a file value (SARIF 2.1.0 or JSON).');
+    }
+    if (flags.triage === true) {
+      throw new Error('--triage requires a value (for example --triage=F1=dismissed).');
+    }
+    let imported: ImportedFindings | undefined;
+    if (typeof flags.import === 'string') {
+      const touched = new Set<string>();
+      for (const file of parseUnifiedDiff(diffText)) {
+        for (const candidate of [file.path, file.oldPath, file.newPath]) {
+          if (candidate) touched.add(candidate.replace(/^\.\//, ''));
+        }
+      }
+      imported = importExternalFindings(await readFile(flags.import, 'utf8'), touched);
+      annotations.push(...imported.findings);
+      if (flags.json !== true) {
+        stderr.write(
+          `Imported ${imported.findings.length} ${imported.format.toUpperCase()} finding(s)${imported.tool ? ` from ${imported.tool}` : ''}${imported.skipped > 0 ? `, ${imported.skipped} skipped (outside the diff)` : ''}\n`,
+        );
+      }
+    }
+    if (typeof flags.triage === 'string') parseTriageSpec(flags.triage);
     if (typeof flags.security === 'string' && flags.security !== 'true') {
       throw new Error('--security is a switch and takes no value.');
     }
@@ -578,6 +612,10 @@ export async function runReview(
       if (flags.reviewer !== undefined) throw new Error('Use --as-agent=<name> or --reviewer=<name>, not both.');
       reviewer = { ...reviewer, kind: 'agent', name: flags['as-agent'] };
     }
+    if (typeof flags.triage === 'string') {
+      const transitions: FindingTriageTransition[] = parseTriageSpec(flags.triage);
+      artifact = applyFindingTriage(artifact, transitions);
+    }
     if (securityFlag || securityExternal) {
       for (const step of artifact.steps) {
         step.patch = step.patch
@@ -665,13 +703,14 @@ export async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      if (postResult || modelReview || securityReview) {
+      if (postResult || modelReview || securityReview || imported) {
         stdout.write(
           `${JSON.stringify(
             {
               artifact,
               ...(securityReview ? { securityReview } : {}),
               ...(modelReview ? { modelReview } : {}),
+              ...(imported ? { imported: { format: imported.format, tool: imported.tool ?? null, findings: imported.findings.length, skipped: imported.skipped } } : {}),
               ...(postResult ? { post: postResult } : {}),
             },
             null,
