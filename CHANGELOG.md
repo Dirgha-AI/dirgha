@@ -14,6 +14,18 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
+  `azure` is now a module target: the plan lists the AKS resources and
+  `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
+  with `provider "azurerm"`; `release/` reads the applied cluster with
+  `data "azurerm_kubernetes_cluster"`, reads the master key from Key Vault
+  (`data "azurerm_key_vault_secret"`) unless `--master-key-secret` names a
+  pre-created Kubernetes Secret, and calls `dirgha-release` with
+  `disk.csi.azure.com` and `<cluster>-azure-disk`. New `--subscription-id`
+  flag (azure only; empty uses the provider default). `--master-key-env`
+  writes the key to `cluster/terraform.tfvars` with mode 0600 (stored in Key
+  Vault; never echoed). `cerebrium` remains spec-only. Docs:
+  `docs/deploy/multi-cloud.md` §5/§7, `deploy/README.md`, `deploy/terraform/README.md`.
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
