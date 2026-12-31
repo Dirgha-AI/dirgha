@@ -365,10 +365,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   const makeProvider = deps.createProvider ?? createWorkItemProvider;
 
   function providerOptions(flags: Record<string, string | boolean>, cwd: string) {
+    const apiKey = process.env.DIRGHA_LINEAR_API_KEY ?? process.env.LINEAR_API_KEY;
+    const accessToken = process.env.DIRGHA_LINEAR_ACCESS_TOKEN;
     return {
       cwd,
-      repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
+      ...(typeof flags.repo === 'string' ? { repo: flags.repo } : {}),
+      ...(typeof flags.owner === 'string' ? { owner: flags.owner } : {}),
+      ...(apiKey || accessToken ? { linear: { apiKey, accessToken } } : {}),
+      createProvider: makeProvider,
     };
   }
 
@@ -386,9 +391,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ...(limit !== undefined ? { limit } : {}),
       });
     }
-    // Linear and GitHub only apply status/limit server-side; filter, sort and
-    // limit locally so the new flags never silently return unfiltered items.
-    const items = await provider.list({ status: filter.status });
+    // Parents use Linear's native relation filter (with provider pagination);
+    // other richer provider filters still run locally on the returned page.
+    const items = await provider.list({ status: filter.status, parent: filter.parent });
     return queryWorkItems(items, {
       ...filter,
       ...(sort ? { sort: sort.field, order: sort.order } : {}),
@@ -429,7 +434,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
     const item = await provider.get(id);
     const activity = provider.listActivity ? await provider.listActivity({ item: item.id }) : [];
-    const children = provider.source === 'local' ? await provider.list({ parent: item.id }) : [];
+    const children = item.children ?? (await provider.list({ parent: item.id, limit: 250 }));
     if (flags.json) stdout.write(`${JSON.stringify({ ...item, activity, children }, null, 2)}\n`);
     else stdout.write(workItemToMarkdown(item, { activity, children }));
     return 0;

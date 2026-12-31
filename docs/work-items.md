@@ -1,6 +1,6 @@
 # Native work items (`dirgha work`)
 
-<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts src/work/__tests__/github-sync.test.ts src/cli/subcommands/__tests__/work-sync.test.ts -->
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/work/__tests__/linear-provider.test.ts src/work/__tests__/work.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts src/work/__tests__/github-sync.test.ts src/cli/subcommands/__tests__/work-sync.test.ts -->
 
 Dirgha's work layer is a local-first, Linear-like tracker that lives in the
 repository under `.dirgha/work/`. It needs no external service and adds no
@@ -11,7 +11,7 @@ existing TypeScript stack.
 
 | Linear capability | Before | Now |
 |---|---|---|
-| Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
+| Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt`; the Linear adapter also reads and writes these fields |
 | Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
 | Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
 | Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
@@ -19,7 +19,7 @@ existing TypeScript stack.
 | Priorities | 0–4 field | 0–4 with validation, sorting and filtering |
 | Assignees | String field | String field with filtering; no user registry or permissions |
 | Relations | Missing | `blocks`, `blocked_by`, `related`, `duplicate` with inverse links and `work relate --remove` |
-| Sub-items | Missing | `parent` field, `work new --parent`, `work update --parent`, cycle prevention, sub-item list in `show` |
+| Sub-items | Missing | Local or native Linear `parent` field, `work new --parent`, `work update --parent`, cycle prevention, sub-item list in `show` |
 | Comments | Yes | Yes, with author and timestamp, plus activity entries |
 | Activity | Missing | Append-only `.dirgha/work/activity.jsonl`, `work activity [<id>]` |
 | Search / filter / sort | Status + limit only | `--query`, `--label`, `--assignee`, `--priority`, `--project`, `--cycle`, `--team`, `--parent`, `--sort`, `--order`, `--limit` |
@@ -63,6 +63,38 @@ dirgha work close local-1 --message "shipped"
 ```
 
 `start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
+
+## Linear provider
+
+`dirgha work --provider linear` uses Linear's native issue hierarchy through the
+same issue commands as the local provider. No separate planning hierarchy or
+credentials file is created. Supply `LINEAR_API_KEY` (or
+`DIRGHA_LINEAR_API_KEY`) and a `--team` for a top-level issue:
+
+```bash
+LINEAR_API_KEY=... dirgha work new --provider linear --team ENG \
+  --title "Fix parser" --priority 1 --assignee salik --project Parser \
+  --label bug --cycle "Sprint 12" --estimate 3 --status planned
+LINEAR_API_KEY=... dirgha work new --provider linear \
+  --title "Add regression test" --parent ENG-1
+LINEAR_API_KEY=... dirgha work show linear:ENG-1
+LINEAR_API_KEY=... dirgha work list --provider linear --parent ENG-1
+LINEAR_API_KEY=... dirgha work update linear:ENG-2 \
+  --parent ENG-1 --priority 2 --estimate 5
+LINEAR_API_KEY=... dirgha work update linear:ENG-2 --parent none --estimate none
+```
+
+The adapter resolves Linear teams, workflow states, users, projects, labels and
+cycles to their native IDs. Names are case-insensitive and must be unique;
+error messages never echo the authorization header. Creating a sub-item
+inherits its parent's team and sends Linear's `parentId`, not a description
+link or synthesized `/` identifier. Explicitly selecting a different parent
+team is refused. Existing labels must already exist in the selected team;
+Dirgha does not create or rename Linear labels. `show` and unbounded parent
+listings follow Linear connection pagination so children beyond the first page
+are not silently omitted. The standalone `cycle`, `project`, `relate` and saved
+view management commands remain local-provider features; update a Linear
+issue's project and cycle with `work update`.
 
 ## Sync
 

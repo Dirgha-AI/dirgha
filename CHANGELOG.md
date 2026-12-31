@@ -1,5 +1,14 @@
 # Changelog
 
+- **Complete Linear issue fields and sub-item hierarchy (A2).** The `dirgha work`
+  Linear adapter reads and writes existing issue fields, accepts public
+  identifiers or native UUIDs, resolves teams/workflow states/users/projects/
+  labels/cycles, and preserves native `parentId`/`children` relationships.
+  `work new --parent` inherits the parent team, `work show` includes direct
+  children, parent listing is server-filtered and paginated, and `work update`
+  can reparent or detach an issue. Offline provider and real CLI tests use fake
+  GraphQL responses; no Linear workspace is required.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,
