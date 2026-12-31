@@ -64,6 +64,7 @@ import {
   type RunStreamEventType,
 } from "./run-stream.js";
 import { createRunStopController, type RunStopController } from "./run-stop.js";
+import { checkStructuredOutput } from "./json-schema.js";
 
 export const RUN_EXIT_OK = 0;
 export const RUN_EXIT_USAGE = 2;
@@ -111,6 +112,8 @@ export interface HeadlessRunOptions {
   title?: string;
   /** Reasoning effort for thinking models (`--reasoning`). */
   thinking?: "off" | "low" | "medium" | "high";
+  /** Require the final assistant text to be JSON matching this schema. */
+  jsonSchema?: Record<string, unknown>;
 }
 
 class RunStreamEmitter {
@@ -905,6 +908,15 @@ async function runHeadlessWithStop(
       message: "run stopped by the loop guard with no assistant text",
       reason: "empty_output",
     });
+  }
+  if (status === "ok" && opts.jsonSchema !== undefined) {
+    const schemaCheck = checkStructuredOutput(opts.jsonSchema, text);
+    if (!schemaCheck.ok) {
+      status = "error";
+      lastErrorMessage = schemaCheck.message;
+      errorEmitted = true;
+      emitter.emit("error", { message: schemaCheck.message, reason: "json_schema" });
+    }
   }
   const exitCode = statusExitCode(status);
 

@@ -93,6 +93,13 @@
   `listSummaries` through them: a JSONL record with a missing/non-finite `ts`,
   an unknown `type` or a malformed payload is rejected instead of being cast to
   a `SessionEntry`. Tests: `src/context/__tests__/session-entry-validation.test.ts`.
+- **`dirgha run --json-schema <schema|file>` (2027-01-01, parity CL-H3).**
+  Require the headless run's final assistant text to be JSON matching the
+  supplied JSON Schema (`type`, `enum`, `const`, `anyOf`/`oneOf`/`allOf`,
+  `properties`/`required`/`additionalProperties`, `items`, numeric/string/
+  array bounds). A mismatch fails the run (exit 3) with a schema error in the
+  result document. `src/cli/json-schema.ts`; test
+  `src/cli/__tests__/run-json-schema.test.ts`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
