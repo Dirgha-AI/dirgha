@@ -497,6 +497,12 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     if (positionals[0] !== 'publish') {
       throw new Error("Unknown linear-agent activity command. Use 'dirgha linear-agent activity publish --session <id> --type <type> --json'.");
     }
+    if (flags["api-key"] !== undefined || flags["webhook-secret"] !== undefined) {
+      throw new Error('Linear credentials come from LINEAR_ACCESS_TOKEN, LINEAR_API_KEY, or --secret-env, never command-line values.');
+    }
+    if (flags.apply !== undefined && flags.apply !== true) {
+      throw new Error('--apply does not take a value. Omit it for a dry run.');
+    }
     const agentSessionId = flagString(flags, 'session');
     if (!agentSessionId) throw new Error('--session <agent-session-id> is required.');
     const body = await readActivityContent(flagString(flags, 'body-file'));
@@ -530,13 +536,12 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       };
       stdout.write(json
         ? `${JSON.stringify(result)}\n`
-        : `[dry-run] ${operation}\nvariables: ${JSON.stringify(variables)}\nmutation: ${LINEAR_AGENT_ACTIVITY_CREATE_MUTATION}\n`);
+        : `[dry-run] ${operation}\nvariables: ${JSON.stringify(variables)}\nmutation: ${LINEAR_AGENT_ACTIVITY_CREATE_MUTATION}\nNo network call was made; add --apply to publish.\n`);
       return 0;
     }
     const client = createLinearAgentClient({
       ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
       ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
-      ...(env.LINEAR_GRAPHQL_ENDPOINT ? { endpoint: env.LINEAR_GRAPHQL_ENDPOINT } : {}),
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
     const activity = await client.createActivity(input);

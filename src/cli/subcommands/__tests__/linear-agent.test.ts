@@ -424,6 +424,16 @@ describe('dirgha linear-agent CLI', () => {
       expect(result.variables.input.id).toBeUndefined();
     }
     expect(fetchImpl).not.toHaveBeenCalled();
+
+    const stdoutOffset = output.stdout.length;
+    const human = await sub.run([
+      'activity', 'publish', '--session', 'session-human', '--body-file', join(dir, 'thought.json'),
+      '--type', 'thought', '--ephemeral',
+    ], {});
+    expect(human).toBe(0);
+    expect(output.stdout.slice(stdoutOffset)).toContain('agentSessionId');
+    expect(output.stdout.slice(stdoutOffset)).toContain('session-human');
+    expect(output.stdout.slice(stdoutOffset)).toContain('--apply');
   });
 
   it('applies validated activity publication and returns Linear activity ids', async () => {
@@ -455,45 +465,71 @@ describe('dirgha linear-agent CLI', () => {
     });
   });
 
-  it('rejects malformed, conflicting and non-argument-authenticated activity input', async () => {
+  it('rejects malformed activity shapes only because their actual content is invalid', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
-    const sub = createLinearAgentSubcommand({
-      env: { LINEAR_ACCESS_TOKEN: 'test-only-token' }, fetchImpl,
-    });
-    const invalid = join(dir, 'invalid-activity.json');
-    for (const content of [
-      '[]',
-      JSON.stringify({ type: 'action', action: 'open', parameter: { url: 'https://example.test' } }),
-      JSON.stringify({ type: 'error', body: '' }),
+    const env = { LINEAR_ACCESS_TOKEN: 'test-only-token' };
+    const sub = createLinearAgentSubcommand({ env, fetchImpl });
+    const file = join(dir, 'invalid-activity.json');
+    for (const [content, reason] of [
+      ['[]', 'one JSON object'],
+      ['{', 'Malformed activity content JSON'],
+      [JSON.stringify({ type: 'action', action: 'open', parameter: { url: 'https://example.test' } }), 'a parameter string'],
+      [JSON.stringify({ type: 'error', body: '' }), 'non-empty body'],
+      [JSON.stringify({ body: 'Missing type.' }), 'Linear activity type'],
+      [JSON.stringify({ type: 'prompt', body: 'Inbound-only.' }), 'Linear activity type'],
     ]) {
-      await writeFile(invalid, content, 'utf8');
+      await writeFile(file, content, 'utf8');
+      const errorOffset = output.stderr.length;
       expect(await sub.run([
-        'activity', 'publish', '--session', 'session-1', '--body-file', invalid, '--apply', '--json',
-      ], {})).toBe(1);
-    }
-    const thought = join(dir, 'invalid-thought.json');
-    await writeFile(thought, JSON.stringify({ body: 'Working.' }), 'utf8');
-    for (const extra of [
-      [],
-      ['--type', 'prompt'],
-      ['--api-key', 'test-only-flag-key'],
-      ['--api-key=inline-token'],
-      ['--type', 'response', '--ephemeral'],
-      ['--type', 'thought', '--ephemeral=false'],
-      ['--type', 'thought', '--activity-id', 'not-a-v4-uuid'],
-      ['--type', 'thought', '--action', 'duplicate-input'],
-    ]) {
-      expect(await sub.run([
-        'activity', 'publish', '--session', 'session-1', '--body-file', thought, ...extra, '--apply', '--json',
-      ], {})).toBe(1);
+        'activity', 'publish', '--session', 'session-1', '--body-file', file, '--json',
+      ], {})).toBe(1, `Dry run must reject ${content}`);
+      expect(output.stderr.slice(errorOffset)).toContain(reason);
     }
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(output.stderr).toContain('Malformed activity content JSON');
+  });
+
+  it('rejects every conflicting, ephemeral and credential argument on an otherwise valid activity', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const env = { LINEAR_ACCESS_TOKEN: 'test-only-token' };
+    const sub = createLinearAgentSubcommand({ env, fetchImpl });
+    const thought = join(dir, 'invalid-thought.json');
+    await writeFile(thought, JSON.stringify({ type: 'thought', body: 'Working.' }), 'utf8');
+    for (const [extra, reason] of [
+      [['--api-key', 'test-only-flag-key'], 'never command-line values'],
+      [['--api-key=inline-token'], 'never command-line values'],
+      [['--api-key='], 'never command-line values'],
+      [['--type', 'elicitation'], 'either --type or content.type'],
+      [['--type', 'response', '--ephemeral'], 'Only thought and action'],
+      [['--type', 'thought', '--ephemeral=false'], '--ephemeral does not take a value'],
+      [['--type', 'thought', '--activity-id', 'not-a-v4-uuid'], 'UUID v4'],
+      [['--type', 'thought', '--action', 'duplicate-input'], '--action belongs inside'],
+    ]) {
+      await writeFile(thought, JSON.stringify(
+        reason.startsWith('either --type')
+          ? { type: 'thought', body: 'Working.' }
+          : { body: 'Working.' },
+      ), 'utf8');
+      const errorOffset = output.stderr.length;
+      expect(await sub.run([
+        'activity', 'publish', '--session', 'session-1', '--body-file', thought,
+        ...extra, '--apply', '--json',
+      ], {})).toBe(1, `Must exercise failure for ${extra.join(' ')}`);
+      expect(output.stderr.slice(errorOffset)).toContain(reason, `Wrong failure reason for ${extra.join(' ')}`);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const booleanValueOffset = output.stderr.length;
+    expect(await sub.run([
+      'activity', 'publish', '--session', 'session-1', '--body-file', thought,
+      '--type', 'thought', '--apply=false', '--json',
+    ], {})).toBe(1);
+    expect(output.stderr.slice(booleanValueOffset)).toContain('--apply does not take a value');
+    expect(fetchImpl).not.toHaveBeenCalled();
     const noToken = createLinearAgentSubcommand({ env: {}, fetchImpl });
     expect(await noToken.run([
       'activity', 'publish', '--session', 'session-1', '--body-file', thought,
       '--type', 'thought', '--apply', '--json',
     ], {})).toBe(1);
+    expect(output.stderr).toContain('Linear credentials');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
