@@ -556,6 +556,11 @@
   small edge margin and taskbar allowance, then centres, so a 1440x900 default
   no longer opens clipped on a 1366x768 screen. Rust test
   `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
+- **MCP transport: bounded stdio lines, HTTP bodies and SSE streams (audit row 88, P2-4).**
+  `StdioTransport` rejects and kills a child that streams beyond the line cap
+  (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
+  refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
+  with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
