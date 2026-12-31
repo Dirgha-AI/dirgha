@@ -5,7 +5,8 @@
 `dirgha linear-agent` connects Dirgha to Linear's Agent Interaction protocol:
 it receives `AgentSessionEvent` webhooks, authorizes as a Linear agent
 application with OAuth 2.0 (`actor=app`), and can create agent sessions
-proactively on an issue or a comment.
+proactively on an issue or a comment. `signals open` is a narrowly scoped
+launch handoff to Linear's native hosted Signals preview (matrix row A12).
 
 ## Commands
 
@@ -15,6 +16,7 @@ proactively on an issue or a comment.
 | `dirgha linear-agent verify` | Offline check of a captured webhook payload and signature. |
 | `dirgha linear-agent auth` | Prints the `actor=app` authorize URL, scopes, state and app manifest; `--code` exchanges an authorization code for tokens and prints redacted metadata. |
 | `dirgha linear-agent session create` | Prints the `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation and variables; `--apply` calls Linear. |
+| `dirgha linear-agent signals open` | Prints or opens a canonical Signals preview URL. No Signal data is fetched or synthesized. |
 
 Every command that can touch Linear is a dry run by default; only `--apply` on
 `session create` (and `--code` on `auth`) sends a request.
@@ -141,6 +143,39 @@ makes no network call:
 
 With `--apply` it uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY`.
 
+## Native Signals preview handoff (A12: Refer)
+
+Linear's hosted Signals preview groups recurring customer problems and links
+back to source conversations. Dirgha does not copy that UI, collect feedback,
+or claim GraphQL access to Signals: its data types are not yet in Linear's
+public API/SDK. The Refer slice is therefore only an auditable launch adapter:
+
+```bash
+# Prints the launch URL and preview documentation; opens nothing, calls no API.
+dirgha linear-agent signals open --workspace your-team --json
+
+# Explicitly launches the native hosted experience in the desktop browser.
+dirgha linear-agent signals open --workspace your-team --open
+
+# An existing workspace URL or deep link can be used instead of the slug.
+dirgha linear-agent signals open \
+  --url 'https://linear.app/your-team/signals?view=customers' --open
+```
+
+`--workspace` accepts a URL slug of 1–64 letters, digits, or interior hyphens,
+or uses `LINEAR_WORKSPACE` when omitted. `--url` accepts only an HTTPS URL whose
+host is exactly `linear.app`, with no embedded credentials or non-default port.
+Specify exactly one of these inputs. Without `--open`, the command only prints the handoff; desktop
+launch is opt-in and uses an OS argument array rather than a shell command.
+
+The JSON contract reports `availability: "hosted_preview"`,
+`mode: "launch_only"`, and `data_access: "not_available_in_public_sdk"` so
+automation cannot mistake this for a read API. No fake Signal records or counts
+are returned. Automation can find preview availability and product information
+[official Signals page](https://linear.app/signals). Workspace access and
+preview availability remain Linear controls. Opening a browser does not assert
+that the operator has access to the selected workspace.
+
 ## Environment
 
 | Variable | Used by | Purpose |
@@ -151,3 +186,4 @@ With `--apply` it uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY`.
 | `LINEAR_CLIENT_ID` | `auth` | OAuth client id when `--client-id` is omitted |
 | `LINEAR_CLIENT_SECRET` | `auth --code` | OAuth client secret (override with `--client-secret-env`, which must start with `LINEAR_` or `DIRGHA_LINEAR_`) |
 | `LINEAR_REDIRECT_URI` | `auth` | Callback URL when `--redirect-uri` is omitted |
+| `LINEAR_WORKSPACE` | `signals open` | Workspace URL slug when `--workspace` is omitted |

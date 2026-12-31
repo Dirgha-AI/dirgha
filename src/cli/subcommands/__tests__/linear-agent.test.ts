@@ -114,6 +114,7 @@ describe('dirgha linear-agent CLI', () => {
     expect(output.stdout).toContain('auth');
     expect(output.stdout).toContain('--expected-state');
     expect(output.stdout).toContain('session create');
+    expect(output.stdout).toContain('signals open');
     expect(await sub.run(['nope'], {})).toBe(1);
     expect(output.stderr).toContain("Unknown linear-agent command 'nope'");
   });
@@ -478,6 +479,76 @@ describe('dirgha linear-agent CLI', () => {
     const code = await sub.run(['session', 'create', '--comment', 'comment-x', '--apply'], {});
     expect(code).toBe(1);
     expect(output.stderr).toContain('Comment not found');
+  });
+
+  it('prints a launch-only Signals handoff without network access or fake data', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network should not be called');
+    }) as unknown as typeof fetch;
+    const openSignalsUrl = vi.fn(async () => {});
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_API_KEY: 'must-not-be-read', LINEAR_WEBHOOK_SECRET: 'must-not-be-read' },
+      fetchImpl,
+      openSignalsUrl,
+    });
+    expect(await sub.run(['signals', 'open', '--workspace', 'acme', '--json'], {})).toBe(0);
+    expect(JSON.parse(output.stdout)).toEqual({
+      capability: 'linear_signals',
+      availability: 'hosted_preview',
+      mode: 'launch_only',
+      data_access: 'not_available_in_public_sdk',
+      dry_run: true,
+      opened: false,
+      url: 'https://linear.app/acme/signals',
+      product_info_url: 'https://linear.app/signals',
+    });
+    expect(output.stdout).not.toContain('must-not-be-read');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(openSignalsUrl).not.toHaveBeenCalled();
+  });
+
+  it('opens canonical Signals deep links only when explicitly requested', async () => {
+    const openSignalsUrl = vi.fn(async () => {});
+    const sub = createLinearAgentSubcommand({ env: {}, openSignalsUrl });
+    const url = 'https://linear.app/acme/signals?view=customers&filter=open';
+    expect(await sub.run(['signals', 'open', '--url', url], {})).toBe(0);
+    expect(output.stdout).toContain('Signals preview URL: https://linear.app/acme/signals?view=customers&filter=open');
+    expect(output.stdout).toContain('not a public API/SDK data source');
+    expect(openSignalsUrl).not.toHaveBeenCalled();
+
+    expect(await sub.run(['signals', 'open', '--url', url, '--open', '--json'], {})).toBe(0);
+    expect(openSignalsUrl).toHaveBeenCalledOnce();
+    expect(openSignalsUrl).toHaveBeenCalledWith(url);
+    expect(JSON.parse(output.stdout.trim().split('\n').at(-1) ?? '')).toMatchObject({
+      mode: 'launch_only',
+      dry_run: false,
+      opened: true,
+      url,
+    });
+  });
+
+  it('uses LINEAR_WORKSPACE, validates input, and surfaces launcher failures', async () => {
+    const openSignalsUrl = vi.fn(async () => {
+      throw new Error('No desktop browser is available.');
+    });
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_WORKSPACE: 'env-team' }, openSignalsUrl });
+    expect(await sub.run(['signals', 'open', '--open', '--json'], {})).toBe(1);
+    expect(openSignalsUrl).toHaveBeenCalledWith('https://linear.app/env-team/signals');
+    expect(output.stderr).toContain('No desktop browser is available.');
+
+    expect(await sub.run(['signals', 'list', '--workspace', 'acme'], {})).toBe(1);
+    expect(output.stderr).toContain("Use 'dirgha linear-agent signals open");
+    expect(
+      await sub.run(['signals', 'open', '--workspace', 'acme', '--url', 'https://linear.app/acme/signals'], {}),
+    ).toBe(1);
+    expect(output.stderr).toContain('not both');
+    expect(await sub.run(['signals', 'open', '--url', 'file:///etc/passwd'], {})).toBe(1);
+    expect(output.stderr).toContain('not both');
+    const isolated = createLinearAgentSubcommand({ env: {}, openSignalsUrl });
+    expect(await isolated.run(['signals', 'open', '--url', 'file:///etc/passwd'], {})).toBe(1);
+    expect(output.stderr).toContain('canonical HTTPS linear.app origin');
+    expect(await sub.run(['signals', 'open', '--workspace', '../secret'], {})).toBe(1);
+    expect(output.stderr).toContain('Linear URL slug');
   });
 });
 

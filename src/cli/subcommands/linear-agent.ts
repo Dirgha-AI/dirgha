@@ -16,6 +16,7 @@
  *                            [--name <name>] [--description <text>] [--json]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
+ *   dirgha linear-agent signals open (--workspace <slug> | --url <url>) [--open] [--json]
  *
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
@@ -27,7 +28,8 @@
  * authorization code with `--code` and prints redacted token metadata.
  * `session create` prints the `agentSessionCreateOnIssue` or
  * `agentSessionCreateOnComment` mutation and variables (dry-run), and calls
- * Linear only with `--apply`.
+ * Linear only with `--apply`. `signals open` opens the hosted Signals preview,
+ * without claiming unavailable SDK data types or fabricating feedback.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -56,10 +58,16 @@ import {
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
 } from '../../integrations/linear-agent.js';
+import {
+  LINEAR_SIGNALS_PRODUCT_URL,
+  buildLinearSignalsUrl,
+  createLinearSignalsUrlOpener,
+  type LinearSignalsUrlOpener,
+} from '../../integrations/linear-signals.js';
 
 const execFileAsync = promisify(execFile);
 
-const HELP = `Usage: dirgha linear-agent <serve|verify|auth|session> [options]
+const HELP = `Usage: dirgha linear-agent <serve|verify|auth|session|signals open> [options]
 
 Linear Agent platform integration. Verifies Linear-Signature (HMAC-SHA256 of
 the raw body) and the 60-second timestamp window, emits Agent Activity,
@@ -73,6 +81,8 @@ Commands:
                            manifest (dry-run), or exchange --code for tokens.
   session create           Print the agent-session mutation and variables
                            (dry-run), or call Linear with --apply.
+  signals open             Print or open the native hosted Signals preview.
+                           Does not read or synthesize unavailable SDK data.
 
 Options for serve:
   --port <n>               Port to listen on (default 8787; 0 picks a free port).
@@ -116,6 +126,14 @@ Options for session create:
   --apply                  Call Linear; without it, print the mutation and variables.
   --json                   Machine-readable output.
 
+Options for signals open:
+  --workspace <slug>       Linear workspace URL slug (or LINEAR_WORKSPACE).
+  --url <url>              Existing canonical https://linear.app URL instead
+                           of a workspace slug; deep links are preserved.
+  --open                   Open the URL in the desktop browser. Without this,
+                           print the launch handoff and do not launch anything.
+  --json                   Machine-readable output.
+
 Environment:
   LINEAR_WEBHOOK_SECRET    Signing secret (or the variable named by --secret-env).
   LINEAR_ACCESS_TOKEN      Linear OAuth access token for an agent application.
@@ -123,6 +141,7 @@ Environment:
   LINEAR_CLIENT_ID         OAuth application client id when --client-id is omitted.
   LINEAR_CLIENT_SECRET     OAuth client secret (or the variable named by --client-secret-env).
   LINEAR_REDIRECT_URI      OAuth callback URL when --redirect-uri is omitted.
+  LINEAR_WORKSPACE         Workspace URL slug for signals open.
 
 Exit codes: 0 ok, 1 error or invalid webhook.
 `;
@@ -221,6 +240,7 @@ function createEchoSessionHandler(): (context: LinearAgentSessionContext) => Lin
 export interface LinearAgentCliDeps {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  openSignalsUrl?: LinearSignalsUrlOpener;
 }
 
 export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subcommand {
@@ -517,9 +537,46 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     return 0;
   }
 
+  async function runSignals(
+    flags: Record<string, string | boolean>,
+    positionals: string[],
+  ): Promise<number> {
+    if (positionals.length !== 1 || positionals[0] !== 'open') {
+      throw new Error(
+        "Unknown linear-agent signals command. Use 'dirgha linear-agent signals open (--workspace <slug> | --url <url>) [--open] [--json]'.",
+      );
+    }
+    const url = buildLinearSignalsUrl({
+      ...(flagString(flags, 'workspace') ?? env.LINEAR_WORKSPACE
+        ? { workspace: flagString(flags, 'workspace') ?? env.LINEAR_WORKSPACE }
+        : {}),
+      ...(flagString(flags, 'url') !== undefined ? { url: flagString(flags, 'url') } : {}),
+    });
+    const open = flags.open === true;
+    if (open) await (deps.openSignalsUrl ?? createLinearSignalsUrlOpener())(url);
+    const result = {
+      capability: 'linear_signals',
+      availability: 'hosted_preview',
+      mode: 'launch_only',
+      data_access: 'not_available_in_public_sdk',
+      dry_run: !open,
+      opened: open,
+      url,
+      product_info_url: LINEAR_SIGNALS_PRODUCT_URL,
+    };
+    if (flags.json === true) {
+      stdout.write(`${JSON.stringify(result)}\n`);
+    } else {
+      stdout.write(`${open ? 'Opened' : 'Signals preview URL'}: ${url}\n`);
+      stdout.write('Launch only: Signals is a hosted preview, not a public API/SDK data source.\n');
+      stdout.write(`Signals product info and preview availability: ${LINEAR_SIGNALS_PRODUCT_URL}\n`);
+    }
+    return 0;
+  }
+
   return {
     name: 'linear-agent',
-    description: 'Linear Agent platform receiver, OAuth (actor=app) and proactive session creation',
+    description: 'Linear Agent receiver, OAuth, proactive sessions and native Signals preview launch',
     async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {
@@ -532,6 +589,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
         if (sub === 'verify') return await runVerify(flags);
         if (sub === 'auth') return await runAuth(flags);
         if (sub === 'session') return await runSession(flags, positionals.slice(1));
+        if (sub === 'signals') return await runSignals(flags, positionals.slice(1));
         stderr.write(`Unknown linear-agent command '${sub}'. Run 'dirgha linear-agent --help'.\n`);
         return 1;
       } catch (error) {
