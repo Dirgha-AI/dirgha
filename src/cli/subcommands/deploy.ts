@@ -5,25 +5,32 @@
  *   dirgha deploy --list-targets [--json]
  *
  * The CLI never creates cloud resources. It validates the request, prints a
- * plan, and for `aws` renders a Terraform root that wraps the
- * `deploy/terraform/aws-eks` module (which installs the shared Helm chart for
- * the control plane + policy gate). Applying stays with the operator.
+ * plan, and for `aws` renders a Terraform root wiring `deploy/terraform/aws-eks`
+ * (the cluster) to `deploy/terraform/dirgha-release` (the Helm release of
+ * `deploy/helm/dirgha`: control plane + policy gate). Applying stays with the
+ * operator.
  *
  * Options:
- *   --target <t>          aws | gcp | azure | cerebrium
- *   --cluster-name <n>    cluster / release prefix (default: dirgha)
- *   --region <r>          target region (default: the target's default)
- *   --namespace <ns>      Kubernetes namespace (default: dirgha)
- *   --image-digest <d>    sha256:<64 hex> pin for the control-plane image
- *   --out <dir>           render directory (default: dirgha-deploy/<target>)
- *   --ref <git-ref>       source ref when the module is fetched from GitHub
- *   --render              write the Terraform root to --out
- *   --terraform-plan      render, then run `terraform plan` (never apply)
- *   --list-targets        print the target table
- *   --json                one JSON envelope on stdout
+ *   --target <t>             aws | gcp | azure | cerebrium
+ *   --cluster-name <n>       cluster / release prefix (default: dirgha)
+ *   --region <r>             target region (default: the target's default)
+ *   --namespace <ns>         Kubernetes namespace (default: dirgha)
+ *   --image-digest <d>       sha256:<64 hex> pin for the control-plane image
+ *   --master-key-env <VAR>   env var holding DIRGHA_MASTER_KEY for the render
+ *   --master-key-secret <s>  pre-existing master-key Secret name in --namespace
+ *   --profile <p>            enterprise (default; fail-closed policy lock) | default
+ *   --out <dir>              render directory (default: dirgha-deploy/<target>)
+ *   --ref <git-ref>          module git ref when not in a repo checkout (default: main)
+ *   --render                 write the Terraform root to --out (refuses to overwrite)
+ *   --force                  allow --render to overwrite files in --out
+ *   --terraform-plan         render, then run `terraform init/plan` (never apply)
+ *   --list-targets           print the target table
+ *   --json                   one JSON envelope on stdout
  *
- * Exit codes: 0 plan/rendered; 2 usage error or an unsupported --target for
- * the requested action; a non-zero `terraform` exit code is passed through.
+ * Exit codes: 0 plan/rendered; 2 usage error, existing file without --force,
+ * a missing master key or digest for --terraform-plan, or an unsupported
+ * target for the requested action; a non-zero `terraform` exit code is passed
+ * through.
  */
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -36,41 +43,48 @@ import { emitJson, fail, ok } from "../json.js";
 import {
   DEPLOY_TARGETS,
   DEPLOY_TARGET_IDS,
+  RELEASE_MODULE_PATH,
   buildDeployPlan,
   renderAwsTerraformRoot,
   resolveAwsModuleSource,
   resolveDeployRequest,
+  resolveModuleSource,
   type DeployPlan,
   type DeployRequest,
+  type RenderedFile,
 } from "../../deploy/targets.js";
 
 function printDeployHelp(): void {
   stdout.write(`Usage: dirgha deploy --target <aws|gcp|azure|cerebrium> [options]
 
 Plan a self-hosted Dirgha deployment. Never creates cloud resources: it
-prints the plan and, for aws, renders a Terraform root around
-deploy/terraform/aws-eks, which installs deploy/helm/dirgha (control plane +
-policy gate).
+prints the plan and, for aws, renders a Terraform root that wires
+deploy/terraform/aws-eks (cluster) to deploy/terraform/dirgha-release
+(deploy/helm/dirgha: control plane + policy gate).
 
 Options:
-  --target <t>          aws | gcp | azure | cerebrium
-  --cluster-name <n>    cluster / release prefix (default: dirgha)
-  --region <r>          target region (default: per target)
-  --namespace <ns>      Kubernetes namespace (default: dirgha)
-  --image-digest <d>    sha256:<64 hex> pin for the control-plane image
-  --out <dir>           render directory (default: dirgha-deploy/<target>)
-  --ref <git-ref>       module git ref when not in a repo checkout (default: main)
-  --render              write the Terraform root (aws only); refuses to overwrite
-  --force               allow --render to overwrite files in --out
-  --terraform-plan      render, then run terraform init/plan (never apply)
-  --list-targets        print the target table
-  --json                one JSON envelope on stdout
+  --target <t>             aws | gcp | azure | cerebrium
+  --cluster-name <n>       cluster / release prefix (default: dirgha)
+  --region <r>             target region (default: per target)
+  --namespace <ns>         Kubernetes namespace (default: dirgha)
+  --image-digest <d>       sha256:<64 hex> pin for the control-plane image
+  --master-key-env <VAR>   env var holding DIRGHA_MASTER_KEY for the render
+  --master-key-secret <s>  pre-existing master-key Secret name in --namespace
+  --profile <p>            enterprise (default) | default
+  --out <dir>              render directory (default: dirgha-deploy/<target>)
+  --ref <git-ref>          module git ref outside a repo checkout (default: main)
+  --render                 write the Terraform root (aws only); refuses to overwrite
+  --force                  allow --render to overwrite files in --out
+  --terraform-plan         render, then run terraform init/plan (never apply)
+  --list-targets           print the target table
+  --json                   one JSON envelope on stdout
 
 Exit codes: 0 planned/rendered; 2 usage error or unsupported action.
 
 Examples:
   dirgha deploy --target aws --render
-  dirgha deploy --target aws --cluster-name dirgha-prod --region eu-west-1 --render
+  MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target aws \\
+    --image-digest sha256:<digest> --master-key-env MASTER_KEY --terraform-plan
   dirgha deploy --target cerebrium --json
 `);
 }
@@ -98,10 +112,11 @@ function printPlan(plan: DeployPlan): void {
   );
   out.push(
     `  release   : ${plan.release.name} from ${plan.release.chart} ${plan.release.chartVersion}` +
-      `, image ${plan.release.imagePinned ? plan.release.imageDigest : "(not pinned)"}`,
+      `, image ${plan.release.imagePinned ? plan.release.imageDigest : "(not pinned)"}` +
+      `, profile ${plan.release.profile}, master key ${plan.release.masterKey}`,
   );
   if (plan.terraform) {
-    out.push(`  terraform : ${plan.terraform.module} -> ${plan.terraform.outDir}`);
+    out.push(`  terraform : ${plan.terraform.modules.join(" + ")} -> ${plan.terraform.outDir}`);
   }
   out.push(`  docs      : ${plan.docs}`);
   if (plan.resources.length > 0) {
@@ -132,20 +147,35 @@ class RenderConflictError extends Error {
   }
 }
 
-function renderTo(
-  outDir: string,
-  request: DeployRequest,
-  cwd: string,
-  force: boolean,
-): string[] {
-  const moduleSource = resolveAwsModuleSource(cwd, request.ref, outDir, (rel) =>
-    existsSync(resolve(cwd, rel)),
+interface RenderInputs {
+  outDir: string;
+  cwd: string;
+  force: boolean;
+  masterKey: string | null;
+}
+
+function renderTo(request: DeployRequest, inputs: RenderInputs): string[] {
+  const clusterSource = resolveAwsModuleSource(inputs.cwd, request.ref, inputs.outDir, (rel) =>
+    existsSync(resolve(inputs.cwd, rel)),
   );
-  const files = renderAwsTerraformRoot(request, moduleSource);
-  const existing = files.filter((f) => existsSync(join(outDir, f.name))).map((f) => f.name);
-  if (existing.length > 0 && !force) throw new RenderConflictError(existing);
-  mkdirSync(outDir, { recursive: true });
-  for (const f of files) writeFileSync(join(outDir, f.name), f.content, "utf-8");
+  const releaseSource = resolveModuleSource(
+    inputs.cwd,
+    RELEASE_MODULE_PATH,
+    request.ref,
+    inputs.outDir,
+    (rel) => existsSync(resolve(inputs.cwd, rel)),
+  );
+  const files: RenderedFile[] = renderAwsTerraformRoot(request, {
+    clusterSource,
+    releaseSource,
+    masterKey: inputs.masterKey,
+  });
+  const existing = files.filter((f) => existsSync(join(inputs.outDir, f.name))).map((f) => f.name);
+  if (existing.length > 0 && !inputs.force) throw new RenderConflictError(existing);
+  mkdirSync(inputs.outDir, { recursive: true });
+  for (const f of files) {
+    writeFileSync(join(inputs.outDir, f.name), f.content, { encoding: "utf-8", mode: f.mode });
+  }
   return files.map((f) => f.name);
 }
 
@@ -159,7 +189,7 @@ function terraformBinary(): string | null {
 
 export const deploySubcommand: Subcommand = {
   name: "deploy",
-  description: "Plan a self-hosted deployment target (aws EKS module + Helm; cerebrium spec)",
+  description: "Plan a self-hosted deployment target (aws EKS modules + Helm; cerebrium spec)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseFlags(argv);
     const f = parsed.flags;
@@ -187,6 +217,9 @@ export const deploySubcommand: Subcommand = {
       imageDigest: typeof f["image-digest"] === "string" ? f["image-digest"] : undefined,
       outDir: typeof f.out === "string" ? f.out : undefined,
       ref: typeof f.ref === "string" ? f.ref : undefined,
+      masterKeySecret: typeof f["master-key-secret"] === "string" ? f["master-key-secret"] : undefined,
+      masterKeyEnv: typeof f["master-key-env"] === "string" ? f["master-key-env"] : undefined,
+      profile: typeof f.profile === "string" ? f.profile : undefined,
       cwd: ctx.cwd,
     });
     if (!result.ok) {
@@ -198,6 +231,7 @@ export const deploySubcommand: Subcommand = {
     const request = result.request;
     const plan = buildDeployPlan(request);
     const wantsRender = f.render === true || f["terraform-plan"] === true;
+    const wantsTerraformPlan = f["terraform-plan"] === true;
     const outDir = resolve(ctx.cwd, request.outDir);
 
     if (wantsRender && request.target !== "aws") {
@@ -207,10 +241,44 @@ export const deploySubcommand: Subcommand = {
       return 2;
     }
 
+    let masterKey: string | null = null;
+    if (request.masterKeyEnv) {
+      const value = process.env[request.masterKeyEnv];
+      if (!value) {
+        const message = `--master-key-env ${request.masterKeyEnv} is not set (or is empty)`;
+        if (asJson) emitJson(fail("INVALID_ARGUMENT", message));
+        else stderr.write(`${message}\n`);
+        return 2;
+      }
+      masterKey = value;
+    }
+
+    if (wantsTerraformPlan) {
+      if (!request.imageDigest) {
+        const message =
+          "--terraform-plan needs --image-digest: the release refuses to install without a pinned digest";
+        if (asJson) emitJson(fail("INVALID_ARGUMENT", message, "scripts/cloud-smoke.sh prints the digest"));
+        else stderr.write(`${message}\n`);
+        return 2;
+      }
+      if (!request.masterKeyEnv && !request.masterKeySecret) {
+        const message =
+          "--terraform-plan needs a master key: pass --master-key-env <VAR> or --master-key-secret <name>";
+        if (asJson) emitJson(fail("INVALID_ARGUMENT", message));
+        else stderr.write(`${message}\n`);
+        return 2;
+      }
+    }
+
     let renderedFiles: string[] = [];
     if (wantsRender) {
       try {
-        renderedFiles = renderTo(outDir, request, ctx.cwd, f.force === true);
+        renderedFiles = renderTo(request, {
+          outDir,
+          cwd: ctx.cwd,
+          force: f.force === true,
+          masterKey,
+        });
       } catch (err) {
         if (err instanceof RenderConflictError) {
           if (asJson) emitJson(fail("CONFLICT", err.message, "pass --force to overwrite"));
@@ -221,7 +289,7 @@ export const deploySubcommand: Subcommand = {
       }
     }
 
-    if (f["terraform-plan"] === true) {
+    if (wantsTerraformPlan) {
       const bin = terraformBinary();
       if (!bin) {
         const message =

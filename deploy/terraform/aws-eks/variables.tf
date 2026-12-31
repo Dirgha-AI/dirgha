@@ -1,5 +1,5 @@
 variable "cluster_name" {
-  description = "EKS cluster name, also the prefix for the VPC, node group and gp3 StorageClass."
+  description = "EKS cluster name, also the prefix for the VPC and node group."
   type        = string
 
   validation {
@@ -12,12 +12,6 @@ variable "region" {
   description = "AWS region. The module sets its own `aws` provider to this region, so every resource it creates lands here."
   type        = string
   default     = "us-east-1"
-}
-
-variable "namespace" {
-  description = "Kubernetes namespace for the Dirgha control plane + policy gate release."
-  type        = string
-  default     = "dirgha"
 }
 
 variable "kubernetes_version" {
@@ -63,7 +57,7 @@ variable "cluster_endpoint_public_access" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "Allowed CIDRs when cluster_endpoint_public_access is true. Required in that case: the module refuses an open 0.0.0.0/0 endpoint."
+  description = "Allowed CIDRs when cluster_endpoint_public_access is true. Required in that case; 0.0.0.0/0 is refused."
   type        = list(string)
   default     = []
 }
@@ -90,89 +84,6 @@ variable "node_max_size" {
   description = "Maximum nodes in the managed node group."
   type        = number
   default     = 4
-}
-
-variable "image_repository" {
-  description = "Control-plane image repository. The chart renders repository@sha256:... when image_digest is set."
-  type        = string
-  default     = "ghcr.io/dirgha/control-plane"
-}
-
-variable "image_tag" {
-  description = "Image tag used only when image_digest is empty (not recommended for production)."
-  type        = string
-  default     = "2.1.4"
-}
-
-variable "image_digest" {
-  description = "sha256:<64 hex> image digest pin. Empty leaves the chart's tag; pin it before apply (scripts/cloud-smoke.sh prints it)."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.image_digest == "" || can(regex("^sha256:[0-9a-f]{64}$", var.image_digest))
-    error_message = "image_digest must be empty or sha256:<64 lowercase hex>."
-  }
-}
-
-variable "image_pull_policy" {
-  description = "Image pull policy for the control-plane container."
-  type        = string
-  default     = "IfNotPresent"
-}
-
-variable "profile" {
-  description = "\"enterprise\" enables the fail-closed organization policy lock; \"default\" leaves it off."
-  type        = string
-  default     = "enterprise"
-
-  validation {
-    condition     = contains(["enterprise", "default"], var.profile)
-    error_message = "profile must be \"enterprise\" or \"default\"."
-  }
-}
-
-variable "master_key" {
-  description = "DIRGHA_MASTER_KEY value (64 hex chars, base64 of 32 bytes, or a passphrase). Sensitive: prefer existing_master_key_secret so the key never enters Terraform state."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
-variable "master_key_secret_name" {
-  description = "Name of the Kubernetes Secret holding the master key under key `master-key`."
-  type        = string
-  default     = "dirgha-master-key"
-}
-
-variable "existing_master_key_secret" {
-  description = "Pre-created Secret name to read the master key from. Overrides master_key and skips Secret creation."
-  type        = string
-  default     = ""
-}
-
-variable "data_volume_size" {
-  description = "Size of the /data PersistentVolumeClaim (EBS gp3)."
-  type        = string
-  default     = "20Gi"
-}
-
-variable "service_type" {
-  description = "Kubernetes Service type for the control plane."
-  type        = string
-  default     = "ClusterIP"
-}
-
-variable "chart_path" {
-  description = "Path to the Helm chart. Empty uses the repository's deploy/helm/dirgha next to this module."
-  type        = string
-  default     = ""
-}
-
-variable "helm_timeout_seconds" {
-  description = "Timeout for the Helm release."
-  type        = number
-  default     = 600
 }
 
 variable "tags" {

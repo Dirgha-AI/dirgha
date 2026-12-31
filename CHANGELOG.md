@@ -14,7 +14,7 @@
 ## [Unreleased]
 
 ### Added
-- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform module and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`).**
+- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
   The CLI plans a self-hosted deployment, validates the request (target,
   cluster name, namespace, image digest) and, for `aws`, renders a Terraform
   root around `deploy/terraform/aws-eks`, which provisions a VPC, an EKS
@@ -30,7 +30,38 @@
   `cerebrium` is a written adapter design (cold start, isolation, H100 / A100 /
   RTX scaling, pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`.
   Spec: `docs/deploy/multi-cloud.md`. Tests:
-  `src/cli/subcommands/__tests__/deploy.test.ts` (15 cases).
+  `src/cli/subcommands/__tests__/deploy.test.ts`.
+- **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
+  `dirgha pr review --import=<sarif|json>` merges external findings with tool
+  attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
+  touches and failing closed on malformed input (`src/pr/import-findings.ts`).
+  `--triage F1=dismissed,...` moves findings between `open`, `resolved`,
+  `dismissed` and `acknowledged` (`src/pr/triage.ts`); only open high/critical
+  findings fail the merge gate and count toward `open_high` in the signed
+  `pr.review` receipt, and artifact summaries gain `byTriage`.
+  `scorePrRisk` (`src/pr/risk.ts`) scores risk deterministically from changed
+  paths and labels; `dirgha merge check --risk auto` (default) uses that tier
+  and records `risk` in the `pr.merge.decision` receipt. `--observe` runs the
+  auto-approval rules (low risk, no open high/critical findings, green checks,
+  ≤ 10 files and ≤ 400 changed lines) and records `would_auto_approve` and each
+  rule in the receipt without changing the verdict. Docs:
+  `docs/pr-stack-review.md`; tests: `src/pr/__tests__/risk.test.ts`,
+  `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
+  `src/merge/__tests__/auto-approve.test.ts`,
+  `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

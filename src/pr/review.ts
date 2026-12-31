@@ -19,6 +19,7 @@ import {
   type ReviewFinding,
   type ReviewStep,
 } from './types.js';
+import { countTriage, FINDING_TRIAGE_STATES } from './triage.js';
 
 export const FINDING_CATEGORIES: readonly FindingCategory[] = [
   'correctness',
@@ -38,7 +39,7 @@ export const FINDING_SEVERITIES: readonly FindingSeverity[] = [
   'critical',
 ];
 
-export const FINDING_SOURCES: readonly FindingSource[] = ['annotation', 'model', 'security'];
+export const FINDING_SOURCES: readonly FindingSource[] = ['annotation', 'model', 'security', 'sarif', 'json'];
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
   critical: 0,
@@ -123,6 +124,11 @@ function validateFinding(input: FindingInput, files: DiffFile[]): FindingInput {
       `Finding on '${file}:${input.line}' has invalid source '${String(input.source)}'.`,
     );
   }
+  if (input.triage !== undefined && !FINDING_TRIAGE_STATES.includes(input.triage)) {
+    throw new ReviewAnnotationError(
+      `Finding on '${file}:${input.line}' has invalid triage '${String(input.triage)}'.`,
+    );
+  }
   return {
     ...input,
     file,
@@ -173,6 +179,8 @@ function canonicalFindings(
       side,
       hunk,
       ...(input.source ? { source: input.source } : {}),
+      ...(input.tool ? { tool: input.tool } : {}),
+      ...(input.triage && input.triage !== 'open' ? { triage: input.triage } : {}),
     };
   });
 }
@@ -219,6 +227,7 @@ export function buildReviewArtifact(options: BuildReviewArtifactOptions): Review
     bySeverity[finding.severity] += 1;
     byCategory[finding.category] += 1;
   }
+  const byTriage = countTriage(findings);
   return {
     version: 1,
     base: options.base,
@@ -233,6 +242,7 @@ export function buildReviewArtifact(options: BuildReviewArtifactOptions): Review
       findings: findings.length,
       bySeverity,
       byCategory,
+      byTriage,
     },
   };
 }
@@ -261,8 +271,9 @@ export function renderReviewMarkdown(artifact: ReviewArtifact): string {
         lines.push('');
       }
       const hunk = finding.hunk !== undefined ? ` · hunk ${finding.hunk}` : '';
-      const source = finding.source ? ` · source: ${finding.source}` : '';
-      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}${source}`);
+      const source = finding.source ? ` · source: ${finding.source}${finding.tool ? ` (${finding.tool})` : ''}` : '';
+      const triage = finding.triage && finding.triage !== 'open' ? ` · triage: ${finding.triage}` : '';
+      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}${source}${triage}`);
       lines.push('');
     }
   }

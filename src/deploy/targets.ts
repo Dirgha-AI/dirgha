@@ -3,7 +3,9 @@
  *
  * One CLI surface for the four deployment targets. The CLI never creates
  * cloud resources: it validates a request, prints a plan, and (for `aws`)
- * renders a Terraform root that wraps `deploy/terraform/aws-eks`. Applying
+ * renders a Terraform root that wires `deploy/terraform/aws-eks` (the EKS
+ * cluster) to `deploy/terraform/dirgha-release` (the Helm release of
+ * `deploy/helm/dirgha`: control plane + fail-closed policy gate). Applying
  * stays with the operator's own `terraform apply`.
  */
 
@@ -16,16 +18,19 @@ export type DeployTargetStatus = "module" | "roadmap" | "spec";
 export interface DeployTargetSpec {
   id: DeployTargetId;
   label: string;
-  /** `module` ships a Terraform module here; `roadmap` is a named placeholder; `spec` has a written adapter design only. */
+  /** `module` ships Terraform modules here; `roadmap` is a named placeholder; `spec` has a written adapter design only. */
   status: DeployTargetStatus;
   platform: string;
-  /** Repo-relative Terraform module, or null when no module exists yet. */
+  /** Repo-relative Terraform cluster module, or null when no module exists yet. */
   modulePath: string | null;
   /** Repo-relative design document. */
   docPath: string;
   defaultRegion: string;
   summary: string;
 }
+
+/** Repo-relative module that installs the shared Helm chart on any cluster. */
+export const RELEASE_MODULE_PATH = "deploy/terraform/dirgha-release";
 
 export const DEPLOY_TARGETS: Record<DeployTargetId, DeployTargetSpec> = {
   aws: {
@@ -84,8 +89,13 @@ export interface DeployRequest {
   /** sha256:<64 hex>, or "" when the operator has not pinned one yet. */
   imageDigest: string;
   outDir: string;
-  /** Git ref used when the Terraform module is sourced from GitHub. */
+  /** Git ref used when the Terraform modules are sourced from GitHub. */
   ref: string;
+  /** Name of a pre-existing master-key Secret in the namespace, or null. */
+  masterKeySecret: string | null;
+  /** Name of the environment variable holding the master key, or null. */
+  masterKeyEnv: string | null;
+  profile: "enterprise" | "default";
 }
 
 export interface DeployRequestInput {
@@ -96,6 +106,9 @@ export interface DeployRequestInput {
   imageDigest?: string;
   outDir?: string;
   ref?: string;
+  masterKeySecret?: string;
+  masterKeyEnv?: string;
+  profile?: string;
   cwd: string;
 }
 
@@ -107,6 +120,7 @@ const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const CLUSTER_NAME_RE = /^[a-z][a-z0-9-]{1,31}[a-z0-9]$/;
 const NAMESPACE_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const GIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function resolveDeployRequest(input: DeployRequestInput): DeployRequestResult {
   const target = (input.target ?? "").trim().toLowerCase();
@@ -165,6 +179,33 @@ export function resolveDeployRequest(input: DeployRequestInput): DeployRequestRe
       error: `invalid --ref "${ref}": a git ref of letters, digits, '.', '_', '/' and '-'`,
     };
   }
+  const masterKeySecret = (input.masterKeySecret ?? "").trim() || null;
+  if (masterKeySecret && !NAMESPACE_RE.test(masterKeySecret)) {
+    return {
+      ok: false,
+      code: 2,
+      error: `invalid --master-key-secret "${masterKeySecret}": a Kubernetes Secret name (DNS subdomain label)`,
+    };
+  }
+  const masterKeyEnv = (input.masterKeyEnv ?? "").trim() || null;
+  if (masterKeyEnv && !ENV_NAME_RE.test(masterKeyEnv)) {
+    return {
+      ok: false,
+      code: 2,
+      error: `invalid --master-key-env "${masterKeyEnv}": an environment variable name`,
+    };
+  }
+  if (masterKeySecret && masterKeyEnv) {
+    return {
+      ok: false,
+      code: 2,
+      error: "pass only one of --master-key-secret and --master-key-env",
+    };
+  }
+  const profile = (input.profile ?? "enterprise").trim().toLowerCase();
+  if (profile !== "enterprise" && profile !== "default") {
+    return { ok: false, code: 2, error: `invalid --profile "${input.profile}": enterprise or default` };
+  }
   return {
     ok: true,
     request: {
@@ -175,6 +216,9 @@ export function resolveDeployRequest(input: DeployRequestInput): DeployRequestRe
       imageDigest,
       outDir,
       ref,
+      masterKeySecret,
+      masterKeyEnv,
+      profile,
     },
   };
 }
@@ -198,8 +242,10 @@ export interface DeployPlan {
     chartVersion: string;
     imageDigest: string | null;
     imagePinned: boolean;
+    profile: "enterprise" | "default";
+    masterKey: "env" | "secret" | "unset";
   };
-  terraform: { module: string | null; outDir: string } | null;
+  terraform: { modules: string[]; outDir: string } | null;
   resources: string[];
   steps: DeployPlanStep[];
   warnings: string[];
@@ -223,9 +269,19 @@ export function buildDeployPlan(
   const warnings: string[] = [];
   if (!request.imageDigest) {
     warnings.push(
-      "no --image-digest: the release would run the chart's default tag (2.1.4), not a pinned digest; check it with `scripts/cloud-smoke.sh` and re-render before apply",
+      "no --image-digest: the release refuses to install without a pinned digest; run scripts/cloud-smoke.sh, then set image_digest before apply",
     );
   }
+  const masterKey = request.masterKeyEnv ? "env" : request.masterKeySecret ? "secret" : "unset";
+  if (request.target === "aws" && masterKey === "unset") {
+    warnings.push(
+      "no master key: pass --master-key-env <VAR> or --master-key-secret <name> (or set master_key in terraform.tfvars) — the release refuses to install without one",
+    );
+  }
+  const modules =
+    spec.modulePath === null
+      ? []
+      : [options.moduleSource ?? spec.modulePath, RELEASE_MODULE_PATH];
   const base: DeployPlan = {
     action: "deploy.plan",
     dryRun: true,
@@ -244,14 +300,10 @@ export function buildDeployPlan(
       chartVersion: options.chartVersion ?? CHART_VERSION,
       imageDigest: request.imageDigest || null,
       imagePinned: Boolean(request.imageDigest),
+      profile: request.profile,
+      masterKey,
     },
-    terraform:
-      spec.modulePath === null
-        ? null
-        : {
-            module: options.moduleSource ?? spec.modulePath,
-            outDir: request.outDir,
-          },
+    terraform: spec.modulePath === null ? null : { modules, outDir: request.outDir },
     resources: [],
     steps: [],
     warnings,
@@ -260,14 +312,13 @@ export function buildDeployPlan(
 
   if (spec.id === "aws") {
     base.resources = [
-      "vpc: <cluster>-vpc (3 AZs, private node subnets, single NAT when one_nat_gateway)",
-      "eks: <cluster> (managed node group, IMDSv2 required, public endpoint off by default)",
+      `vpc: ${request.clusterName}-vpc (3 AZs, private node subnets, one NAT with single_nat_gateway)`,
+      `eks: ${request.clusterName} (managed node group, public endpoint off by default)`,
       "addon: aws-ebs-csi-driver with its own IRSA role",
-      "storageclass: dirgha-gp3 (EBS gp3, encrypted, WaitForFirstConsumer)",
-      "namespace: <namespace>",
+      `storageclass: ${request.clusterName}-gp3 (EBS gp3, encrypted, WaitForFirstConsumer)`,
+      `namespace: ${request.namespace}`,
       "helm_release: dirgha (control plane + policy gate, deploy/helm/dirgha)",
     ];
-    const source = base.terraform?.module ?? spec.modulePath ?? "";
     base.steps = [
       {
         step: "render the Terraform root",
@@ -283,10 +334,7 @@ export function buildDeployPlan(
       },
     ];
     base.warnings.push(
-      `module source: ${source} — terraform apply creates billable AWS resources and the CLI does not run it`,
-    );
-    base.warnings.push(
-      "master key: set master_key or existing_master_key_secret in terraform.tfvars before apply — the module refuses to install the release without one",
+      `modules: ${modules.join(", ")} — terraform apply creates billable AWS resources and the CLI does not run it`,
     );
   } else if (spec.id === "cerebrium") {
     base.resources = [
@@ -320,20 +368,22 @@ export function buildDeployPlan(
 export interface RenderedFile {
   name: string;
   content: string;
+  /** File mode; 0600 for files that carry the master key. */
+  mode?: number;
 }
 
 /**
- * Terraform source for the aws module. A repo checkout uses a local relative
- * path from the render directory (`--out`) to the module; otherwise the
- * module comes from GitHub at `ref`.
+ * Terraform source for a module: a relative path from the render directory
+ * (`--out`) when the CLI runs inside a repo checkout, otherwise the GitHub
+ * source at `ref`.
  */
-export function resolveAwsModuleSource(
+export function resolveModuleSource(
   cwd: string,
+  modulePath: string,
   ref: string,
   outDir: string,
   localModuleExists: (path: string) => boolean,
 ): string {
-  const modulePath = DEPLOY_TARGETS.aws.modulePath ?? "";
   if (localModuleExists(modulePath)) {
     const rel = relative(resolve(outDir), resolve(cwd, modulePath)).split(sep).join("/");
     return rel.startsWith(".") ? rel : `./${rel}`;
@@ -341,32 +391,125 @@ export function resolveAwsModuleSource(
   return `git::https://github.com/Dirgha-AI/dirgha.git//${modulePath}?ref=${ref}`;
 }
 
+/** Convenience wrapper for the AWS cluster module path. */
+export function resolveAwsModuleSource(
+  cwd: string,
+  ref: string,
+  outDir: string,
+  localModuleExists: (path: string) => boolean,
+): string {
+  return resolveModuleSource(
+    cwd,
+    DEPLOY_TARGETS.aws.modulePath ?? "",
+    ref,
+    outDir,
+    localModuleExists,
+  );
+}
+
 function hclString(value: string): string {
   return JSON.stringify(value);
 }
 
+export interface RenderRootOptions {
+  clusterSource: string;
+  releaseSource: string;
+  /** Master key value read from --master-key-env, or null. Never logged. */
+  masterKey?: string | null;
+}
+
 /** Files for the generated Terraform root, relative to the `--out` directory. */
-export function renderAwsTerraformRoot(request: DeployRequest, moduleSource: string): RenderedFile[] {
-  const moduleBlock = `  source = ${hclString(moduleSource)}`;
+export function renderAwsTerraformRoot(
+  request: DeployRequest,
+  options: RenderRootOptions,
+): RenderedFile[] {
   const mainTf = `# Generated by dirgha deploy --target aws --render.
 # Review before apply. dirgha does not run terraform.
+#
+# Two modules: the cluster (VPC, EKS, EBS CSI) and the Dirgha release (the
+# deploy/helm/dirgha chart: control plane + policy gate). The kubernetes and
+# helm providers are configured here from the cluster module's outputs.
+
 terraform {
   required_version = ">= 1.6.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.60"
+    }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 2.31"
+    }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 2.15"
+    }
+  }
 }
 
-module "dirgha" {
-${moduleBlock}
+provider "aws" {
+  region = var.region
+}
 
-  cluster_name               = var.cluster_name
-  region                     = var.region
+module "cluster" {
+  source = ${hclString(options.clusterSource)}
+
+  cluster_name = var.cluster_name
+  region       = var.region
+}
+
+data "aws_eks_cluster_auth" "dirgha" {
+  name = module.cluster.cluster_name
+}
+
+provider "kubernetes" {
+  host                   = module.cluster.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.cluster.cluster_certificate_authority_data)
+  token                  = data.aws_eks_cluster_auth.dirgha.token
+}
+
+provider "helm" {
+  kubernetes {
+    host                   = module.cluster.cluster_endpoint
+    cluster_ca_certificate = base64decode(module.cluster.cluster_certificate_authority_data)
+    token                  = data.aws_eks_cluster_auth.dirgha.token
+  }
+}
+
+module "release" {
+  source = ${hclString(options.releaseSource)}
+
   namespace                  = var.namespace
+  create_namespace           = var.create_namespace
+  storage_class_name         = "\${var.cluster_name}-gp3"
+  storage_provisioner        = module.cluster.storage_provisioner
   image_digest               = var.image_digest
+  profile                    = var.profile
+  data_volume_size           = var.data_volume_size
   master_key                 = var.master_key
   existing_master_key_secret = var.existing_master_key_secret
+
+  depends_on = [module.cluster]
 }
 
-output "dirgha_plan" {
-  value = module.dirgha.plan
+output "dirgha" {
+  value = {
+    cluster   = module.cluster.cluster_name
+    region    = module.cluster.region
+    endpoint  = module.cluster.cluster_endpoint
+    release   = module.release.release_name
+    namespace = module.release.namespace
+    storage   = module.release.storage_class
+    chart     = module.release.chart_version
+    image     = module.release.image_digest
+    profile   = module.release.profile
+  }
+}
+
+output "control_plane" {
+  value = module.release.control_plane
 }
 `;
   const variablesTf = `variable "cluster_name" {
@@ -381,9 +524,24 @@ variable "namespace" {
   type = string
 }
 
+variable "create_namespace" {
+  type    = bool
+  default = true
+}
+
 variable "image_digest" {
   type    = string
   default = ""
+}
+
+variable "profile" {
+  type    = string
+  default = "enterprise"
+}
+
+variable "data_volume_size" {
+  type    = string
+  default = "20Gi"
 }
 
 variable "master_key" {
@@ -397,21 +555,44 @@ variable "existing_master_key_secret" {
   default = ""
 }
 `;
-  const tfvars = `cluster_name = ${hclString(request.clusterName)}
-region       = ${hclString(request.region)}
-namespace    = ${hclString(request.namespace)}
-image_digest = ${hclString(request.imageDigest)}
-
-# The module refuses to install the release without a master key. Set one:
-#   master_key = "<64 hex chars from: openssl rand -hex 32>"   # written to Terraform state
-# or point at a Secret that already exists in var.namespace:
-#   existing_master_key_secret = "dirgha-master-key"
-master_key                 = null
-existing_master_key_secret = ""
-`;
-  return [
+  const tfvarsLines = [
+    `cluster_name     = ${hclString(request.clusterName)}`,
+    `region           = ${hclString(request.region)}`,
+    `namespace        = ${hclString(request.namespace)}`,
+    `create_namespace = true`,
+    `image_digest     = ${hclString(request.imageDigest)}`,
+    `profile          = ${hclString(request.profile)}`,
+    `data_volume_size = "20Gi"`,
+    "",
+    "# The release refuses to install without a master key and a pinned digest.",
+    "# Set image_digest (scripts/cloud-smoke.sh prints it) before apply.",
+  ];
+  let mode: number | undefined;
+  if (options.masterKey) {
+    tfvarsLines.push(
+      "# master_key was written from the environment; keep this file private (git-ignored).",
+      `master_key                 = ${hclString(options.masterKey)}`,
+      `existing_master_key_secret = ""`,
+    );
+    mode = 0o600;
+  } else if (request.masterKeySecret) {
+    tfvarsLines.push(
+      `master_key                 = null`,
+      `existing_master_key_secret = ${hclString(request.masterKeySecret)}`,
+    );
+  } else {
+    tfvarsLines.push(
+      `master_key                 = null`,
+      `existing_master_key_secret = ""`,
+      "# master_key = \"<64 hex chars from: openssl rand -hex 32>\"   # lands in Terraform state",
+      "# or: existing_master_key_secret = \"dirgha-master-key\"     # must already exist in var.namespace",
+    );
+  }
+  const tfvars = `${tfvarsLines.join("\n")}\n`;
+  const files: RenderedFile[] = [
     { name: "main.tf", content: mainTf },
     { name: "variables.tf", content: variablesTf },
     { name: "terraform.tfvars", content: tfvars },
   ];
+  return mode === undefined ? files : files.map((f) => (f.name === "terraform.tfvars" ? { ...f, mode } : f));
 }
