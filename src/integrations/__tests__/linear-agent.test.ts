@@ -17,7 +17,7 @@ import {
   verifyLinearSignature,
   verifyLinearTimestamp,
   type LinearActivityContent,
-  type LinearAgentClient,
+  type LinearAgentStatusClient,
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
 } from '../linear-agent.js';
@@ -46,7 +46,7 @@ function sessionEvent(overrides: Partial<LinearAgentSessionEvent> = {}): LinearA
   };
 }
 
-function recordingClient(): LinearAgentClient & {
+function recordingClient(): LinearAgentStatusClient & {
   activities: Array<{ agentSessionId: string; content: LinearActivityContent }>;
   sessions: Array<{ agentSessionId: string; externalUrls: Array<{ label: string; url: string }> }>;
   created: Array<{ target: 'issue' | 'comment'; id: string }>;

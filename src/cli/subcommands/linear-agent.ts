@@ -56,6 +56,7 @@ import {
   verifyLinearTimestamp,
   type HandleAgentSessionEventResult,
   type LinearAgentClient,
+  type LinearAgentStatusClient,
   type LinearAgentSessionContext,
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
@@ -185,7 +186,9 @@ export function createShellSessionHandler(
   };
 }
 
-function createDryRunClient(log: (event: Record<string, unknown>, line: string) => void): LinearAgentClient {
+function createDryRunClient(
+  log: (event: Record<string, unknown>, line: string) => void,
+): LinearAgentStatusClient {
   return {
     async createActivity({ agentSessionId, content }) {
       log(
