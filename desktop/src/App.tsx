@@ -338,7 +338,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     composerEditable && selectedProject?.trustState === "trusted" && modelReady;
   const disabledReason =
     state.runtime.phase !== "ready"
-      ? t("app.disabled.waiting", "Waiting for the local App Server.")
+      ? selectedProject?.trustState === "trusted"
+        ? t(
+            "app.disabled.trustedWaiting",
+            "Trusted — start the service to continue.",
+          )
+        : t("app.disabled.waiting", "Waiting for the local App Server.")
       : !selectedProject
         ? t("app.disabled.noProject", "Open a project to begin.")
         : !workspaceAvailable

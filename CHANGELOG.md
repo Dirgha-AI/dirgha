@@ -556,6 +556,12 @@
   small edge margin and taskbar allowance, then centres, so a 1440x900 default
   no longer opens clipped on a 1366x768 screen. Rust test
   `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
+- **Desktop: "Trust folder" is recorded locally first and survives an App Server failure (audit row 11, S1).**
+  Trusting a folder now writes the decision to local storage and marks the
+  project trusted before the `project/update` round-trip; if the server call
+  fails the folder stays trusted (the server copy syncs on the next trusted
+  call) and the composer hint reads "Trusted — start the service to continue."
+  Local trust is overlaid on later `project/list` results.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
