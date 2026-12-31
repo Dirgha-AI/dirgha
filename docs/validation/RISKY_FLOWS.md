@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **264**
-- Risky flows: **145**
+- Scanned files: **265**
+- Risky flows: **146**
 - Dry-run covered: **12**
-- Accepted risk: **133** (110 from documented root defaults)
+- Accepted risk: **134** (110 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -130,6 +130,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:linear-oauth` | linear-oauth.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-signals` | dirgha linear-agent signals open: opt-in hosted Signals browser handoff | exec | Without --open, the CLI only prints the canonical Linear Signals URL and uses no network or credential. With explicit --open, a fixed native browser opener receives the validated HTTPS linear.app URL as an argument array with shell disabled; browser planning claims no Signals read or data mutation. | registry-entry |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |

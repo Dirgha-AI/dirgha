@@ -407,6 +407,15 @@
       }
     },
     {
+      "file": "src/integrations/linear-signals.ts",
+      "category": "exec",
+      "entryPoint": "dirgha linear-agent signals open: opt-in hosted Signals browser handoff",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Without --open, the CLI only prints the canonical Linear Signals URL and uses no network or credential. With explicit --open, a fixed native browser opener receives the validated HTTPS linear.app URL as an argument array with shell disabled; browser planning claims no Signals read or data mutation."
+      }
+    },
+    {
       "file": "src/cli/subcommands/work.ts",
       "category": "mutation",
       "entryPoint": "dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes)",
