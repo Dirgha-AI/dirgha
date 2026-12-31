@@ -47,8 +47,7 @@ import {
   DEPLOY_TARGET_IDS,
   RELEASE_MODULE_PATH,
   buildDeployPlan,
-  renderAwsTerraformRoot,
-  resolveAwsModuleSource,
+  renderTerraformRoot,
   resolveDeployRequest,
   resolveModuleSource,
   type DeployPlan,
@@ -60,15 +59,17 @@ function printDeployHelp(): void {
   stdout.write(`Usage: dirgha deploy --target <aws|gcp|azure|cerebrium> [options]
 
 Plan a self-hosted Dirgha deployment. Never creates cloud resources: it
-prints the plan and, for aws, renders two Terraform stages: cluster/
-(deploy/terraform/aws-eks) and release/ (deploy/terraform/dirgha-release,
-the deploy/helm/dirgha chart: control plane + policy gate).
+prints the plan and, for aws/gcp/azure, renders two Terraform stages: cluster/
+(deploy/terraform/aws-eks | gcp-gke | azure-aks) and release/
+(deploy/terraform/dirgha-release, the deploy/helm/dirgha chart: control plane
++ policy gate).
 
 Options:
   --target <t>             aws | gcp | azure | cerebrium
   --cluster-name <n>       cluster / release prefix (default: dirgha)
   --region <r>             target region (default: per target)
   --namespace <ns>         Kubernetes namespace (default: dirgha)
+  --project-id <id>        GCP project id (gcp only; empty uses the provider default)
   --image-digest <d>       sha256:<64 hex> pin for the control-plane image
   --master-key-env <VAR>   env var holding DIRGHA_MASTER_KEY for the render
   --master-key-secret <s>  pre-existing master-key Secret name in --namespace
@@ -76,7 +77,7 @@ Options:
   --profile <p>            enterprise (default) | default
   --out <dir>              render directory (default: dirgha-deploy/<target>)
   --ref <git-ref>          module git ref outside a repo checkout (default: main)
-  --render                 write the Terraform root (aws only); refuses to overwrite
+  --render                 write the Terraform root; refuses to overwrite
   --force                  allow --render to overwrite files in --out
   --terraform-plan         render, then run terraform init/plan in cluster/ (never apply)
   --list-targets           print the target table
@@ -86,8 +87,9 @@ Exit codes: 0 planned/rendered; 2 usage error or unsupported action.
 
 Examples:
   dirgha deploy --target aws --render
-  MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target aws \\
-    --image-digest sha256:<digest> --master-key-env MASTER_KEY --render
+  MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target gcp \\
+    --project-id my-project --image-digest sha256:<digest> \\
+    --master-key-env MASTER_KEY --render
   dirgha deploy --target cerebrium --json
 `);
 }
@@ -159,8 +161,11 @@ interface RenderInputs {
 }
 
 function renderTo(request: DeployRequest, inputs: RenderInputs): string[] {
-  const clusterSource = resolveAwsModuleSource(
+  const modulePath = DEPLOY_TARGETS[request.target].modulePath;
+  if (!modulePath) throw new Error(`--target ${request.target} has no Terraform module to render`);
+  const clusterSource = resolveModuleSource(
     inputs.cwd,
+    modulePath,
     request.ref,
     join(inputs.outDir, "cluster"),
     (rel) => existsSync(resolve(inputs.cwd, rel)),
@@ -172,7 +177,7 @@ function renderTo(request: DeployRequest, inputs: RenderInputs): string[] {
     join(inputs.outDir, "release"),
     (rel) => existsSync(resolve(inputs.cwd, rel)),
   );
-  const files: RenderedFile[] = renderAwsTerraformRoot(request, {
+  const files: RenderedFile[] = renderTerraformRoot(request, {
     clusterSource,
     releaseSource,
     masterKey: inputs.masterKey,
@@ -198,7 +203,7 @@ function terraformBinary(): string | null {
 
 export const deploySubcommand: Subcommand = {
   name: "deploy",
-  description: "Plan a self-hosted deployment target (aws EKS modules + Helm; cerebrium spec)",
+  description: "Plan a self-hosted deployment target (aws EKS, gcp GKE, azure AKS modules + Helm; cerebrium spec)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseFlags(argv);
     const f = parsed.flags;
@@ -228,6 +233,7 @@ export const deploySubcommand: Subcommand = {
       ref: typeof f.ref === "string" ? f.ref : undefined,
       masterKeySecret: typeof f["master-key-secret"] === "string" ? f["master-key-secret"] : undefined,
       masterKeyEnv: typeof f["master-key-env"] === "string" ? f["master-key-env"] : undefined,
+      projectId: typeof f["project-id"] === "string" ? f["project-id"] : undefined,
       existingNamespace: f["existing-namespace"] === true,
       profile: typeof f.profile === "string" ? f.profile : undefined,
       cwd: ctx.cwd,
@@ -244,7 +250,7 @@ export const deploySubcommand: Subcommand = {
     const wantsTerraformPlan = f["terraform-plan"] === true;
     const outDir = resolve(ctx.cwd, request.outDir);
 
-    if (wantsRender && request.target !== "aws") {
+    if (wantsRender && DEPLOY_TARGETS[request.target].modulePath === null) {
       const message = `--target ${request.target} has no Terraform module to render (${DEPLOY_TARGETS[request.target].status})`;
       if (asJson) emitJson(fail("INVALID_ARGUMENT", message, `see ${plan.docs}`));
       else stderr.write(`${message}\nSee ${plan.docs}.\n`);

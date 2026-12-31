@@ -5,7 +5,8 @@ platform supplies a secret and a volume differs.
 
 **Planner CLI:** `dirgha deploy --target aws|gcp|azure|cerebrium` plans a
 self-hosted deployment and renders two Terraform stages:
-[`terraform/aws-eks/`](terraform/aws-eks/README.md) (cluster) in `cluster/`,
+[`terraform/aws-eks/`](terraform/aws-eks/README.md) or
+[`terraform/gcp-gke/`](terraform/gcp-gke/README.md) (cluster) in `cluster/`,
 then [`terraform/dirgha-release/`](terraform/dirgha-release/README.md) (the
 Helm chart) in `release/`; it never applies. Spec:
 [`docs/deploy/multi-cloud.md`](../docs/deploy/multi-cloud.md); Cerebrium

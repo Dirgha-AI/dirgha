@@ -1,14 +1,15 @@
 # `gcp-gke` — GKE cluster for Dirgha on Google Cloud
 
-The Google Cloud cluster module for Dirgha on GCP. It creates the network, a
-private GKE Standard cluster with workload identity and the PD CSI driver, and
-the master key in Secret Manager. It does **not** install anything in the
-cluster: the release lives in [`../dirgha-release`](../dirgha-release/README.md),
-which a root wires to this module's outputs.
+The Google Cloud cluster module behind `dirgha deploy --target gcp`. It creates
+the network, a private GKE Standard cluster with workload identity and the PD
+CSI driver, and the master key in Secret Manager. It does **not** install
+anything in the cluster: the release lives in
+[`../dirgha-release`](../dirgha-release/README.md), which the generated root
+wires to this module's outputs.
 
 The module declares no provider: resources use the caller's `google` provider
-credentials and project (set `project_id` or `GOOGLE_PROJECT`). The calling
-root configures `provider "google"`.
+credentials and project (set `project_id` or `GOOGLE_PROJECT`). The generated
+`cluster/` root sets `provider "google" { region = var.region }`.
 
 ## What it creates
 
@@ -34,7 +35,7 @@ root configures `provider "google"`.
 
 ## Master key
 
-The cluster module stores the key in Secret Manager; a release root reads it
+The cluster module stores the key in Secret Manager; the release stage reads it
 back with `data "google_secret_manager_secret_version"` and passes it to
 `dirgha-release`, which creates the Kubernetes Secret the chart reads. Two
 paths:
@@ -55,14 +56,25 @@ release stage to a pre-created Kubernetes Secret in the namespace.
 
 `cluster_name`, `cluster_endpoint`, `cluster_ca_certificate`, `region`,
 `project_id`, `network`, `subnetwork`, `node_service_account`,
-`master_key_secret_name`, `storage_provisioner` (`pd.csi.storage.gke.io`). A
-release root reads the applied cluster with `data "google_container_cluster"`
-and `data "google_client_config"`, and uses the provisioner for the `/data`
-StorageClass.
+`master_key_secret_name`, `storage_provisioner` (`pd.csi.storage.gke.io`). The
+generated release root reads the applied cluster with
+`data "google_container_cluster"` and `data "google_client_config"`, and uses
+the provisioner for the `/data` StorageClass.
 
 ## Usage
 
-Called from a root that configures its own `google` provider and then wires
+Normally through the CLI, which renders two stages — this module in `cluster/`,
+and the release in `release/`:
+
+```bash
+dirgha deploy --target gcp --cluster-name dirgha-prod --region us-central1 \
+  --project-id my-project --image-digest sha256:<digest> \
+  --master-key-env DIRGHA_MASTER_KEY --render
+cd dirgha-deploy/gcp/cluster && terraform init -input=false && terraform plan -input=false && terraform apply
+cd ../release && terraform init -input=false && terraform plan -input=false && terraform apply
+```
+
+Or called from a root that configures its own `google` provider and then wires
 [`../dirgha-release`](../dirgha-release/README.md) from this module's outputs
 (`cluster_endpoint`, `cluster_ca_certificate`, `project_id`,
 `master_key_secret_name`):
