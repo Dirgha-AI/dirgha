@@ -61,4 +61,35 @@ describe("gpu checkpoint receipt chain", () => {
     const empty = verifyAttemptChain([]);
     expect(empty.ok).toBe(false);
   });
+
+  it("fails closed when a resumed attempt hides its step bounds behind nulls", () => {
+    const first = receipt(1, null, null);
+    const resumedFrom = { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 };
+    const hiddenFirst = receipt(2, first.receipt_sha256, resumedFrom, { first_step: null });
+    expect(verifyAttemptChain([first, hiddenFirst]).continuity.steps).toBe(false);
+    const hiddenLast = receipt(2, first.receipt_sha256, resumedFrom, { last_step: null });
+    expect(verifyAttemptChain([first, hiddenLast]).continuity.steps).toBe(false);
+    const nullBoth = receipt(2, first.receipt_sha256, resumedFrom, { first_step: null, last_step: null });
+    expect(verifyAttemptChain([first, nullBoth]).ok).toBe(false);
+    const noProgress = receipt(2, first.receipt_sha256, resumedFrom, { first_step: null, last_step: 2, checkpoints: [] });
+    expect(verifyAttemptChain([first, noProgress]).ok).toBe(true);
+  });
+
+  it("checks the resume against the linked checkpoint's own step and loss, not the attempt's last step", () => {
+    const first = receipt(1, null, null, { last_step: 5, last_loss: 8, checkpoints: [{ step: 2, loss: 9, file: "checkpoint-2.json", sha256: "sha256:" + "a".repeat(64) }] });
+    const claimedStep = receipt(2, first.receipt_sha256, { step: 5, loss: 8, checkpoint_sha256: first.checkpoints[0].sha256 }, { first_step: 6, last_step: 6, checkpoints: [] });
+    expect(verifyAttemptChain([first, claimedStep]).continuity.steps).toBe(false);
+    const claimedLoss = receipt(2, first.receipt_sha256, { step: 2, loss: 8, checkpoint_sha256: first.checkpoints[0].sha256 }, { resume_ack: { step: 2, loss: 8 } });
+    expect(verifyAttemptChain([first, claimedLoss]).continuity.loss).toBe(false);
+  });
+
+  it("rejects a chain that mixes runs or resumes a completed attempt", () => {
+    const first = receipt(1, null, null);
+    const resumedFrom = { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 };
+    const otherRun = receipt(2, first.receipt_sha256, resumedFrom, { run_id: "r2" });
+    expect(verifyAttemptChain([first, otherRun]).continuity.links).toBe(false);
+    const completed = receipt(1, null, null, { status: "completed" });
+    const afterDone = receipt(2, completed.receipt_sha256, resumedFrom);
+    expect(verifyAttemptChain([completed, afterDone]).continuity.links).toBe(false);
+  });
 });

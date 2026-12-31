@@ -65,33 +65,51 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
   let steps = true;
   let loss = true;
   if (receipts.length === 0) return { ok: false, errors: ["empty receipt chain"], attempts: 0, head: null, continuity: { steps: false, loss: false, links: false } };
+  const runId = receipts[0].run_id;
   let prior: AttemptReceipt | null = null;
   for (let i = 0; i < receipts.length; i++) {
     const r = receipts[i];
     const { receipt_sha256, ...body } = r;
     if (receiptHash(body) !== receipt_sha256) errors.push(`attempt ${r.attempt}: receipt hash mismatch`);
     if (r.attempt !== i + 1) errors.push(`attempt ${r.attempt}: expected attempt ${i + 1}`);
+    if (r.run_id !== runId) { links = false; errors.push(`attempt ${r.attempt}: run id ${r.run_id} does not match ${runId}`); }
     if (prior === null) {
       if (r.parent_receipt_sha256 !== null) { links = false; errors.push("first attempt must not have a parent receipt"); }
       if (r.resumed_from !== null) { links = false; errors.push("first attempt must not resume from a checkpoint"); }
     } else {
       if (r.parent_receipt_sha256 !== prior.receipt_sha256) { links = false; errors.push(`attempt ${r.attempt}: parent receipt does not link to attempt ${prior.attempt}`); }
-      const last = prior.checkpoints.length > 0 ? prior.checkpoints[prior.checkpoints.length - 1] : null;
+      if (prior.status === "completed") { links = false; errors.push(`attempt ${r.attempt}: resumes after attempt ${prior.attempt} already completed`); }
+      // The baseline is the latest checkpoint anywhere before this attempt: an
+      // attempt interrupted between checkpoints inherits the older checkpoint.
+      let baseline: CheckpointRecord | null = null;
+      for (let k = i - 1; k >= 0 && baseline === null; k--) {
+        if (receipts[k].checkpoints.length > 0) baseline = receipts[k].checkpoints[receipts[k].checkpoints.length - 1];
+      }
       if (!r.resumed_from) {
         links = false; steps = false; loss = false;
         errors.push(`attempt ${r.attempt}: missing resumed_from`);
       } else {
-        if (!last || r.resumed_from.checkpoint_sha256 !== last.sha256) { links = false; errors.push(`attempt ${r.attempt}: resume does not link to the pre-interrupt checkpoint hash`); }
-        if (r.resumed_from.step !== prior.last_step) { steps = false; errors.push(`attempt ${r.attempt}: resumed step ${r.resumed_from.step} != pre-interrupt step ${String(prior.last_step)}`); }
-        if (r.resumed_from.loss !== prior.last_loss) { loss = false; errors.push(`attempt ${r.attempt}: resumed loss ${r.resumed_from.loss} != pre-interrupt loss ${String(prior.last_loss)}`); }
+        if (!baseline || r.resumed_from.checkpoint_sha256 !== baseline.sha256) { links = false; errors.push(`attempt ${r.attempt}: resume does not link to the pre-interrupt checkpoint hash`); }
+        if (!baseline || r.resumed_from.step !== baseline.step) { steps = false; errors.push(`attempt ${r.attempt}: resumed step ${r.resumed_from.step} != pre-interrupt checkpoint step ${String(baseline?.step)}`); }
+        if (!baseline || r.resumed_from.loss !== baseline.loss) { loss = false; errors.push(`attempt ${r.attempt}: resumed loss ${r.resumed_from.loss} != pre-interrupt checkpoint loss ${String(baseline?.loss)}`); }
         if (!r.resume_ack) {
           loss = false; errors.push(`attempt ${r.attempt}: workload did not acknowledge the restored checkpoint`);
         } else {
-          if (r.resume_ack.step !== prior.last_step) { steps = false; errors.push(`attempt ${r.attempt}: workload restored step ${r.resume_ack.step} != pre-interrupt step ${String(prior.last_step)}`); }
-          if (r.resume_ack.loss !== prior.last_loss) { loss = false; errors.push(`attempt ${r.attempt}: restored loss ${r.resume_ack.loss} != pre-interrupt loss ${String(prior.last_loss)}`); }
+          if (!baseline || r.resume_ack.step !== baseline.step) { steps = false; errors.push(`attempt ${r.attempt}: workload restored step ${r.resume_ack.step} != pre-interrupt checkpoint step ${String(baseline?.step)}`); }
+          if (!baseline || r.resume_ack.loss !== baseline.loss) { loss = false; errors.push(`attempt ${r.attempt}: restored loss ${r.resume_ack.loss} != pre-interrupt checkpoint loss ${String(baseline?.loss)}`); }
         }
-        if (prior.last_step !== null && r.first_step !== null && r.first_step !== prior.last_step + 1) {
-          steps = false; errors.push(`attempt ${r.attempt}: first step ${r.first_step} does not continue at ${prior.last_step + 1}`);
+        if (r.last_step === null) {
+          steps = false; errors.push(`attempt ${r.attempt}: resumed attempt records no last step`);
+        }
+        if (r.first_step === null) {
+          if (baseline && r.last_step !== null && r.last_step !== baseline.step) {
+            steps = false; errors.push(`attempt ${r.attempt}: no first step recorded but last step ${r.last_step} is past the baseline step ${baseline.step}`);
+          }
+          if (baseline && r.checkpoints.some((c) => c.step > baseline.step)) {
+            steps = false; errors.push(`attempt ${r.attempt}: no first step recorded but checkpoints continue past the baseline step ${baseline.step}`);
+          }
+        } else if (baseline && r.first_step !== baseline.step + 1) {
+          steps = false; errors.push(`attempt ${r.attempt}: first step ${r.first_step} does not continue at ${baseline.step + 1}`);
         }
       }
     }
@@ -100,7 +118,7 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
         if (r.checkpoints[j].step <= r.checkpoints[j - 1].step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint steps are not increasing`); }
       }
       const lastCkpt = r.checkpoints[r.checkpoints.length - 1];
-      if (r.last_step !== null && lastCkpt.step > r.last_step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint past the last recorded step`); }
+      if (r.last_step === null || lastCkpt.step > r.last_step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint past the last recorded step`); }
     }
     if (prior && prior.last_step !== null && r.last_step !== null && r.last_step < prior.last_step) {
       steps = false; errors.push(`attempt ${r.attempt}: step went backwards`);
