@@ -52,6 +52,9 @@ describe("MCP registry private-file protections", () => {
 
   it("reads a bearer token from a legacy headers.Authorization project entry", async () => {
     const dir = await mkdtemp(join(tmpdir(), "dirgha-mcp-project-"));
+    const trustPath = join(homedir(), ".dirgha", "trusted-projects.json");
+    await mkdir(dirname(trustPath), { recursive: true });
+    await writeFile(trustPath, JSON.stringify([dir]), "utf8");
     try {
       await writeFile(
         join(dir, ".mcp.json"),
@@ -73,6 +76,7 @@ describe("MCP registry private-file protections", () => {
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
+      await rm(trustPath, { force: true });
     }
   });
 });
