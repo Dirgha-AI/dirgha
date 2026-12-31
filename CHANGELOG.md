@@ -287,6 +287,24 @@
   pending, a file was edited after apply, or the schema drifted; `dirgha db
   check` exposes it with stable JSON codes.
 
+### Changed
+- **Rust core hot paths: gate and receipt verification allocate far less
+  (`crates/lokahi-gate/src/lib.rs`, `crates/dirgha-core/src/jcs.rs`,
+  `crates/dirgha-core/src/receipt.rs`).** `evaluate_proposal` now borrows
+  already-normalised ASCII payloads instead of copying them twice, keeps the
+  default `GateContext`/`ToolPolicy` in a `OnceLock` instead of rebuilding it
+  per call, builds the stripped and path-normalised views on the stack, and
+  walks shell stages with borrowed slices while only normalising flags for the
+  programs a rule inspects. On the frozen 87-case Guard corpus (interleaved
+  before/after runs on the dock, 20,000 iterations): mean allocations per gate
+  call 93.1 → 3.7, mean bytes 4,691 → 135, p50 latency 4.28 → 0.67 µs, p95
+  6.71 → 1.55 µs, all 87 verdicts identical. `verify_canonical_receipt` no
+  longer deep-clones the receipt to drop `signature` (new
+  `jcs::canonicalize_without_field`) and borrows its string fields: 71 → 32
+  allocations and 5,054 → 3,006 bytes per verify. The profiler and ceiling
+  check live in `crates/lokahi-gate/examples/hotpath_profile.rs`; measured
+  ceilings are recorded in `docs/RUST-CORE-PERF.md`.
+
 ### Security
 
 - **Patched dependency floors for the open Dependabot alerts.** The pnpm

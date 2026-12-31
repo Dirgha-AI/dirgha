@@ -1,5 +1,7 @@
 # Multi-cloud deploy: `dirgha deploy --target`
 
+<!-- evidence: src/cli/subcommands/__tests__/deploy.test.ts -->
+
 **Status:** first module shipped (`aws`); `gcp` and `azure` are roadmap
 targets served by the same Helm chart; `cerebrium` is a written adapter
 design. The CLI is a planner: it renders and validates, it never creates
