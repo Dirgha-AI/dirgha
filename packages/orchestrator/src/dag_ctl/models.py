@@ -12,6 +12,27 @@ NODE_SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 _VALIDATOR = Draft202012Validator(NODE_SCHEMA)
 NODE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 EXECUTABLE_KINDS, CONTROL_KINDS, PLACEHOLDER_DIGEST = ("build", "research", "ops"), ("review", "merge"), "0" * 64
+GPU_LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+LABEL_KEYS = ("gpu", "gpu_count", "vram_gb", "capabilities")
+MAX_GANG_GPUS = 8
+
+def validate_labels(raw, *, role="node"):
+    """Validate the optional GPU placement labels of a node or a box."""
+    if raw is None: return {}
+    if not isinstance(raw, dict): fail("invalid_labels", f"{role} labels must be an object")
+    extra = sorted(set(raw) - set(LABEL_KEYS))
+    if extra: fail("invalid_labels", f"{role} labels has unknown fields", fields=extra)
+    if not raw: return {}
+    gpu = raw.get("gpu")
+    if not isinstance(gpu, str) or not GPU_LABEL_RE.match(gpu): fail("invalid_labels", f"{role} labels.gpu must match ^[a-z0-9][a-z0-9._-]{{0,31}}$", gpu=gpu)
+    count = raw.get("gpu_count", 1)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > MAX_GANG_GPUS: fail("invalid_labels", f"{role} labels.gpu_count must be an integer in 1..{MAX_GANG_GPUS}", gpu_count=count)
+    vram = raw.get("vram_gb")
+    if vram is not None and (isinstance(vram, bool) or not isinstance(vram, int) or vram < 1 or vram > 1024): fail("invalid_labels", f"{role} labels.vram_gb must be an integer in 1..1024", vram_gb=vram)
+    caps = raw.get("capabilities", [])
+    if not isinstance(caps, list) or any(not isinstance(c, str) or not GPU_LABEL_RE.match(c) for c in caps): fail("invalid_labels", f"{role} labels.capabilities must be a list of lowercase slugs", capabilities=caps)
+    if len(set(caps)) != len(caps): fail("invalid_labels", f"{role} labels.capabilities has duplicates", capabilities=caps)
+    return {"gpu": gpu, "gpu_count": count, **({"vram_gb": vram} if vram is not None else {}), "capabilities": sorted(caps)}
 
 @dataclass(frozen=True)
 class Dependency:
@@ -32,6 +53,7 @@ class NodeSpec:
     wave: str
     execution: dict | None
     expected_outputs: tuple
+    labels: dict
 
     def to_doc(self):
         depends = [{"node_id": d.node_id, "at_state": d.at_state, **({"artifact": d.artifact} if d.artifact is not None else {})} for d in self.depends_on]
@@ -40,6 +62,7 @@ class NodeSpec:
             "depends_on": depends, "lease_scope_paths": [dict(s) for s in self.lease_scope_paths],
             "owner_kind": self.owner_kind, "priority": self.priority, "wave": self.wave, "state": "queued",
             "execution": None if self.execution is None else dict(self.execution), "expected_outputs": list(self.expected_outputs),
+            "labels": dict(self.labels),
         }
 
 def canonical_sha256(obj):
@@ -76,7 +99,8 @@ def validate_node_doc(doc, *, strict=True):
         artifact = raw.get("artifact")
         if artifact is not None and (artifact == "" or artifact not in doc["inputs"]): fail("validation_error", f"dependency artifact {artifact!r} must be named and declared in inputs", path=f"$.depends_on[{index}].artifact")
         deps.append(Dependency(node_id=node_id, at_state=at_state, artifact=artifact))
-    return NodeSpec(id=doc["id"], title=doc["title"], kind=kind, inputs=dict(doc["inputs"]), depends_on=tuple(deps), lease_scope_paths=tuple(scopes), owner_kind=doc["owner_kind"], priority=doc["priority"], wave=doc["wave"], execution=None if execution is None else dict(execution), expected_outputs=tuple(doc["expected_outputs"]))
+    labels = validate_labels(doc.get("labels"), role="node")
+    return NodeSpec(id=doc["id"], title=doc["title"], kind=kind, inputs=dict(doc["inputs"]), depends_on=tuple(deps), lease_scope_paths=tuple(scopes), owner_kind=doc["owner_kind"], priority=doc["priority"], wave=doc["wave"], execution=None if execution is None else dict(execution), expected_outputs=tuple(doc["expected_outputs"]), labels=labels)
 
 def node_from_row(row):
     return {
@@ -84,4 +108,5 @@ def node_from_row(row):
         "depends_on": json.loads(row["depends_json"]), "lease_scope_paths": json.loads(row["lease_scope_paths_json"]),
         "owner_kind": row["owner_kind"], "priority": row["priority"], "wave": row["wave"], "state": row["state"],
         "execution": json.loads(row["execution_json"]) if row["execution_json"] is not None else None, "expected_outputs": json.loads(row["expected_outputs_json"]),
+        "labels": json.loads(row["labels_json"]),
     }

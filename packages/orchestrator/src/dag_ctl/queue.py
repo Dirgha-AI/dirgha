@@ -89,6 +89,7 @@ def release_claim(conn, lease_id, *, fence_token, node_state="review", actor="sy
         if row["status"] != "active" or row["fence_token"] != fence_token: fail("stale_fence", f"lease {lease_id} is not active under fence token {fence_token}", lease_id=lease_id, fence_token=fence_token, status=row["status"])
         now = now_ms(conn)
         conn.execute("UPDATE leases SET status='released', released_at_ms=? WHERE lease_id=? AND status='active' AND fence_token=?", (now, lease_id, fence_token))
+        conn.execute("UPDATE gpu_leases SET status='released', released_at_ms=? WHERE lease_id=? AND status='active'", (now, lease_id))
         destroyed = sandbox.destroy_lease_sandbox(conn, lease_id, actor, now, "lease_released")
         entry = conn.execute("SELECT * FROM queue_entries WHERE claimed_lease_id=?", (lease_id,)).fetchone()
         if entry is not None:

@@ -21,8 +21,8 @@ def import_node(conn, doc, *, strict=True):
         if conn.execute("SELECT 1 FROM nodes WHERE id=?", (spec.id,)).fetchone(): fail("duplicate_node", f"node {spec.id} already exists", node_id=spec.id)
         doc_out = spec.to_doc()
         conn.execute(
-            "INSERT INTO nodes(id,title,kind,inputs_json,outputs_json,depends_json,lease_scope_paths_json,owner_kind,priority,wave,state,execution_json,expected_outputs_json,spec_sha256,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (spec.id, spec.title, spec.kind, json.dumps(spec.inputs), "{}", json.dumps(doc_out["depends_on"]), json.dumps(doc_out["lease_scope_paths"]), spec.owner_kind, spec.priority, spec.wave, "queued", None if doc_out["execution"] is None else json.dumps(doc_out["execution"]), json.dumps(list(spec.expected_outputs)), digest, now, now),
+            "INSERT INTO nodes(id,title,kind,inputs_json,outputs_json,depends_json,lease_scope_paths_json,owner_kind,priority,wave,state,execution_json,expected_outputs_json,spec_sha256,created_at_ms,updated_at_ms,labels_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (spec.id, spec.title, spec.kind, json.dumps(spec.inputs), "{}", json.dumps(doc_out["depends_on"]), json.dumps(doc_out["lease_scope_paths"]), spec.owner_kind, spec.priority, spec.wave, "queued", None if doc_out["execution"] is None else json.dumps(doc_out["execution"]), json.dumps(list(spec.expected_outputs)), digest, now, now, json.dumps(spec.labels)),
         )
         for dep in spec.depends_on:
             if dep.artifact is not None:

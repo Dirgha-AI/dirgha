@@ -17,6 +17,16 @@
     "wave": {"enum": ["A", "B", "C"]},
     "state": {"enum": ["queued", "leased", "running", "review", "merge_car", "merged", "failed", "parked"]},
     "execution": {"type": ["object", "null"], "additionalProperties": false, "required": ["image_sha256", "argv", "egress_allowlist"], "properties": {"image_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "argv": {"type": "array", "items": {"type": "string"}}, "egress_allowlist": {"type": "array", "items": {"type": "string", "description": "Exact broker endpoint aliases, not arbitrary URLs."}}}},
-    "expected_outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+    "expected_outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gpu": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"},
+        "gpu_count": {"type": "integer", "minimum": 1, "maximum": 8},
+        "vram_gb": {"type": "integer", "minimum": 1, "maximum": 1024},
+        "capabilities": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"}}
+      }
+    }
   }
 }
