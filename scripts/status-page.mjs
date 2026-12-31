@@ -409,6 +409,14 @@ a{color:var(--info)}dl{display:grid;grid-template-columns:max-content 1fr;gap:6p
 
 /** Render the status page HTML from a validated input. Pure and deterministic. */
 export function renderStatusPage(input) {
+  const sourceCaption =
+    input.source === "receipts"
+      ? "Component health from recorded dirgha.receipt/v1 observations. A component with no observation data is shown as No data, never as operational."
+      : "Component health from recorded synthetic probes. A component with no probe data is shown as No data, never as operational.";
+  const honesty =
+    input.source === "receipts"
+      ? "Generated from recorded dirgha.receipt/v1 observations and incident records. No history is backfilled; periods with no observation data are shown as no data, not as uptime."
+      : "Generated from recorded synthetic probe results and incident records. No history is backfilled; periods with no probe data are shown as no data, not as uptime.";
   const status = overallStatus(input.components);
   const nowMs = Date.parse(input.generatedAt);
   const active = input.incidents.filter((incident) => incident.status !== "resolved");
@@ -499,7 +507,7 @@ ${activeBlock}
 <section aria-labelledby="components-heading">
 <h2 id="components-heading">Components</h2>
 <table>
-<caption class="muted">Component health from recorded synthetic probes. A component with no probe data is shown as No data, never as operational.</caption>
+<caption class="muted">${escapeHtml(sourceCaption)}</caption>
 <thead><tr><th scope="col">Component</th><th scope="col">Status</th><th scope="col">Availability</th><th scope="col">p95 latency</th><th scope="col">Last check</th></tr></thead>
 <tbody>
 ${componentRows}
@@ -514,7 +522,7 @@ ${historyBlock}
 </section>
 <footer>
 <p>Source: ${escapeHtml(input.source)}. Machine-readable feed: <a href="status.json">status.json</a>.</p>
-<p>Generated from recorded synthetic probe results and incident records. No history is backfilled; periods with no probe data are shown as no data, not as uptime.</p>
+<p>${escapeHtml(honesty)}</p>
 </footer>
 </main>
 </body>
@@ -532,7 +540,7 @@ ${historyBlock}
     incidents: input.incidents,
     maintenance: input.maintenance,
     honesty:
-      "Generated from recorded synthetic probe results and incident records. No history is backfilled; periods with no probe data are shown as no data, not as uptime.",
+      honesty,
   };
   return { html, feed };
 }

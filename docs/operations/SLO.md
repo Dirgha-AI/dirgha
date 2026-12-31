@@ -1,5 +1,9 @@
 # Operator SLO, quota and spend snapshot
 
+Receipt-derived availability and latency measurement (SLO definitions and
+`dirgha.receipt/v1` observation contract) is defined in
+[SLO-RECEIPTS.md](SLO-RECEIPTS.md).
+
 ## Endpoint
 
 `GET /api/v1/observability/slo?workspaceId=<workspace-id>`

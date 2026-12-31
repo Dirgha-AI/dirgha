@@ -134,7 +134,7 @@
     "slo:check": "node scripts/slo-synthetic.mjs",
     "slo:burn:simulate": "node scripts/slo-burn-simulate.mjs",
     "check:vuln-window": "node scripts/check-vuln-window.mjs",
-    "test:ops": "node --test scripts/__tests__/slo-synthetic.test.mjs scripts/__tests__/ha-topology-doc.test.mjs scripts/__tests__/slo-burn-simulate.test.mjs scripts/__tests__/status-page.test.mjs scripts/__tests__/db-kill-restore-drill.test.mjs scripts/__tests__/vuln-window.test.mjs scripts/__tests__/ops-docs.test.mjs",
+    "test:ops": "node --test scripts/__tests__/slo-synthetic.test.mjs scripts/__tests__/slo-from-receipts.test.mjs scripts/__tests__/ha-topology-doc.test.mjs scripts/__tests__/slo-burn-simulate.test.mjs scripts/__tests__/status-page.test.mjs scripts/__tests__/db-kill-restore-drill.test.mjs scripts/__tests__/vuln-window.test.mjs scripts/__tests__/ops-docs.test.mjs",
     "sbom": "node scripts/sbom.mjs",
     "lab:sbom": "node scripts/lab-sbom.mjs",
     "lab:sbom:check": "node scripts/lab-sbom.mjs --check",
