@@ -125,6 +125,30 @@ and `status:canceled` back to the same statuses, and a closed issue maps to
 undo a close). The plan shape is `{ create, update, push, skipped }`; writes
 only happen with `--apply`.
 
+## Decision log document (`dirgha work decisions --sync-doc`)
+
+`dirgha work decisions --sync-doc [--doc-title <title>] [--doc-id <id>]
+[--project <id> | --team <id> | --issue <id>] [--verify] [--apply] [--json]`
+publishes the signed work-decision log as a Linear document (A10).
+
+- The body is deterministic Markdown (`renderDecisionLogDocument` in
+  `src/work/decision-doc.ts`): a table of issued time, decision, work item,
+  reason code, actor, receipt id and signing key id, plus a rationale list.
+  No wall-clock fields.
+- Sync is by exact title (default `Dirgha decision log`): `documents(first: 10,
+  filter: { title: { eq } })` finds an existing document; identical content is
+  `unchanged`, different content is updated with `documentUpdate`, and no
+  match creates a document with `documentCreate`.
+- **Dry-run by default.** Without `--apply` nothing is sent to Linear and no
+  credentials are needed; the output is `docSync: { dry_run, action, title,
+  content, document_id?, container?, reason, applied }`. `--apply` needs
+  `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+- Creating a document needs exactly one container: `--project` (UUID or
+  `P-XXX` identifier), `--team` (UUID) or `--issue` (UUID or `ENG-123`).
+  `--doc-id` updates a specific document without the title lookup.
+- With `--verify`, receipts are checked first and an invalid receipt blocks
+  the sync (`docSyncError`, exit 1).
+
 ## Work metrics (`dirgha work metrics`)
 
 `dirgha work metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]`

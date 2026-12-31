@@ -75,6 +75,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-color",
   // Work GitHub sync (SANC-681 D2/D3): pull issues instead of syncing a PR.
   "issues",
+  // Work decisions (SANC-681 A10): publish the signed decision log as a Linear document.
+  "sync-doc",
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
@@ -133,6 +135,9 @@ const VALUE_FLAGS = new Set<string>([
   "pr-url",
   // dirgha work metrics: reporting window start (ISO date).
   "since",
+  // dirgha work decisions: Linear document title and explicit document id.
+  "doc-title",
+  "doc-id",
   // dirgha work sync: issue sync direction and PR base-branch status rules.
   "direction",
   "rule",
