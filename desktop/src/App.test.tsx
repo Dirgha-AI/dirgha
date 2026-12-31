@@ -2089,6 +2089,52 @@ describe("desktop command center", () => {
     );
   });
 
+  it("disables Send with a reason until a usable provider exists", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    const send = screen.getByRole("button", {
+      name: "Run turn",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(true));
+    expect(await screen.findByText("Connect a model to send.")).toBeTruthy();
+    fireEvent.click(send);
+    expect(runtime.calls).not.toContain("turn/start");
+  });
+
+  it("keeps Send enabled when a provider is usable", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Run turn",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+  });
+
   it("completes checklist steps from live signals and focuses the composer", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

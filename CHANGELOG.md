@@ -635,6 +635,12 @@
   unavailable" state with the host's message and a Retry button when the host
   is stopped or crashed. After the first ready the reconnecting notice is
   unchanged.
+- **Desktop Send is disabled with a reason when no provider is usable.**
+  The composer gate in `desktop/src/App.tsx` now requires a usable provider
+  (`hasUsableProvider`) once the connection list has loaded, so the Send
+  button is disabled and the hint reads "Connect a model to send." instead of
+  sending a Turn that fails server-side on first run. While the connection
+  list is still loading the previous behaviour is kept.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
