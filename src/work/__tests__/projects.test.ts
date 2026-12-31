@@ -149,6 +149,12 @@ describe('local work projects', () => {
     await expect(provider.createProjectMilestone!('One', { name: ' ' })).rejects.toThrow('Milestone name is required');
     await expect(provider.createProjectUpdate!('One', { body: '\n' })).rejects.toThrow('Project update body is required');
     await expect(provider.createProjectDocument!('One', { title: ' ' })).rejects.toThrow('Document title is required');
+    await provider.createProjectDocument!('One', { title: 'Existing' });
+    const beforeEmptyEdit = await readFile(join(directory, '.dirgha/work/projects.json'), 'utf8');
+    await expect(provider.updateProjectDocument!('One', 'Existing', {})).rejects.toThrow(
+      'Document update requires a title or content',
+    );
+    expect(await readFile(join(directory, '.dirgha/work/projects.json'), 'utf8')).toBe(beforeEmptyEdit);
     await expect(
       provider.createProjectUpdate!('One', { body: 'Bad health', health: 'done' as never }),
     ).rejects.toThrow("Unknown project health 'done'");

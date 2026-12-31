@@ -301,7 +301,10 @@ function asProjectHealth(value: string | boolean | undefined): WorkProject['heal
 function asProjectMilestoneStatus(
   value: string | boolean | undefined,
 ): WorkProjectMilestone['status'] | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`work project milestone --status requires a value: ${PROJECT_MILESTONE_STATUSES.join(', ')}.`);
+  }
   if (!PROJECT_MILESTONE_STATUSES.includes(value as WorkProjectMilestone['status'])) {
     throw new Error(`Unknown milestone status '${value}'. Use ${PROJECT_MILESTONE_STATUSES.join(', ')}.`);
   }
@@ -1279,6 +1282,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           case 'update': {
             const documentRef = rest[2];
             if (!documentRef) throw new Error('work project doc update requires a project and document id or title.');
+            if (typeof flags.title !== 'string' && content === undefined) {
+              throw new Error('work project doc update requires --title or --content.');
+            }
             const document = await provider.updateProjectDocument(projectRef, documentRef, {
               ...(typeof flags.title === 'string' ? { title: flags.title } : {}),
               ...(content !== undefined ? { content } : {}),

@@ -1088,6 +1088,9 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       documentRef: string,
       input: WorkProjectDocumentUpdateInput,
     ): Promise<WorkProjectDocument> {
+      if (input.title === undefined && input.content === undefined) {
+        throw new WorkItemError('Document update requires a title or content.');
+      }
       if (input.title !== undefined && !input.title.trim()) throw new WorkItemError('Document title is required.');
       const data = await loadProjects();
       const wanted = idOrName.trim().toLowerCase();

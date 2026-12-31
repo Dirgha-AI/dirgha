@@ -207,6 +207,25 @@ describe('dirgha work project', () => {
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain("Local work item 'local-99' not found");
 
+    const bareStatus = await runJson(
+      cmd,
+      ['project', 'milestone', 'create', 'Parser', '--name', 'Unguarded', '--status', '--json'],
+      directory,
+    );
+    expect(bareStatus.code).toBe(1);
+    expect(bareStatus.stderr).toContain('work project milestone --status requires a value');
+    expect((await runJson(cmd, ['project', 'milestone', 'list', 'Parser', '--json'], directory)).data.milestones).toEqual(
+      [],
+    );
+    await runJson(cmd, ['project', 'doc', 'create', 'Parser', '--title', 'Design', '--json'], directory);
+    const beforeEdit = await runJson(cmd, ['project', 'doc', 'show', 'Parser', 'Design', '--json'], directory);
+    expect(beforeEdit.code).toBe(0);
+    const emptyEdit = await runJson(cmd, ['project', 'doc', 'update', 'Parser', 'Design', '--json'], directory);
+    expect(emptyEdit.code).toBe(1);
+    expect(emptyEdit.stderr).toContain('work project doc update requires --title or --content');
+    const afterEdit = await runJson(cmd, ['project', 'doc', 'show', 'Parser', 'Design', '--json'], directory);
+    expect(afterEdit.data.updatedAt).toBe(beforeEdit.data.updatedAt);
+
     const helpCapture = captureOutput();
     try {
       expect(await cmd.run(['--help'], { cwd: directory })).toBe(0);
