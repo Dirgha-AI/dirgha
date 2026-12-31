@@ -95,6 +95,7 @@ export function importSarifFindings(parsed: unknown, include?: ReadonlySet<strin
   let skipped = 0;
   let tool: string | undefined;
   for (const run of runs as Array<{ tool?: { driver?: { name?: string } }; results?: SarifResult[] }>) {
+    if (!run || typeof run !== 'object') throw new Error('Import is not a SARIF log (run entry is not an object).');
     const driver = run?.tool?.driver?.name;
     if (!tool && typeof driver === 'string') tool = driver;
     const toolName = typeof driver === 'string' ? driver : 'sarif';
@@ -112,7 +113,7 @@ export function importSarifFindings(parsed: unknown, include?: ReadonlySet<strin
         file,
         line: positiveLine(location?.region?.startLine),
         category: categoryFromRule(ruleId, message),
-        severity: severityFromImport(result.properties?.severity ?? result.level),
+        severity: severityFromImport(result.level ?? result.properties?.severity),
         confidence: 0.7,
         message: ruleId ? `[${toolName} ${ruleId}] ${message}` : `[${toolName}] ${message}`,
         source: 'sarif',

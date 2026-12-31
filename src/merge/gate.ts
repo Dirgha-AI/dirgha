@@ -131,7 +131,8 @@ export function scanDiffForSecrets(diffText: string): Array<{ name: string; line
 
 export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
   const gates: MergeGateResult[] = [];
-  const riskTier = input.riskTier ?? 'medium';
+  const scored = scorePrRisk({ files: input.files, ...(input.labels ? { labels: input.labels } : {}) });
+  const riskTier = input.riskTier ?? scored.tier;
   const requiredApprovals = input.requiredApprovals ?? defaultRequiredApprovals(riskTier);
   const changelogPath = input.changelogPath ?? 'CHANGELOG.md';
 
@@ -283,8 +284,7 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
 
   const failed = gates.filter((gate) => gate.status === 'fail');
   const verdict: MergeGateEvaluation['verdict'] = failed.length === 0 ? 'allow' : 'refuse';
-  const scored = scorePrRisk({ files: input.files, ...(input.labels ? { labels: input.labels } : {}) });
-  const risk = input.riskTier ? { ...scored, tier: input.riskTier } : scored;
+  const risk = { ...scored, tier: riskTier };
   const evaluation: MergeGateEvaluation = {
     verdict,
     gates,

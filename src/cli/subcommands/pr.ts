@@ -308,6 +308,12 @@ export async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (flags.import === true) {
+      throw new Error('--import requires a file value (SARIF 2.1.0 or JSON).');
+    }
+    if (flags.triage === true) {
+      throw new Error('--triage requires a value (for example --triage=F1=dismissed).');
+    }
     let imported: ImportedFindings | undefined;
     if (typeof flags.import === 'string') {
       const touched = new Set<string>();

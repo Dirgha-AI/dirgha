@@ -26,7 +26,12 @@ export interface RiskPathRule {
  */
 export const PR_RISK_PATH_RULES: readonly RiskPathRule[] = [
   { id: 'tests-docs', pattern: /(^docs\/|\.md$|(\/|^)__tests__\/|\.test\.[cm]?[jt]sx?$)/i, weight: 0, tier: 'low' },
-  { id: 'safety-gate', pattern: /(^|\/)(safety\/(policy|.*gate)|lokahi-gate|lokahi_gate)(\/|\.|$)/i, weight: 35, tier: 'high' },
+  {
+    id: 'safety-gate',
+    pattern: /(^|\/)(safety\/(policy|.*gate)|lokahi[-_]gate|dirgha-run\/src\/gate|gate\.(py|rs|ts|mjs|js))(\.|\/|$)/i,
+    weight: 35,
+    tier: 'high',
+  },
   { id: 'auth', pattern: /(^|\/)(auth|oauth|identity|sessions?|login|rbac|permissions?)(\/|\.|-|_|$)/i, weight: 30, tier: 'high' },
   { id: 'payments', pattern: /(payments?|billing|checkout|invoices?|wallet|spend|ledger)(\/|\.|-|_|$)/i, weight: 30, tier: 'high' },
   { id: 'secrets', pattern: /(secret|credential|private[-_]?key|keystore|\.pem$|\.key$)/i, weight: 30, tier: 'high' },

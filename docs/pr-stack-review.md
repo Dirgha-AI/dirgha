@@ -163,11 +163,14 @@ reopened before being acknowledged or resolved again.
 
 `--import=<file>` merges external findings from a SARIF 2.1.0 log or a JSON
 finding list (`src/pr/import-findings.ts`). SARIF levels map to severities
-(`error` → high, `warning` → medium, `note` → low, `none` → info); every
+(`error` → high, `warning` → medium, `note` → low, `none` → info; `level`
+wins over `properties.severity`, which is used only when `level` is absent); every
 imported finding keeps `source: "sarif" | "json"` and the tool name, and
 findings on files the diff does not touch are dropped and counted in
-`skipped`. Malformed imports fail closed. With `--json` the output adds
-`imported: { format, tool, findings, skipped }`.
+`skipped`. Malformed imports fail closed (bad JSON, a missing or non-array
+`runs`, a run entry that is not an object, a missing `findings` array), and a
+bare `--import` or `--triage` without a value exits 1. With `--json` the
+output adds `imported: { format, tool, findings, skipped }`.
 
 `merge check --risk auto` (the default) derives the risk tier from the score
 above instead of the old fixed `medium`; `--risk low|medium|high|very_high`
@@ -176,6 +179,8 @@ still overrides it. `--observe` runs the auto-approval rules
 required checks, ≤ 10 files and ≤ 400 changed lines) and records
 `would_auto_approve` plus each rule result as `observe` in the merge decision
 payload and signed receipt. Observe mode never changes the gate verdict.
+`--observe=true` is accepted like `--security=true`; any other `=` value
+exits 1.
 
 ## Issue to PR
 

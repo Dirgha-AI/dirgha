@@ -147,6 +147,6 @@ describe('merge gate observe mode', () => {
     const evaluation = evaluateMergeGate({ ...unspecified, files: [{ path: 'src/auth/session.ts' }] });
     expect(evaluation.risk.tier).toBe('high');
     expect(evaluation.risk.reasons[0]).toMatchObject({ id: 'auth', file: 'src/auth/session.ts' });
-    expect(evaluation.requiredApprovals).toBe(1);
+    expect(evaluation.requiredApprovals).toBe(2);
   });
 });

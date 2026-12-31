@@ -9,7 +9,7 @@ import type { CommandRunner } from '../../../git/runner.js';
 import { verifyPrMergeDecision } from '../../../pr/receipt.js';
 import type { ReviewArtifact } from '../../../pr/types.js';
 
-function captureOutput(): { stdout: string; stderr: string; restore(): void } {
+function captureOutput(): { stdout: string; stderr: string; clear(): void; restore(): void } {
   const out: string[] = [];
   const err: string[] = [];
   const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
@@ -26,6 +26,10 @@ function captureOutput(): { stdout: string; stderr: string; restore(): void } {
     },
     get stderr() {
       return err.join('');
+    },
+    clear: () => {
+      out.length = 0;
+      err.length = 0;
     },
     restore: () => {
       outSpy.mockRestore();
@@ -100,6 +104,19 @@ describe('pr review --import/--triage and merge check --observe', () => {
       expect(out.imported).toEqual({ format: 'sarif', tool: 'semgrep', findings: 1, skipped: 0 });
       expect(out.artifact.findings[0]).toMatchObject({ id: 'F1', source: 'sarif', tool: 'semgrep', triage: 'dismissed' });
       expect(out.artifact.summary.byTriage?.dismissed).toBe(1);
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('rejects bare --import and --triage flags without values', async () => {
+    const cap = captureOutput();
+    try {
+      expect(await prSubcommand.run(['review', '--diff', join(directory, 'a.patch'), '--import', '--json'], { cwd: directory })).toBe(1);
+      expect(cap.stderr).toContain('--import requires a file value');
+      cap.clear();
+      expect(await prSubcommand.run(['review', '--diff', join(directory, 'a.patch'), '--triage'], { cwd: directory })).toBe(1);
+      expect(cap.stderr).toContain('--triage requires a value');
     } finally {
       cap.restore();
     }
@@ -193,6 +210,69 @@ describe('pr review --import/--triage and merge check --observe', () => {
       expect(out.receipt.payload.observe.rules).toHaveLength(4);
       const verified = verifyPrMergeDecision(out.receipt, { publicKey: publicPem, keyId: 'key-1' });
       expect(verified.ok).toBe(true);
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('accepts --observe=true like --security=true and rejects other --observe values', async () => {
+    const artifact: ReviewArtifact = {
+      version: 1,
+      base: 'main',
+      head: 'feat/a',
+      diffSha256: createHash('sha256').update(DIFF).digest('hex'),
+      files: [{ path: 'src/a.ts', hunks: 1, additions: 1, deletions: 1 }],
+      steps: [],
+      findings: [],
+      summary: {
+        files: 1,
+        hunks: 1,
+        findings: 0,
+        bySeverity: { info: 0, low: 0, medium: 0, high: 0, critical: 0 },
+        byCategory: { correctness: 0, security: 0, performance: 0, style: 0, docs: 0, tests: 0, other: 0 },
+      },
+    };
+    await writeFile(join(directory, 'artifact.json'), JSON.stringify(artifact), 'utf8');
+    const runner: CommandRunner = async (command, args) => {
+      if (command === 'gh' && args[0] === 'pr' && args[1] === 'view') {
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: JSON.stringify({
+            number: 13,
+            title: 'Small change',
+            author: { login: 'dirgha-agent' },
+            baseRefName: 'main',
+            headRefOid: HEAD,
+            mergeable: 'MERGEABLE',
+            isDraft: false,
+            statusCheckRollup: [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+            reviews: [],
+            files: [{ path: 'CHANGELOG.md' }, { path: 'src/a.ts', additions: 1, deletions: 1 }],
+            labels: [],
+          }),
+        };
+      }
+      if (command === 'gh' && args[0] === 'pr' && args[1] === 'diff') return { exitCode: 0, stdout: DIFF, stderr: '' };
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+    const cap = captureOutput();
+    try {
+      const cmd = createMergeSubcommand({ runner });
+      const code = await cmd.run(
+        ['check', '--pr', '13', '--repo', 'Dirgha-AI/dirgha', '--diff', join(directory, 'a.patch'), '--review', join(directory, 'artifact.json'), '--reviewer', 'reviewer-1', '--observe=true', '--json'],
+        { cwd: directory },
+      );
+      expect(code).toBe(0);
+      const out = JSON.parse(cap.stdout) as { observe?: { wouldAutoApprove: boolean } };
+      expect(out.observe?.wouldAutoApprove).toBe(true);
+      cap.clear();
+      const bad = await cmd.run(
+        ['check', '--pr', '13', '--repo', 'Dirgha-AI/dirgha', '--diff', join(directory, 'a.patch'), '--observe=false', '--json'],
+        { cwd: directory },
+      );
+      expect(bad).toBe(1);
+      expect(cap.stderr).toContain('--observe is a switch');
     } finally {
       cap.restore();
     }

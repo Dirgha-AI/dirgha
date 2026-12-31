@@ -13,6 +13,10 @@ describe('deterministic PR risk score', () => {
       '.github/workflows/ci.yml',
       'deploy/helm/values.yaml',
       'src/safety/policy.ts',
+      'app_server/gate.py',
+      'crates/dirgha-run/src/gate.rs',
+      'crates/lokahi-gate/src/lib.rs',
+      'src/merge/gate.ts',
     ]) {
       const rule = classifyRiskPath(path);
       expect(rule.tier, path).toBe('high');

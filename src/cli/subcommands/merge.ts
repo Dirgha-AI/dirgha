@@ -214,6 +214,10 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
 
     const files = parseFiles(view.files);
     const labels = parseLabels(view.labels);
+    if (typeof flags.observe === 'string' && flags.observe !== 'true') {
+      throw new Error('--observe is a switch and takes no value.');
+    }
+    const observeFlag = flags.observe === true || flags.observe === 'true';
     const riskFlag = typeof flags.risk === 'string' ? flags.risk : 'auto';
     if (riskFlag !== 'auto' && !RISK_TIERS.includes(riskFlag as RiskTier)) {
       throw new Error(`--risk must be one of auto, ${RISK_TIERS.join(', ')}.`);
@@ -258,7 +262,7 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
         : undefined,
       riskTier,
       requiredApprovals,
-      observe: flags.observe === true,
+      observe: observeFlag,
     };
     const evaluation = evaluateMergeGate(input);
     const payload = buildPrMergeDecisionPayload({

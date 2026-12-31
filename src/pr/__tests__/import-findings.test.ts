@@ -56,6 +56,35 @@ describe('external finding import', () => {
     expect(severityFromImport(undefined)).toBe('medium');
   });
 
+  it('prefers the SARIF level over properties.severity and falls back to properties when level is absent', () => {
+    const imported = importSarifFindings(
+      {
+        runs: [
+          {
+            tool: { driver: { name: 'tool' } },
+            results: [
+              {
+                ruleId: 'r1',
+                level: 'error',
+                properties: { severity: 'low' },
+                message: { text: 'x' },
+                locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 1 } } }],
+              },
+              {
+                ruleId: 'r2',
+                properties: { severity: 'critical' },
+                message: { text: 'y' },
+                locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 2 } } }],
+              },
+            ],
+          },
+        ],
+      },
+      new Set(['src/a.ts']),
+    );
+    expect(imported.findings.map((finding) => finding.severity)).toEqual(['high', 'critical']);
+  });
+
   it('imports SARIF findings with tool attribution and filters to the diff', () => {
     const imported = importSarifFindings(JSON.parse(SARIF), new Set(['src/a.ts']));
     expect(imported.format).toBe('sarif');
@@ -109,6 +138,7 @@ describe('external finding import', () => {
     expect(() => importExternalFindings('not json')).toThrow(/not valid JSON/);
     expect(() => importExternalFindings('{"hello": 1}')).toThrow(/findings array/);
     expect(() => importSarifFindings({ runs: 'nope' })).toThrow(/missing runs array/);
+    expect(() => importSarifFindings({ runs: ['garbage', 42] })).toThrow(/run entry is not an object/);
   });
 
   it('merges imported findings into a review artifact with attribution', () => {
