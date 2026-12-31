@@ -290,6 +290,13 @@ function validateSignalMetadata(
       );
     }
     if (
+      "providerName" in metadata &&
+      metadata.providerName !== undefined &&
+      typeof metadata.providerName !== "string"
+    ) {
+      throw new Error("The auth signal metadata providerName must be a string.");
+    }
+    if (
       "userId" in metadata &&
       metadata.userId !== undefined &&
       (typeof metadata.userId !== "string" ||

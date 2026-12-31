@@ -930,6 +930,38 @@ describe("dirgha linear-agent CLI", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("rejects non-string auth providerName JSON before applying", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("network should not be called");
+    });
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_ACCESS_TOKEN: "test-actor-token-not-a-secret" },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    for (const providerName of [null, 42]) {
+      expect(
+        await sub.run(
+          [
+            "activity",
+            "s",
+            "--type",
+            "elicitation",
+            "--body",
+            "Authenticate",
+            "--signal",
+            "auth",
+            "--signal-metadata",
+            JSON.stringify({ url: "https://example.test/auth", providerName }),
+            "--apply",
+          ],
+          {},
+        ),
+      ).toBe(1);
+    }
+    expect(output.stderr).toContain("providerName must be a string");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("surfaces GraphQL errors from session --apply", async () => {
     const fetchImpl = vi.fn(
       async () =>

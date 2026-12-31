@@ -303,6 +303,11 @@ describe("buildLinearAgentActivityCreate", () => {
         signal: "auth",
         signalMetadata: { url: "https://example.test/auth", userId: "user-1" },
       },
+      ...[null, 42].map((providerName) => ({
+        content: { type: "elicitation", body: "x" },
+        signal: "auth",
+        signalMetadata: { url: "https://example.test/auth", providerName },
+      })),
       {
         content: { type: "elicitation", body: "x" },
         signal: "select",

@@ -21,7 +21,8 @@ to a session owned by the authenticated agent application.
 The one-shot `session create` and `activity` commands are dry runs by default.
 `--apply` publishes on those commands, while `--code` on `auth` exchanges
 tokens. `--apply` cannot be combined with `--dry-run` on `activity`. The
-`serve` receiver binds immediately unless `--dry-run` is supplied.
+`serve` receiver always binds a local HTTP listener; `--dry-run` uses a
+recording client that prevents outbound Linear mutations.
 
 ## OAuth 2.0 (`actor=app`)
 
