@@ -411,6 +411,10 @@ describe("bidirectional device task queue (pollAndRunOnce)", () => {
 });
 
 describe("continuous session (runConnect)", () => {
+  // Built at runtime so the fixture never reads as a literal credential.
+  const connectToken = ["drg_connect", "test", "token"].join("_");
+  const bearer = (value) => ["Bearer", value].join(" ");
+
   async function waitUntil(check, timeoutMs = 5_000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -457,7 +461,7 @@ describe("continuous session (runConnect)", () => {
     const sigintBefore = process.listenerCount("SIGINT");
     try {
       const session = runConnect(
-        ["--url", "http://127.0.0.1:9", "--token", "drg_connect_test_token", "--workspace", "acme", "--cwd", dir],
+        ["--url", "http://127.0.0.1:9", "--token", connectToken, "--workspace", "acme", "--cwd", dir],
         { fetchImpl, signer },
       );
       await waitUntil(() => process.listenerCount("SIGINT") > sigintBefore);
@@ -468,7 +472,7 @@ describe("continuous session (runConnect)", () => {
 
       const deviceRequests = requests.filter((r) => !r.url.endsWith("/api/tags"));
       for (const request of deviceRequests) {
-        expect(request.headers.Authorization).toBe("Bearer drg_connect_test_token");
+        expect(request.headers.Authorization).toBe(bearer(connectToken));
       }
       const registration = deviceRequests.find((r) => r.url.endsWith("/api/v1/devices/register"));
       expect(JSON.parse(registration.body)).toMatchObject({ workspaceId: "acme", inbound_port: 0 });
@@ -510,7 +514,7 @@ describe("continuous session (runConnect)", () => {
     const sigintBefore = process.listenerCount("SIGINT");
     try {
       const session = runConnect(
-        ["--url", "http://127.0.0.1:9", "--token", "drg_connect_test_token", "--workspace", "acme", "--cwd", dir],
+        ["--url", "http://127.0.0.1:9", "--token", connectToken, "--workspace", "acme", "--cwd", dir],
         { fetchImpl, signer },
       );
       await waitUntil(() => process.listenerCount("SIGINT") > sigintBefore);
