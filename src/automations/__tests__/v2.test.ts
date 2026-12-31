@@ -211,7 +211,7 @@ describe("automation scheduler store coordination", () => {
     const service = (id: string) => new AutomationService({
       filePath,
       now: () => T0,
-      runner: ({ event }) => new Promise<void>((resolve) => {
+      runner: ({ event: _event }) => new Promise<void>((resolve) => {
         releases.set(id, resolve);
       }),
     });
