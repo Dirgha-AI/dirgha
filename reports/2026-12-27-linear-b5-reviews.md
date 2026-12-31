@@ -78,18 +78,18 @@ reused instead. No unrelated user files were deleted.
 Offline tests cover the atomic submit helper, existing review/diff behavior,
 merge-gate semantics, MCP workflow output, flag parsing and the public CLI with
 injected git/forge runners. The final relevant suite after integrating
-`origin/main` at `72052ca4`:
+`origin/main` at `37da5347c31276cae9a56c41071d80acf2d705fd`:
 
 ```bash
-TMPDIR=.local-b5-validation-tmp \
+VALIDATION_TMP="$(mktemp -d /data/home/dirgha-b5-validation.XXXXXXXX)"
+TMPDIR="$VALIDATION_TMP" \
 NODE_OPTIONS=--max-old-space-size=512 \
 /data/home/dirgha/node_modules/.bin/vitest run \
   --config .local-b5-vitest.config.ts --pool=threads --maxWorkers=1 \
-  --no-file-parallelism --silent=true \
-  src/pr src/merge src/mcp src/cli/subcommands src/cli/__tests__/flags.test.ts
+  --no-file-parallelism --silent=true
 ```
 
-**Test Files 32 passed (32); Tests 272 passed (272); exit 0.** The 12 workflow
+**Test Files 35 passed (35); Tests 287 passed (287); exit 0.** The 12 workflow
 tests include all eleven merge-gate IDs. The 13 native-submit tests cover dry-run
 call counts, payload commit/event/comment binding, attribution, endpoints and
 enterprise hosts, malformed/mismatched/forged metadata refused before POST,
@@ -102,9 +102,13 @@ latest decisions, requested-change precedence, dismissal and stale reapproval;
 `pr ship` has an explicit no-formal-review-delegation assertion. No live
 external PR is modified by these tests.
 
-A preceding expanded run had one `EPERM` while linking a temporary workflow ledger on
-`/insta_volume`; the successful rerun kept test state inside the worktree.
-No product assertion was relaxed to obtain that result.
+Preceding expanded runs encountered `ENOSPC` on `/tmp` and an `EPERM`
+while linking a temporary workflow ledger on `/insta_volume`. The successful
+run used an absolute `mktemp` directory outside the repository: relative temp
+paths were otherwise joined twice, and workspace-local temp work-items could
+mistakenly find the enclosing repository's Git `HEAD`. The 35-file selection
+includes the incoming GitLab-provider and GPU-checkpoint regressions as well
+as B5. No product assertion was relaxed to obtain that result.
 
 Changed-file ESLint completed with no diagnostics. Full production
 `tsc -p tsconfig.json --noEmit --pretty false`, with a bounded 768 MiB Node heap,
@@ -125,8 +129,10 @@ static check, not another test run or live-forge validation.
 
 Validation used the repository's installed shared dependencies because this
 checkout's `node_modules` symlink is unusable. A temporary, untracked config
-selects only the normal Vitest setup project for bounded, isolated execution;
-no optional-type shims or unrelated Studio changes are part of this patch.
+selects B5's `src/pr` and merge tests, PR/merge CLI and workflow integrations,
+the normal Vitest setup, and the new upstream GitLab/GPU tests for bounded,
+isolated execution; no optional-type shims or unrelated Studio changes are
+part of this patch.
 
 ## Residual scope disposition
 
