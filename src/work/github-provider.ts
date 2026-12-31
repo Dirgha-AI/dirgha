@@ -116,6 +116,9 @@ export function createGitHubProvider(options: GitHubProviderOptions): WorkItemPr
     source: 'github',
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
+      if (listOptions.release !== undefined || listOptions.releasePipeline !== undefined || listOptions.releaseStage !== undefined) {
+        throw new WorkItemError('GitHub issues do not support release-pipeline filters.');
+      }
       const limit = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
       const stdout = await gh([
         'issue',
@@ -146,6 +149,7 @@ export function createGitHubProvider(options: GitHubProviderOptions): WorkItemPr
     },
 
     async create(input: WorkItemCreateInput): Promise<WorkItem> {
+      if (input.releases !== undefined) throw new WorkItemError('GitHub issues do not support release-pipeline links.');
       if (!input.title || input.title.trim() === '') {
         throw new WorkItemError('Work item title is required.');
       }
@@ -161,6 +165,7 @@ export function createGitHubProvider(options: GitHubProviderOptions): WorkItemPr
     },
 
     async update(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
+      if (input.releases !== undefined) throw new WorkItemError('GitHub issues do not support release-pipeline links.');
       const number = id.replace(/^github:/, '').split('#').pop() ?? '';
       if (!/^\d+$/.test(number)) throw new WorkItemError(`Invalid GitHub issue id '${id}'.`);
       if (input.comment) {

@@ -13,6 +13,14 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type {
+  WorkRelease,
+  WorkReleaseCreateInput,
+  WorkReleaseListOptions,
+  WorkReleaseTransition,
+  WorkReleaseTransitionStage,
+} from './release-types.js';
+
 export type WorkItemSource = 'local' | 'linear' | 'github';
 
 export type WorkItemStatus =
@@ -67,6 +75,8 @@ export interface WorkItem {
   relations?: WorkRelation[];
   /** Optional estimate in points. */
   estimate?: number;
+  /** Resolved release IDs and metadata, suitable for agent context. */
+  releases?: WorkRelease[];
   createdAt?: string;
   completedAt?: string;
   /** Linked GitHub PR numbers recorded by `work link` / `work sync`. */
@@ -97,6 +107,8 @@ export interface WorkItemCreateInput {
   parent?: string;
   estimate?: number;
   status?: WorkItemStatus;
+  /** Release IDs or unambiguous names. Replaces release assignments on update. */
+  releases?: string[];
 }
 
 export interface WorkItemUpdateInput {
@@ -116,6 +128,8 @@ export interface WorkItemUpdateInput {
   /** `null` clears the estimate. */
   estimate?: number | null;
   repo?: string;
+  /** Replacement list of release IDs or unambiguous names; [] clears all links. */
+  releases?: string[];
   relations?: WorkRelation[];
   addRelations?: WorkRelation[];
   removeRelations?: WorkRelation[];
@@ -141,6 +155,10 @@ export interface WorkItemFilter {
   priorities?: number[];
   project?: string;
   cycle?: string;
+  /** Release filters retain completed/cancelled items unless status is also specified. */
+  release?: string;
+  releasePipeline?: string;
+  releaseStage?: string;
   team?: string;
   parent?: string;
   repo?: string;
@@ -242,7 +260,27 @@ export interface WorkItemProvider {
   saveView?(input: { name: string; filter: WorkItemFilter; sort?: WorkItemSort }): Promise<WorkView>;
   deleteView?(name: string): Promise<void>;
   runView?(name: string, options?: { limit?: number }): Promise<WorkItem[]>;
+  /** Optional release support; unsupported sources reject instead of dropping links. */
+  listReleases?(options?: WorkReleaseListOptions): Promise<WorkRelease[]>;
+  getRelease?(ref: string): Promise<WorkRelease>;
+  createRelease?(input: WorkReleaseCreateInput): Promise<WorkRelease>;
+  transitionRelease?(
+    ref: string,
+    stage: WorkReleaseTransitionStage,
+    options?: { rollover?: boolean; nextReleaseName?: string },
+  ): Promise<WorkReleaseTransition>;
 }
+
+export type {
+  WorkRelease,
+  WorkReleaseCreateInput,
+  WorkReleaseListOptions,
+  WorkReleasePipeline,
+  WorkReleaseStage,
+  WorkReleaseTransition,
+  WorkReleaseTransitionStage,
+} from './release-types.js';
+export { matchesRelease, releasePipeline as releaseInPipeline, releaseStage as releaseInStage } from './release-types.js';
 
 export class WorkItemError extends Error {
   constructor(message: string) {
@@ -285,8 +323,9 @@ export function extractAcceptance(description: string): string[] {
   return out;
 }
 
-/** Deterministic branch name from a work item: `<team>-<id>-<slug>`. */
-export function branchNameForWorkItem(item: Pick<WorkItem, 'externalId' | 'title' | 'team'>): string {
+export function branchNameForWorkItem(
+  item: Pick<WorkItem, 'externalId' | 'title' | 'team'> & { releases?: Array<Pick<WorkRelease, 'name' | 'version'>> },
+): string {
   const idPart = item.externalId.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
   const slug = item.title
     .toLowerCase()
@@ -297,7 +336,10 @@ export function branchNameForWorkItem(item: Pick<WorkItem, 'externalId' | 'title
     .slice(0, 6)
     .join('-');
   const prefix = item.team ? `${item.team.toLowerCase()}-` : '';
-  return `${prefix}${idPart}${slug ? `-${slug}` : ''}`;
+  const release = item.releases?.[0]
+    ? (item.releases[0].version ?? item.releases[0].name).replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    : '';
+  return `${prefix}${release ? `release-${release}-` : ''}${idPart}${slug ? `-${slug}` : ''}`;
 }
 
 /** Render a work item as the markdown context an agent or reviewer reads. */
@@ -321,6 +363,11 @@ export function workItemToMarkdown(
   if (item.priority !== undefined) lines.push(`- **Priority:** ${priorityLabel(item.priority)}`);
   if (item.estimate !== undefined) lines.push(`- **Estimate:** ${item.estimate}`);
   if (item.labels.length > 0) lines.push(`- **Labels:** ${item.labels.join(', ')}`);
+  if (item.releases && item.releases.length > 0) {
+    lines.push(
+      `- **Releases:** ${item.releases.map((release) => `${release.pipeline.name}/${release.name} [${release.stage.name}]`).join(', ')}`,
+    );
+  }
   if (item.relations && item.relations.length > 0) {
     lines.push(`- **Relations:** ${item.relations.map((relation) => `${relation.type} ${relation.item}`).join(', ')}`);
   }

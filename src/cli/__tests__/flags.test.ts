@@ -92,4 +92,18 @@ describe("parseFlags", () => {
       expect(parsed.unknownFlags).toEqual([]);
     }
   });
+
+  it("registers release pipeline value and switch flags", () => {
+    const parsed = parseFlags([
+      "update", "local-1", "--release", "Production/1.0.0", "--release-pipeline", "Production",
+      "--release-stage", "planned", "--next-release", "Production/1.1.0", "--no-rollover", "--clear-releases", "hello",
+    ]);
+    expect(parsed.flags.release).toBe("Production/1.0.0");
+    expect(parsed.flags["release-pipeline"]).toBe("Production");
+    expect(parsed.flags["release-stage"]).toBe("planned");
+    expect(parsed.flags["next-release"]).toBe("Production/1.1.0");
+    expect(parsed.flags["no-rollover"]).toBe(true);
+    expect(parsed.flags["clear-releases"]).toBe(true);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
 });

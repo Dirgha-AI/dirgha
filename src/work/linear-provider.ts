@@ -12,6 +12,9 @@
 import {
   WorkItemError,
   extractAcceptance,
+  type WorkRelease,
+  type WorkReleasePipeline,
+  type WorkReleaseListOptions,
   type WorkItem,
   type WorkItemCreateInput,
   type WorkItemListOptions,
@@ -19,6 +22,8 @@ import {
   type WorkItemStatus,
   type WorkItemUpdateInput,
 } from './types.js';
+import { matchesRelease, nextPageCursor, parseReleaseRefs, releasePipeline, releaseStage } from './release-types.js';
+import { queryWorkItems } from './query.js';
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
 
@@ -46,6 +51,26 @@ interface LinearIssueNode {
   project?: { name?: string | null } | null;
   assignee?: { name?: string | null } | null;
   labels?: { nodes?: Array<{ name?: string | null }> } | null;
+  releases?: ReleaseConnection | null;
+}
+
+interface LinearReleaseNode extends Omit<WorkRelease, 'pipeline'> {
+  pipeline: WorkReleasePipeline & { slugId?: string };
+}
+
+function toWorkRelease(node: LinearReleaseNode): WorkRelease {
+  const { slugId, ...pipeline } = node.pipeline;
+  return { ...node, pipeline: { ...pipeline, slug: slugId ?? pipeline.slug } };
+}
+
+interface ReleaseConnection {
+  nodes: LinearReleaseNode[];
+  pageInfo?: { hasNextPage: boolean; endCursor?: string | null };
+}
+
+interface IssueConnection {
+  nodes: LinearIssueNode[];
+  pageInfo?: { hasNextPage: boolean; endCursor?: string | null };
 }
 
 const ISSUE_FIELDS = `
@@ -61,6 +86,21 @@ const ISSUE_FIELDS = `
   project { name }
   assignee { name }
   labels { nodes { name } }
+  releases(first: 250) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id
+      name
+      version
+      url
+      targetDate
+      startAt
+      completedAt
+      canceledAt
+      pipeline { id name slugId type isProduction rolloverIssuesOnCompletion url }
+      stage { id name type position frozen }
+    }
+  }
 `;
 
 const LIST_QUERY = `query WorkItems($first: Int!) {
@@ -155,6 +195,7 @@ function toWorkItem(node: LinearIssueNode): WorkItem {
     assignee: node.assignee?.name ?? undefined,
     labels: (node.labels?.nodes ?? []).map((label) => label.name ?? '').filter(Boolean),
     acceptance: extractAcceptance(description),
+    ...(node.releases?.nodes && node.releases.nodes.length > 0 ? { releases: node.releases.nodes.map(toWorkRelease) } : {}),
     updatedAt: node.updatedAt ?? undefined,
   };
 }
@@ -242,24 +283,173 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return preferred.id;
   }
 
+  const RELEASE_FIELDS = `
+    id
+    name
+    version
+    url
+    targetDate
+    startAt
+    completedAt
+    canceledAt
+    pipeline { id name slugId type isProduction rolloverIssuesOnCompletion url }
+    stage { id name type position frozen }
+  `;
+
+  async function releasePages(releaseOptions: WorkReleaseListOptions = {}): Promise<WorkRelease[]> {
+    const query = `query WorkReleases($first: Int!, $after: String) {
+      releases(first: $first, after: $after) {
+        nodes { ${RELEASE_FIELDS} }
+        pageInfo { hasNextPage endCursor }
+      }
+    }`;
+    const releases: LinearReleaseNode[] = [];
+    const cursors = new Set<string>();
+    let after: string | null = null;
+    do {
+      const data: { releases: ReleaseConnection } = await graphql<{ releases: ReleaseConnection }>(query, { first: 250, after });
+      releases.push(...data.releases.nodes);
+      after = nextPageCursor(data.releases.pageInfo, cursors, 'Linear releases');
+    } while (after);
+    return releases.map(toWorkRelease).filter(
+      (release) => releasePipeline(release, releaseOptions.pipeline) && releaseStage(release, releaseOptions.stage),
+    );
+  }
+
+  async function resolveReleaseRefs(refs: readonly string[]): Promise<WorkRelease[]> {
+    if (refs.some((ref) => !ref.trim())) throw new WorkItemError('Release reference cannot be empty.');
+    if (refs.length === 0) return [];
+    const available = await releasePages();
+    const seen = new Set<string>();
+    return refs.map((ref) => {
+      const byId = available.find((release) => release.id === ref);
+      if (byId) {
+        if (seen.has(byId.id)) return undefined;
+        seen.add(byId.id);
+        return byId;
+      }
+      const matches = available.filter((release) => matchesRelease(release, ref));
+      if (matches.length === 0) throw new WorkItemError(`Linear release '${ref}' not found.`);
+      if (matches.length > 1) throw new WorkItemError(`Linear release '${ref}' is ambiguous; use its release ID.`);
+      const release = matches[0]!;
+      if (seen.has(release.id)) return undefined;
+      seen.add(release.id);
+      return release;
+    }).filter((release): release is WorkRelease => release !== undefined);
+  }
+
+  async function issuesForReleases(releases: readonly WorkRelease[]): Promise<WorkItem[]> {
+    const issues = new Map<string, { issue: LinearIssueNode; releaseIds: Set<string> }>();
+    for (const release of releases) {
+      const query = `query WorkReleaseIssues($id: String!, $first: Int!, $after: String) {
+        release(id: $id) {
+          issues(first: $first, after: $after) {
+            nodes { ${ISSUE_FIELDS} }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }`;
+      const cursors = new Set<string>();
+      let after: string | null = null;
+      do {
+        const data: { release: { issues: IssueConnection } | null } = await graphql<{ release: { issues: IssueConnection } | null }>(query, {
+          id: release.id,
+          first: 250,
+          after,
+        });
+        if (!data.release) throw new WorkItemError(`Linear release '${release.id}' disappeared while listing issues.`);
+        for (const issue of data.release.issues.nodes) {
+          const key = issue.id || issue.identifier;
+          const entry = issues.get(key) ?? { issue, releaseIds: new Set<string>() };
+          entry.releaseIds.add(release.id);
+          issues.set(key, entry);
+        }
+        after = nextPageCursor(data.release.issues.pageInfo, cursors, `Linear release '${release.id}' issues`);
+      } while (after);
+    }
+    return Promise.all([...issues.values()].map(async ({ issue, releaseIds }) => {
+      const item = await toCompleteWorkItem(issue);
+      const links = [...(item.releases ?? [])];
+      const knownIds = new Set(links.map((release) => release.id));
+      for (const release of releases) {
+        if (releaseIds.has(release.id) && !knownIds.has(release.id)) links.push(release);
+      }
+      return { ...item, ...(links.length > 0 ? { releases: links } : {}) };
+    }));
+  }
+
+  async function issueReleasePages(issueId: string, initial?: ReleaseConnection | null): Promise<WorkRelease[]> {
+    const nodes = [...(initial?.nodes ?? [])];
+    const cursors = new Set<string>();
+    let after = nextPageCursor(initial?.pageInfo, cursors, `Linear issue '${issueId}' releases`);
+    while (after !== null) {
+      const data: { issue: { releases: ReleaseConnection } | null } = await graphql<{ issue: { releases: ReleaseConnection } | null }>(
+        `query WorkIssueReleases($id: String!, $first: Int!, $after: String) {
+          issue(id: $id) {
+            releases(first: $first, after: $after) {
+              nodes { ${RELEASE_FIELDS} }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }`,
+        { id: issueId, first: 250, ...(after ? { after } : {}) },
+      );
+      if (!data.issue) throw new WorkItemError(`Linear issue '${issueId}' disappeared while listing releases.`);
+      nodes.push(...data.issue.releases.nodes);
+      after = nextPageCursor(data.issue.releases.pageInfo, cursors, `Linear issue '${issueId}' releases`);
+    }
+    return nodes.map(toWorkRelease);
+  }
+
+  async function toCompleteWorkItem(node: LinearIssueNode): Promise<WorkItem> {
+    const item = toWorkItem(node);
+    const releases = await issueReleasePages(node.id || node.identifier, node.releases);
+    return { ...item, ...(releases.length > 0 ? { releases } : {}) };
+  }
+
   async function getItem(id: string): Promise<WorkItem> {
     const data = await graphql<{ issue: LinearIssueNode | null }>(GET_QUERY, {
       id: id.replace(/^linear:/, ''),
     });
     if (!data.issue) throw new WorkItemError(`Linear issue '${id}' not found.`);
-    return toWorkItem(data.issue);
+    return toCompleteWorkItem(data.issue);
   }
 
   return {
     source: 'linear',
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
+      const hasReleaseFilter =
+        listOptions.release !== undefined || listOptions.releasePipeline !== undefined || listOptions.releaseStage !== undefined;
+      if (hasReleaseFilter) {
+        const requestedReleases =
+          listOptions.release === undefined
+            ? await releasePages({ pipeline: listOptions.releasePipeline, stage: listOptions.releaseStage })
+            : (await resolveReleaseRefs(parseReleaseRefs(listOptions.release))).filter(
+                (release) =>
+                  releasePipeline(release, listOptions.releasePipeline) && releaseStage(release, listOptions.releaseStage),
+              );
+        // The connection establishes membership, separately from the issue's
+        // denormalized (and potentially paged) `releases` selection.
+        return queryWorkItems(await issuesForReleases(requestedReleases), {
+          ...listOptions,
+          release: undefined,
+          releasePipeline: undefined,
+          releaseStage: undefined,
+        });
+      }
       const first = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);
       const data = await graphql<{ issues: { nodes: LinearIssueNode[] } }>(LIST_QUERY, { first });
       let items = data.issues.nodes.map(toWorkItem);
       if (listOptions.status) items = items.filter((item) => item.status === listOptions.status);
       if (listOptions.limit !== undefined) items = items.slice(0, Math.max(0, listOptions.limit));
       return items;
+    },
+
+    listReleases: releasePages,
+
+    async getRelease(ref: string): Promise<WorkRelease> {
+      return (await resolveReleaseRefs([ref]))[0]!;
     },
 
     async get(id: string): Promise<WorkItem> {
@@ -282,18 +472,28 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
           title: input.title.trim(),
           description,
           ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(input.releases !== undefined
+            ? { releaseIds: (await resolveReleaseRefs(input.releases)).map((release) => release.id) }
+            : {}),
         },
       });
       if (!data.issueCreate.success || !data.issueCreate.issue) {
         throw new WorkItemError('Linear issueCreate did not succeed.');
       }
-      return toWorkItem(data.issueCreate.issue);
+      return toCompleteWorkItem(data.issueCreate.issue);
     },
 
     async update(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
       const issueId = id.replace(/^linear:/, '');
       const update: Record<string, unknown> = {};
       if (input.status) update.stateId = await resolveStateId(issueId, input.status);
+      if (input.releases !== undefined) {
+        if (input.releases.length === 0) {
+          update.releaseIds = [];
+        } else {
+          update.releaseIds = (await resolveReleaseRefs(input.releases)).map((release) => release.id);
+        }
+      }
       let updated: WorkItem | undefined;
       if (Object.keys(update).length > 0) {
         const data = await graphql<{
@@ -302,7 +502,16 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
         if (!data.issueUpdate.success || !data.issueUpdate.issue) {
           throw new WorkItemError('Linear issueUpdate did not succeed.');
         }
-        updated = toWorkItem(data.issueUpdate.issue);
+        updated = await toCompleteWorkItem(data.issueUpdate.issue);
+        if (input.releases !== undefined) {
+          const linkedIds = new Set(updated.releases?.map((release) => release.id));
+          const missing = (update.releaseIds as string[]).filter((releaseId) => !linkedIds.has(releaseId));
+          if (missing.length > 0) {
+            throw new WorkItemError(
+              `Linear issue '${issueId}' is not linked to release '${missing.join(', ')}' after update.`,
+            );
+          }
+        }
       }
       if (input.comment) {
         await graphql(COMMENT_MUTATION, { input: { issueId, body: input.comment } });

@@ -75,6 +75,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-color",
   // Work GitHub sync (SANC-681 D2/D3): pull issues instead of syncing a PR.
   "issues",
+  // Work issue ↔ release-pipeline lifecycle and filter controls.
+  "clear-releases",
+  "no-rollover",
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
@@ -332,6 +335,11 @@ const VALUE_FLAGS = new Set<string>([
   "assignee",
   "cycle",
   "parent",
+  // Work issue ↔ release-pipeline lifecycle and filter controls.
+  "release",
+  "release-pipeline",
+  "release-stage",
+  "next-release",
   "estimate",
   "sort",
   "order",

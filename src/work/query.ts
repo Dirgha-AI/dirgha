@@ -15,6 +15,7 @@ import type {
   WorkItemSortField,
   WorkItemStatus,
 } from './types.js';
+import { matchesRelease, parseReleaseRefs, releasePipeline, releaseStage } from './release-types.js';
 
 export const WORK_STATUS_ORDER: readonly WorkItemStatus[] = [
   'triage',
@@ -93,6 +94,14 @@ export function matchesWorkItemFilter(item: WorkItem, filter: WorkItemFilter): b
   if (filter.cycle !== undefined) {
     const wanted = lower(filter.cycle);
     if (lower(item.cycle) !== wanted && lower(item.cycle) !== wanted.replace(/^cycle-/, '')) return false;
+  }
+  if (filter.release !== undefined || filter.releasePipeline !== undefined || filter.releaseStage !== undefined) {
+    const requested = parseReleaseRefs(filter.release);
+    if (!(item.releases ?? []).some((release) =>
+      (requested.length === 0 || requested.some((ref) => matchesRelease(release, ref))) &&
+      releasePipeline(release, filter.releasePipeline) &&
+      releaseStage(release, filter.releaseStage)
+    )) return false;
   }
   if (filter.team !== undefined && lower(item.team) !== lower(filter.team)) return false;
   if (filter.parent !== undefined) {

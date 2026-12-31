@@ -13,6 +13,7 @@ existing TypeScript stack.
 |---|---|---|
 | Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
 | Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
+| Release pipeline links | Missing | Multi-release issue links, pipeline/stage filters and agent metadata; local scheduled rollover, Linear GraphQL issue links |
 | Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
 | Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
 | Labels | String array | String array with add/remove/replace flags and label filters; no colour registry |
@@ -29,12 +30,66 @@ existing TypeScript stack.
 | Agent loop (pick → start → link PR → comment → close) | `start`/`link`/`comment` only | `work agent` and `createWorkItemAgentHandler` |
 | Multi-user auth, real-time sync, notifications, attachments, mobile/desktop UI | Missing | Out of scope for the local-first layer; git provides sync and review |
 
+## Release pipelines linked to issues
+
+Issues can belong to multiple releases. The tracker-neutral `WorkItem.releases`
+metadata includes the source release ID, pipeline, stage and URL, so list filters,
+start/agent plans and issue detail stay useful after a PR is opened.
+
+```bash
+# Item create/update fields write immediately; release lifecycle/link commands dry-run by default.
+dirgha work new --title "Fix parser crash" --label bug
+dirgha work update local-4 --release Production/1.0.0 --release Production/1.1.0
+dirgha work release link local-4 --release 12 --apply
+dirgha work release unlink local-4 --release 12 --apply
+dirgha work list --release-pipeline Production --release-stage planned
+dirgha work next --release-pipeline Production
+dirgha work agent --command "dirgha run ..." --release 12 --apply
+
+# Local scheduled releases implement lookup and preserve-on-complete rollover.
+dirgha work release create --name 12 --release-pipeline Production --apply
+dirgha work release show 12
+dirgha work cycle add local-4 --cycle 12 --apply  # numbered-cycle compatibility
+dirgha work release start 12 --apply
+dirgha work release complete 12 --apply
+dirgha work release complete 12 --apply
+dirgha work release show 12 --json
+dirgha work list --cycle 12 --json | jq -r '.items[] | "shipped \(.title)\t\(.linkedPrs[0] // "no PR")"'
+```
+
+Release completion moves open issues to a successor release, retaining completed
+and canceled issues on the completed release. Use `--no-rollover` to suppress that,
+`--next-release NAME` to choose the successor name, or `--target-date YYYY-MM-DD`
+when creating a release. `work new --cycle 12` and `work update ... --cycle 12`
+resolve a numbered local release when no legacy cycle matches. Legacy cycle IDs
+and named cycles continue to use their original item assignment and lifecycle.
+
+The local provider stores release definitions in `.dirgha/work/releases.json`;
+existing `items.json` remains version 1 and gains only optional release references.
+With `--provider linear`, `release list/show`, `--release`, the new/update link
+fields and release filters use Linear's issue↔release GraphQL API. Linear release,
+pipeline and stage administration stays in Linear; this slice does not simulate a
+remote lifecycle with local records. GitHub and unsupported provider transitions
+are explicit errors, not silent no-ops. Cloud-only membership is reported by the
+API, and GraphQL or permission errors propagate to the caller.
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+npx vitest run --pool=threads --maxWorkers=1 --no-file-parallelism --config vitest.offline.config.ts src/work/__tests__/local-releases.test.ts \
+  src/work/__tests__/linear-releases.test.ts src/work/__tests__/work.test.ts \
+  src/cli/subcommands/__tests__/work-linear.test.ts \
+  src/cli/subcommands/__tests__/work-releases.test.ts
+```
+
 ## Data files
 
 Everything is plain JSON/JSONL under `.dirgha/work/` and can be reviewed,
 diffed and committed:
 
 - `items.json` — `{ "version": 1, "items": [...] }` (backward compatible)
+- `releases.json` — optional release definitions, pipelines and stage lifecycle
 - `cycles.json` — `{ "version": 1, "cycles": [...] }`
 - `projects.json` — `{ "version": 1, "projects": [...] }`
 - `views.json` — `{ "version": 1, "views": [...] }`

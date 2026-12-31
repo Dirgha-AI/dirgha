@@ -21,6 +21,7 @@ import {
 } from './types.js';
 
 export * from './types.js';
+export * from './release-types.js';
 export * from './query.js';
 export * from './local-provider.js';
 export * from './linear-provider.js';

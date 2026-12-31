@@ -79,6 +79,8 @@ import {
   projectProgress,
   providerForRef,
   listWorkDecisions,
+  matchesRelease,
+  parseReleaseRefs,
   recordWorkDecision,
   verifyWorkDecisions,
   workDecisionSummary,
@@ -104,6 +106,7 @@ import {
   type WorkItemUpdateInput,
   type WorkProject,
   type WorkRelationType,
+  type WorkRelease,
 } from '../../work/index.js';
 
 const HELP = `Usage: dirgha work <command> [options]
@@ -178,6 +181,15 @@ Commands:
       failure.
   close <id> [--message <text>] [--provider ...] [--json]
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
+  release list [--provider local|linear] [--release-pipeline <id|name>] [--release-stage <id|name|type>]
+  release show <release> [--provider local|linear] [--json]
+  release create --name <name> --release-pipeline <name> [--release-version <v>]
+          [--target-date YYYY-MM-DD] [--apply] [--json]
+  release link|unlink <issue> --release <release> [--apply] [--json]
+  release start|complete|cancel <release> [--no-rollover] [--next-release <name>] [--apply]
+      Local scheduled releases only. Completion moves open issues to a successor
+      by default; done/canceled issues stay on the completed release.
+      release link/unlink/start/complete/cancel are dry-run by default.
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
   cycle list|current|show <id|name>|close <id|name>|add <item> --cycle <id|name>
   project create --name <name> [--description <d>] [--lead <who>]
@@ -221,6 +233,43 @@ Options:
   --json                Machine-readable output.
   --help, -h            Show this help.
 `;
+
+const WORK_RELEASE_VALUE_FLAGS = ['release', 'release-pipeline', 'release-stage', 'release-version', 'next-release'];
+
+/** Parse repeatable work-only flags without weakening the global unknown-flag contract. */
+function parseWorkFlags(argv: readonly string[]): { flags: Record<string, string | boolean>; positionals: string[] } {
+  const retained: string[] = [];
+  const releaseArgs: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--') {
+      retained.push(...argv.slice(index));
+      break;
+    }
+    const key = arg.startsWith('--') ? arg.slice(2).split('=', 1)[0]! : '';
+    if (WORK_RELEASE_VALUE_FLAGS.includes(key)) {
+      releaseArgs.push(arg);
+      const next = argv[index + 1];
+      if (!arg.includes('=') && next !== undefined && !next.startsWith('-')) releaseArgs.push(argv[++index]!);
+    } else if (key === 'clear-releases' || key === 'no-rollover') {
+      releaseArgs.push(arg);
+    } else {
+      retained.push(arg);
+    }
+  }
+  const parsed = parseFlags(retained);
+  const releaseFlags = parseFlags(releaseArgs);
+  return {
+    ...parsed,
+    flags: {
+      ...parsed.flags,
+      ...releaseFlags.flags,
+      ...(releaseArgs.some((arg) => arg === '--release' || arg.startsWith('--release=')) && repeatedFlagValues(argv, 'release').length > 0
+        ? { release: parseReleaseRefs(repeatedFlagValues(argv, 'release').join(',')).join(',') }
+        : {}),
+    },
+  };
+}
 
 const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github'];
 const RELATION_TYPES: readonly WorkRelationType[] = ['blocks', 'blocked_by', 'related', 'duplicate'];
@@ -270,6 +319,10 @@ function asProjectStatus(value: string | boolean | undefined): WorkProject['stat
   return value as WorkProject['status'];
 }
 
+function parsedReleaseValues(argv: readonly string[]): string[] {
+  return repeatedFlagValues(argv, 'release').flatMap((value) => parseReleaseRefs(value));
+}
+
 /** Collect every value for a repeatable value flag (`--name v`, `--name=v`). */
 function repeatedFlagValues(argv: readonly string[], name: string): string[] {
   const values: string[] = [];
@@ -312,6 +365,9 @@ function buildFilter(flags: Record<string, string | boolean>): WorkItemFilter {
   if (priority !== undefined) filter.priority = priority;
   if (typeof flags.project === 'string') filter.project = flags.project;
   if (typeof flags.cycle === 'string') filter.cycle = flags.cycle;
+  if (typeof flags.release === 'string') filter.release = flags.release;
+  if (typeof flags['release-pipeline'] === 'string') filter.releasePipeline = flags['release-pipeline'];
+  if (typeof flags['release-stage'] === 'string') filter.releaseStage = flags['release-stage'];
   if (typeof flags.team === 'string') filter.team = flags.team;
   if (typeof flags.parent === 'string') filter.parent = flags.parent;
   if (typeof flags.repo === 'string') filter.repo = flags.repo;
@@ -379,7 +435,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     sort: WorkItemSort | undefined,
     limit: number | undefined,
   ): Promise<WorkItem[]> {
-    if (source === 'local') {
+    const requiresReleases = filter.release !== undefined || filter.releasePipeline !== undefined || filter.releaseStage !== undefined;
+    if (requiresReleases && !provider.listReleases) {
+      throw new Error(`Provider '${source}' does not support release-pipeline filters.`);
+    }
+    if (source === 'local' || requiresReleases) {
       return provider.list({
         ...filter,
         ...(sort ? { sort: sort.field, order: sort.order } : {}),
@@ -435,7 +495,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
-  async function runNew(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+  async function runNew(flags: Record<string, string | boolean>, cwd: string, releaseRefs: string[]): Promise<number> {
     const title = typeof flags.title === 'string' ? flags.title : '';
     if (!title.trim()) throw new Error('work new requires --title <title>.');
     const source = asSource(flags.provider) ?? 'local';
@@ -453,13 +513,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       parent: typeof flags.parent === 'string' ? flags.parent : undefined,
       estimate: parseIntegerFlag('estimate', flags.estimate),
       status: asStatus(flags.status),
+      ...(flags.release !== undefined ? { releases: releaseRefs } : {}),
     });
     if (flags.json) stdout.write(`${JSON.stringify(item, null, 2)}\n`);
     else stdout.write(`Created ${item.id}: ${item.title}\n`);
     return 0;
   }
 
-  async function runUpdate(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+  async function runUpdate(positionals: string[], flags: Record<string, string | boolean>, cwd: string, releaseRefs: string[]): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work update requires a work item id.');
     const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
@@ -503,6 +564,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           ? flags.comment
           : undefined;
     if (message !== undefined) input.comment = message;
+    if (flags['clear-releases'] === true && flags.release !== undefined) {
+      throw new Error('--clear-releases and --release cannot be combined.');
+    }
+    if (flags['clear-releases'] === true) input.releases = [];
+    if (flags.release !== undefined) input.releases = releaseRefs;
     if (Object.keys(input).length === 0) throw new Error('work update requires at least one field to change.');
     const updated = await provider.update(id, input);
     if (flags.json) stdout.write(`${JSON.stringify(updated, null, 2)}\n`);
@@ -590,6 +656,134 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (flags.json) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else stdout.write(`${apply ? 'Linked' : 'Would link'} ${item.id} to PR #${pr}${apply ? '' : ' (dry run; pass --apply to write)'}\n`);
     return 0;
+  }
+
+  async function runRelease(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    const action = positionals[0] ?? 'list';
+    const ref = positionals[1];
+    const source = asSource(flags.provider) ?? 'local';
+    const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
+    const requiredRelease = (value: string | undefined) => {
+      if (!value) throw new Error(`work release ${action} requires a release ID/name.`);
+      if (!provider.getRelease) throw new Error(`Provider '${source}' does not support release-pipeline links.`);
+      return provider.getRelease(value);
+    };
+    const output = (value: unknown, text: string) => {
+      stdout.write(flags.json ? `${JSON.stringify(value, null, 2)}\n` : `${text}\n`);
+      return 0;
+    };
+
+    if (action === 'list') {
+      if (!provider.listReleases) throw new Error(`Provider '${source}' does not support release pipelines.`);
+      const cycleRef = typeof flags.cycle === 'string' ? flags.cycle : undefined;
+      const availableReleases = await provider.listReleases({
+        pipeline: typeof flags['release-pipeline'] === 'string' ? flags['release-pipeline'] : undefined,
+        stage: typeof flags['release-stage'] === 'string' ? flags['release-stage'] : undefined,
+      });
+      const releaseFilter = typeof flags.release === 'string' ? flags.release : undefined;
+      const releases = releaseFilter !== undefined
+        ? availableReleases.filter((release) => parseReleaseRefs(releaseFilter).some((ref) => matchesRelease(release, ref)))
+        : cycleRef ? availableReleases.filter((release) => matchesRelease(release, cycleRef)) : availableReleases;
+      if (flags.json) return output({ provider: source, releases }, '');
+      if (releases.length === 0) return output(undefined, 'No releases.');
+      for (const release of releases) {
+        stdout.write(
+          `${release.id}  ${release.pipeline.name}/${release.name}  [${release.pipeline.type}/${release.stage.name}]${release.targetDate ? ` target=${release.targetDate}` : ''}\n`,
+        );
+        if (release.url) stdout.write(`  ${release.url}\n`);
+      }
+      return 0;
+    }
+
+    if (action === 'show') {
+      const release = await requiredRelease(ref);
+      const items = await provider.list({ release: release.id });
+      if (flags.json) return output({ release, items }, '');
+      stdout.write(
+        `${release.id} ${release.pipeline.name}/${release.name}\n` +
+          `Pipeline: ${release.pipeline.id} (${release.pipeline.type})\nStage: ${release.stage.name} (${release.stage.type})\n`,
+      );
+      for (const [label, value] of Object.entries({
+        version: release.version,
+        target: release.targetDate,
+        url: release.url,
+        started: release.startAt,
+        completed: release.completedAt,
+        canceled: release.canceledAt,
+      })) {
+        if (value) stdout.write(`${label}: ${value}\n`);
+      }
+      stdout.write(`Issues: ${items.length}\n`);
+      for (const item of items) printItem(item);
+      return 0;
+    }
+
+    if (action === 'link' || action === 'unlink') {
+      if (!ref) throw new Error(`work release ${action} requires a work item ID.`);
+      const releaseRefs = parseReleaseRefs(typeof flags.release === 'string' ? flags.release : (positionals[2] ?? ''));
+      if (releaseRefs.length === 0) throw new Error(`work release ${action} requires --release <name|version|id>.`);
+      const { provider: issueProvider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+      if (!issueProvider.getRelease) throw new Error(`Provider '${issueProvider.source}' does not support release-pipeline links.`);
+      const item = await issueProvider.get(id);
+      const requested: WorkRelease[] = [];
+      for (const releaseRef of releaseRefs) requested.push(await issueProvider.getRelease(releaseRef));
+      const current = item.releases?.map((entry) => entry.id) ?? [];
+      const selected = new Set(requested.map((release) => release.id));
+      const linked = requested.some((release) => current.includes(release.id));
+      const releases = action === 'link'
+        ? [...new Set([...current, ...selected])]
+        : current.filter((entry) => !selected.has(entry));
+      const changed = releases.length !== current.length || releases.some((entry, index) => entry !== current[index]);
+      const apply = flags.apply === true;
+      if (apply && changed) await issueProvider.update(id, { releases });
+      const names = requested.map((release) => `${release.pipeline.name}/${release.name}`).join(', ');
+      return output(
+        { dry_run: !apply, work_item: item.id, release_ids: [...selected], release: requested[0]?.id, changed, action, was_linked: linked, next_release_ids: releases },
+        `${apply ? (action === 'link' ? 'Linked' : 'Unlinked') : `Would ${action}`} ${item.id} ${action === 'link' ? 'to' : 'from'} ${names}${changed ? '' : ' (no change)'}${apply ? '' : ' (dry run; pass --apply to write)'}`,
+      );
+    }
+
+    if (action === 'create') {
+      if (source !== 'local' || !provider.createRelease) {
+        throw new Error('work release create is currently supported by the local provider only; use the source tracker for remote release administration.');
+      }
+      const input = {
+        name: typeof flags.name === 'string' ? flags.name : (ref ?? ''),
+        pipeline: typeof flags['release-pipeline'] === 'string' ? flags['release-pipeline'] : '',
+        version: typeof flags['release-version'] === 'string' ? flags['release-version'] : undefined,
+        targetDate: typeof flags['target-date'] === 'string' ? flags['target-date'] : undefined,
+      };
+      if (!input.name.trim() || !input.pipeline.trim()) throw new Error('work release create requires --name <name> and --release-pipeline <name>.');
+      if (flags.apply !== true) return output({ dry_run: true, provider: source, input }, `Would create ${input.pipeline}/${input.name} (dry run; pass --apply to write)`);
+      const release = await provider.createRelease(input);
+      return output({ dry_run: false, release }, `Created ${release.id}: ${release.pipeline.name}/${release.name} [${release.stage.name}]`);
+    }
+
+    if (action === 'start' || action === 'complete' || action === 'cancel') {
+      requireLocal(provider, 'release lifecycle emulation');
+      if (!provider.transitionRelease) throw new Error(`Provider '${source}' does not implement release lifecycle transitions.`);
+      const release = await requiredRelease(ref);
+      const stage = action === 'start' ? 'started' : action === 'complete' ? 'completed' : 'canceled';
+      const nextReleaseName = typeof flags['next-release'] === 'string' ? flags['next-release'] : undefined;
+      if (nextReleaseName !== undefined && action !== 'complete') throw new Error('--next-release is valid only with release complete.');
+      const rollover = flags['no-rollover'] !== true;
+      if (flags.apply !== true) {
+        return output(
+          { dry_run: true, release, next_stage: stage, rollover: action === 'complete' ? rollover : false, next_release_name: nextReleaseName },
+          `Would ${action} ${release.id} (${release.stage.type} -> ${stage}) (dry run; pass --apply to write)`,
+        );
+      }
+      const result = await provider.transitionRelease(release.id, stage, {
+        rollover: action === 'complete' ? rollover : false,
+        nextReleaseName,
+      });
+      const detail = result.rollover
+        ? `; moved ${result.movedIssues.length} open issue(s) to ${result.rollover.id}`
+        : '';
+      return output({ dry_run: false, ...result }, `${action === 'start' ? 'Started' : action === 'complete' ? 'Completed' : 'Canceled'} ${result.release.id}${detail}`);
+    }
+
+    throw new Error(`Unknown work release command '${action}'. Use list, show, create, link, unlink, start, complete or cancel.`);
   }
 
   async function runSubmit(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -957,6 +1151,16 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     requireLocal(provider, 'cycle');
     if (!provider.listCycles || !provider.getCycle || !provider.createCycle || !provider.closeCycle) {
       throw new Error('Local provider does not expose cycles.');
+    }
+    const cycleRef = sub === 'add' ? (typeof flags.cycle === 'string' ? flags.cycle : rest[1]) : rest[0];
+    if (cycleRef !== undefined && /^\d+$/.test(cycleRef)) {
+      try {
+        await provider.getCycle(cycleRef);
+      } catch (error) {
+        if (!String(error).includes('not found')) throw error;
+        if (sub === 'add') return runRelease(['link', ...(rest[0] ? [rest[0]] : []), cycleRef], { ...flags, release: cycleRef, apply: true }, cwd);
+        if (sub === 'close') return runRelease(['complete', cycleRef], { ...flags, apply: true }, cwd);
+      }
     }
     switch (sub) {
       case 'create': {
@@ -1442,7 +1646,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     name: 'work',
     description: 'Native, local-first work items for the issue -> PR loop',
     async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
-      const { flags, positionals } = parseFlags(argv);
+      const { flags, positionals } = parseWorkFlags(argv);
       const cwd = ctx?.cwd ?? process.cwd();
       if (flags.help === true || flags.h === true || positionals.length === 0) {
         stdout.write(HELP);
@@ -1450,16 +1654,30 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       }
       const sub = positionals[0];
       try {
+        if (flags.release !== undefined && repeatedFlagValues(argv, 'release').length === 0) {
+          throw new Error('--release requires a release reference.');
+        }
+        for (const releaseRef of parsedReleaseValues(argv)) {
+          if (!releaseRef) throw new Error('--release requires a non-empty release reference.');
+        }
+        for (const name of ['release', 'release-pipeline', 'release-stage', 'release-version', 'next-release']) {
+          if (flags[name] === true) throw new Error(`--${name} requires a value.`);
+          if (typeof flags[name] === 'string' && !(flags[name] as string).trim()) {
+            throw new Error(`--${name} requires a non-empty value.`);
+          }
+        }
+        const invalidReleaseRefs = repeatedFlagValues(argv, 'release').some((ref) => ref.split(',').some((part) => !part.trim()));
+        if (invalidReleaseRefs) throw new Error('--release requires a non-empty release reference.');
         switch (sub) {
           case 'list':
             return await runList(flags, cwd);
           case 'show':
             return await runShow(positionals.slice(1), flags, cwd);
           case 'new':
-            return await runNew(flags, cwd);
+            return await runNew(flags, cwd, parsedReleaseValues(argv));
           case 'update':
           case 'edit':
-            return await runUpdate(positionals.slice(1), flags, cwd);
+            return await runUpdate(positionals.slice(1), flags, cwd, parsedReleaseValues(argv));
           case 'start':
             return await runStart(positionals.slice(1), flags, cwd);
           case 'link':
@@ -1478,6 +1696,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runClose(positionals.slice(1), flags, cwd);
           case 'relate':
             return await runRelate(positionals.slice(1), flags, cwd);
+          case 'release':
+            return await runRelease(positionals.slice(1), flags, cwd);
           case 'cycle':
             return await runCycle(positionals.slice(1), flags, cwd);
           case 'project':

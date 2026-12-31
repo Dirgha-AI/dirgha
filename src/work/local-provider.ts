@@ -37,6 +37,16 @@ import {
   type WorkRelationType,
   type WorkView,
 } from './types.js';
+import { LocalReleaseRepository } from './local-releases.js';
+import {
+  releasePipeline as matchesReleasePipeline,
+  releaseStage as matchesReleaseStage,
+  type WorkRelease,
+  type WorkReleaseCreateInput,
+  type WorkReleaseListOptions,
+  type WorkReleaseTransition,
+  type WorkReleaseTransitionStage,
+} from './release-types.js';
 import { queryWorkItems } from './query.js';
 
 export const LOCAL_WORK_FILE = '.dirgha/work/items.json';
@@ -256,15 +266,46 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
   const viewsPath = localFilePath(options.cwd, options.viewsFile, LOCAL_VIEWS_FILE);
   const activityPath = localFilePath(options.cwd, options.activityFile, LOCAL_ACTIVITY_FILE);
   const now = () => (options.now ? options.now() : new Date());
+  const releases = new LocalReleaseRepository(options.cwd, now, options.file ? join(dirname(path), 'releases.json') : undefined);
   const actor = options.actor ?? process.env.DIRGHA_WORK_ACTOR ?? process.env.USER ?? 'dirgha';
 
-  const loadItems = () => readJsonFile<LocalWorkFile>(path, 'Local work file', 'items', () => ({ version: 1, items: [] }));
+  async function loadItems(): Promise<LocalWorkFile> {
+    const data = await readJsonFile<LocalWorkFile>(path, 'Local work file', 'items', () => ({ version: 1, items: [] }));
+    if (!data.items.some((item) => item.releases?.length)) return data;
+    // Keep source-of-truth release stages fresh in issue/agent context without
+    // rewriting the backward-compatible items store merely to read it.
+    const current = new Map((await releases.list()).map((release) => [release.id, release]));
+    return {
+      ...data,
+      items: data.items.map((item) => item.releases
+        ? { ...item, releases: item.releases.map((entry) => current.get(entry.id) ?? entry) }
+        : item),
+    };
+  }
   const loadCycles = () =>
     readJsonFile<LocalCyclesFile>(cyclesPath, 'Local cycles file', 'cycles', () => ({ version: 1, cycles: [] }));
   const loadProjects = () =>
     readJsonFile<LocalProjectsFile>(projectsPath, 'Local projects file', 'projects', () => ({ version: 1, projects: [] }));
   const loadViews = () =>
     readJsonFile<LocalViewsFile>(viewsPath, 'Local views file', 'views', () => ({ version: 1, views: [] }));
+
+  async function resolveReleaseLinks(refs: readonly string[], previous: WorkRelease[] = []): Promise<WorkRelease[]> {
+    if (refs.some((ref) => !ref.trim())) throw new WorkItemError('Release reference cannot be empty.');
+    const linked: WorkRelease[] = [];
+    const seen = new Set<string>();
+    for (const release of await releases.resolve(refs.map((ref) => ref.replace(/^local(?::|-)(?=release-)/, '')))) {
+      if (!seen.has(release.id)) {
+        seen.add(release.id);
+        linked.push(release);
+      }
+    }
+    const oldIds = new Set(previous.map((release) => release.id));
+    const added = linked.find((release) => !oldIds.has(release.id) && release.stage.type.toLowerCase() !== 'planned' && release.stage.type.toLowerCase() !== 'started');
+    if (added) {
+      throw new WorkItemError(`Release '${added.id}' is ${added.stage.type}; issues cannot be linked to it.`);
+    }
+    return linked;
+  }
 
   async function appendActivity(entry: Omit<WorkActivityEntry, 'at' | 'actor'> & { actor?: string }): Promise<void> {
     await mkdir(dirname(activityPath), { recursive: true });
@@ -282,7 +323,14 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     const found = data.cycles.find(
       (cycle) => cycle.id.toLowerCase() === wanted || cycle.name.toLowerCase() === wanted,
     );
-    if (!found) throw new WorkItemError(`Cycle '${value}' not found in ${cyclesPath}.`);
+    if (!found) {
+      if (/^\d+$/.test(wanted)) {
+        // Keep the legacy cycle surface useful for Linear-style numbered releases.
+        // Existing named cycles take precedence; only numeric aliases fall through.
+        return (await releases.get(value)).id;
+      }
+      throw new WorkItemError(`Cycle '${value}' not found in ${cyclesPath}.`);
+    }
     return found.id;
   }
 
@@ -404,6 +452,19 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         });
       }
     }
+    if (input.releases !== undefined) {
+      const linked = await resolveReleaseLinks(input.releases, current.releases);
+      const oldIds = current.releases?.map((release) => release.id) ?? [];
+      const nextIds = linked.map((release) => release.id);
+      if (JSON.stringify(nextIds) !== JSON.stringify(oldIds)) {
+        if (linked.length > 0) updated.releases = linked;
+        else delete updated.releases;
+        activity.push({ type: 'releases_changed', detail: nextIds.join(', ') || 'none' });
+      } else {
+        // Do not let a stale embedded snapshot overwrite the authoritative store.
+        updated.releases = linked;
+      }
+    }
     if (input.cycle !== undefined) {
       if (input.cycle === null || input.cycle.trim() === '') {
         if (current.cycle !== undefined) {
@@ -412,7 +473,12 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         }
       } else {
         const cycleId = await resolveCycleId(input.cycle);
-        if (cycleId !== current.cycle) {
+        if (/^release-\d+$/.test(cycleId)) {
+          const linked = await resolveReleaseLinks([cycleId], current.releases);
+          const linkedReleases = [...new Set([...(current.releases ?? []).map((release) => release.id), ...linked.map((entry) => entry.id)])];
+          updated.releases = await resolveReleaseLinks(linkedReleases, current.releases);
+          activity.push({ type: 'releases_changed', detail: linkedReleases.join(', ') });
+        } else if (cycleId !== current.cycle) {
           updated.cycle = cycleId;
           activity.push({ type: 'cycle_changed', detail: cycleId });
         }
@@ -508,6 +574,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
       const data = await loadItems();
       let cycle = listOptions.cycle;
+      let encodedCycle = false;
       if (cycle !== undefined && cycle.trim() !== '') {
         const cycles = await loadCycles();
         const wanted = cycle.trim().toLowerCase();
@@ -515,13 +582,21 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
           (entry) => entry.id.toLowerCase() === wanted || entry.name.toLowerCase() === wanted,
         );
         if (found) cycle = found.id;
+        else encodedCycle = /^\d+$/.test(wanted);
       }
       let project = listOptions.project;
       if (project !== undefined && project.trim() !== '') {
         const resolved = await resolveProjectName(project);
         if (resolved) project = resolved;
       }
-      return queryWorkItems(data.items, { ...listOptions, cycle, project });
+      const linkedReleases = !encodedCycle
+        ? []
+        : [await releases.get(cycle!)].filter(
+            (release) => matchesReleasePipeline(release, listOptions.releasePipeline) && matchesReleaseStage(release, listOptions.releaseStage),
+          );
+      return queryWorkItems(data.items, { ...listOptions, cycle: encodedCycle ? undefined : cycle, project }).filter(
+        (item) => !encodedCycle || item.releases?.some((entry) => linkedReleases.some((release) => release.id === entry.id)),
+      );
     },
 
     async get(id: string): Promise<WorkItem> {
@@ -556,6 +631,12 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       const project =
         input.project !== undefined ? (await resolveProjectName(input.project)) || undefined : undefined;
       const description = input.description ?? '';
+      const linked = [...(input.releases ?? [])];
+      if (/^release-\d+$/.test(cycle ?? '')) {
+        linked.push(cycle!);
+        cycle = undefined;
+      }
+      const linkedReleases = linked.length > 0 ? await resolveReleaseLinks(linked) : undefined;
       const item: WorkItem = {
         source: 'local',
         id,
@@ -573,6 +654,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         labels: input.labels ?? [],
         repo: input.repo,
         acceptance: input.acceptance ?? extractAcceptance(description),
+        ...(linkedReleases && linkedReleases.length > 0 ? { releases: linkedReleases } : {}),
         createdAt: timestamp,
         updatedAt: timestamp,
       };
@@ -585,6 +667,35 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
 
     async update(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
       return updateItem(id, input);
+    },
+
+    listReleases: (releaseOptions: WorkReleaseListOptions = {}) => releases.list(releaseOptions),
+
+    getRelease: (ref: string) => releases.get(ref.replace(/^local(?::|-)(?=release-)/, '')),
+
+    createRelease: (input: WorkReleaseCreateInput) => releases.create(input),
+
+    async transitionRelease(
+      ref: string,
+      stage: WorkReleaseTransitionStage,
+      transitionOptions: { rollover?: boolean; nextReleaseName?: string } = {},
+    ): Promise<WorkReleaseTransition> {
+      const data = await loadItems();
+      const result = await releases.transition(
+        ref,
+        stage,
+        data.items,
+        (items) => writeFileAtomic(path, { version: 1, items }),
+        transitionOptions,
+      );
+      for (const item of result.movedIssues) {
+        await appendActivity({
+          item,
+          type: 'release_changed',
+          detail: `${ref} -> ${result.rollover?.id ?? 'none'}`,
+        });
+      }
+      return result;
     },
 
     async comment(id: string, body: string): Promise<void> {
