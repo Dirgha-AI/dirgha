@@ -91,6 +91,7 @@ import {
   workItemFileStem,
   workItemToMarkdown,
   type WorkAgentCommandRunner,
+  type LinearInitiativeTree,
   type WorkCycle,
   type WorkDecisionKey,
   type WorkDecisionVerification,
@@ -180,6 +181,9 @@ Commands:
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
   cycle list|current|show <id|name>|close <id|name>|add <item> --cycle <id|name>
+  initiative list [--limit N] [--roots] [--include-archived] [--json]
+  initiative show <id> [--include-archived] [--json]
+      Read Linear-owned goals, sub-initiatives and project progress (read-only).
   project create --name <name> [--description <d>] [--lead <who>]
           [--status planned|started|paused|completed|canceled]
           [--target-date <iso>] [--json]
@@ -1015,6 +1019,68 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     }
   }
 
+  /** Read Linear-owned goals, their linked projects and their sub-initiative hierarchy. */
+  async function runInitiative(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    if (flags.provider !== undefined && flags.provider !== 'linear') {
+      throw new Error('Initiatives are Linear-owned; work initiative requires the linear provider and does not duplicate them locally.');
+    }
+    const provider = makeProvider({ source: 'linear', ...providerOptions(flags, cwd) });
+    if (!provider.listInitiatives || !provider.getInitiative) {
+      throw new Error('The Linear provider does not expose initiative reads.');
+    }
+    const includeArchived = flags['include-archived'] === true;
+    const sub = positionals[0] ?? 'list';
+    const progressLabel = (progress: LinearInitiativeTree['progress']): string =>
+      `${progress.completed}/${progress.total} projects completed (${progress.percent}%)` +
+      (progress.meanProjectProgress === null
+        ? ''
+        : `; mean reported project progress ${Math.round(progress.meanProjectProgress * 1000) / 10}%`);
+    function printInitiative(initiative: LinearInitiativeTree['initiative']): void {
+      stdout.write(`${initiative.id}  ${initiative.name} [${initiative.status}]\n`);
+      if (initiative.parent) stdout.write(`  Parent: ${initiative.parent.id} ${initiative.parent.name}\n`);
+      if (initiative.description) stdout.write(`  ${initiative.description}\n`);
+      if (initiative.owner) stdout.write(`  Owner: ${initiative.owner.displayName}\n`);
+      if (initiative.targetDate) stdout.write(`  Target: ${initiative.targetDate}\n`);
+      if (initiative.url) stdout.write(`  ${initiative.url}\n`);
+      stdout.write(`  Direct progress: ${progressLabel(initiative.projectProgress)}\n`);
+    }
+    function printTree(tree: LinearInitiativeTree, depth = 0): void {
+      stdout.write(`${'  '.repeat(depth + 1)}${depth === 0 ? 'Root' : 'Sub-initiative'}: ${tree.initiative.id} ${tree.initiative.name} [${tree.initiative.status}]\n`);
+      stdout.write(`${'  '.repeat(depth + 2)}Roll-up progress: ${progressLabel(tree.progress)}\n`);
+      for (const project of tree.initiative.projects) {
+        const teams = project.teams.map((team) => `${team.key} (${team.name})`).join(', ');
+        stdout.write(`${'  '.repeat(depth + 2)}Project ${project.id}: ${project.name} [${project.statusName}] ${Math.round(project.progress * 1000) / 10}%${teams ? ` — ${teams}` : ''}\n`);
+      }
+      for (const child of tree.subInitiatives) printTree(child, depth + 1);
+    }
+    switch (sub) {
+      case 'list': {
+        const initiatives = await provider.listInitiatives({
+          ...(flags.limit !== undefined ? { limit: parseIntegerFlag('limit', flags.limit) } : {}),
+          ...(flags.roots === true ? { rootsOnly: true } : {}),
+          ...(includeArchived ? { includeArchived: true } : {}),
+        });
+        if (flags.json) stdout.write(`${JSON.stringify({ initiatives }, null, 2)}\n`);
+        else if (initiatives.length === 0) stdout.write('No Linear initiatives found.\n');
+        else for (const initiative of initiatives) printInitiative(initiative);
+        return 0;
+      }
+      case 'show': {
+        const id = positionals[1];
+        if (!id) throw new Error('work initiative show requires a Linear initiative id.');
+        const initiative = await provider.getInitiative(id, includeArchived ? { includeArchived: true } : undefined);
+        if (flags.json) stdout.write(`${JSON.stringify(initiative, null, 2)}\n`);
+        else {
+          printInitiative(initiative.initiative);
+          printTree(initiative);
+        }
+        return 0;
+      }
+      default:
+        throw new Error(`Unknown work initiative command '${sub}'. Use list or show. Initiatives remain editable in Linear.`);
+    }
+  }
+
   async function runProject(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const sub = positionals[0];
     const rest = positionals.slice(1);
@@ -1426,6 +1492,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         source: 'linear',
         configured: Boolean(process.env.DIRGHA_LINEAR_API_KEY ?? process.env.LINEAR_API_KEY ?? process.env.DIRGHA_LINEAR_ACCESS_TOKEN),
         detail: 'LINEAR_API_KEY or DIRGHA_LINEAR_API_KEY',
+        capabilities: ['items', 'initiatives (read-only)', 'sub-initiatives (read-only)'],
       },
       {
         source: 'github',
@@ -1480,6 +1547,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runRelate(positionals.slice(1), flags, cwd);
           case 'cycle':
             return await runCycle(positionals.slice(1), flags, cwd);
+          case 'initiative':
+            return await runInitiative(positionals.slice(1), flags, cwd);
           case 'project':
             return await runProject(positionals.slice(1), flags, cwd);
           case 'view':

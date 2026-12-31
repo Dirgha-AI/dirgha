@@ -27,6 +27,7 @@ existing TypeScript stack.
 | Local board view | Missing | `work board` (columns by status, ANSI colour on a TTY, `--json`) |
 | Keyboard-first TUI | Missing | `work tui` / `work board --tui`: `j/k`, `h/l`, `g/G`, `Enter`, `s` or `1–7`, `c`, `/`, `r`, `?`, `q` |
 | Agent loop (pick → start → link PR → comment → close) | `start`/`link`/`comment` only | `work agent` and `createWorkItemAgentHandler` |
+| Initiatives / sub-initiatives | None — Linear owns goals, hierarchy and project links | Read-only `work initiative list/show` reads the Linear hierarchy, cross-team projects and project progress; no local duplicate |
 | Multi-user auth, real-time sync, notifications, attachments, mobile/desktop UI | Missing | Out of scope for the local-first layer; git provides sync and review |
 
 ## Data files
@@ -63,6 +64,49 @@ dirgha work close local-1 --message "shipped"
 ```
 
 `start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
+
+## Initiatives: Linear-owned read integration (A5)
+
+Linear remains the system of record for initiatives, their hierarchy and
+project links. Dirgha does **not** create a local initiative store, persist a
+copy of that hierarchy, or offer initiative mutations. A credential-configured
+Linear provider reads it through GraphQL for agents to inspect goals, linked
+projects across teams and project progress.
+
+```sh
+dirgha work initiative list --limit 20 --json
+dirgha work initiative show <initiative-id> --json
+dirgha work initiative list --roots
+dirgha work initiative list --include-archived
+```
+
+These commands use the Linear provider by default. `--provider local` is
+rejected rather than silently substituting a local goal. Archived initiatives
+and projects are omitted by default; `--include-archived` includes them.
+`DIRGHA_LINEAR_API_KEY` or `LINEAR_API_KEY` supplies an API key, and
+`DIRGHA_LINEAR_ACCESS_TOKEN` supplies an OAuth bearer token, as for the existing
+Linear provider. No live credentials are used in the unit tests.
+
+`work initiative list` returns goal summaries, direct project links, parent
+references and sub-initiative counts. `--roots` retains only goals without a
+live parent reference. `work initiative show <id>` reads the sub-initiative
+tree, with a depth bound and cycle detection, and includes linked projects'
+team keys/names and reported progress (0–1). Initiative, project, sub-initiative
+and project-team connections are paginated; there is a bounded request budget.
+`--json` returns the same structured fields as the provider. An absent goal,
+API failure or malformed response is an error, never an invented empty result.
+
+Each summary has `projectProgress`; each detail tree also has `directProgress`
+and `progress`. `directProgress` counts only the initiative's own projects;
+`progress` includes descendants' projects and deduplicates project ids shared
+between goals. `total` and `byType` expose raw status counts. `percent` is
+completed projects divided by total projects; `meanProjectProgress` is the
+arithmetic mean of non-canceled linked projects' reported progress, or `null`
+when none qualify. These derived figures are not Linear's initiative health
+score: health, lifecycle status and project progress remain separate raw fields.
+There is no `work initiative create`, `update` or `delete`; edit goals and
+initiative/project ownership in Linear. For this A5 `Refer` integration, only
+`list` and `show` are supported. No files below `.dirgha/work/` are changed.
 
 ## Sync
 

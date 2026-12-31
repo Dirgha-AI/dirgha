@@ -13,6 +13,12 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type {
+  LinearInitiativeListOptions,
+  LinearInitiativeSummary,
+  LinearInitiativeTree,
+} from './linear-initiatives.js';
+
 export type WorkItemSource = 'local' | 'linear' | 'github';
 
 export type WorkItemStatus =
@@ -237,6 +243,10 @@ export interface WorkItemProvider {
   getProject?(idOrName: string): Promise<WorkProject>;
   createProject?(input: WorkProjectCreateInput): Promise<WorkProject>;
   updateProject?(idOrName: string, input: WorkProjectUpdateInput): Promise<WorkProject>;
+  /** Read-only hosted Linear initiatives (A5); absent on local/GitHub providers. */
+  listInitiatives?(options?: LinearInitiativeListOptions): Promise<LinearInitiativeSummary[]>;
+  /** Read a Linear initiative, its full sub-initiative tree and linked projects. */
+  getInitiative?(id: string, options?: { includeArchived?: boolean }): Promise<LinearInitiativeTree>;
   listViews?(): Promise<WorkView[]>;
   getView?(name: string): Promise<WorkView>;
   saveView?(input: { name: string; filter: WorkItemFilter; sort?: WorkItemSort }): Promise<WorkView>;

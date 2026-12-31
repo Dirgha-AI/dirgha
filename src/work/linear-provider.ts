@@ -19,6 +19,7 @@ import {
   type WorkItemStatus,
   type WorkItemUpdateInput,
 } from './types.js';
+import { createLinearInitiativeReader } from './linear-initiatives.js';
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
 
@@ -250,6 +251,12 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return toWorkItem(data.issue);
   }
 
+  const initiatives = createLinearInitiativeReader(async (field, rawQuery, variables) => {
+    const data = await graphql<Record<string, unknown>>(rawQuery, variables);
+    if (!Object.hasOwn(data, field)) throw new WorkItemError(`Linear GraphQL response did not contain ${field}.`);
+    return data[field];
+  });
+
   return {
     source: 'linear',
 
@@ -314,5 +321,8 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
       const issueId = id.replace(/^linear:/, '');
       await graphql(COMMENT_MUTATION, { input: { issueId, body } });
     },
+
+    listInitiatives: (readerOptions) => initiatives.list(readerOptions),
+    getInitiative: (id, readerOptions) => initiatives.get(id, readerOptions),
   };
 }

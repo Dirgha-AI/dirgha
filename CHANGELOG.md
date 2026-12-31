@@ -9,11 +9,24 @@
 - **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
   `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
   and covers key creation, 0600 load-or-create, public-key derivation,
-  malformed key files and offline public-key reading.
-
 ## [Unreleased]
 
 ### Added
+- **Read-only Linear initiatives (parity A5).** The Linear provider now
+  exposes hosted initiatives, sub-initiative trees, linked projects and
+  their team/status/progress fields. `dirgha work initiative list|show`
+  reads these live through authenticated GraphQL, paginating connection data.
+  `--roots`, `--limit` and `--include-archived` select list results; `--json`
+  preserves hierarchy and team links. Direct-project counts are distinguished
+  from descendant-inclusive, deduplicated roll-ups and the mean of reported
+  per-project progress; these are not claims about Linear's initiative health.
+  Initiative ownership and edits remain in Linear: no local goal store,
+  persisted remote copy, or initiative mutation is introduced. Tests cover the
+  provider, cross-team reads, hierarchy, malformed responses and the offline
+  CLI in `src/work/__tests__/initiatives.test.ts` and
+  `src/cli/subcommands/__tests__/work-initiative.test.ts`; documentation is in
+  `docs/work-items.md`.
+
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
