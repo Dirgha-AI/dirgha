@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 263,
-    "riskyFlows": 144,
+    "scannedFiles": 264,
+    "riskyFlows": 145,
     "dryRunCovered": 12,
-    "acceptedRisk": 132,
-    "acceptedRiskFromDefaults": 109,
+    "acceptedRisk": 133,
+    "acceptedRiskFromDefaults": 110,
     "unclassified": 0
   },
   "flows": [
@@ -175,6 +175,19 @@
         "mutation"
       ],
       "entryPoint": "cost.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:db",
+      "file": "src/cli/subcommands/db.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "db.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
