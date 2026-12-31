@@ -98,15 +98,20 @@ inline submission instead of silently falling back to a general comment.
 Use ordinary `--post` to retain off-diff notes in the usual single comment.
 
 For a live formal review, `--head-sha=<full reviewed commit SHA>` is required.
-Dirgha resolves `--head=<ref>` (or the current branch) to a full commit **before**
-generating the three-dot diff, generates that diff against the immutable commit,
-and requires it to equal `--head-sha`. It then reads the PR number, URL and
-`headRefOid`, validates the requested repository, compares the remote head with
-the reviewed commit, and sends that commit as `commit_id`. A changed or
-mismatched local/remote head, malformed/missing head, PR number or URL mismatch,
-repository mismatch or forge error exits 1 without submitting. Live formal
-reviews require this Git-collected provenance: an arbitrary `--diff` file may
-be reviewed or formally dry-run, but cannot be live-submitted. Renamed-file
+Dirgha resolves `--base=<branch>` and `--head=<ref>` (or the current branch)
+to full commits **before** generating the three-dot diff, and generates that diff
+from the two immutable SHAs. The base must be the PR base branch itself (for
+example `main`, not a differently named local alias). Dirgha then reads the PR
+number, URL, `baseRefName`, `baseRefOid` and `headRefOid`, validates the
+requested repository, compares both remote endpoints with the reviewed base
+and head, requires the resolved head to equal `--head-sha`, and sends the head
+as `commit_id`. A wrong base branch, stale local base, changed or mismatched
+local/remote head, malformed or missing endpoint, PR number or URL mismatch,
+repository mismatch or forge error exits 1 without submitting. Generated
+artifacts and signed `pr.review` receipts retain optional `baseSha` / `base_sha`
+and `headSha` / `head_sha` provenance. Live formal reviews require this
+Git-collected provenance: an arbitrary `--diff` file may be reviewed or
+formally dry-run, but cannot be live-submitted. Renamed-file
 steps retain the old repository path for deleted-line (`LEFT`) comments.
 Enterprise GitHub URLs resolve through `gh api --hostname`.
 `--dry-run` does not call the forge, even to resolve an omitted PR number.

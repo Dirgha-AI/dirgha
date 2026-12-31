@@ -334,7 +334,7 @@ export async function runReview(
     }
     if (formalReview && flags['dry-run'] !== true && flags.diff !== undefined) {
       throw new Error(
-        'Live formal reviews require a Git-collected diff with verified head provenance; --diff is supported for offline review and --dry-run.',
+        'Live formal reviews require a Git-collected diff with verified base/head provenance; --diff is supported for offline review and --dry-run.',
       );
     }
     const ghRunner = deps.ghRunner ?? defaultGhRunner;
@@ -343,6 +343,7 @@ export async function runReview(
 
     let diffText: string;
     let head: string;
+    let reviewedBaseSha: string | undefined;
     let reviewedHeadSha: string | undefined;
     if (typeof flags.diff === 'string') {
       diffText = await readFile(flags.diff, 'utf8');
@@ -356,6 +357,7 @@ export async function runReview(
       });
       diffText = collected.diffText;
       head = collected.head;
+      reviewedBaseSha = collected.baseSha;
       reviewedHeadSha = collected.headSha;
     }
     if (
@@ -547,11 +549,29 @@ export async function runReview(
       });
       artifact =
         annotations.length > 0
-          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
-          : reviewed.artifact;
+          ? buildReviewArtifact({
+              diffText,
+              base,
+              head,
+              ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+              ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+              findings: [...annotations, ...reviewed.findings],
+            })
+          : {
+              ...reviewed.artifact,
+              ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+              ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+            };
       reviewer = reviewed.reviewer;
     } else {
-      artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+      artifact = buildReviewArtifact({
+        diffText,
+        base,
+        head,
+        ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+        ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+        findings: annotations,
+      });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
     }
     if (typeof flags['as-agent'] === 'string') {
@@ -582,7 +602,8 @@ export async function runReview(
             }
           : undefined,
         repo: typeof flags.repo === 'string' ? flags.repo : undefined,
-        headSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+        baseSha: reviewedBaseSha,
+        headSha: reviewedHeadSha ?? (typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined),
         reviewer,
         costUsd: typeof flags['cost-usd'] === 'string' ? Number(flags['cost-usd']) : undefined,
       });
@@ -613,6 +634,8 @@ export async function runReview(
           body: markdown,
           event,
           comments: flags.inline === true ? buildInlineReviewComments(artifact, reviewer) : [],
+          expectedBaseRef: base,
+          expectedBaseSha: reviewedBaseSha,
           expectedHeadSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
           reviewer,
           ...(typeof flags.repo === 'string' ? { repo: flags.repo } : {}),
@@ -835,6 +858,8 @@ async function runAutofix(
         diffText: collected.diffText,
         base,
         head: collected.head,
+        baseSha: collected.baseSha,
+        headSha: collected.headSha,
         findings: await readAnnotations(flags),
       });
     } else {

@@ -40,11 +40,13 @@ reused instead. No unrelated user files were deleted.
   `REQUEST_CHANGES` through one `gh api .../pulls/<n>/reviews` request. They
   are mutually exclusive and may be combined with `--inline`.
 - Live submission requires `--head-sha=<full reviewed SHA>`. `--head` (or the
-  current branch) is resolved to a commit, that immutable commit generates the
-  diff, and it must equal `--head-sha`; an unverifiable hand-written `--diff` is
-  rejected for live formal reviews. PR number, URL, repository and `headRefOid`
-  are checked before the request; the reviewed head must exactly match the
-  remote head and is sent as `commit_id`.
+  current branch) and `--base` are resolved to immutable commits, and exactly
+  those two commits generate the three-dot diff. The resolved head must equal
+  `--head-sha`; an unverifiable hand-written `--diff` is rejected for live
+  formal reviews. PR number, URL, repository, `baseRefName`, `baseRefOid` and
+  `headRefOid` are checked before the request. The reviewed base branch and
+  commit, as well as the head, must match the PR's current forge state; the
+  remote head is sent as `commit_id`.
 - `--dry-run` formal reviews make **zero forge calls**, even without a resolved
   PR number and without `--head-sha`. Live submission, not `--apply`, is
   controlled by explicitly removing `--dry-run` from `--post`.
@@ -92,28 +94,75 @@ refused `pr merge` routes. No live external PR is modified by these tests.
 `src/merge/__tests__/gate.test.ts` covers latest reviewer decisions and the
 requested-change override regression.
 
-**Final relevant suite: 215 tests in 25 files passed** against the rebased
-review implementation and full SHA test fixtures. This covers all `src/pr`,
-`src/merge`, and PR/merge CLI tests, including native review and gate
-regressions and the `pr fix` re-review fixture. Changed-file ESLint passed on
-the updated base. The changed production files also passed a focused
-TypeScript check at rebased commit `33c028d0`; an ambient declaration for the
-unrelated optional `kokoro-js` package was needed because the shared
-dependency set lacks it while `src/tools/studio.ts` is retained through a
-transitive CLI import. Tests used bounded concurrency and the hermetic
-offline-home setup. The full repository test suite, full repository
-typecheck/build, and live GitHub review submission are not claimed as
-completed. The independent read-only re-review found no remaining P1/P2
-correctness findings after the provenance and dismissal fixes.
+**Final relevant suite: 215 tests in 25 files passed** after integrating
+updated `origin/main` at `b7078b0d`. This covers all `src/pr`, `src/merge`,
+and PR/merge CLI tests, including native review and gate regressions and the
+`pr fix` re-review fixture. A separate post-integration workflow run passed
+**12/12 MCP tests**, including the eleven-gate assertion. Changed-file ESLint
+passed on the updated base. The changed production files also passed a focused
+Source-file TypeScript check at the earlier integrated commit `33c028d0`;
+the authoritative repository-wide CI typecheck passed at `40ff4e47` as below.
+An ambient declaration for the unrelated optional `kokoro-js` package was needed because the shared dependency
+set lacks it while `src/tools/studio.ts` is retained through a transitive CLI
+import. Tests used bounded concurrency and the hermetic offline-home setup.
 
-Validation uses the repository's installed shared dependencies through
+At integrated head `40ff4e4793edb4121cadaf943d3c10b0981f98de`, **all 10 CI
+checks passed**, including repository-wide lint/typecheck and the full offline
+unit job ([CI run](https://github.com/Dirgha-AI/dirgha/actions/runs/52905440270)).
+No full local repository test suite, full local typecheck/build, or live
+GitHub review/merge is claimed. The independent read-only re-review found no
+remaining P1/P2 correctness findings after the provenance and dismissal fixes.
+
+Validation used the repository's installed shared dependencies through
 temporary, untracked local resolver configs because this checkout's
-`node_modules` symlink is dangling. Those configs are not part of the product
-or the requested PR and will be removed after the checks.
+`node_modules` symlink is dangling. Those configs were removed after the
+checks and are not part of the product or PR.
+
+## Residual scope disposition
+
+### Delivered in this slice
+
+The explicitly requested guide, inline-comment, decision, gated-merge alias,
+and CLI-declared attribution behaviors above are implemented with offline
+regression coverage. Native decisions and their inline comments are submitted
+in one request; formal live reviews bind the generated diff to an immutable
+local base and head, and check both against the current forge PR state.
+`base_sha` is carried compatibly in review artifacts and signed receipts.
+Merge reuses the existing gate and head-matched executor rather than
+bypassing either.
+
+### Not verifiable here
+
+- The exact wording, merge-plan dependencies and acceptance details of the
+  named source matrix cannot be verified because that file is absent locally
+  and from all available history. Only parity with the explicit B5 scope in
+  the request is claimed, not unobserved row details.
+- Live GitHub API-contract behavior, forge-side rendering, authenticated
+  account identity and actual merge execution were not smoke-tested on this
+  PR. Offline fakes verify exact commands and payloads; they do not prove an
+  external service accepted them. Agent attribution is not independent forge
+  account verification.
+
+### Intentionally outside this patch
+
+- No desktop review UI, Linear issue-thread synchronization, external Linear
+  host integration or raw-filesystem merge implementation was added.
+- Existing GitHub inline comments, replies and resolution state are not
+  imported into Dirgha artifacts. There is no `pr review --dismiss` command;
+  dismissal is only interpreted as part of the existing merge-gate input.
+  The legacy `BLOCKED` state was not turned into a new standalone blocker.
+- Legacy `pr review --post` and `pr ship` retain their single issue-comment
+  behavior rather than silently becoming formal or base/head-gated reviews.
+  There is no `runPrePushReview` helper in this revision. `runShip` collects
+  immutable local endpoints and builds the guide before its legacy post step;
+  the new remote-base/head and formal-decision guarantees apply only to the
+  native review path. This does not add a mandatory formal-review gate to
+  `ship` itself; the documented gated workflows explicitly call the native
+  review path.
 
 ## Upstream Linear limitations / follow-ups
 
-- No desktop review UI or linear issue-thread synchronization is implemented.
+- No desktop review UI or Linear issue-thread synchronization is implemented.
   The delivered review surface is the authenticated GitHub PR via GitHub CLI,
   with Dirgha's deterministic offline artifact and receipt.
 - Native GitHub review threads/resolution are not translated into synthetic

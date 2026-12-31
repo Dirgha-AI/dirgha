@@ -10,6 +10,8 @@ import { createMergeSubcommand } from '../merge.js';
 import { createPrSubcommand } from '../pr.js';
 
 const HEAD = 'a'.repeat(40);
+const BASE = 'c'.repeat(40);
+const OTHER_BASE = 'd'.repeat(40);
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
   '--- a/src/a.ts',
@@ -48,7 +50,7 @@ const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', signal: null,
 function reviewedDiffGitRunner(headSha = HEAD, headName = 'topic'): CommandRunner {
   return async (_command, args) => {
     if (args[0] === 'branch') return ok(`${headName}\n`);
-    if (args[0] === 'rev-parse') return ok(`${headSha}\n`);
+    if (args[0] === 'rev-parse') return ok(`${args[3]?.startsWith('main') ? BASE : headSha}\n`);
     if (args[0] === 'diff') return ok(DIFF);
     throw new Error(`Unexpected git request: ${args.join(' ')}`);
   };
@@ -79,7 +81,13 @@ describe('dirgha pr formal review and merge workflow', () => {
     let payload: Record<string, unknown> | undefined;
     const gh = vi.fn<GhRunner>(async (args) => {
       if (args[0] === 'pr') {
-        return ok(JSON.stringify({ number: 42, url: 'https://github.com/Dirgha-AI/dirgha/pull/42', headRefOid: HEAD }));
+        return ok(JSON.stringify({
+          number: 42,
+          url: 'https://github.com/Dirgha-AI/dirgha/pull/42',
+          baseRefName: 'main',
+          baseRefOid: BASE,
+          headRefOid: HEAD,
+        }));
       }
       payload = JSON.parse(await readFile(args[args.indexOf('--input') + 1]!, 'utf8')) as Record<string, unknown>;
       return ok(JSON.stringify({ id: 78, html_url: 'https://github.com/Dirgha-AI/dirgha/pull/42#pullrequestreview-78' }));
@@ -102,7 +110,8 @@ describe('dirgha pr formal review and merge workflow', () => {
     expect(status).toBe(0);
     expect(git.mock.calls).toEqual([
       ['git', ['rev-parse', '--verify', '--end-of-options', 'topic^{commit}'], { cwd: directory }],
-      ['git', ['diff', '--no-color', '--unified=3', '--end-of-options', `main...${HEAD}`], { cwd: directory }],
+      ['git', ['rev-parse', '--verify', '--end-of-options', 'main^{commit}'], { cwd: directory }],
+      ['git', ['diff', '--no-color', '--unified=3', '--end-of-options', `${BASE}...${HEAD}`], { cwd: directory }],
     ]);
     expect(gh).toHaveBeenCalledTimes(2);
     expect(payload).toMatchObject({ commit_id: HEAD, event: 'REQUEST_CHANGES' });
@@ -115,11 +124,18 @@ describe('dirgha pr formal review and merge workflow', () => {
     expect(await readFile(mdPath, 'utf8')).toBe(payload!.body);
     const response = JSON.parse(output.stdout) as {
       artifact: { steps: Array<{ file: string; index: number; hunk: number }> };
-      post: { submitted: boolean; event: string; reviewer: { kind: string; name: string } };
+      post: { submitted: boolean; event: string; base: string; baseSha: string; reviewer: { kind: string; name: string } };
     };
     expect(response.artifact.steps).toEqual([expect.objectContaining({ file: 'src/a.ts', index: 1, hunk: 1 })]);
-    expect(response.post).toMatchObject({ submitted: true, event: 'REQUEST_CHANGES', reviewer: { kind: 'agent', name: 'dirgha-b5' } });
-    const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as { payload: { reviewer: { kind: string; name: string } } };
+    expect(response.post).toMatchObject({
+      submitted: true, event: 'REQUEST_CHANGES', base: 'main', baseSha: BASE,
+      reviewer: { kind: 'agent', name: 'dirgha-b5' },
+    });
+    expect(response.artifact).toMatchObject({ baseSha: BASE, headSha: HEAD });
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as {
+      payload: { base_sha: string; head_sha: string; reviewer: { kind: string; name: string } };
+    };
+    expect(receipt.payload).toMatchObject({ base_sha: BASE, head_sha: HEAD });
     expect(receipt.payload.reviewer).toEqual({ kind: 'agent', name: 'dirgha-b5' });
     expect(output.stderr).toContain(`Submitted REQUEST_CHANGES review to PR #42 on ${HEAD} with 1 inline comment(s).`);
   });
@@ -168,15 +184,38 @@ describe('dirgha pr formal review and merge workflow', () => {
     expect(await fromFile.run([
       'review', `--diff=${diffPath}`, '--post', '--approve', '--head-sha=' + HEAD, '--pr=42',
     ], { cwd: directory })).toBe(1);
-    expect(output.stderr).toContain('require a Git-collected diff with verified head provenance');
+    expect(output.stderr).toContain('require a Git-collected diff with verified base/head provenance');
     const git = vi.fn<CommandRunner>(reviewedDiffGitRunner('c'.repeat(40)));
     const fromWrongHead = createPrSubcommand({ reviewGhRunner: gh, reviewGitRunner: git });
     expect(await fromWrongHead.run([
       'review', '--head=old-topic', '--post', '--approve', '--head-sha=' + HEAD, '--pr=42',
     ], { cwd: directory })).toBe(1);
     expect(output.stderr).toContain('does not match --head-sha');
-    expect(git.mock.lastCall?.[1].at(-1)).toBe(`main...${'c'.repeat(40)}`);
+    expect(git.mock.lastCall?.[1].at(-1)).toBe(`${BASE}...${'c'.repeat(40)}`);
     expect(gh).not.toHaveBeenCalled();
+  });
+
+  it('rejects a wrong or stale PR base before a formal forge write', async () => {
+    for (const [metadata, error] of [
+      [{ baseRefName: 'release/x' }, /not the PR base/],
+      [{ baseRefOid: OTHER_BASE }, /not the current PR base/],
+    ] as const) {
+      const gh = vi.fn<GhRunner>(async () => ok(JSON.stringify({
+        number: 42,
+        url: 'https://github.com/Dirgha-AI/dirgha/pull/42',
+        baseRefName: 'main',
+        baseRefOid: BASE,
+        headRefOid: HEAD,
+        ...metadata,
+      })));
+      const pr = createPrSubcommand({ reviewGhRunner: gh, reviewGitRunner: reviewedDiffGitRunner() });
+      expect(await pr.run([
+        'review', '--head=topic', '--post', '--approve', '--pr=42', `--head-sha=${HEAD}`,
+      ], { cwd: directory })).toBe(1);
+      expect(output.stderr).toMatch(error);
+      expect(gh).toHaveBeenCalledTimes(1);
+      expect(gh.mock.calls.some(([args]) => args[0] === 'api')).toBe(false);
+    }
   });
 
   it('rejects contradictory decisions, unanchored inline comments and a missing live head before forge writes', async () => {
@@ -208,6 +247,15 @@ describe('dirgha pr formal review and merge workflow', () => {
     expect(output.stderr).toContain('--as-agent requires');
     expect(await pr.run(['review', `--diff=${diffPath}`, '--as-agent=agent\nhuman'], { cwd: directory })).toBe(1);
     expect(output.stderr).toContain('single-line');
+  });
+
+  it('accepts a space-separated agent identity', async () => {
+    const pr = createPrSubcommand();
+    const md = join(directory, 'space-agent.md');
+    expect(await pr.run([
+      'review', `--diff=${diffPath}`, '--as-agent', 'dirgha-b5', `--md=${md}`,
+    ], { cwd: directory })).toBe(0);
+    expect(await readFile(md, 'utf8')).toContain('Dirgha attribution: agent dirgha-b5');
   });
 
   it('routes pr merge exclusively through the existing deterministic merge gate', async () => {

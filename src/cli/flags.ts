@@ -370,6 +370,7 @@ const VALUE_FLAGS = new Set<string>([
   "merge",
   "cost-usd",
   "head-sha",
+  "as-agent",
   "reviewer-kind",
 
   "proposals",

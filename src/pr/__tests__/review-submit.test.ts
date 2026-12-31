@@ -13,6 +13,8 @@ import {
 
 const HEAD = 'a'.repeat(40);
 const OTHER_HEAD = 'b'.repeat(40);
+const BASE = 'c'.repeat(40);
+const OTHER_BASE = 'd'.repeat(40);
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
   'index abcdef1..abcdef2 100644',
@@ -50,6 +52,8 @@ function prMetadata(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     number: 42,
     url: 'https://github.com/Dirgha-AI/dirgha/pull/42',
+    baseRefName: 'main',
+    baseRefOid: BASE,
     headRefOid: HEAD,
     ...overrides,
   });
@@ -206,6 +210,8 @@ describe('formal PR reviews', () => {
       body: '# Review\n\n— Dirgha attribution: agent dirgha-b5\n',
       event: 'APPROVE',
       comments,
+      expectedBaseRef: 'main',
+      expectedBaseSha: BASE,
       expectedHeadSha: HEAD.toUpperCase(),
       dryRun: false,
       tmpDir: directory,
@@ -219,10 +225,13 @@ describe('formal PR reviews', () => {
       pr: 42,
       event: 'APPROVE',
       reviewId: 9001,
+      base: 'main',
+      baseSha: BASE,
       headSha: HEAD,
       command: ['api', 'repos/Dirgha-AI/dirgha/pulls/42/reviews', '--method', 'POST', '--input', '<review.json>'],
     });
     expect(gh).toHaveBeenCalledTimes(2);
+    expect(gh.mock.calls[0]![0]).toContain('number,url,baseRefName,baseRefOid,headRefOid');
   });
 
   it('supports request changes, empty inline sets, and a GitHub-compatible enterprise host', async () => {
@@ -240,6 +249,8 @@ describe('formal PR reviews', () => {
       body: '# Changes requested\n',
       event: 'REQUEST_CHANGES',
       comments: [],
+      expectedBaseRef: 'main',
+      expectedBaseSha: BASE,
       expectedHeadSha: HEAD,
       dryRun: false,
     });
@@ -257,6 +268,8 @@ describe('formal PR reviews', () => {
       body: '# Review\n',
       event: 'COMMENT',
       comments: [],
+      expectedBaseRef: 'main',
+      expectedBaseSha: BASE,
       expectedHeadSha: HEAD,
       dryRun: false,
     })).rejects.toThrow(/not the current PR head/);
@@ -273,11 +286,44 @@ describe('formal PR reviews', () => {
     expect(malformed).not.toHaveBeenCalled();
   });
 
+  it('refuses wrong, stale or unverified bases before submitting a review', async () => {
+    for (const [metadata, error] of [
+      [{ baseRefName: 'release/x' }, /not the PR base 'release\/x'/],
+      [{ baseRefOid: OTHER_BASE }, /not the current PR base/],
+    ] as const) {
+      const gh = vi.fn<GhRunner>(async () => ok(prMetadata(metadata)));
+      await expect(submitPullRequestReview(gh, directory, {
+        pr: 42,
+        body: '# Review\n',
+        event: 'APPROVE',
+        comments: [],
+        expectedBaseRef: 'main',
+        expectedBaseSha: BASE,
+        expectedHeadSha: HEAD,
+        dryRun: false,
+      })).rejects.toThrow(error);
+      expect(gh).toHaveBeenCalledTimes(1);
+      expect(gh.mock.calls[0]![0][0]).toBe('pr');
+    }
+    const missing = vi.fn<GhRunner>();
+    await expect(submitPullRequestReview(missing, directory, {
+      pr: 42,
+      body: '# Review\n',
+      event: 'APPROVE',
+      comments: [],
+      expectedHeadSha: HEAD,
+      dryRun: false,
+    })).rejects.toThrow(/base ref and full base commit SHA/);
+    expect(missing).not.toHaveBeenCalled();
+  });
+
   it('fails closed on invalid PR metadata or an explicit repository mismatch', async () => {
     for (const [metadata, repo, error] of [
       [{ number: 43 }, undefined, /does not identify PR #42/],
       [{ url: 'https://github.com/Dirgha-AI/dirgha/issues/42' }, undefined, /does not identify PR #42/],
       [{ headRefOid: 'not-a-sha' }, undefined, /no valid head SHA/],
+      [{ baseRefName: '' }, undefined, /no valid base branch/],
+      [{ baseRefOid: 'not-a-sha' }, undefined, /no valid base SHA/],
       [{}, 'other/repository', /does not match --repo/],
       [{ url: 'file:///tmp/not-a-pr' }, undefined, /HTTP\(S\)/],
     ] as const) {
@@ -288,6 +334,8 @@ describe('formal PR reviews', () => {
         event: 'COMMENT',
         comments: [],
         ...(repo ? { repo } : {}),
+        expectedBaseRef: 'main',
+        expectedBaseSha: BASE,
         expectedHeadSha: HEAD,
         dryRun: false,
       })).rejects.toThrow(error);
@@ -314,6 +362,8 @@ describe('formal PR reviews', () => {
       body: '# Review\n',
       event: 'APPROVE',
       comments: [],
+      expectedBaseRef: 'main',
+      expectedBaseSha: BASE,
       expectedHeadSha: HEAD,
       dryRun: false,
       tmpDir: directory,
@@ -328,15 +378,17 @@ describe('formal PR reviews', () => {
       body: '# Review\n',
       event: 'APPROVE',
       comments: [],
+      expectedBaseRef: 'main',
+      expectedBaseSha: BASE,
       expectedHeadSha: HEAD,
       dryRun: false,
     })).rejects.toThrow(/not found/);
     expect(gh).toHaveBeenCalledTimes(1);
     for (const options of [
-      { pr: 0, expectedHeadSha: HEAD },
-      { pr: 1, expectedHeadSha: HEAD, body: ' ' },
-      { pr: 1, expectedHeadSha: HEAD, event: 'MERGE' },
-      { pr: 1, expectedHeadSha: HEAD, comments: [{ path: '', line: 0, side: 'RIGHT', body: '' }] },
+      { pr: 0, expectedBaseRef: 'main', expectedBaseSha: BASE, expectedHeadSha: HEAD },
+      { pr: 1, expectedBaseRef: 'main', expectedBaseSha: BASE, expectedHeadSha: HEAD, body: ' ' },
+      { pr: 1, expectedBaseRef: 'main', expectedBaseSha: BASE, expectedHeadSha: HEAD, event: 'MERGE' },
+      { pr: 1, expectedBaseRef: 'main', expectedBaseSha: BASE, expectedHeadSha: HEAD, comments: [{ path: '', line: 0, side: 'RIGHT', body: '' }] },
     ]) {
       await expect(submitPullRequestReview(vi.fn<GhRunner>(), directory, {
         body: '# Review\n', event: 'COMMENT', comments: [], dryRun: false, ...options,

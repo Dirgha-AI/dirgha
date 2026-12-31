@@ -2,9 +2,9 @@
  * pr/review-submit.ts — atomic formal reviews with anchored inline comments.
  *
  * GitHub-compatible forges are addressed through `gh api`. Every submitted
- * review is pinned to the PR's current head SHA, and all inline comments are
- * created in the same request as APPROVE / REQUEST_CHANGES / COMMENT. Dry
- * runs are pure: they neither resolve a PR nor call the forge.
+ * review is pinned to the PR's current base and head commits, and all inline
+ * comments are created in the same request as APPROVE / REQUEST_CHANGES /
+ * COMMENT. Dry runs are pure: they neither resolve a PR nor call the forge.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -34,6 +34,8 @@ export interface ReviewSubmissionResult {
   inlineComments: number;
   reviewer?: PrReviewer;
   command: string[];
+  base?: string;
+  baseSha?: string;
   headSha?: string;
   reviewId?: number;
   reviewUrl?: string;
@@ -47,6 +49,9 @@ export interface SubmitPullRequestReviewOptions {
   comments: InlineReviewComment[];
   /** Explicit owner/name; otherwise parsed from the forge PR URL. */
   repo?: string;
+  /** Exact base ref and commit whose three-dot diff was reviewed; required live. */
+  expectedBaseRef?: string;
+  expectedBaseSha?: string;
   /** The head commit whose diff was actually reviewed; required for live submission. */
   expectedHeadSha?: string;
   /** Declared authoring identity, not an assertion about the authenticated forge account. */
@@ -143,7 +148,25 @@ function parsePrUrl(raw: string, pr: number): { repo: string; hostname: string }
 interface ReviewTarget {
   repo: string;
   hostname: string;
+  baseRefName: string;
+  baseSha: string;
   headSha: string;
+}
+
+function assertExpectedBase(target: ReviewTarget, expectedBaseRef: string, expectedBaseSha: string): void {
+  if (!expectedBaseRef.trim() || !/^[0-9a-f]{40}$/i.test(expectedBaseSha)) {
+    throw new StackModelError('Live review submission requires the exact Git base ref and full base commit SHA.');
+  }
+  if (target.baseRefName !== expectedBaseRef) {
+    throw new StackModelError(
+      `The reviewed base '${expectedBaseRef}' is not the PR base '${target.baseRefName}'; refusing a wrong-base review submission.`,
+    );
+  }
+  if (target.baseSha.toLowerCase() !== expectedBaseSha.toLowerCase()) {
+    throw new StackModelError(
+      `The reviewed base ${expectedBaseSha} is not the current PR base ${target.baseSha}; fetch and review the current base before submitting.`,
+    );
+  }
 }
 
 function assertExpectedHead(target: ReviewTarget, expectedHeadSha: string): void {
@@ -165,7 +188,7 @@ async function resolveReviewTarget(
 ): Promise<ReviewTarget> {
   const repoArgs = explicitRepo ? ['--repo', explicitRepo] : [];
   const result = await gh(
-    ['pr', 'view', String(pr), ...repoArgs, '--json', 'number,url,headRefOid'],
+    ['pr', 'view', String(pr), ...repoArgs, '--json', 'number,url,baseRefName,baseRefOid,headRefOid'],
     { cwd },
   );
   if (result.exitCode !== 0) {
@@ -174,7 +197,7 @@ async function resolveReviewTarget(
       `Could not resolve PR #${pr} for review submission (exit ${result.exitCode})${detail ? `: ${detail}` : ''}.`,
     );
   }
-  let view: { number?: unknown; url?: unknown; headRefOid?: unknown };
+  let view: { number?: unknown; url?: unknown; baseRefName?: unknown; baseRefOid?: unknown; headRefOid?: unknown };
   try {
     view = JSON.parse(result.stdout) as typeof view;
   } catch {
@@ -182,6 +205,12 @@ async function resolveReviewTarget(
   }
   if (view.number !== pr || typeof view.url !== 'string') {
     throw new StackModelError(`Forge metadata does not identify PR #${pr}; refusing to submit the review.`);
+  }
+  if (typeof view.baseRefName !== 'string' || view.baseRefName.trim() === '') {
+    throw new StackModelError('Forge PR metadata has no valid base branch; refusing a wrong-base review submission.');
+  }
+  if (typeof view.baseRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(view.baseRefOid)) {
+    throw new StackModelError('Forge PR metadata has no valid base SHA; refusing a stale review submission.');
   }
   if (typeof view.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(view.headRefOid)) {
     throw new StackModelError('Forge PR metadata has no valid head SHA; refusing a stale review submission.');
@@ -192,7 +221,13 @@ async function resolveReviewTarget(
       `Forge PR repository '${parsed.repo}' does not match --repo '${explicitRepo}'.`,
     );
   }
-  return { repo: explicitRepo ?? parsed.repo, hostname: parsed.hostname, headSha: view.headRefOid };
+  return {
+    repo: explicitRepo ?? parsed.repo,
+    hostname: parsed.hostname,
+    baseRefName: view.baseRefName,
+    baseSha: view.baseRefOid,
+    headSha: view.headRefOid,
+  };
 }
 
 function reviewCommand(target: ReviewTarget | undefined, pr: number, file: string): string[] {
@@ -247,6 +282,9 @@ export async function submitPullRequestReview(
   if (!dryRun && !/^[0-9a-f]{40}$/i.test(options.expectedHeadSha ?? '')) {
     throw new StackModelError('Live review submission requires --head-sha=<full reviewed commit SHA>.');
   }
+  if (!dryRun && (!options.expectedBaseRef?.trim() || !/^[0-9a-f]{40}$/i.test(options.expectedBaseSha ?? ''))) {
+    throw new StackModelError('Live review submission requires the exact Git base ref and full base commit SHA.');
+  }
   if (dryRun) {
     return {
       submitted: false,
@@ -260,6 +298,7 @@ export async function submitPullRequestReview(
   }
 
   const target = await resolveReviewTarget(gh, cwd, options.pr, explicitRepo);
+  assertExpectedBase(target, options.expectedBaseRef ?? '', options.expectedBaseSha ?? '');
   assertExpectedHead(target, options.expectedHeadSha ?? '');
   const dir = await mkdtemp(join(options.tmpDir ?? tmpdir(), 'dirgha-pr-review-'));
   const file = join(dir, 'review.json');
@@ -295,6 +334,8 @@ export async function submitPullRequestReview(
       inlineComments: options.comments.length,
       ...(options.reviewer ? { reviewer: options.reviewer } : {}),
       command: reviewCommand(target, options.pr, '<review.json>'),
+      base: target.baseRefName,
+      baseSha: target.baseSha,
       headSha: target.headSha,
       ...(typeof response?.id === 'number' ? { reviewId: response.id } : {}),
       ...(typeof response?.html_url === 'string' ? { reviewUrl: response.html_url } : {}),

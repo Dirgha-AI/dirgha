@@ -133,6 +133,9 @@ export interface ReviewArtifact {
   version: 1;
   base: string;
   head: string;
+  /** Immutable Git endpoints when the artifact came from collectReviewDiff. */
+  baseSha?: string;
+  headSha?: string;
   diffSha256: string;
   files: Array<{ path: string; hunks: number; additions: number; deletions: number }>;
   steps: ReviewStep[];
