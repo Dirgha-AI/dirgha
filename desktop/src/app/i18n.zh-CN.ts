@@ -1996,7 +1996,7 @@ export const ZH_CN: Record<string, string> = {
   "settings.dictation.toggle": "启用语音输入",
   "settings.telemetry.consentBody": "Dirgha Desktop 可以发送一份简短、固定的匿名使用事件列表，让我们了解哪些功能正常、哪些不正常。除非你在此处开启，否则不会发送；你也可以随时在设置中再次关闭。",
   "settings.telemetry.consentDetails": "查看这 {{count}} 个事件以及绝不发送的内容",
-  "settings.telemetry.consentHonest": "此版本未配置遥测端点，因此你的回答只会记录你的选择——尚不会离开你的机器。",
+  "settings.telemetry.consentHonest": "除非你选择分享，否则不会发送任何内容；你可以随时在设置中更改这一选择。",
   "settings.telemetry.consentTitle": "分享匿名使用数据？",
   "settings.telemetry.decidedAt": "你的回答已于 {{date}} 记录。",
   "settings.telemetry.emitted": "目前 shell 会记录 desktop.app.launched。这里展示完整列表，因为你的同意涵盖全部事件：向列表添加事件会更改上方的版本并再次询问你。",

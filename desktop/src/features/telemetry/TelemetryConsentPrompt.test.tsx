@@ -188,6 +188,23 @@ describe("TelemetryConsentPrompt", () => {
     expect(summary?.tabIndex).toBeGreaterThanOrEqual(0);
   });
 
+  it("asks in user terms without build internals, keeping the default off", () => {
+    render(
+      <TelemetryConsentPrompt
+        client={createTelemetryClient({ storage: memoryStorage() })}
+      />,
+    );
+
+    const body = screen.getByTestId("telemetry-consent-body");
+    // The dialog's own copy, not the event catalog listed behind the disclosure.
+    const copy = Array.from(body.querySelectorAll("p"))
+      .map((paragraph) => paragraph.textContent)
+      .join(" ");
+    expect(copy).not.toMatch(/endpoint/i);
+    expect(copy).toContain("Nothing is sent unless you choose to share");
+    expect(document.activeElement).toBe(screen.getByTestId("telemetry-keep-off"));
+  });
+
   it("renders the disclosure summary in zh-CN with the event count", async () => {
     await __setLocaleForTests("zh-CN");
     try {
