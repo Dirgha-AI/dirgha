@@ -436,6 +436,7 @@ export interface ApprovalBus {
     signal?: AbortSignal;
   }): Promise<ApprovalDecision>;
   requiresApproval(toolName: string, input: unknown): boolean;
+  canPrompt?(): boolean;
 }
 
 export interface ErrorClassifier {

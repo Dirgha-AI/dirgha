@@ -152,6 +152,9 @@ export function createTuiApprovalBus(
       if (denyAll) return true;
       return !autoApproveTools.has(toolName);
     },
+    canPrompt(): boolean {
+      return process.stdin.isTTY === true;
+    },
     async request(req) {
       if (denyAll) {
         sound?.notify("approval_denied");
