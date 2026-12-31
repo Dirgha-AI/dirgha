@@ -771,6 +771,10 @@ describe("dirgha linear-agent CLI", () => {
     for (const mode of [
       ["--apply", "--dry-run"],
       ["--dry-run", "--apply"],
+      ["--apply", "--dry-run=true"],
+      ["--dry-run=true", "--apply"],
+      ["--apply=true", "--dry-run=true"],
+      ["--dry-run=true", "--apply=true"],
     ]) {
       expect(
         await sub.run(
@@ -876,6 +880,30 @@ describe("dirgha linear-agent CLI", () => {
         "--signal",
         "stop",
       ],
+      [
+        "activity",
+        "s",
+        "--type",
+        "elicitation",
+        "--body",
+        "Authenticate",
+        "--signal",
+        "auth",
+        "--signal-metadata",
+        JSON.stringify({ url: "https://example.test/auth", userId: "user-1" }),
+      ],
+      [
+        "activity",
+        "s",
+        "--type",
+        "elicitation",
+        "--body",
+        "Choose",
+        "--signal",
+        "select",
+        "--signal-metadata",
+        JSON.stringify({ options: [{ value: "v", label: "l".repeat(257) }] }),
+      ],
       ["activity", "s", "--type", "response", "--body", "x", "--ephemeral"],
       ["activity", "s", "--type", "thought", "--body", "x", "--typo"],
       ["activity", "s", "--type", "thought", "--body", "x", "--apply"],
@@ -897,7 +925,8 @@ describe("dirgha linear-agent CLI", () => {
     expect(output.stderr).toContain(
       "Unknown linear-agent activity flag: --typo",
     );
-    expect(output.stderr).toContain("Missing Linear credentials");
+    expect(output.stderr).toContain("userId must be a UUID");
+    expect(output.stderr).toContain("at most 256 characters");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

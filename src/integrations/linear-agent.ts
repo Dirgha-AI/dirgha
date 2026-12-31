@@ -263,6 +263,8 @@ export function buildLinearAgentSessionCreate(input: {
 
 const LINEAR_ACTIVITY_ID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const LINEAR_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function validSignalMetadataUrl(value: unknown): boolean {
   if (typeof value !== "string" || value.length === 0) return false;
@@ -287,6 +289,14 @@ function validateSignalMetadata(
         "The auth signal requires signalMetadata.url as a nonempty HTTP(S) URL.",
       );
     }
+    if (
+      "userId" in metadata &&
+      metadata.userId !== undefined &&
+      (typeof metadata.userId !== "string" ||
+        !LINEAR_UUID.test(metadata.userId))
+    ) {
+      throw new Error("The auth signal metadata userId must be a UUID.");
+    }
     return;
   }
   if (
@@ -296,11 +306,17 @@ function validateSignalMetadata(
     metadata.options.length > 100 ||
     !metadata.options.every(
       (option) =>
-        typeof option?.value === "string" && option.value.length > 0,
+        option !== null &&
+        typeof option === "object" &&
+        typeof option.value === "string" &&
+        option.value.length > 0 &&
+        option.value.length <= 256 &&
+        (option.label === undefined ||
+          (typeof option.label === "string" && option.label.length <= 256)),
     )
   ) {
     throw new Error(
-      "The select signal requires signalMetadata.options with 1-100 nonempty option values.",
+      "The select signal requires 1-100 options with nonempty values and optional labels of at most 256 characters.",
     );
   }
 }

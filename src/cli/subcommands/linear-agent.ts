@@ -746,10 +746,13 @@ export function createLinearAgentSubcommand(
       input: buildLinearAgentActivityCreate(activityInput),
     };
     const json = flags.json === true;
-    if (flags.apply === true && flags["dry-run"] === true) {
+    const apply = flags.apply === true || flags.apply === "true";
+    const dryRun =
+      flags["dry-run"] === true || flags["dry-run"] === "true";
+    if (apply && dryRun) {
       throw new Error("--apply cannot be combined with --dry-run.");
     }
-    if (flags.apply !== true) {
+    if (!apply) {
       const result = {
         dry_run: true,
         operation: "agentActivityCreate",

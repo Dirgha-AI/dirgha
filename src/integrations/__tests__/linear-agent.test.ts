@@ -217,7 +217,7 @@ describe("buildLinearAgentActivityCreate", () => {
         signalMetadata: {
           url: "https://example.test/auth",
           providerName: "Example",
-          userId: "user-1",
+          userId: "123e4567-e89b-12d3-a456-426614174000",
         },
       }),
     ).toMatchObject({
@@ -225,9 +225,18 @@ describe("buildLinearAgentActivityCreate", () => {
       signalMetadata: {
         url: "https://example.test/auth",
         providerName: "Example",
-        userId: "user-1",
+        userId: "123e4567-e89b-12d3-a456-426614174000",
       },
     });
+    const boundaryOption = { value: "v".repeat(256), label: "l".repeat(256) };
+    expect(
+      buildLinearAgentActivityCreate({
+        agentSessionId: "s",
+        content: { type: "elicitation", body: "Choose" },
+        signal: "select",
+        signalMetadata: { options: [boundaryOption] },
+      }),
+    ).toMatchObject({ signalMetadata: { options: [boundaryOption] } });
     const invalid = [
       { content: { type: "thought", body: "x" }, signal: "continue" },
       {
@@ -288,6 +297,21 @@ describe("buildLinearAgentActivityCreate", () => {
         content: { type: "elicitation", body: "x" },
         signal: "auth",
         signalMetadata: [],
+      },
+      {
+        content: { type: "elicitation", body: "x" },
+        signal: "auth",
+        signalMetadata: { url: "https://example.test/auth", userId: "user-1" },
+      },
+      {
+        content: { type: "elicitation", body: "x" },
+        signal: "select",
+        signalMetadata: { options: [{ value: "v".repeat(257) }] },
+      },
+      {
+        content: { type: "elicitation", body: "x" },
+        signal: "select",
+        signalMetadata: { options: [{ value: "v", label: "l".repeat(257) }] },
       },
       { content: { type: "response", body: "x" }, contextualMetadata: [] },
     ];
