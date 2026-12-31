@@ -93,7 +93,18 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  const { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
+  let { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
+
+  // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
+  // start`) is a help request for that verb, not a request to run it with
+  // the flag dropped: normalize it to the scoped form `<verb> --help` so the
+  // verb prints usage and no session, config or listener is touched.
+  if ((flags.help === true || flags.h === true) && positionals.length > 0) {
+    const verb = positionals[0]!;
+    rawArgs.splice(0, rawArgs.length, verb, "--help");
+    argv.splice(2, argv.length - 2, verb, "--help");
+    ({ flags, positionals, unknownFlags } = parseFlags(argv.slice(2)));
+  }
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
