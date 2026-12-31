@@ -27,6 +27,8 @@ export interface ParsedFlags {
   unknownFlags: string[];
   /** Repeatable value flags (for example `--add-dir`), in argv order. */
   multi: Record<string, string[]>;
+  /** Value flags given with no value, in argv order (dashes stripped). */
+  missingValueFlags: string[];
 }
 
 /** Value flags that may be repeated; each occurrence is kept in `multi`. */
@@ -485,11 +487,31 @@ const VALUE_FLAGS = new Set<string>([
  */
 const VALUE_SHORT_FLAGS = new Set<string>(["a", "m", "t", "s"]);
 
+/**
+ * Value flags whose bare spelling is a meaningful switch (`pr review --step`,
+ * `agent inbox --wait` = 30s, `pr review --approve`). A missing value stays
+ * `true` for these instead of being reported in `missingValueFlags`.
+ * `--sandbox` and `--theme` validate their own bare form in src/cli/main.ts.
+ */
+const OPTIONAL_VALUE_FLAGS = new Set<string>([
+  "approve",
+  "import",
+  "step",
+  "branch",
+  "base",
+  "color",
+  "wait",
+  "receipts",
+  "sandbox",
+  "theme",
+]);
+
 export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
   const multi: Record<string, string[]> = {};
+  const missingValueFlags: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -529,6 +551,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
             i++;
           } else {
             flags[key] = true;
+            if (!OPTIONAL_VALUE_FLAGS.has(key)) missingValueFlags.push(key);
           }
           continue;
         }
@@ -550,6 +573,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
           i++;
         } else {
           flags[key] = true;
+          missingValueFlags.push(key);
         }
         continue;
       }
@@ -560,5 +584,5 @@ export function parseFlags(argv: string[]): ParsedFlags {
     }
   }
 
-  return { flags, positionals, unknownFlags, multi };
+  return { flags, positionals, unknownFlags, multi, missingValueFlags };
 }

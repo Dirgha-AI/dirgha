@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  let { flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2));
+  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2));
 
   // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
   // start`) is a help request for that verb, not a request to run it with
@@ -108,7 +108,7 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2)));
+    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2)));
   }
 
   let extraWorkspaceRoots: string[] = [];
@@ -125,6 +125,7 @@ async function main(): Promise<void> {
     toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
   }
 
+
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
   // so users get scoped docs. This check runs before any heavy module is
@@ -135,6 +136,20 @@ async function main(): Promise<void> {
   if ((flags.help || flags.h) && positionals.length === 0) {
     stdout.write(CLI_HELP);
     exit(0);
+  }
+
+  // A value option with no value used to degrade to boolean `true` and let the
+  // command silently fall back to a default. Name the option and stop (exit 2,
+  // the usage-error code) before any dispatch or side effect.
+  if (missingValueFlags.length > 0 && !flags.help && !flags.h) {
+    const name = missingValueFlags[0]!;
+    const spelling = name.length === 1 ? `-${name}` : `--${name}`;
+    process.stderr.write(
+      `dirgha: option ${spelling} requires a value\n\n` +
+        `  ${spelling} <value>\n\n` +
+        `Run 'dirgha --help' or 'dirgha <command> --help' for usage.\n`,
+    );
+    exit(2);
   }
 
   // Upfront typo detection — runs before any hardcoded dispatch so that

@@ -65,10 +65,25 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual([]);
   });
 
-  it("value flag at end of argv degrades to boolean true", () => {
+  it("value flag with no value is reported in missingValueFlags", () => {
     const parsed = parseFlags(["--model"]);
     expect(parsed.flags.model).toBe(true);
+    expect(parsed.missingValueFlags).toEqual(["model"]);
     expect(parsed.positionals).toEqual([]);
+  });
+
+  it("a value flag followed by another option reports the missing value", () => {
+    const parsed = parseFlags(["ask", "--model", "--json", "hello"]);
+    expect(parsed.flags.model).toBe(true);
+    expect(parsed.flags.json).toBe(true);
+    expect(parsed.missingValueFlags).toEqual(["model"]);
+    expect(parsed.positionals).toEqual(["ask", "hello"]);
+  });
+
+  it("bare optional-value switches (--step, --wait) are not reported missing", () => {
+    const parsed = parseFlags(["pr", "review", "--step", "--json"]);
+    expect(parsed.flags.step).toBe(true);
+    expect(parsed.missingValueFlags).toEqual([]);
   });
 
   it("-- terminator still passes everything through as positionals", () => {

@@ -116,6 +116,14 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(stderr).toContain('dirgha ask "logi"');
   });
 
+  it("a value option with no value is refused (exit 2) instead of falling back", () => {
+    const { status, stdout, stderr } = run(["ask", "--model"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("dirgha: option --model requires a value");
+    expect(stderr).toContain("--model <value>");
+  });
+
   it("treats `help` and `help <verb>` like --help (exit 0)", () => {
     const top = run(["help"]);
     expect(top.status).toBe(0);
