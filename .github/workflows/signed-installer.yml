@@ -2,7 +2,8 @@
 #
 # Builds the single-file `dirgha` executable per platform and runs the
 # platform signing pipeline (`scripts/sign-installer.mjs`):
-#   macOS   codesign Developer ID + notarytool submit/staple
+#   macOS   codesign Developer ID + notarytool submit (ditto archive for a
+#           bare executable) + spctl assess
 #   Windows signtool OV/EV Authenticode + verify
 #   Linux   gpg detached signature + verify
 #
@@ -11,7 +12,8 @@
 #             without them fails closed with a named reason and never labels an
 #             artefact signed. Drop the secrets in and the same pipeline signs.
 #   dry-run   emits the exact command plan and a signed receipt when the
-#             certificates are present; no signing command is executed.
+#             certificates are present; no signing command is executed and the
+#             receipt records artifact_signed: false.
 #   unsigned  manual-only fallback: no certificate needed, the artefact is
 #             explicitly labelled unsigned (`signed: false`).
 #
@@ -20,6 +22,7 @@
 #   APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 #   WINDOWS_CERTIFICATE (base64 pfx), WINDOWS_CERTIFICATE_PASSWORD
 #   LINUX_GPG_PRIVATE_KEY (ASCII-armored private key), LINUX_GPG_KEY_ID
+#   SIGNING_RECEIPT_KEY (optional Ed25519 PEM; ephemeral key when absent)
 
 name: Signed installers
 
@@ -61,6 +64,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -69,7 +73,7 @@ jobs:
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
           LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
         run: |
-          for name in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+          for name in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
             WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD LINUX_GPG_PRIVATE_KEY LINUX_GPG_KEY_ID; do
             if [ -n "${!name:-}" ]; then echo "$name: present"; else echo "$name: absent"; fi
           done
@@ -125,59 +129,127 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then MODE="signed"; fi
           echo "path=$ARTIFACT" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
-      - name: Prepare certificate files (drop-in, never printed)
+      - name: Prepare macOS certificate file (drop-in, never printed)
+        if: matrix.platform == 'macos'
         shell: bash
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          APPLE_CERTIFICATE_B64: ${{ secrets.APPLE_CERTIFICATE }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/certs"
-          if [ "${{ matrix.platform }}" = "macos" ] && [ -n "${APPLE_CERTIFICATE:-}" ]; then
-            printf '%s' "$APPLE_CERTIFICATE" | base64 -d > "$RUNNER_TEMP/certs/apple.p12"
+          if [ -n "${APPLE_CERTIFICATE_B64:-}" ]; then
+            printf '%s' "$APPLE_CERTIFICATE_B64" | base64 -d > "$RUNNER_TEMP/certs/apple.p12"
             echo "APPLE_CERTIFICATE=$RUNNER_TEMP/certs/apple.p12" >> "$GITHUB_ENV"
           fi
-          if [ "${{ matrix.platform }}" = "windows" ] && [ -n "${WINDOWS_CERTIFICATE:-}" ]; then
-            printf '%s' "$WINDOWS_CERTIFICATE" | base64 -d > "$RUNNER_TEMP/certs/codesign.pfx"
-            echo "WINDOWS_CERTIFICATE=$RUNNER_TEMP/certs/codesign.pfx" >> "$GITHUB_ENV"
-          fi
-          if [ "${{ matrix.platform }}" = "linux" ] && [ -n "${LINUX_GPG_PRIVATE_KEY:-}" ]; then
-            printf '%s' "$LINUX_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/certs/linux-gpg.key"
-            chmod 600 "$RUNNER_TEMP/certs/linux-gpg.key"
-            echo "LINUX_GPG_PRIVATE_KEY=$RUNNER_TEMP/certs/linux-gpg.key" >> "$GITHUB_ENV"
-          fi
-      - name: Archive macOS artifact for notarization
+      - name: Import macOS certificate into a temporary keychain
         if: matrix.platform == 'macos'
         shell: bash
+        env:
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
-          ditto -c -k --keepParent "${{ steps.artifact.outputs.path }}" "${{ steps.artifact.outputs.path }}.zip"
-      - name: Run signing pipeline
+          if [ -z "${APPLE_CERTIFICATE:-}" ] || [ ! -f "$APPLE_CERTIFICATE" ]; then
+            echo "No macOS certificate file present; the signing step fails closed with a named reason."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p signing "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p signing "$KEYCHAIN"
+          security import "$APPLE_CERTIFICATE" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k signing "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)"
+            if [ -n "$IDENTITY" ]; then echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"; fi
+          fi
+      - name: Prepare Windows certificate file (drop-in, never printed)
+        if: matrix.platform == 'windows'
+        shell: bash
+        env:
+          WINDOWS_CERTIFICATE_B64: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/certs"
+          if [ -n "${WINDOWS_CERTIFICATE_B64:-}" ]; then
+            printf '%s' "$WINDOWS_CERTIFICATE_B64" | base64 -d > "$RUNNER_TEMP/certs/codesign.pfx"
+            echo "WINDOWS_CERTIFICATE=$RUNNER_TEMP/certs/codesign.pfx" >> "$GITHUB_ENV"
+          fi
+      - name: Prepare and import Linux GPG key (drop-in, never printed)
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
+          LINUX_GPG_PRIVATE_KEY_B64: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PRIVATE_KEY_ARMORED: ${{ secrets.LINUX_GPG_PRIVATE_KEY_ARMORED }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/certs"
+          if [ -n "${LINUX_GPG_PRIVATE_KEY_ARMORED:-}" ]; then
+            printf '%s' "$LINUX_GPG_PRIVATE_KEY_ARMORED" > "$RUNNER_TEMP/certs/linux-gpg.key"
+          elif [ -n "${LINUX_GPG_PRIVATE_KEY_B64:-}" ]; then
+            printf '%s' "$LINUX_GPG_PRIVATE_KEY_B64" | base64 -d > "$RUNNER_TEMP/certs/linux-gpg.key"
+          fi
+          if [ -f "$RUNNER_TEMP/certs/linux-gpg.key" ]; then
+            chmod 600 "$RUNNER_TEMP/certs/linux-gpg.key"
+            gpg --batch --import "$RUNNER_TEMP/certs/linux-gpg.key"
+            echo "LINUX_GPG_PRIVATE_KEY=$RUNNER_TEMP/certs/linux-gpg.key" >> "$GITHUB_ENV"
+          fi
+      - name: Prepare optional receipt signing key
+        shell: bash
+        env:
+          SIGNING_RECEIPT_KEY_B64: ${{ secrets.SIGNING_RECEIPT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SIGNING_RECEIPT_KEY_B64:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/certs"
+            printf '%s' "$SIGNING_RECEIPT_KEY_B64" | base64 -d > "$RUNNER_TEMP/certs/receipt-key.pem"
+            chmod 600 "$RUNNER_TEMP/certs/receipt-key.pem"
+            echo "SIGNING_RECEIPT_KEY=$RUNNER_TEMP/certs/receipt-key.pem" >> "$GITHUB_ENV"
+          fi
+      - name: Run signing pipeline (macOS)
+        if: matrix.platform == 'macos'
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_MODE: ${{ steps.artifact.outputs.mode }}
+        run: |
+          set -euo pipefail
+          node scripts/sign-installer.mjs --platform macos \
+            --artifact "${{ steps.artifact.outputs.path }}" --mode "$SIGNING_MODE" \
+            --plan-out "release-artifacts/signing-plan-macos.json" \
+            --receipt-out "release-artifacts/signing-receipt-macos.json" --json
+      - name: Run signing pipeline (Windows)
+        if: matrix.platform == 'windows'
+        shell: bash
+        env:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          SIGNING_MODE: ${{ steps.artifact.outputs.mode }}
+        run: |
+          set -euo pipefail
+          node scripts/sign-installer.mjs --platform windows \
+            --artifact "${{ steps.artifact.outputs.path }}" --mode "$SIGNING_MODE" \
+            --plan-out "release-artifacts/signing-plan-windows.json" \
+            --receipt-out "release-artifacts/signing-receipt-windows.json" --json
+      - name: Run signing pipeline (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
           LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
           SIGNING_MODE: ${{ steps.artifact.outputs.mode }}
         run: |
           set -euo pipefail
-          node scripts/sign-installer.mjs \
-            --platform "${{ matrix.platform }}" \
-            --artifact "${{ steps.artifact.outputs.path }}" \
-            --mode "$SIGNING_MODE" \
-            --plan-out "release-artifacts/signing-plan-${{ matrix.platform }}.json" \
-            --receipt-out "release-artifacts/signing-receipt-${{ matrix.platform }}.json" \
-            --json
-      - name: Upload signed artifacts
+          node scripts/sign-installer.mjs --platform linux \
+            --artifact "${{ steps.artifact.outputs.path }}" --mode "$SIGNING_MODE" \
+            --plan-out "release-artifacts/signing-plan-linux.json" \
+            --receipt-out "release-artifacts/signing-receipt-linux.json" --json
+      - name: Upload installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: signed-installer-${{ matrix.platform }}
+          name: installer-${{ matrix.platform }}-${{ steps.artifact.outputs.mode }}
           path: |
             release-artifacts/dirgha-*
             release-artifacts/signing-plan-${{ matrix.platform }}.json

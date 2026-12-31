@@ -33,7 +33,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -72,22 +72,23 @@ function existingFile(value) {
 /** Named requirements per platform; secrets are read only from env. */
 export function certificateRequirements(platform, env = process.env) {
   if (platform === "macos") {
-    const identityPresent = isNonEmpty(env.APPLE_SIGNING_IDENTITY) || existingFile(env.APPLE_CERTIFICATE);
-    const notaryMissing = ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID"].filter((name) => !isNonEmpty(env[name]));
-    if (!identityPresent) {
-      return { ok: false, reason: "macos_signing_certificate_missing", missing: ["APPLE_SIGNING_IDENTITY", ...notaryMissing] };
+    const missing = [];
+    if (!isNonEmpty(env.APPLE_SIGNING_IDENTITY)) missing.push("APPLE_SIGNING_IDENTITY");
+    for (const name of ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID"]) {
+      if (!isNonEmpty(env[name])) missing.push(name);
     }
+    if (!isNonEmpty(env.APPLE_SIGNING_IDENTITY)) {
+      return { ok: false, reason: "macos_signing_certificate_missing", missing };
+    }
+    const notaryMissing = missing.filter((name) => name !== "APPLE_SIGNING_IDENTITY");
     if (notaryMissing.length > 0) {
       return { ok: false, reason: "macos_notarization_credentials_missing", missing: notaryMissing };
     }
     return { ok: true, reason: null, missing: [] };
   }
   if (platform === "windows") {
-    const certFile = env.WINDOWS_CERTIFICATE;
-    const pathLike = existingFile(certFile);
-    const base64Like = isNonEmpty(certFile) && /^[A-Za-z0-9+/=\r\n]+$/.test(certFile.trim()) && certFile.trim().length > 64;
     const missing = [];
-    if (!pathLike && !base64Like) missing.push("WINDOWS_CERTIFICATE");
+    if (!existingFile(env.WINDOWS_CERTIFICATE)) missing.push("WINDOWS_CERTIFICATE");
     if (!isNonEmpty(env.WINDOWS_CERTIFICATE_PASSWORD)) missing.push("WINDOWS_CERTIFICATE_PASSWORD");
     if (missing.length > 0) return { ok: false, reason: "windows_signing_certificate_missing", missing };
     return { ok: true, reason: null, missing: [] };
@@ -102,36 +103,41 @@ export function certificateRequirements(platform, env = process.env) {
   throw new SigningError("unsupported_platform", `unsupported platform: ${platform}`);
 }
 
-/** Build the command plan. Every command is a list of arguments; no secrets. */
-export function buildCommandPlan(platform, { artifact, env = process.env }) {
+/** Build the command plan. Redacted plans use placeholders for secrets; executable plans use env values. */
+export function buildCommandPlan(platform, { artifact, env = process.env, redact = true }) {
   const name = basename(artifact);
+  const secret = (value, placeholder) => (!redact && isNonEmpty(value) ? value.trim() : placeholder);
   if (platform === "macos") {
-    const identity = isNonEmpty(env.APPLE_SIGNING_IDENTITY) ? env.APPLE_SIGNING_IDENTITY.trim() : "<APPLE_SIGNING_IDENTITY>";
-    const archive = artifact.endsWith(".pkg") || artifact.endsWith(".dmg") ? artifact : `${artifact}.zip`;
-    return [
+    const identity = secret(env.APPLE_SIGNING_IDENTITY, "<APPLE_SIGNING_IDENTITY>");
+    const archive = `${artifact}.zip`;
+    const bundleLike = /\.(pkg|dmg|xip)$/i.test(name) || name.endsWith(".app");
+    const steps = [
       { tool: "codesign", args: ["--force", "--options", "runtime", "--timestamp", "--sign", identity, artifact] },
       { tool: "codesign", args: ["--verify", "--deep", "--strict", "--verbose=2", artifact] },
-      {
-        tool: "xcrun notarytool",
-        args: ["submit", archive, "--apple-id", "<APPLE_ID>", "--team-id", "<APPLE_TEAM_ID>", "--password", "<APPLE_PASSWORD>", "--wait"],
-      },
-      { tool: "xcrun stapler", args: ["staple", artifact] },
-      { tool: "spctl", args: ["--assess", "--type", "execute", "--verbose=4", artifact] },
     ];
+    if (bundleLike) {
+      steps.push({ tool: "xcrun notarytool", args: ["submit", artifact, "--apple-id", secret(env.APPLE_ID, "<APPLE_ID>"), "--team-id", secret(env.APPLE_TEAM_ID, "<APPLE_TEAM_ID>"), "--password", secret(env.APPLE_PASSWORD, "<APPLE_PASSWORD>"), "--wait"] });
+      steps.push({ tool: "xcrun stapler", args: ["staple", artifact] });
+    } else {
+      steps.push({ tool: "ditto", args: ["-c", "-k", "--keepParent", artifact, archive] });
+      steps.push({ tool: "xcrun notarytool", args: ["submit", archive, "--apple-id", secret(env.APPLE_ID, "<APPLE_ID>"), "--team-id", secret(env.APPLE_TEAM_ID, "<APPLE_TEAM_ID>"), "--password", secret(env.APPLE_PASSWORD, "<APPLE_PASSWORD>"), "--wait"] });
+    }
+    steps.push({ tool: "spctl", args: ["--assess", "--type", "execute", "--verbose=4", artifact] });
+    return steps;
   }
   if (platform === "windows") {
-    const cert = existsSync(env.WINDOWS_CERTIFICATE ?? "") ? env.WINDOWS_CERTIFICATE : "<WINDOWS_CERTIFICATE>";
+    const cert = !redact && isNonEmpty(env.WINDOWS_CERTIFICATE) ? env.WINDOWS_CERTIFICATE.trim() : "<WINDOWS_CERTIFICATE>";
     const timestamp = isNonEmpty(env.WINDOWS_TIMESTAMP_URL) ? env.WINDOWS_TIMESTAMP_URL.trim() : DEFAULT_TIMESTAMP_URL;
     return [
       {
         tool: "signtool",
-        args: ["sign", "/fd", "SHA256", "/tr", timestamp, "/td", "SHA256", "/f", cert, "/p", "<WINDOWS_CERTIFICATE_PASSWORD>", artifact],
+        args: ["sign", "/fd", "SHA256", "/tr", timestamp, "/td", "SHA256", "/f", cert, "/p", secret(env.WINDOWS_CERTIFICATE_PASSWORD, "<WINDOWS_CERTIFICATE_PASSWORD>"), artifact],
       },
       { tool: "signtool", args: ["verify", "/pa", "/v", artifact] },
     ];
   }
   if (platform === "linux") {
-    const keyId = isNonEmpty(env.LINUX_GPG_KEY_ID) ? env.LINUX_GPG_KEY_ID.trim() : "<LINUX_GPG_KEY_ID>";
+    const keyId = secret(env.LINUX_GPG_KEY_ID, "<LINUX_GPG_KEY_ID>");
     return [
       { tool: "gpg", args: ["--batch", "--yes", "--local-user", keyId, "--detach-sign", "--armor", "--output", `${artifact}.asc`, artifact] },
       { tool: "gpg", args: ["--verify", `${artifact}.asc`, artifact] },
@@ -271,11 +277,12 @@ export function runSigning(options, { env = process.env, runner, now = () => new
   if (!["signed", "dry-run", "unsigned"].includes(options.mode)) {
     return { ok: false, code: 2, reason: "usage_error", message: `unknown mode: ${options.mode}` };
   }
+  if (options.receiptOut) rmSync(resolve(options.receiptOut), { force: true });
   const artifact = resolve(options.artifact);
-  const artifactExists = existsSync(artifact);
-  const artifactInfo = artifactExists
-    ? { artifact: basename(artifact), artifact_sha256: sha256File(artifact), size_bytes: statSync(artifact).size }
-    : { artifact: basename(artifact), artifact_sha256: null, size_bytes: null };
+  if (!existsSync(artifact)) {
+    return { ok: false, code: 1, reason: "artifact_missing", message: `artifact not found: ${options.artifact}` };
+  }
+  const infoFor = () => ({ artifact: basename(artifact), artifact_sha256: sha256File(artifact), size_bytes: statSync(artifact).size });
 
   if (options.mode === "unsigned") {
     if (options.labelSigned) {
@@ -286,8 +293,9 @@ export function runSigning(options, { env = process.env, runner, now = () => new
       platform,
       mode: "unsigned",
       signed: false,
+      artifact_signed: false,
       labelled: "unsigned",
-      ...artifactInfo,
+      ...infoFor(),
       issued_at: now().toISOString(),
       plan: [],
     };
@@ -297,22 +305,18 @@ export function runSigning(options, { env = process.env, runner, now = () => new
   }
 
   const cert = certificateRequirements(platform, env);
+  const redactedPlan = buildCommandPlan(platform, { artifact, env, redact: true });
+  const planDoc = {
+    schema: SIGNING_PLAN_SCHEMA,
+    platform,
+    artifact: basename(artifact),
+    mode: options.mode,
+    certificates_present: cert.ok,
+    ...(cert.ok ? {} : { missing_reason: cert.reason, missing: cert.missing }),
+    steps: redactedPlan.map((step) => `${step.tool} ${step.args.join(" ")}`),
+  };
+  if (options.planOut) writeJson(options.planOut, planDoc);
   if (!cert.ok) {
-    if (options.mode === "dry-run") {
-      const plan = buildCommandPlan(platform, { artifact, env });
-      const planDoc = {
-        schema: SIGNING_PLAN_SCHEMA,
-        platform,
-        artifact: basename(artifact),
-        mode: "dry-run",
-        certificates_present: false,
-        missing_reason: cert.reason,
-        missing: cert.missing,
-        steps: plan.map((step) => `${step.tool} ${step.args.join(" ")}`),
-      };
-      if (options.planOut) writeJson(options.planOut, planDoc);
-      return { ok: false, code: 1, mode: "dry-run", signed: false, reason: cert.reason, missing: cert.missing, plan: planDoc };
-    }
     return {
       ok: false,
       code: 1,
@@ -321,45 +325,40 @@ export function runSigning(options, { env = process.env, runner, now = () => new
       reason: cert.reason,
       missing: cert.missing,
       message: `refusing to label an artefact signed: ${cert.missing.join(", ")} missing (${cert.reason})`,
+      plan: planDoc,
     };
   }
 
-  const plan = buildCommandPlan(platform, { artifact, env });
-  const planDoc = {
-    schema: SIGNING_PLAN_SCHEMA,
-    platform,
-    artifact: basename(artifact),
-    mode: options.mode,
-    certificates_present: true,
-    steps: plan.map((step) => `${step.tool} ${step.args.join(" ")}`),
-  };
-  if (options.planOut) writeJson(options.planOut, planDoc);
-
+  const receiptKeyPath = options.receiptKey ?? env.SIGNING_RECEIPT_KEY;
+  const receiptKeyKind = receiptKeyPath ? "provided" : "ephemeral";
   if (options.mode === "dry-run") {
     const body = {
       schema: SIGNING_RECEIPT_SCHEMA,
       platform,
       mode: "dry-run",
-      signed: true,
-      label: "signed (dry-run: not executed)",
-      ...artifactInfo,
+      signed: false,
+      artifact_signed: false,
+      receipt_signed: true,
+      receipt_key: receiptKeyKind,
+      ...infoFor(),
       certificates_present: true,
       plan: planDoc.steps,
       issued_at: now().toISOString(),
     };
     let receipt;
     try {
-      receipt = signReceipt(body, loadReceiptKey(options.receiptKey));
+      receipt = signReceipt(body, loadReceiptKey(receiptKeyPath));
     } catch (error) {
       return { ok: false, code: 1, mode: "dry-run", signed: false, reason: "receipt_signing_failed", message: error.message };
     }
     if (options.receiptOut) writeJson(options.receiptOut, receipt);
-    return { ok: true, code: 0, mode: "dry-run", signed: true, plan: planDoc, receipt };
+    return { ok: true, code: 0, mode: "dry-run", signed: false, receipt_signed: true, plan: planDoc, receipt };
   }
 
+  const executablePlan = buildCommandPlan(platform, { artifact, env, redact: false });
   const execute = runner ?? defaultRunner;
   try {
-    for (const step of plan) execute(step);
+    for (const step of executablePlan) execute(step);
   } catch (error) {
     return { ok: false, code: 1, mode: "signed", signed: false, reason: "signing_command_failed", message: error.message, plan: planDoc };
   }
@@ -368,19 +367,22 @@ export function runSigning(options, { env = process.env, runner, now = () => new
     platform,
     mode: "signed",
     signed: true,
-    ...artifactInfo,
+    artifact_signed: true,
+    receipt_signed: true,
+    receipt_key: receiptKeyKind,
+    ...infoFor(),
     certificates_present: true,
     plan: planDoc.steps,
     issued_at: now().toISOString(),
   };
   let receipt;
   try {
-    receipt = signReceipt(body, loadReceiptKey(options.receiptKey));
+    receipt = signReceipt(body, loadReceiptKey(receiptKeyPath));
   } catch (error) {
     return { ok: false, code: 1, mode: "signed", signed: false, reason: "receipt_signing_failed", message: error.message };
   }
   if (options.receiptOut) writeJson(options.receiptOut, receipt);
-  return { ok: true, code: 0, mode: "signed", signed: true, plan: planDoc, receipt };
+  return { ok: true, code: 0, mode: "signed", signed: true, receipt_signed: true, plan: planDoc, receipt };
 }
 
 export function main(argv = process.argv.slice(2), deps = {}) {

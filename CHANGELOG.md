@@ -21,10 +21,13 @@
   plans behind `--mode signed|dry-run|unsigned`; missing certificates fail
   closed with a named reason (`macos_signing_certificate_missing`,
   `macos_notarization_credentials_missing`,
-  `windows_signing_certificate_missing`, `linux_gpg_key_missing`), an unsigned
-  artefact can never be labelled signed, and a dry-run with certificates
-  present writes the command plan plus an Ed25519-signed
-  `dirgha.signing-receipt/v1` receipt. Tests:
+  `windows_signing_certificate_missing`, `linux_gpg_key_missing`,
+  `artifact_missing`), an unsigned artefact can never be labelled signed, and
+  a dry-run with certificates present writes the command plan plus an
+  Ed25519-signed `dirgha.signing-receipt/v1` receipt (`artifact_signed: false`,
+  `receipt_signed: true`). Signed execution substitutes real credentials from
+  the environment while plans and receipts keep placeholders; the workflow
+  imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**

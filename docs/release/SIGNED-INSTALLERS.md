@@ -12,7 +12,7 @@ missing, and the same code signs and notarises the day the certificates land.
 
 | Platform | Plan | Named reason when a certificate is missing |
 | --- | --- | --- |
-| macOS | `codesign --force --options runtime --timestamp --sign <identity>` → `codesign --verify` → `xcrun notarytool submit … --wait` → `xcrun stapler staple` → `spctl --assess` | `macos_signing_certificate_missing`, `macos_notarization_credentials_missing` |
+| macOS | `codesign --force --options runtime --timestamp --sign <identity>` → `codesign --verify` → `ditto -c -k --keepParent` archive → `xcrun notarytool submit … --wait` → `spctl --assess`; a `.pkg`/`.dmg`/`.xip`/`.app` artefact is stapled instead of zipped (a bare executable cannot be stapled; Gatekeeper checks notarisation online) | `macos_signing_certificate_missing`, `macos_notarization_credentials_missing` |
 | Windows | `signtool sign /fd SHA256 /tr <timestamp> /td SHA256 /f <pfx> /p <password>` → `signtool verify /pa /v` | `windows_signing_certificate_missing` |
 | Linux | `gpg --batch --yes --local-user <key-id> --detach-sign --armor --output <artifact>.asc` → `gpg --verify` | `linux_gpg_key_missing` |
 
@@ -24,15 +24,25 @@ plan or receipt.
 
 - **`signed`** (default; `cli-v*` tags) — every certificate credential for the
   platform is required. Missing material exits `1` with the named reason, runs
-  no command, writes no receipt and never labels an artefact signed. When the
-  commands succeed a `dirgha.signing-receipt/v1` receipt is written with the
-  artefact SHA-256, the executed plan and an Ed25519 signature.
+  no command, writes no receipt and never labels an artefact signed. The
+  executed steps substitute the real credential values from the environment;
+  the plan and receipt keep placeholders only. When every command succeeds a
+  `dirgha.signing-receipt/v1` receipt is written with the post-signing artefact
+  SHA-256, the redacted plan and an Ed25519 signature. A missing artefact fails
+  closed with `artifact_missing`.
 - **`dry-run`** — when the certificate material is present, emits the command
-  plan and a signed receipt without executing any signing command. When the
-  material is absent it writes the plan with `certificates_present: false` and
-  the named reason, and exits `1`.
-- **`unsigned`** — writes a manifest with `signed: false` and
-  `labelled: "unsigned"`. An unsigned artefact can never be labelled signed.
+  plan and a signed receipt without executing any signing command. The receipt
+  records `artifact_signed: false` and `receipt_signed: true`, so it cannot be
+  mistaken for a signed artefact. When the material is absent it writes the
+  plan with `certificates_present: false` and the named reason, and exits `1`.
+- **`unsigned`** — writes a manifest with `signed: false`,
+  `artifact_signed: false` and `labelled: "unsigned"`. An unsigned artefact can
+  never be labelled signed.
+
+The receipt signature uses `--receipt-key` (or the `SIGNING_RECEIPT_KEY` PEM
+path env) when supplied, and an ephemeral Ed25519 key embedded as
+`public_key` otherwise (`receipt_key: "ephemeral"`); an ephemeral signature
+proves the receipt was not altered after signing, not who produced it.
 
 ## Certificate drop-in (GitHub Actions secrets)
 
@@ -40,11 +50,15 @@ plan or receipt.
 | --- | --- |
 | macOS | `APPLE_SIGNING_IDENTITY`, `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` |
 | Windows (OV/EV) | `WINDOWS_CERTIFICATE` (base64 `.pfx`), `WINDOWS_CERTIFICATE_PASSWORD` |
-| Linux | `LINUX_GPG_PRIVATE_KEY` (ASCII-armored private key), `LINUX_GPG_KEY_ID` |
+| Linux | `LINUX_GPG_PRIVATE_KEY` (base64 of the private key) or `LINUX_GPG_PRIVATE_KEY_ARMORED` (ASCII-armored text), `LINUX_GPG_KEY_ID` |
+| All (optional) | `SIGNING_RECEIPT_KEY` (base64 Ed25519 PEM for the receipt signature) |
 
+The workflow decodes each certificate secret into a runner-temp file, imports
+the macOS certificate into a temporary keychain (picking the signing identity
+when `APPLE_SIGNING_IDENTITY` is not set), and imports the Linux GPG key into
+the runner keyring, so signed mode can execute when the secrets are present.
 Add the secrets and run **Signed installers** (`workflow_dispatch`, mode
 `dry-run` first to inspect the plan, then `signed`, or push a `cli-v*` tag).
-No workflow change is needed when the certificates land.
 
 ## Running locally
 
