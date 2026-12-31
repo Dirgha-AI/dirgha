@@ -72,6 +72,9 @@
 - **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
   first run writes that model to `~/.dirgha/config.json` and launches
   straight into the prompt instead of waiting for a wizard choice.
+- **Docs: built-in tool counts removed (1 Jan 2027).** `docs/ENTERPRISE_STACK.md`,
+  `docs/windows-installation.md` and the standalone build comment no longer
+  hard-code a built-in tool count; a test guards the docs against the registry.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
