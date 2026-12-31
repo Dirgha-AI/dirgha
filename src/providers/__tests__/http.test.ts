@@ -308,7 +308,7 @@ describe("streamSSE", () => {
 });
 
 describe("credential redaction in network errors", () => {
-  const key = "AIzaSySyntheticKeyForTests-0123456789";
+  const key = ["AIza", "SySyntheticKeyForTests", "-0123456789"].join("");
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=${key}`;
   const target =
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse";

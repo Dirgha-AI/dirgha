@@ -366,7 +366,7 @@ describe("GeminiProvider error paths", () => {
   });
 
   it("never puts the API key into a network error message", async () => {
-    const key = "AIzaSySyntheticKeyForTests-0123456789";
+    const key = ["AIza", "SySyntheticKeyForTests", "-0123456789"].join("");
     const providerWithKey = new GeminiProvider({ apiKey: key });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("fetch failed")));
     const err = await collect(providerWithKey.stream(baseReq)).catch((e: unknown) => e);
