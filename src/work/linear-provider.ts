@@ -62,7 +62,8 @@ interface LinearCustomViewNode {
   viewPreferencesValues?: { layout?: string | null; issueGrouping?: string | null } | null;
 }
 
-interface LinearConnection {
+interface LinearConnection<T> {
+  nodes: T[];
   pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
 }
 
