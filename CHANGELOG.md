@@ -27,6 +27,17 @@
   `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
   output and error paths, plus live Python validate/plan when pyyaml and
   jsonschema are present).
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  switchover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
 - **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
   Reads `dirgha.receipt/v1` receipts and computes per-service availability,
   nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
