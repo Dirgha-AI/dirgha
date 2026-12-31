@@ -679,6 +679,11 @@
   fails the folder stays trusted (the server copy syncs on the next trusted
   call) and the composer hint reads "Trusted — start the service to continue."
   Local trust is overlaid on later `project/list` results.
+- **MCP transport: bounded stdio lines, HTTP bodies and SSE streams (audit row 88, P2-4).**
+  `StdioTransport` rejects and kills a child that streams beyond the line cap
+  (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
+  refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
+  with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

@@ -24,11 +24,16 @@ export interface Transport {
   close(): Promise<void>;
 }
 
+/** Default cap for one stdio line, SSE event or HTTP response body. */
+export const MCP_STREAM_MAX_BYTES = 1_048_576;
+
 export interface StdioTransportOptions {
   command: string;
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** Maximum bytes per JSON-RPC line; an oversized line kills the child. */
+  maxLineBytes?: number;
 }
 
 export class StdioTransport implements Transport {
@@ -41,8 +46,10 @@ export class StdioTransport implements Transport {
   private closeNotified = false;
   private closePromise: Promise<void> | undefined;
   private ready: Promise<void>;
+  private readonly maxLineBytes: number;
 
   constructor(private opts: StdioTransportOptions) {
+    this.maxLineBytes = opts.maxLineBytes ?? MCP_STREAM_MAX_BYTES;
     this.ready = this.start();
   }
 
@@ -111,6 +118,10 @@ export class StdioTransport implements Transport {
     while ((nl = this.buffer.indexOf("\n")) >= 0) {
       const line = this.buffer.slice(0, nl).trimEnd();
       this.buffer = this.buffer.slice(nl + 1);
+      if (line.length > this.maxLineBytes) {
+        this.abortOversized();
+        return;
+      }
       if (!line) continue;
       try {
         const parsed: unknown = JSON.parse(line);
@@ -119,6 +130,20 @@ export class StdioTransport implements Transport {
         /* skip malformed */
       }
     }
+    // A newline-free stream is bounded here, not left to grow.
+    if (this.buffer.length > this.maxLineBytes) this.abortOversized();
+  }
+
+  /** Kill a child that exceeded the line bound and do not respawn it. */
+  private abortOversized(): void {
+    this.buffer = "";
+    this.closedByUser = true;
+    const child = this.child;
+    this.child = null;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+    this.notifyClosed();
   }
 
   async send(message: unknown): Promise<void> {
@@ -223,6 +248,8 @@ export interface HttpTransportOptions {
   streamConnector?: StreamConnectorFn;
   /** Injected DNS resolver (tests). */
   lookupFn?: DnsLookupFn;
+  /** Maximum bytes buffered for one HTTP response body or SSE stream. */
+  maxResponseBytes?: number;
 }
 
 /** Loopback hostnames a local MCP server may legitimately use. */
@@ -252,10 +279,19 @@ function headerValue(headers: IncomingHttpHeaders, name: string): string | undef
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Drain a response stream to a UTF-8 string. */
-async function readStreamText(stream: Readable): Promise<string> {
+/** Drain a response stream to a UTF-8 string, refusing oversized bodies. */
+async function readStreamText(stream: Readable, maxBytes: number): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
+  let total = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.from(chunk as Buffer);
+    total += buf.length;
+    if (total > maxBytes) {
+      stream.destroy();
+      throw new Error("MCP HTTP response exceeded its size limit");
+    }
+    chunks.push(buf);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -280,6 +316,10 @@ export class HttpTransport implements Transport {
   private sessionId: string | null = null;
 
   constructor(private opts: HttpTransportOptions) {}
+
+  private get maxResponseBytes(): number {
+    return this.opts.maxResponseBytes ?? MCP_STREAM_MAX_BYTES;
+  }
 
   private emitSseBlock(block: string): void {
     for (const line of block.split("\n")) {
@@ -345,7 +385,9 @@ export class HttpTransport implements Transport {
       );
     }
     if (resp.status < 200 || resp.status >= 300) {
-      const text = await readStreamText(resp.stream).catch(() => "");
+      const text = await readStreamText(resp.stream, this.maxResponseBytes).catch(
+        () => "",
+      );
       throw new Error(`MCP HTTP ${resp.status}: ${text}`);
     }
 
@@ -356,7 +398,9 @@ export class HttpTransport implements Transport {
 
     const ctype = headerValue(resp.headers, "content-type") ?? "";
     if (ctype.includes("application/json")) {
-      const body = JSON.parse(await readStreamText(resp.stream));
+      const body = JSON.parse(
+        await readStreamText(resp.stream, this.maxResponseBytes),
+      );
       for (const h of this.handlers) h(body);
       return;
     }
@@ -364,8 +408,16 @@ export class HttpTransport implements Transport {
       // Parse SSE: each block is `event: foo\ndata: {...}\n\n`.
       // Normalize CRLF and flush any trailing data block at EOF (e.g. Exa MCP).
       const decoder = new TextDecoder();
+      const max = this.maxResponseBytes;
+      let total = 0;
       let buf = "";
       for await (const chunk of resp.stream) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+        total += bytes;
+        if (total > max) {
+          resp.stream.destroy();
+          throw new Error("MCP HTTP response exceeded its size limit");
+        }
         buf += decoder.decode(chunk as Buffer, { stream: true }).replace(/\r\n/g, "\n");
         let idx: number;
         while ((idx = buf.indexOf("\n\n")) >= 0) {
