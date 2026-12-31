@@ -283,7 +283,7 @@ function setsIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
 }
 
 function normalizeItemRef(value: string): string {
-  return value.trim().replace(/^(local|linear|github):/i, '').toLowerCase();
+  return value.trim().replace(/^(local|linear|github|gitlab):/i, '').toLowerCase();
 }
 
 function itemRefKeys(item: Pick<WorkItem, 'id' | 'externalId'>): Set<string> {
