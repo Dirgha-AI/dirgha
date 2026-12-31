@@ -81,9 +81,10 @@ is enforced (stable sees stable only; beta sees beta and stable), then the
 existing SemVer precedence, staged-rollout and consent-gated `installUpdate`
 path runs unchanged.
 
-The checked-in `plugins.updater` block in `tauri.conf.json` is an empty
-placeholder (`pubkey: ""`, `endpoints: []`) — no fake URL is committed. A
-release build overlays the real public key and HTTPS endpoint through
+The checked-in `plugins.updater` block in `tauri.conf.json` carries the
+public signing key and the GitHub release endpoint
+(`https://github.com/Dirgha-AI/dirgha/releases/latest/download/latest.json`).
+A release build overlays the public key and HTTPS endpoint through
 `desktop/scripts/create-release-config.py`, which reads
 `TAURI_UPDATER_PUBLIC_KEY` and either `TAURI_UPDATER_ENDPOINT` or
 `GITHUB_REPOSITORY` (`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`).
@@ -255,9 +256,10 @@ Not proven here (requires a real macOS/Windows/Linux runner and credentials):
 5. Linux `deb` is excluded until Debian signing/verification is wired.
 6. SBOM covers the locked desktop npm dependencies; Rust crate SBOMs are not
    generated (no `cargo-cyclonedx` on the runner).
-7. The in-app Tauri updater endpoint is intentionally unset in the checked-in
-   config and only exists in the release overlay; local/dev builds report
-   "This build does not configure a signed update channel."
+7. The in-app Tauri updater endpoint in the checked-in config points at the
+   GitHub release feed (`latest.json`), which answers only once a release is
+   promoted; local/dev builds report "This build does not configure a signed
+   update channel."
 8. `scripts/desktop-release-dry-run.mjs` mirrors the manifest schema rules in
    plain JS (it does not import the TypeScript validator); the vitest suite is
    the authoritative contract for validator behavior.

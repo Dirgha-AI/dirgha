@@ -123,6 +123,9 @@
 - **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
   `task_list`, `task_delete` and `task_summary` are registered in the CLI's
   built-in tool set so the agent can keep a live task list.
+- **Desktop release doc: updater block described accurately (1 Jan 2027).**
+  `docs/desktop/RELEASE.md` no longer calls the `plugins.updater` block an
+  empty placeholder; a test compares the doc claim with `tauri.conf.json`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
