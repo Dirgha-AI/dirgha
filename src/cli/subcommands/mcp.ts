@@ -149,12 +149,12 @@ export const mcpSubcommand: Subcommand = {
   name: "mcp",
   description: "Expose Dirgha tools as an MCP server over stdio, or inspect MCP",
   async run(argv, ctx): Promise<number> {
-    if (argv.length === 0 || argv[0] === "help") {
+    if (argv.length === 0) {
       stderr.write(`${usage()}\n`);
-      return argv.length === 0 ? 1 : 0;
+      return 1;
     }
     // Only a bare --help/-h is help; --help=true is a boolean given a value.
-    if (argv.some((arg) => arg === "--help" || arg === "-h")) {
+    if (argv[0] === "help" || argv.some((arg) => arg === "--help" || arg === "-h")) {
       stdout.write(`${usage()}\n`);
       return 0;
     }

@@ -620,7 +620,7 @@ function usageError(message: string): number {
 
 function runReplay(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) {
+  if (flags.help === true || flags.h === true || argv[0] === "help") {
     stdout.write(HELP + "\n");
     return 0;
   }
@@ -797,7 +797,7 @@ function provenanceFromFile(path: string): ImportedProvenance | { reason: string
 
 function runModelImport(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) {
+  if (flags.help === true || flags.h === true || argv[0] === "help") {
     stdout.write(HELP + "\n");
     return 0;
   }
@@ -913,7 +913,7 @@ function runModelImport(argv: string[], ctx: SubcommandCtx): number {
 
 function runModelList(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) {
+  if (flags.help === true || flags.h === true || argv[0] === "help") {
     stdout.write(HELP + "\n");
     return 0;
   }
@@ -979,7 +979,7 @@ function withoutPositionals(argv: string[], count: number): string[] {
 
 export function runRobot(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) {
+  if (flags.help === true || flags.h === true || argv[0] === "help") {
     stdout.write(HELP + "\n");
     return 0;
   }

@@ -1138,7 +1138,7 @@ export function createPrSubcommand(deps: PrCliDeps = {}): Subcommand {
     async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       const cwd = ctx?.cwd ?? process.cwd();
-      if ((flags.help === true || flags.h === true) && positionals[0] !== 'merge') {
+      if ((flags.help === true || flags.h === true || positionals[0] === 'help') && positionals[0] !== 'merge') {
         printPrHelp();
         return 0;
       }

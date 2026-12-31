@@ -215,7 +215,7 @@ export const deploySubcommand: Subcommand = {
     const f = parsed.flags;
     const asJson = f.json === true;
 
-    if (f.help === true || f.h === true) {
+    if (f.help === true || f.h === true || parsed.positionals[0] === "help") {
       printDeployHelp();
       return 0;
     }

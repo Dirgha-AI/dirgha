@@ -85,7 +85,7 @@ export const runSubcommand: Subcommand = {
       return RUN_EXIT_USAGE;
     }
     const { flags, positionals, unknownFlags } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(`${RUN_USAGE}\n`);
       return 0;
     }

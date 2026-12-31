@@ -120,8 +120,8 @@ export const auditCodebaseSubcommand: Subcommand = {
   name: 'audit-codebase',
   description: 'Run a parallel-fleet audit across every immediate src module',
   async run(argv): Promise<number> {
-    if (argv.includes('--help') || argv.includes('-h')) {
-      stdout.write(`dirgha audit-codebase [options]\n\n`);
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write(`usage: dirgha audit-codebase [options]\n\n`);
       stdout.write(`Fans out one read-only audit sub-agent per immediate child directory\n`);
       stdout.write(`of <root>, then synthesises every partial into a single markdown report.\n\n`);
       stdout.write(`Options:\n`);
