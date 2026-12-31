@@ -46,6 +46,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type { KeyObject } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
@@ -86,6 +87,16 @@ import {
   type DecisionDocSyncResult,
   verifyWorkDecisions,
   workDecisionSummary,
+  WORKFLOW_ACTOR_KINDS,
+  WORKFLOW_EVENTS,
+  applyWorkflowTransition,
+  describeWorkflow,
+  foldWorkflowJournal,
+  normalizeWorkflowState,
+  readWorkflowJournal,
+  recordWorkflowReview,
+  verifyWorkReviewReceipt,
+  verifyWorkTransitionReceipt,
   queryWorkItems,
   renderBoard,
   renderWorkMetrics,
@@ -108,6 +119,12 @@ import {
   type WorkItemUpdateInput,
   type WorkProject,
   type WorkRelationType,
+  type WorkflowActorKind,
+  type WorkflowEvent,
+  type WorkflowPullRequestRef,
+  type WorkflowReviewRecord,
+  type WorkflowReviewVerdict,
+  type WorkflowState,
 } from '../../work/index.js';
 
 const HELP = `Usage: dirgha work <command> [options]
@@ -219,6 +236,25 @@ Commands:
       DIRGHA_WORK_ITEM_* env vars, link a PR URL found in stdout, comment the
       summary and close it. Dry-run by default; --apply executes.
   providers [--json]
+  states [--json]
+      Print the workflow state machine: states, transitions, allowed actor
+      kinds and the receipt each transition emits.
+  transition <id> --event <${WORKFLOW_EVENTS.join('|')}>
+      --actor-kind <human|agent|dag|connector> --actor <name> [--to <state>]
+      [--reason <text>] [--run-id <id>] [--branch <b>] [--dag-node <n>]
+      [--dag-run <r>] [--pr <n> --repo <owner/name> --head-sha <sha>]
+      [--reviewer <name> --verdict approve|reject|abstain]
+      [--provider ...] [--key <private.pem> --key-id <id>] [--apply] [--json]
+      Evaluate one work-item workflow transition. Dry-run by default; --apply
+      signs a dirgha.receipt/v1 (work.transition) receipt, appends the
+      workflow journal and mirrors the new state into the tracker.
+  review <id> --verdict approve|reject|abstain --reviewer <name>
+      [--reviewer-kind human|agent|dag] [--head-sha <sha>]
+      [--artifact-sha256 <hex>] [--apply] [--json]
+      Record a signed work.review receipt on an item in review.
+  history <id> [--verify] [--json]
+      Fold the workflow journal for an item: current state, run, PR, reviews
+      and merge decision, with optional offline receipt verification.
 
 Options:
   --provider <source>   local | linear | github | gitlab (default: inferred
@@ -1511,6 +1547,244 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
+  async function resolveWorkflowKey(
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<{ privateKey: string | KeyObject; keyId: string; keySource: 'explicit' | 'workspace-audit' }> {
+    if (typeof flags.key === 'string' && typeof flags['key-id'] === 'string') {
+      return { privateKey: await readFile(flags.key, 'utf8'), keyId: flags['key-id'], keySource: 'explicit' };
+    }
+    const keyPair = getOrCreateAuditKeyPair(cwd);
+    return {
+      privateKey: keyPair.privateKey,
+      keyId: `dirgha-cli:${keyPair.pubKeyHex.slice(0, 16)}`,
+      keySource: 'workspace-audit',
+    };
+  }
+
+  function runStates(flags: Record<string, string | boolean>): number {
+    const described = describeWorkflow();
+    if (flags.json) {
+      stdout.write(`${JSON.stringify(described, null, 2)}\n`);
+      return 0;
+    }
+    stdout.write(`States: ${described.states.join(' → ')}\n\n`);
+    for (const spec of described.transitions) {
+      stdout.write(
+        `${spec.event.padEnd(18)} ${spec.from.join('|')} → ${spec.to}  actors=${spec.actors.join(',')}  receipt=${spec.receipt}\n`,
+      );
+    }
+    return 0;
+  }
+
+  async function runTransition(
+    positionals: string[],
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work transition requires a work item id.');
+    const event = typeof flags.event === 'string' ? flags.event : '';
+    if (!WORKFLOW_EVENTS.includes(event as WorkflowEvent)) {
+      throw new Error(`work transition requires --event <${WORKFLOW_EVENTS.join('|')}>.`);
+    }
+    const actorKind = typeof flags['actor-kind'] === 'string' ? flags['actor-kind'] : 'human';
+    if (!WORKFLOW_ACTOR_KINDS.includes(actorKind as WorkflowActorKind)) {
+      throw new Error(`--actor-kind must be one of ${WORKFLOW_ACTOR_KINDS.join(', ')}.`);
+    }
+    const actorName = typeof flags.actor === 'string' && flags.actor.trim() ? flags.actor.trim() : 'cli';
+    const run =
+      typeof flags['run-id'] === 'string'
+        ? {
+            id: flags['run-id'],
+            ...(typeof flags.branch === 'string' ? { branch: flags.branch } : {}),
+            ...(typeof flags['dag-node'] === 'string' ? { dag_node: flags['dag-node'] } : {}),
+            ...(typeof flags['dag-run'] === 'string' ? { dag_run: flags['dag-run'] } : {}),
+          }
+        : undefined;
+    let pr: WorkflowPullRequestRef | undefined;
+    if (flags.pr !== undefined) {
+      const prText = typeof flags.pr === 'string' ? flags.pr : '';
+      if (!/^\d+$/.test(prText)) throw new Error('--pr must be a pull request number.');
+      const repoText = typeof flags.repo === 'string' ? flags.repo : '';
+      const headSha = typeof flags['head-sha'] === 'string' ? flags['head-sha'] : '';
+      pr = {
+        repo: repoText,
+        number: Number(prText),
+        head_sha: headSha,
+        ...(typeof flags['pr-url'] === 'string' ? { url: flags['pr-url'] } : {}),
+        ...(typeof flags.base === 'string' ? { base: flags.base } : {}),
+      };
+    }
+    let review: WorkflowReviewRecord | undefined;
+    if (typeof flags.reviewer === 'string' && typeof flags.verdict === 'string') {
+      if (!['approve', 'reject', 'abstain'].includes(flags.verdict)) {
+        throw new Error('--verdict must be approve, reject or abstain.');
+      }
+      const reviewerKind = typeof flags['reviewer-kind'] === 'string' ? flags['reviewer-kind'] : 'agent';
+      if (!WORKFLOW_ACTOR_KINDS.includes(reviewerKind as WorkflowActorKind)) {
+        throw new Error(`--reviewer-kind must be one of ${WORKFLOW_ACTOR_KINDS.join(', ')}.`);
+      }
+      review = {
+        reviewer: { kind: reviewerKind as WorkflowActorKind, name: flags.reviewer },
+        verdict: flags.verdict as WorkflowReviewVerdict,
+        ...(typeof flags['head-sha'] === 'string' ? { head_sha: flags['head-sha'] } : {}),
+        ...(typeof flags['artifact-sha256'] === 'string' ? { artifact_sha256: flags['artifact-sha256'] } : {}),
+      };
+    }
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const key = await resolveWorkflowKey(flags, cwd);
+    const result = await applyWorkflowTransition({
+      provider,
+      cwd,
+      itemId: id,
+      event: event as WorkflowEvent,
+      actor: { kind: actorKind as WorkflowActorKind, name: actorName },
+      ...(typeof flags.to === 'string' ? { to: flags.to as WorkflowState } : {}),
+      ...(typeof flags.reason === 'string' ? { reason: flags.reason } : {}),
+      ...(run ? { run } : {}),
+      ...(pr ? { pr } : {}),
+      ...(review ? { review } : {}),
+      key: { privateKey: key.privateKey, keyId: key.keyId },
+      apply: flags.apply === true,
+    });
+    if (flags.json) stdout.write(`${JSON.stringify({ ...result, key_source: key.keySource }, null, 2)}\n`);
+    else if (!result.evaluation.allowed) {
+      stdout.write(`Refused (${result.evaluation.code ?? 'refused'}): ${result.evaluation.message ?? ''}\n`);
+    } else {
+      stdout.write(
+        `${result.applied ? 'Applied' : 'Would apply'} ${result.evaluation.event}: ${result.evaluation.from} → ${result.evaluation.to} on ${result.work_item.id}\n`,
+      );
+      for (const guard of result.evaluation.guards) {
+        stdout.write(`  - ${guard.id}: ${guard.passed ? 'pass' : 'FAIL'}${guard.detail ? ` (${guard.detail})` : ''}\n`);
+      }
+      if (result.receipt) stdout.write(`Receipt: ${result.receipt.payload_sha256} (${result.receipt_file})\n`);
+      else stdout.write('Dry run; pass --apply to sign the receipt and update the item.\n');
+    }
+    return result.evaluation.allowed ? 0 : 1;
+  }
+
+  async function runReview(
+    positionals: string[],
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work review requires a work item id.');
+    const verdict = typeof flags.verdict === 'string' ? flags.verdict : '';
+    if (!['approve', 'reject', 'abstain'].includes(verdict)) {
+      throw new Error('work review requires --verdict approve|reject|abstain.');
+    }
+    const reviewerName = typeof flags.reviewer === 'string' ? flags.reviewer.trim() : '';
+    if (!reviewerName) throw new Error('work review requires --reviewer <name>.');
+    const reviewerKind = typeof flags['reviewer-kind'] === 'string' ? flags['reviewer-kind'] : 'agent';
+    if (!WORKFLOW_ACTOR_KINDS.includes(reviewerKind as WorkflowActorKind)) {
+      throw new Error(`--reviewer-kind must be one of ${WORKFLOW_ACTOR_KINDS.join(', ')}.`);
+    }
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const key = await resolveWorkflowKey(flags, cwd);
+    const result = await recordWorkflowReview({
+      provider,
+      cwd,
+      itemId: id,
+      reviewer: {
+        kind: reviewerKind as WorkflowActorKind,
+        name: reviewerName,
+        ...(typeof flags.model === 'string' ? { model: flags.model } : {}),
+      },
+      verdict: verdict as WorkflowReviewVerdict,
+      ...(typeof flags['head-sha'] === 'string' ? { headSha: flags['head-sha'] } : {}),
+      ...(typeof flags['artifact-sha256'] === 'string' ? { artifactSha256: flags['artifact-sha256'] } : {}),
+      key: { privateKey: key.privateKey, keyId: key.keyId },
+      apply: flags.apply === true,
+    });
+    if (flags.json) stdout.write(`${JSON.stringify({ ...result, key_source: key.keySource }, null, 2)}\n`);
+    else if (!result.recorded) {
+      stdout.write(
+        `Would record review ${result.review.verdict} by ${result.review.reviewer.name} on ${result.work_item.id} (pass --apply to sign)\n`,
+      );
+    } else {
+      stdout.write(
+        `Recorded review ${result.review.verdict} by ${result.review.reviewer.name} on ${result.work_item.id} — receipt ${result.receipt?.payload_sha256 ?? 'unsigned'} (${result.receipt_file})\n`,
+      );
+    }
+    return 0;
+  }
+
+  async function runHistory(
+    positionals: string[],
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work history requires a work item id.');
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const item = await provider.get(id);
+    const projection = foldWorkflowJournal(await readWorkflowJournal(cwd), item.id);
+    const state = projection.state ?? normalizeWorkflowState(item.status);
+    let verification:
+      | { ok: boolean; verified: number; failures: Array<{ file: string; reason: string }> }
+      | undefined;
+    if (flags.verify === true) {
+      const publicKey =
+        typeof flags['public-key'] === 'string'
+          ? await readFile(flags['public-key'], 'utf8')
+          : getOrCreateAuditKeyPair(cwd).publicKey;
+      const failures: Array<{ file: string; reason: string }> = [];
+      let verified = 0;
+      for (const entry of projection.entries) {
+        const file = entry.receipt?.file;
+        if (!file) continue;
+        try {
+          const receipt = JSON.parse(await readFile(file, 'utf8')) as unknown;
+          const result =
+            entry.receipt?.kind === 'work.review'
+              ? verifyWorkReviewReceipt(receipt, { publicKey })
+              : verifyWorkTransitionReceipt(receipt, { publicKey });
+          if (result.ok) verified += 1;
+          else failures.push({ file, reason: result.reason });
+        } catch (error) {
+          failures.push({ file, reason: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      verification = { ok: failures.length === 0, verified, failures };
+    }
+    if (flags.json) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            work_item: item.id,
+            state,
+            tracker_status: item.status,
+            journal: projection,
+            ...(verification ? { verification } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } else {
+      stdout.write(
+        `${item.id} [${state}${item.status !== state ? ` | tracker: ${item.status}` : ''}] ${item.title}\n`,
+      );
+      if (projection.entries.length === 0) stdout.write('No workflow transitions recorded.\n');
+      for (const entry of projection.entries) {
+        const receipt = entry.receipt ? ` receipt=${entry.receipt.payload_sha256.slice(0, 12)}` : '';
+        stdout.write(
+          `  ${entry.at}  ${entry.event.padEnd(18)} ${entry.from} → ${entry.to}  (${entry.actor.kind}:${entry.actor.name})${receipt}\n`,
+        );
+      }
+      if (verification) {
+        stdout.write(
+          verification.ok
+            ? `Verified ${verification.verified} receipt(s).\n`
+            : `Verification failed: ${verification.failures.length} invalid receipt(s).\n`,
+        );
+      }
+    }
+    return verification && !verification.ok ? 1 : 0;
+  }
+
   return {
     name: 'work',
     description: 'Native, local-first work items for the issue -> PR loop',
@@ -1573,6 +1847,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runAgent(positionals.slice(1), flags, cwd);
           case 'providers':
             return runProviders(flags);
+          case 'states':
+            return runStates(flags);
+          case 'transition':
+            return await runTransition(positionals.slice(1), flags, cwd);
+          case 'review':
+            return await runReview(positionals.slice(1), flags, cwd);
+          case 'history':
+            return await runHistory(positionals.slice(1), flags, cwd);
           default:
             stderr.write(`Unknown work command '${sub}'. Run 'dirgha work --help'.\n`);
             return 1;

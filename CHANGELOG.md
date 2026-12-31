@@ -370,6 +370,23 @@
 
 ### Added
 
+- **Work-item lifecycle state machine with signed transition receipts.**
+  `src/work/state-machine.ts` defines the canonical states (`triage` →
+  `planned` → `in_progress` → `in_review` → `done`, plus `canceled`), the
+  events that move between them, which actor kinds may fire each event
+  (human, agent, DAG scheduler, connector) and the guards a transition must
+  pass (acceptance criteria for agent acceptance, a run to start, a PR with a
+  40-hex head SHA to submit, `changes_requested` from an independent reviewer,
+  an approve review at the exact head plus an allow merge-decision receipt to
+  merge, a reason to fail or cancel). `workflow-engine.ts` writes each
+  transition as a signed `dirgha.receipt/v1` (`work.transition`), records a
+  signed `work.review` per verdict, chains receipts by payload digest, keeps
+  an append-only journal at `.dirgha/workflow/journal.jsonl`, and mirrors the
+  new state into the tracker connector only after the receipt exists; the
+  tracker stays a connector and Dirgha owns the state machine. `driveWorkflow`
+  wires the minimum end to end (work item → run → PR via the GitHub forge →
+  review → merge receipt → done). CLI: `dirgha work states | transition |
+  review | history`; documented in `docs/DEVELOPER-WORKFLOW.md`.
 - **`dirgha fleet merge` goes through the merge car when DAG-scheduled.** With
   `--dag-state-dir <dir> --root <id> --repo <r> --base <sha> --git-dir <dir>`
   (and `--node <id>` or the target) the fleet merge acquires the rail owner and
