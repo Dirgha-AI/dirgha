@@ -440,6 +440,13 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **Disabled desktop composer looks disabled and stops inviting typing (visual UX review #7 / audit row 116).**
+  `Composer.tsx` marks the composer `data-disabled` when it cannot send and
+  replaces the "Ask Dirgha to build…" invitation with the disabled reason (or
+  a neutral unavailable message); `Composer.module.css` dims the border,
+  removes the focus ring and uses a not-allowed cursor. Tests in
+  `desktop/src/features/execution/Composer.test.tsx` ("Composer disabled state").
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
