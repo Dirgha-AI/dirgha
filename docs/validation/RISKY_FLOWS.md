@@ -9,9 +9,9 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **266**
-- Risky flows: **145**
-- Dry-run covered: **12**
+- Scanned files: **267**
+- Risky flows: **146**
+- Dry-run covered: **13**
 - Accepted risk: **133** (110 from documented root defaults)
 - Unclassified: **0**
 
@@ -20,6 +20,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | ID | Entry point | Categories | Dry-run | Guard | Test |
 |---|---|---|---|---|---|
 | `cli:agent` | dirgha agent send --dry-run | send | `dry-run` | `planMailboxSend` | `src/state/__tests__/mailbox-dry-run.test.ts` |
+| `cli:deploy` | dirgha deploy --target: plan + Terraform render only; --apply refused | deploy | `render` | `never applies` | `src/cli/subcommands/__tests__/deploy.test.ts` |
 | `cli:jobs` | dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter | spend | `dry-run` | `requireYes` | `src/cli/subcommands/__tests__/jobs.test.ts` |
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
