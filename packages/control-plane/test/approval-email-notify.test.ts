@@ -80,7 +80,10 @@ test("sendApprovalEmail posts one /emails request and reports sent", async () =>
       const [{ url, init }] = calls;
       assert.equal(url, "https://mail.example.test/emails");
       assert.equal(init.method, "POST");
-      assert.equal((init.headers as Record<string, string>).authorization, "Bearer re_test_key_not_real");
+      assert.equal(
+        (init.headers as Record<string, string>).authorization,
+        ["Bearer", resend.apiKey].join(" "),
+      );
       assert.equal((init.headers as Record<string, string>)["content-type"], "application/json");
 
       const body = JSON.parse(String(init.body)) as {
