@@ -14,12 +14,6 @@ variable "location" {
   default     = "eastus"
 }
 
-variable "subscription_id" {
-  description = "Azure subscription id. Empty uses the provider's default (ARM_SUBSCRIPTION_ID)."
-  type        = string
-  default     = ""
-}
-
 variable "kubernetes_version" {
   description = "AKS Kubernetes version. Empty lets AKS pick its default version."
   type        = string
@@ -57,9 +51,14 @@ variable "subnet_id" {
 }
 
 variable "vnet_cidr" {
-  description = "CIDR for the created VNet. The AKS subnet is carved from it."
+  description = "IPv4 CIDR for the created VNet. The AKS subnet is carved from it with 4 additional bits (a /28 at the shortest allowed prefix)."
   type        = string
   default     = "10.42.0.0/16"
+
+  validation {
+    condition     = can(cidrnetmask(var.vnet_cidr)) && tonumber(split("/", var.vnet_cidr)[1]) <= 24
+    error_message = "vnet_cidr must be an IPv4 CIDR with a prefix of /24 or shorter; the AKS subnet is carved from it with 4 additional bits."
+  }
 }
 
 variable "cluster_endpoint_public_access" {
@@ -69,9 +68,14 @@ variable "cluster_endpoint_public_access" {
 }
 
 variable "cluster_endpoint_public_access_cidrs" {
-  description = "Allowed CIDRs for the public API server when cluster_endpoint_public_access is true. Required in that case; 0.0.0.0/0 is refused."
+  description = "Allowed IPv4 CIDRs for the public API server when cluster_endpoint_public_access is true. Required in that case; each CIDR must have a prefix of /8 or longer and 0.0.0.0/0 is refused."
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = alltrue([for c in var.cluster_endpoint_public_access_cidrs : can(cidrnetmask(c)) && tonumber(split("/", c)[1]) >= 8])
+    error_message = "cluster_endpoint_public_access_cidrs must be IPv4 CIDRs with a prefix of /8 or longer; list the operator CIDRs explicitly."
+  }
 }
 
 variable "node_vm_size" {
@@ -118,13 +122,19 @@ variable "master_key_secret_name" {
 }
 
 variable "key_vault_name" {
-  description = "Key Vault name (3-24 alphanumerics and dashes, globally unique). Empty derives <cluster-name-without-dashes>-kv."
+  description = "Key Vault name (3-24 alphanumerics and dashes, globally unique). Empty derives <first 20 chars of cluster-name-without-dashes>-kv."
   type        = string
   default     = ""
 }
 
 variable "purge_protection_enabled" {
   description = "Enable Key Vault purge protection (recommended for a secret store; blocks name reuse until soft-delete retention expires)."
+  type        = bool
+  default     = true
+}
+
+variable "key_vault_public_network_access_enabled" {
+  description = "Allow public network access to the Key Vault. Keep true unless a private endpoint fronts the vault; access is still gated by RBAC and the applying principal's role assignments."
   type        = bool
   default     = true
 }

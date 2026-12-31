@@ -33,7 +33,7 @@ resource "terraform_data" "guards" {
     }
 
     precondition {
-      condition     = !contains(var.cluster_endpoint_public_access_cidrs, "0.0.0.0/0")
+      condition     = !contains([for c in var.cluster_endpoint_public_access_cidrs : trimspace(c)], "0.0.0.0/0")
       error_message = "cluster_endpoint_public_access_cidrs must not include 0.0.0.0/0; list the operator CIDRs explicitly."
     }
 
@@ -81,7 +81,7 @@ resource "azurerm_key_vault" "dirgha" {
   rbac_authorization_enabled    = true
   purge_protection_enabled      = var.purge_protection_enabled
   soft_delete_retention_days    = 7
-  public_network_access_enabled = true
+  public_network_access_enabled = var.key_vault_public_network_access_enabled
   tags                          = var.tags
 
   depends_on = [azurerm_resource_group.dirgha]
@@ -150,14 +150,20 @@ resource "azurerm_role_assignment" "kubelet_secrets_user" {
   skip_service_principal_aad_check = true
 }
 
+resource "time_sleep" "rbac_propagation" {
+  create_duration = "30s"
+
+  depends_on = [
+    azurerm_role_assignment.secrets_officer,
+    azurerm_role_assignment.kubelet_secrets_user,
+  ]
+}
+
 resource "azurerm_key_vault_secret" "master_key" {
   count        = var.create_master_key_secret ? 1 : 0
   name         = local.master_key_secret_name
   value        = var.master_key
   key_vault_id = azurerm_key_vault.dirgha.id
 
-  depends_on = [
-    azurerm_role_assignment.secrets_officer,
-    azurerm_role_assignment.kubelet_secrets_user,
-  ]
+  depends_on = [time_sleep.rbac_propagation]
 }
