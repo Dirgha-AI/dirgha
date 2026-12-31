@@ -20,7 +20,7 @@ credentials and project (set `project_id` or `GOOGLE_PROJECT`). The generated
 | `google_service_account` + `google_project_iam_member` | Node service account with logging, monitoring and Artifact Registry read roles |
 | `google_container_cluster` | GKE Standard, private nodes, private endpoint by default, release channel, workload identity (`<project>.svc.id.goog`), PD CSI driver enabled |
 | `google_container_node_pool` | `e2-standard-2` ×1–4 (autoscaling), COS_CONTAINERD, shielded nodes, `GKE_METADATA` |
-| `google_secret_manager_secret` + `..._version` + `..._iam_member` | `<cluster>-dirgha-master-key` holding `master_key`; the node service account gets `roles/secretmanager.secretAccessor` |
+| `google_secret_manager_secret` + `..._version` + `..._iam_member` | `<cluster>-dirgha-master-key` holding `master_key` when `create_master_key_secret = true`; the node service account gets `roles/secretmanager.secretAccessor` on that secret name either way |
 | `terraform_data.guards` | plan-time preconditions (see below) |
 
 ## Preconditions (refused at plan time)
@@ -45,7 +45,9 @@ paths:
   state.
 - `create_master_key_secret = false` — the secret already exists in Secret
   Manager (created out of band); pass its name in `master_key_secret_name` if
-  it is not `<cluster>-dirgha-master-key`. Nothing lands in state.
+  it is not `<cluster>-dirgha-master-key`. Nothing lands in state; the module
+  still grants the node service account `roles/secretmanager.secretAccessor` on
+  that secret name.
 
 To skip the cloud secret read entirely, set `existing_master_key_secret` in the
 release stage to a pre-created Kubernetes Secret in the namespace.
@@ -61,18 +63,10 @@ the provisioner for the `/data` StorageClass.
 
 ## Usage
 
-Normally through the CLI, which renders two stages — this module in `cluster/`,
-and the release in `release/`:
-
-```bash
-dirgha deploy --target gcp --cluster-name dirgha-prod --region us-central1 \
-  --project-id my-project --image-digest sha256:<digest> \
-  --master-key-env DIRGHA_MASTER_KEY --render
-cd dirgha-deploy/gcp/cluster && terraform init -input=false && terraform plan -input=false && terraform apply
-cd ../release && terraform init -input=false && terraform plan -input=false && terraform apply
-```
-
-Or called directly from a root that configures its own `google` provider:
+Called from a root that configures its own `google` provider and then wires
+[`../dirgha-release`](../dirgha-release/README.md) from this module's outputs
+(`cluster_endpoint`, `cluster_ca_certificate`, `project_id`,
+`master_key_secret_name`):
 
 ```hcl
 provider "google" {
@@ -83,11 +77,16 @@ provider "google" {
 module "cluster" {
   source = "git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/gcp-gke?ref=main"
 
-  cluster_name = "dirgha-prod"
-  region       = "us-central1"
-  project_id   = "my-project"
+  cluster_name             = "dirgha-prod"
+  region                   = "us-central1"
+  project_id               = "my-project"
+  master_key               = var.dirgha_master_key
+  create_master_key_secret = true
 }
 ```
+
+Set `create_master_key_secret = false` instead when the Secret Manager secret
+already exists out of band (then nothing lands in Terraform state).
 
 ## Notes
 

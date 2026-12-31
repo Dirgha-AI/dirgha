@@ -59,6 +59,11 @@ variable "network_cidr" {
   description = "CIDR for the created VPC. The node subnet and the pods/services secondary ranges are carved from it."
   type        = string
   default     = "10.42.0.0/16"
+
+  validation {
+    condition     = can(cidrnetmask(var.network_cidr)) && try(tonumber(split("/", var.network_cidr)[1]) <= 12, false)
+    error_message = "network_cidr must be a /12 or larger CIDR (for example 10.42.0.0/16): the module carves /20 subnet, pods and services ranges from it."
+  }
 }
 
 variable "master_ipv4_cidr_block" {

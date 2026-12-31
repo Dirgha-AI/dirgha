@@ -7,7 +7,7 @@ locals {
   network                 = var.create_network ? google_compute_network.dirgha[0].name : var.network
   subnetwork              = var.create_network ? google_compute_subnetwork.dirgha[0].name : var.subnetwork
   master_key_secret_name  = var.master_key_secret_name != "" ? var.master_key_secret_name : "${var.cluster_name}-dirgha-master-key"
-  node_service_account_id = trimsuffix(substr("${var.cluster_name}-gke", 0, 30), "-")
+  node_service_account_id = replace(substr("${var.cluster_name}-gke", 0, 30), "/-+$/", "")
   authorized_cidrs        = var.cluster_endpoint_public_access ? var.cluster_endpoint_public_access_cidrs : []
 }
 
@@ -101,6 +101,7 @@ resource "google_project_iam_member" "node" {
     "roles/logging.logWriter",
     "roles/monitoring.metricWriter",
     "roles/monitoring.viewer",
+    "roles/stackdriver.resourceMetadata.writer",
     "roles/artifactregistry.reader",
   ])
 
@@ -230,9 +231,8 @@ resource "google_secret_manager_secret_version" "master_key" {
 }
 
 resource "google_secret_manager_secret_iam_member" "node" {
-  count     = var.create_master_key_secret ? 1 : 0
   project   = local.project_id
-  secret_id = google_secret_manager_secret.master_key[0].secret_id
+  secret_id = local.master_key_secret_name
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.node.email}"
 }
