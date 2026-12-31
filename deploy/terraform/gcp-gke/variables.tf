@@ -61,8 +61,8 @@ variable "network_cidr" {
   default     = "10.42.0.0/16"
 
   validation {
-    condition     = can(cidrnetmask(var.network_cidr)) && try(tonumber(split("/", var.network_cidr)[1]) <= 12, false)
-    error_message = "network_cidr must be a /12 or larger CIDR (for example 10.42.0.0/16): the module carves /20 subnet, pods and services ranges from it."
+    condition     = can(cidrnetmask(var.network_cidr)) && try(tonumber(split("/", var.network_cidr)[1]) <= 16, false)
+    error_message = "network_cidr must be a /16 or larger network (prefix length at most 16, for example 10.42.0.0/16): the module carves /20 subnet, pods and services ranges from it."
   }
 }
 

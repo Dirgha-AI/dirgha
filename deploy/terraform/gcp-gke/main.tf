@@ -232,7 +232,7 @@ resource "google_secret_manager_secret_version" "master_key" {
 
 resource "google_secret_manager_secret_iam_member" "node" {
   project   = local.project_id
-  secret_id = local.master_key_secret_name
+  secret_id = var.create_master_key_secret ? google_secret_manager_secret.master_key[0].secret_id : local.master_key_secret_name
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.node.email}"
 }
