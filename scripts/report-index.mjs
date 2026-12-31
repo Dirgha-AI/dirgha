@@ -13,6 +13,7 @@ export const TAXONOMY = [
   ["status", "status progress retro readiness checkpoint delta state summary"],
   ["benchmark", "bench benchmark eval sweep score measure result"],
   ["audit", "audit review verify verification pentest teardown redteam qa"],
+  ["fix", "fix fixes bug patch hotfix"],
   ["release", "release deploy packaging changelog version"],
   ["plan", "plan roadmap strategy proposal brief spec design playbook"],
   ["research", "research study survey landscape analysis inventory dossier map comparison"],
