@@ -408,6 +408,15 @@
   check` exposes it with stable JSON codes.
 
 ### Changed
+- **CI: the SDK package suite (`packages/sdk`) is now a required pre-merge check.**
+  `ci-fast.yml` gains an `sdk` job that installs the package from its own
+  lockfile (`npm ci --prefix packages/sdk`) and runs `npm --prefix packages/sdk
+  test` (18 tests) plus `npm --prefix packages/sdk run typecheck` on Node 24;
+  the auto-merge guard's `REQUIRED_CHECKS` includes `sdk`.
+  `scripts/__tests__/ci-sdk-gate.test.mjs` (wired into the `drift` job) fails if
+  the job, its commands, the required-check entry or the package scripts
+  disappear. Previously no workflow invoked the SDK's `test` or `typecheck`.
+
 - **Rust core hot paths: gate and receipt verification allocate far less
   (`crates/lokahi-gate/src/lib.rs`, `crates/dirgha-core/src/jcs.rs`,
   `crates/dirgha-core/src/receipt.rs`).** `evaluate_proposal` now borrows

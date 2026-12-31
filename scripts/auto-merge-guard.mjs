@@ -80,7 +80,7 @@ export const GENERATED_FIXTURE_PATTERNS = [
 
 const TEST_PATTERNS = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "tests/**", "test/**"];
 const LOGIC_ROOTS = ["src/", "scripts/", "bin/", "crates/", "packages/", "desktop/"];
-const REQUIRED_CHECKS = ["lint", "typecheck", "unit", "drift", "secret-scan", "review-guard"];
+const REQUIRED_CHECKS = ["lint", "typecheck", "unit", "sdk", "drift", "secret-scan", "review-guard"];
 const REVIEW_CONTEXT = "river-review";
 const MAX_FILES = 15;
 const MAX_LOC = 800;

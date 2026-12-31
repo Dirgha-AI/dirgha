@@ -74,6 +74,22 @@ jobs:
           path: vitest-report.json
           if-no-files-found: ignore
 
+  sdk:
+    name: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install the SDK package (its own lockfile)
+        run: npm ci --no-audit --no-fund --prefix packages/sdk
+      - name: SDK request-semantics suite
+        run: npm --prefix packages/sdk test
+      - name: SDK typecheck
+        run: npm --prefix packages/sdk run typecheck
+
   drift:
     name: drift
     runs-on: ubuntu-latest
@@ -94,8 +110,8 @@ jobs:
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean
         run: node scripts/check-public-docs.mjs
-      - name: Loop guard and secret-scan script tests
-        run: node --test scripts/__tests__/auto-merge-guard.test.mjs scripts/__tests__/secret-scan.test.mjs
+      - name: Loop guard, secret-scan and CI wiring tests
+        run: node --test scripts/__tests__/auto-merge-guard.test.mjs scripts/__tests__/secret-scan.test.mjs scripts/__tests__/ci-sdk-gate.test.mjs
 
   secret-scan:
     name: secret-scan
