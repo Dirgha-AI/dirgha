@@ -64,6 +64,12 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
+  Each checkpointed GPU attempt writes a hash-chained receipt naming its
+  checkpoints and the pre-interrupt checkpoint it restored from; the verifier
+  fails closed on a tampered receipt, a broken checkpoint or receipt link, and
+  any step or loss discontinuity across a resume. Tests:
+  `src/fleet/__tests__/gpu-checkpoint.test.ts`.
 - **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
   Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
   `dag claim --box-labels` places a GPU node only on a box whose labels match
