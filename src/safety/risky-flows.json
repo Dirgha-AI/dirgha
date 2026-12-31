@@ -65,10 +65,10 @@
     {
       "file": "src/fleet/gpu-launch.ts",
       "category": "spend",
-      "entryPoint": "runGpuLaunch (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
+      "entryPoint": "dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
       "dryRun": {
         "mode": "accepted-risk",
-        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner, so no GPU spend."
+        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend."
       }
     },
     {
