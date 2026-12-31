@@ -468,6 +468,10 @@
   a neutral unavailable message); `Composer.module.css` dims the border,
   removes the focus ring and uses a not-allowed cursor. Tests in
   `desktop/src/features/execution/Composer.test.tsx` ("Composer disabled state").
+- **Session log: failed atomic writes no longer leave a temporary sibling behind (audit row 128).**
+  `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
+  `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
+  rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
 
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
