@@ -5,6 +5,12 @@
   is being closed (os error 232)") in the outage banner to "The local service
   stopped answering. Restart the service to reconnect.", leaving the technical
   detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
+- **Audit row 100: direct tests for the approval-email notifier (2027-01-01).**
+  `packages/control-plane/test/approval-email-notify.test.ts` stubs `fetch`
+  and asserts `sendApprovalEmail` directly: one `/emails` POST with the
+  bearer key in the header, every recipient, action/target/expiry text and
+  `sent`; `skipped`/`no_recipients` with no provider call; `timeout`,
+  `network_error` and `http_<status>` with the provider body suppressed.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
