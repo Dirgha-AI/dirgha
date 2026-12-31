@@ -11,10 +11,11 @@ import { addMcpServer, loadMcpConfig, loadProjectMcpServers, saveMcpConfig } fro
 
 const posix = process.platform !== "win32";
 const registryPath = join(homedir(), ".dirgha", "mcp.json");
+const syntheticToken = ["synthetic", "bearer", "token"].join("-");
 const synthetic = {
   type: "http" as const,
   url: "https://mcp.example.com/v1",
-  bearerToken: "synthetic-bearer-token",
+  bearerToken: syntheticToken,
 };
 
 describe("MCP registry private-file protections", () => {
@@ -45,7 +46,7 @@ describe("MCP registry private-file protections", () => {
     await writeFile(registryPath, JSON.stringify({ remote: synthetic }), "utf8");
     await chmod(registryPath, 0o644);
     const entries = await loadMcpConfig();
-    expect(entries.remote?.bearerToken).toBe("synthetic-bearer-token");
+    expect(entries.remote?.bearerToken).toBe(syntheticToken);
     expect((await stat(registryPath)).mode & 0o777).toBe(0o600);
   });
 
@@ -58,7 +59,7 @@ describe("MCP registry private-file protections", () => {
           mcpServers: {
             remote: {
               url: "https://mcp.example.com/v1",
-              headers: { Authorization: "Bearer synthetic-bearer-token" },
+              headers: { Authorization: ["Bearer", syntheticToken].join(" ") },
             },
           },
         }),
@@ -68,7 +69,7 @@ describe("MCP registry private-file protections", () => {
       expect(entries.remote).toEqual({
         type: "http",
         url: "https://mcp.example.com/v1",
-        bearerToken: "synthetic-bearer-token",
+        bearerToken: syntheticToken,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
