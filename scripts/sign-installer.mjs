@@ -34,7 +34,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 
@@ -277,7 +277,13 @@ export function runSigning(options, { env = process.env, runner, now = () => new
   if (!["signed", "dry-run", "unsigned"].includes(options.mode)) {
     return { ok: false, code: 2, reason: "usage_error", message: `unknown mode: ${options.mode}` };
   }
-  if (options.receiptOut) rmSync(resolve(options.receiptOut), { force: true });
+  if (options.receiptOut) {
+    try {
+      rmSync(resolve(options.receiptOut), { force: true });
+    } catch {
+      // a stale path that cannot be removed is reported by the write below
+    }
+  }
   const artifact = resolve(options.artifact);
   if (!existsSync(artifact)) {
     return { ok: false, code: 1, reason: "artifact_missing", message: `artifact not found: ${options.artifact}` };

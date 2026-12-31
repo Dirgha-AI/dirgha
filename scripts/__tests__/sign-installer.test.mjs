@@ -280,3 +280,21 @@ test("a provided receipt key marks the receipt as provided and still verifies", 
   assert.equal(result.receipt.receipt_key, "provided");
   assert.equal(verifySigningReceipt(result.receipt), true);
 });
+
+
+test("macOS signed execution substitutes identity and notary secrets from the environment", (t) => {
+  const dir = tempDir(t);
+  const artifact = artifactFile(dir, "dirgha-2.2.10-darwin-x64");
+  const calls = [];
+  const result = runSigning(
+    { platform: "macos", artifact, mode: "signed" },
+    { env: macEnv(), runner: (step) => calls.push(step) },
+  );
+  assert.equal(result.ok, true);
+  const flat = calls.flatMap((step) => step.args);
+  assert.ok(calls.some((step) => step.tool === "ditto"));
+  assert.ok(calls.some((step) => step.tool === "xcrun notarytool"));
+  assert.ok(flat.includes("Developer ID Application: Dirgha (TESTTEAM)"));
+  assert.ok(flat.includes("super-secret-app-password"));
+  assert.ok(flat.every((arg) => !String(arg).includes("<")));
+});

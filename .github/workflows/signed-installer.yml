@@ -21,8 +21,9 @@
 #   APPLE_SIGNING_IDENTITY, APPLE_CERTIFICATE (base64 p12),
 #   APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 #   WINDOWS_CERTIFICATE (base64 pfx), WINDOWS_CERTIFICATE_PASSWORD
-#   LINUX_GPG_PRIVATE_KEY (ASCII-armored private key), LINUX_GPG_KEY_ID
-#   SIGNING_RECEIPT_KEY (optional Ed25519 PEM; ephemeral key when absent)
+#   LINUX_GPG_PRIVATE_KEY (base64 private key) or LINUX_GPG_PRIVATE_KEY_ARMORED,
+#   LINUX_GPG_KEY_ID
+#   SIGNING_RECEIPT_KEY (optional base64 Ed25519 PEM; ephemeral key when absent)
 
 name: Signed installers
 
@@ -74,7 +75,7 @@ jobs:
           LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
         run: |
           for name in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
-            WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD LINUX_GPG_PRIVATE_KEY LINUX_GPG_KEY_ID; do
+            WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD LINUX_GPG_PRIVATE_KEY LINUX_GPG_PRIVATE_KEY_ARMORED LINUX_GPG_KEY_ID SIGNING_RECEIPT_KEY; do
             if [ -n "${!name:-}" ]; then echo "$name: present"; else echo "$name: absent"; fi
           done
 
@@ -149,6 +150,9 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+          fi
           if [ -z "${APPLE_CERTIFICATE:-}" ] || [ ! -f "$APPLE_CERTIFICATE" ]; then
             echo "No macOS certificate file present; the signing step fails closed with a named reason."
             exit 0
@@ -211,7 +215,6 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
