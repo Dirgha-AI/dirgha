@@ -1,5 +1,11 @@
 # Changelog
 
+- **Desktop: a closed App Server pipe reads as a sentence, not a raw OS error.**
+  `runtimeNoticeText` maps pipe and OS transport errors (for example "The pipe
+  is being closed (os error 232)") in the outage banner to "The local service
+  stopped answering. Restart the service to reconnect.", leaving the technical
+  detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,

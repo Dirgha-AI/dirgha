@@ -50,6 +50,21 @@ it("explains a desktop startup timeout with a retry and where to get diagnostics
   expect(message).toContain("Diagnostics");
 });
 
+it("turns a closed App Server pipe into a sentence, not a raw OS error", () => {
+  const t = i18n.t.bind(i18n);
+  const raw =
+    "could not write to the App Server: The pipe is being closed (os error 232)";
+  const [title, message] = runtimeNoticeText(
+    null,
+    raw,
+    { serviceOffline: true, browser: false },
+    t,
+  );
+  expect(title).toBe("Local service unavailable");
+  expect(message).not.toMatch(/os error|pipe is being closed/i);
+  expect(message).toContain("Restart");
+});
+
 it("keeps the Desktop service's own message for codes it reuses", () => {
   // The Desktop relay says CONNECTION_LOST for a slow read and RESULT_UNKNOWN
   // for a slow write (app_server/native_client.py); its message is accurate.
