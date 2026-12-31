@@ -396,7 +396,7 @@ if (flags.otel === true) {
       config,
       model: fleetModel.model,
       json: flags.json === true,
-      verbose: flags.verbose === true,
+      verbose: flags.verbose === true || flags.verbose === "true",
       maxTurns:
         typeof flags["max-turns"] === "string"
           ? Number.parseInt(flags["max-turns"], 10)

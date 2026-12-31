@@ -83,7 +83,13 @@ export async function fleetCommand(
   argv: string[],
   opts: FleetCommandOptions = {},
 ): Promise<number> {
-  const [sub, ...rest] = argv;
+  // `--verbose` and `--json` are top-level switches main.ts already merged
+  // into `opts`; they may sit between the verb and its subcommand
+  // (`dirgha fleet --verbose launch`), so drop them before choosing the
+  // subcommand instead of reading one as the subcommand.
+  const [sub, ...rest] = argv.filter(
+    (token) => token !== "--verbose" && token !== "--json",
+  );
   switch (sub) {
     case undefined:
     case "--help":
