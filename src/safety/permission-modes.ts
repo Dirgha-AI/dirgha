@@ -122,6 +122,7 @@ const EXEC_TOOLS = new Set<string>(["shell", "git", "host_exec", "rtk"]);
 const NETWORK_TOOLS = new Set<string>([
   "browser",
   "github",
+  "webfetch",
   "agent_server",
   "gpu_compute",
   "image_generate",

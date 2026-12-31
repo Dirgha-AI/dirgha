@@ -15,7 +15,7 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 268,
+    "scannedFiles": 269,
     "riskyFlows": 147,
     "dryRunCovered": 13,
     "acceptedRisk": 134,

@@ -125,6 +125,7 @@ const DELETE_TOOLS = new Set([
 const NETWORK_TOOLS = new Set([
   "browser",
   "github",
+  "webfetch",
   "gpu_compute",
   "image_generate",
   "video_generate",
