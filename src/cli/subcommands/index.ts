@@ -89,6 +89,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("chat", async () => (await import("./chat.js")).chatSubcommand),
   entry("ask", async () => (await import("./ask.js")).askSubcommand),
   entry("run", async () => (await import("./run.js")).runSubcommand),
+  entry("shell", async () => (await import("./shell.js")).shellSubcommand, ["pty"]),
   entry("compact", async () => (await import("./compact.js")).compactSubcommand),
   entry("export-session", async () => (await import("./export-session.js")).exportSessionSubcommand, ["export"]),
   entry("import-session", async () => (await import("./import-session.js")).importSessionSubcommand, ["import"]),

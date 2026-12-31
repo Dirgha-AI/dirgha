@@ -123,6 +123,12 @@
 - **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
   `task_list`, `task_delete` and `task_summary` are registered in the CLI's
   built-in tool set so the agent can keep a live task list.
+- **`dirgha shell` — PTY shell mode (`src/cli/pty.ts`, `src/cli/subcommands/shell.ts`).**
+  Runs an interactive shell, or one command with `-c`, inside a real
+  pseudo-terminal (`script` on POSIX; honest `pty: false` with a `reason` on
+  Windows or when no wrapper is on `PATH`). Alias `pty`, `--json` envelope,
+  child exit code propagated. Docs in `docs/CLI-SHELL.md`; tests in
+  `src/cli/__tests__/pty.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
