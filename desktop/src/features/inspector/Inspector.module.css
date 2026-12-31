@@ -714,6 +714,17 @@
   background: var(--surface-raised);
 }
 
+.artifactModel {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.artifactModelHost {
+  min-height: 320px;
+}
+
 .artifactNotice {
   margin: 0 0 8px;
 }

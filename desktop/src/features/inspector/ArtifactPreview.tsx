@@ -15,6 +15,7 @@ import {
   sanitizeArtifactFilename,
 } from "./artifactMedia";
 import { formatBytes } from "./inspectorFormat";
+import { Model3DViewer } from "./Model3DViewer";
 import styles from "./Inspector.module.css";
 
 /**
@@ -74,7 +75,8 @@ export function ArtifactPreview({
       kind === "markdown" ||
       kind === "image" ||
       kind === "pdf" ||
-      kind === "video"
+      kind === "video" ||
+      kind === "model"
       ? "render"
       : "source",
   );
@@ -86,7 +88,8 @@ export function ArtifactPreview({
         kind === "markdown" ||
         kind === "image" ||
         kind === "pdf" ||
-        kind === "video"
+        kind === "video" ||
+        kind === "model"
         ? "render"
         : "source",
     );
@@ -241,6 +244,15 @@ export function ArtifactPreview({
             </a>
           </p>
         </div>
+      );
+    }
+    if (kind === "model") {
+      return (
+        <Model3DViewer
+          content={content}
+          mediaType={artifact.mediaType}
+          name={artifact.name}
+        />
       );
     }
     if (kind === "video") {

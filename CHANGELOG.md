@@ -6,6 +6,14 @@
   stopped answering. Restart the service to reconnect.", leaving the technical
   detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
 
+- **Desktop: 3D artifact viewer for glTF and GLB models.**
+  The artifact preview now classifies `model/gltf-binary` and `model/gltf+json`
+  (and `.glb`/`.gltf` served as generic bytes) through a renderer registry
+  keyed by media type and renders them in a Three.js viewer loaded on demand,
+  with an honest fallback when WebGL or the glTF parse fails. `artifact/read`
+  now base64-encodes `model/` payloads so a GLB reaches the viewer intact.
+  Tests: `desktop/src/features/inspector/Model3DViewer.test.tsx`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,

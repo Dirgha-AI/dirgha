@@ -14,8 +14,31 @@ export type ArtifactMediaKind =
   | "image"
   | "pdf"
   | "video"
+  | "model"
   | "text"
   | "unknown";
+
+// The renderer registry: one place that maps a media type to its renderer.
+// Family prefixes (image/, video/, text/) and extensions cover the rest.
+export const ARTIFACT_RENDERER_BY_MEDIA_TYPE: Readonly<
+  Record<string, ArtifactMediaKind>
+> = {
+  "text/html": "html",
+  "application/xhtml+xml": "html",
+  "application/pdf": "pdf",
+  "text/markdown": "markdown",
+  "text/x-markdown": "markdown",
+  "model/gltf-binary": "model",
+  "model/gltf+json": "model",
+  "model/gltf": "model",
+};
+
+const RENDERER_BY_EXTENSION: Readonly<Record<string, ArtifactMediaKind>> = {
+  md: "markdown",
+  markdown: "markdown",
+  glb: "model",
+  gltf: "model",
+};
 
 /**
  * The complete sandbox policy for rendered HTML artifacts.
@@ -53,14 +76,17 @@ export function classifyArtifact(
   name = "",
 ): ArtifactMediaKind {
   const mime = normalizeMediaType(mediaType);
-  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
-  if (mime === "application/pdf") return "pdf";
+  const registered = ARTIFACT_RENDERER_BY_MEDIA_TYPE[mime];
+  if (registered) return registered;
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
-  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
-  // A .md file served as plain text is still markdown; never guess beyond
-  // the text family.
-  if ((mime === "" || mime.startsWith("text/")) && /\.(md|markdown)$/i.test(name)) {
+  // A model or a markdown document served as generic bytes (or no type) is
+  // still what its extension says; other text never guesses past the family.
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  const byExtension = RENDERER_BY_EXTENSION[extension];
+  const generic = mime === "" || mime === "application/octet-stream";
+  if (byExtension === "model" && generic) return "model";
+  if (byExtension === "markdown" && (generic || mime.startsWith("text/"))) {
     return "markdown";
   }
   if (mime.startsWith("text/") || TEXTUAL_APPLICATION_TYPES.has(mime)) {
@@ -76,7 +102,8 @@ export function isRenderableArtifact(artifact: Artifact): boolean {
     kind === "markdown" ||
     kind === "image" ||
     kind === "pdf" ||
-    kind === "video"
+    kind === "video" ||
+    kind === "model"
   );
 }
 
@@ -87,7 +114,21 @@ export function isBinaryMedia(mediaType: string): boolean {
   return (
     mime.startsWith("image/") ||
     mime.startsWith("video/") ||
-    mime === "application/pdf"
+    mime === "application/pdf" ||
+    mime === "model/gltf-binary"
+  );
+}
+
+// Blob URL for a glTF/GLB artifact: GLB is base64 from `artifact/read`,
+// a .gltf document is UTF-8 JSON. The caller revokes the URL when done.
+export function modelObjectUrl(content: string, mediaType: string): string {
+  const mime = normalizeMediaType(mediaType);
+  const gltf = mime === "model/gltf+json" || mime === "model/gltf";
+  const body = gltf
+    ? content
+    : Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+  return URL.createObjectURL(
+    new Blob([body], { type: gltf ? "model/gltf+json" : "model/gltf-binary" }),
   );
 }
 
@@ -114,6 +155,8 @@ export function extensionForMediaType(mediaType: string): string {
     "image/svg+xml": ".svg",
     "video/mp4": ".mp4",
     "video/webm": ".webm",
+    "model/gltf-binary": ".glb",
+    "model/gltf+json": ".gltf",
   };
   const exact = known[mime];
   if (exact) return exact;
