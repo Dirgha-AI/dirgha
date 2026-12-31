@@ -1,0 +1,184 @@
+# Publish the Dirgha control-plane image to GHCR on a release tag.
+#
+# Tags come from the release version vector (scripts/publish-image.mjs): the
+# job fails closed when the tag, package.json, the desktop/chart/template
+# versions disagree. The pushed digest is signed keyless with cosign (OIDC),
+# carries a CycloneDX SBOM attestation and a SLSA build provenance attestation,
+# and is verified before the job reports the digest to pin in the Helm chart
+# and the cloud templates.
+name: Container image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (vX.Y.Z); required for manual dispatch
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, sign and attest the control-plane image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Verify the release version vector and derive the tags
+        id: vector
+        env:
+          EXPECTED_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPECTED_TAG" ]; then
+            echo "container-publish: publish requires a v* tag push or workflow_dispatch with a tag input" >&2
+            exit 1
+          fi
+          node scripts/publish-image.mjs --expect-tag "$EXPECTED_TAG" --json > vector.json
+          cat vector.json
+          {
+            echo "version=$(node -p 'require("./vector.json").version')"
+            echo "tags<<EOF"
+            node -p 'const v = require("./vector.json"); v.tags.map((t) => v.repository + ":" + t).join("\n")'
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push with buildx SBOM and provenance attestations
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          tags: ${{ steps.vector.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.vector.outputs.version }}
+          provenance: mode=max
+          sbom: true
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Generate a CycloneDX SBOM for the pushed digest
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ghcr.io/dirgha/control-plane@${{ steps.build.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Sign the image digest and attest the SBOM (keyless OIDC)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/dirgha/control-plane@${DIGEST}"
+          cosign sign --yes "$ref"
+          cosign attest --yes --predicate sbom.cdx.json --type cyclonedx "$ref"
+
+      - name: Attest build provenance on GitHub
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ghcr.io/dirgha/control-plane
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest the SBOM on GitHub
+        uses: actions/attest-sbom@4651f806c01d8637787e274ac3bdf724ef169f34 # v3
+        with:
+          subject-name: ghcr.io/dirgha/control-plane
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+
+      - name: Verify the signature, SBOM attestation and provenance
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/dirgha/control-plane@${DIGEST}"
+          identity="^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/container-publish\\.yml@refs/(tags|heads)/.+$"
+          cosign verify "$ref" \
+            --certificate-identity-regexp "$identity" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          cosign verify-attestation --type cyclonedx "$ref" \
+            --certificate-identity-regexp "$identity" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify "oci://${ref}" --repo "$GITHUB_REPOSITORY"
+
+      - name: Write the digest manifest and job summary
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const vector = JSON.parse(fs.readFileSync("vector.json", "utf8"));
+          const manifest = {
+            schema: "dirgha.container-image/1",
+            repository: vector.repository,
+            digest: process.env.DIGEST,
+            tags: vector.tags,
+            version: vector.version,
+            release_tag: process.env.RELEASE_TAG,
+            commit: process.env.GITHUB_SHA,
+            signed: true,
+            sbom: "sbom.cdx.json",
+          };
+          fs.writeFileSync("image-digest.json", `${JSON.stringify(manifest, null, 2)}\n`);
+          const summary = [
+            "## Control-plane image",
+            "",
+            "| | |",
+            "|---|---|",
+            `| Image | \`ghcr.io/dirgha/control-plane@${process.env.DIGEST}\` |`,
+            `| Tags | \`${vector.tags.join("`, `")}\` |`,
+            "| Signature | keyless cosign (OIDC), verified in this job |",
+            "| SBOM | CycloneDX attestation + GitHub SBOM attestation |",
+            "| Provenance | SLSA build provenance (GitHub attestation) |",
+            "",
+            "Pin the digest in `deploy/helm/dirgha` (`--set image.digest=...`), `dirgha deploy --image-digest ...` or the cloud templates.",
+          ].join("\n");
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+          NODE
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: control-plane-image-digest
+          path: |
+            image-digest.json
+            sbom.cdx.json

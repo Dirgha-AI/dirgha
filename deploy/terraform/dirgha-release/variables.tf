@@ -36,7 +36,7 @@ variable "image_repository" {
 variable "image_tag" {
   description = "Image tag, used only when image_digest is empty."
   type        = string
-  default     = "2.1.4"
+  default     = "2.2.10"
 }
 
 variable "image_digest" {

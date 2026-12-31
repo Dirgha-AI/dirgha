@@ -38,7 +38,7 @@ The chart values it renders: `replicaCount: 1`, the image
 | `release_name` | `dirgha` | Helm release name |
 | `chart_path` | repo chart | empty uses `../../helm/dirgha` from this module |
 | `image_repository` | `ghcr.io/dirgha/control-plane` | |
-| `image_tag` | `2.1.4` | used only without a digest |
+| `image_tag` | `2.2.10` | used only without a digest |
 | `image_digest` | none | **required**: `sha256:<64 hex>` |
 | `profile` | `enterprise` | `enterprise` enables the org policy lock; `default` leaves it off |
 | `service_type` | `ClusterIP` | |

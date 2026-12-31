@@ -266,7 +266,7 @@ export interface BuildDeployPlanOptions {
 }
 
 /** Chart version the CLI was built against (`deploy/helm/dirgha/Chart.yaml`). */
-export const CHART_VERSION = "0.1.0";
+export const CHART_VERSION = "0.1.1";
 
 export function buildDeployPlan(
   request: DeployRequest,

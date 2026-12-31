@@ -164,7 +164,7 @@ docker run --rm -v "$VOLUME:/data" --entrypoint /nodejs/bin/node "$IMAGE" \
 
 # ------------------------------------------------------- template contract
 step "one image digest in all three cloud templates"
-template_ref='ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST'
+template_ref='ghcr.io/dirgha/control-plane:2.2.10@sha256:REPLACE_WITH_IMAGE_DIGEST'
 count=0
 for template in \
   "$ROOT/deploy/aws/ecs-task-definition.json" \

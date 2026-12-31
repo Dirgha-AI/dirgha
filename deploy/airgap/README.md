@@ -13,6 +13,9 @@ One gzip-compressed tar archive with the fixed top-level directory
 
 - root `package.json` and `package-lock.json`;
 - `packages/control-plane/package.json`, `package-lock.json` and `src/`;
+- the modules the control plane imports by repository path:
+  `packages/integrations/src/{audit,events,vault}.mjs`, `src/spend/` and
+  `src/evidence/canonical.ts` (the same closure `deploy/Dockerfile` copies);
 - `deploy/Dockerfile` and `deploy/compose/docker-compose.yml`;
 - `deploy/airgap/.env.example` and this guide;
 - `scripts/build-airgap-bundle.mjs` and `scripts/verify-airgap-bundle.mjs`;
