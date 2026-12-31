@@ -70,8 +70,10 @@ import {
   collectWorkMetrics,
   createWorkItemProvider,
   defaultOrderForSort,
+  filterWorkItems,
   loadSyncRules,
   normalizeGitHubPr,
+  sortWorkItems,
   parseIntegerFlag,
   parseListFlag,
   parseRuleFlag,
@@ -219,6 +221,11 @@ Commands:
   project list|show <id|name>|update <id|name> ...
   view save <name> [filters] [--sort <field>] [--order asc|desc] [--json]
   view list|show <name>|run <name> [--limit N]|delete <name>
+  views --provider linear [--json]
+      Discover custom views accessible to the current Linear account. Use their
+      id or slug with work list --view. Selection is evaluated by Linear;
+      grouping, layout, sharing and edits remain in Linear. Local saved views
+      use the singular work view command and are unchanged by this adapter.
   board [filters] [--sort <field>] [--order asc|desc] [--tui] [--json]
   tui [filters]
       Keyboard-first board: j/k move, h/l column, Enter detail, s status,
@@ -460,15 +467,24 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const filter = buildFilter(flags);
     const sort = buildSort(flags);
     let items: WorkItem[];
-    const viewName = typeof flags.view === 'string' ? flags.view : undefined;
+    const viewName = typeof flags.view === 'string' ? flags.view.trim() : undefined;
     if (viewName) {
       if (!provider.runView) throw new Error(`Provider '${source}' does not support saved views.`);
-      items = await provider.runView(viewName, { limit });
+      if (source === 'local') {
+        items = await provider.runView(viewName, { limit });
+      } else {
+        // Read the entire remote selection before applying additional filters and
+        // limits, so narrowing a view cannot discard matching later pages.
+        items = filterWorkItems(await provider.runView(viewName), filter);
+        if (sort) items = sortWorkItems(items, sort);
+        if (limit !== undefined) items = items.slice(0, limit);
+      }
     } else {
       items = await listProviderItems(provider, source, filter, sort, limit);
     }
     if (flags.json) {
-      stdout.write(`${JSON.stringify({ provider: source, items }, null, 2)}\n`);
+      const selection = viewName ? { view: viewName } : {};
+      stdout.write(`${JSON.stringify({ provider: source, ...selection, items }, null, 2)}\n`);
     } else if (items.length === 0) {
       stdout.write(`No work items in ${source}.\n`);
     } else {
@@ -1142,6 +1158,25 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       default:
         throw new Error(`Unknown work project command '${sub ?? ''}'. Use create, list, show or update.`);
     }
+  }
+
+  async function runViewReferences(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    const source = asSource(flags.provider) ?? 'local';
+    const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
+    if (source !== 'linear' || !provider.listViewReferences) {
+      throw new Error('work views discovers read-only Linear custom views; local saved views use work view.');
+    }
+    const views = await provider.listViewReferences();
+    if (flags.json) stdout.write(`${JSON.stringify({ provider: source, system_of_record: 'linear', views }, null, 2)}\n`);
+    else if (views.length === 0) stdout.write('No accessible Linear custom views.\n');
+    else {
+      for (const view of views) {
+        const display = [view.preferences?.layout, view.preferences?.grouping].filter(Boolean).join('/');
+        const scope = view.shared ? 'shared' : 'personal';
+        stdout.write(`${view.slugId}  ${view.name}  [${view.modelName}; ${scope}]${display ? `  ${display}` : ''}\n`);
+      }
+    }
+    return 0;
   }
 
   async function runView(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -1886,6 +1921,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runProject(positionals.slice(1), flags, cwd);
           case 'view':
             return await runView(positionals.slice(1), flags, cwd);
+          case 'views':
+            return await runViewReferences(flags, cwd);
           case 'board':
             return await runBoard(flags, cwd);
           case 'tui':

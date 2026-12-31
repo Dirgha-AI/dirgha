@@ -209,6 +209,22 @@ export interface WorkView {
   updatedAt: string;
 }
 
+/** A read-only reference to a custom view owned by an external tracker. */
+export interface WorkViewReference {
+  source: 'linear';
+  id: string;
+  slugId: string;
+  name: string;
+  description?: string;
+  modelName: string;
+  shared: boolean;
+  /** Opaque saved issue filter, when this is an issue view; never evaluated locally. */
+  filterData?: Readonly<Record<string, unknown>>;
+  /** Linear's display settings, preserved for reference rather than reproduced. */
+  preferences?: { layout?: string; grouping?: string };
+  updatedAt?: string;
+}
+
 export interface WorkActivityEntry {
   at: string;
   item: string;
@@ -242,6 +258,9 @@ export interface WorkItemProvider {
   saveView?(input: { name: string; filter: WorkItemFilter; sort?: WorkItemSort }): Promise<WorkView>;
   deleteView?(name: string): Promise<void>;
   runView?(name: string, options?: { limit?: number }): Promise<WorkItem[]>;
+  /** Discover tracker-owned custom views. Does not imply local view persistence. */
+  listViewReferences?(): Promise<WorkViewReference[]>;
+  getViewReference?(idOrSlug: string): Promise<WorkViewReference>;
 }
 
 export class WorkItemError extends Error {
