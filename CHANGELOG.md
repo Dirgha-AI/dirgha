@@ -14,6 +14,18 @@
 ## [Unreleased]
 
 ### Added
+- **Customer/revenue-aware Linear work routing (A11).** `dirgha work list`,
+  `next`, and `agent` support `--customer`, `--has-customer`,
+  `--important-request`, and `--sort revenue`, with request/customer context
+  in `show`, `start`, and agent output. Exact or unique-partial account
+  resolution rejects ambiguous names, full per-issue request joins compute
+  unique-customer revenue with unknown revenue last, and automatic or
+  explicit agent sessions retain fresh customer evidence. Linear remains
+  the read-only system of record; reads are capped at 250 issues and 250
+  requests per issue and expose incomplete-read warnings. Docs:
+  `docs/work-items.md`, `docs/CLI-REFERENCE.md`; tests:
+  `src/work/__tests__/linear-customers.test.ts`,
+  `src/cli/subcommands/__tests__/work-customers.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and
