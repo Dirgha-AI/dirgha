@@ -650,18 +650,16 @@ async function runHeadlessWithStop(
   const messages: Message[] = [];
   if (opts.system) messages.push({ role: "system", content: opts.system });
   messages.push({ role: "user", content: opts.prompt });
-  // Append the user prompt before the turn so a crash mid-stream still leaves
-  // a recoverable transcript prefix (the loop persists the rest once).
+  // Persist the user prompt before the turn so a crash mid-stream still leaves
+  // a recoverable transcript prefix (the loop persists the rest once). The
+  // write is tracked, not awaited: a stalled append is covered by the bounded
+  // drain instead of holding the run open forever.
   if (session) {
-    try {
-      await session.append({
-        type: "message",
-        ts: now(),
-        message: { role: "user", content: opts.prompt },
-      });
-    } catch {
-      /* session append is best-effort */
-    }
+    track(session.append({
+      type: "message",
+      ts: now(),
+      message: { role: "user", content: opts.prompt },
+    }).catch(() => {}));
   }
 
   taskDelegatorRef.current = new SubagentDelegator({
