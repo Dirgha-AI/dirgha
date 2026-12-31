@@ -158,6 +158,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("codemap", async () => (await import("./codemap.js")).codemapSubcommand, ["repomap"]),
   entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
+  entry("prompt", async () => (await import("./prompt.js")).promptSubcommand, ["prompts"]),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
   entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
