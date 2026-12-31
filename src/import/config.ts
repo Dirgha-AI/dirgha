@@ -31,6 +31,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { asString, parseMarkdownDocument } from "../agents/frontmatter.js";
+import { writePrivateFile } from "../utils/fs.js";
 import { parseTomlSubset, type TomlTable } from "./toml.js";
 
 export type ConfigSource = "claude" | "codex" | "cursor" | "gemini" | "windsurf";
@@ -1106,6 +1107,10 @@ export function planConfigImport(options: ImportConfigOptions): ImportConfigPlan
  */
 async function writeTargetFile(target: string, content: string | Buffer): Promise<void> {
   await mkdir(dirname(target), { recursive: true });
+  if (target === join(homedir(), ".dirgha", "mcp.json")) {
+    await writePrivateFile(target, typeof content === "string" ? content : content.toString("utf8"));
+    return;
+  }
   let isSymlink = false;
   try {
     isSymlink = lstatSync(target).isSymbolicLink();

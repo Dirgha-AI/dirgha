@@ -531,6 +531,12 @@
   the run reports `unavailable` with `chromium_launch_failed` and allow 180 s
   instead of 60 s, so a saturated runner no longer fails the `unit` job with
   `expected 'unavailable' to be 'failed'`.
+- **Persisted MCP registry receives private-file protections.** `saveMcpConfig` now
+  writes `~/.dirgha/mcp.json` through `writePrivateFile` (0600 on POSIX, private ACLs on
+  Windows) and `loadMcpConfig` hardens an existing registry on read, so a stored
+  `bearerToken` or `headers.Authorization` token is no longer exposed by a permissive
+  umask. `dirgha import config --user` writes the user registry the same way. Tests:
+  `src/mcp/__tests__/mcp-config-private.test.ts`.
 - **Disabled desktop composer looks disabled and stops inviting typing (visual UX review #7 / audit row 116).**
   `Composer.tsx` marks the composer `data-disabled` when it cannot send and
   replaces the "Ask Dirgha to build…" invitation with the disabled reason (or
