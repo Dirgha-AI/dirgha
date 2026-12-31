@@ -56,17 +56,36 @@ export const SHELL_ENV_ALLOWLIST_ENV = "DIRGHA_SHELL_ENV_ALLOW";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
+ * API-key variables (API_KEY, FIRECRAWL_API_KEY, ...) are forwarded by default:
+ * the shell is how a user's scripts call the services those keys belong to.
+ * Other credentials (_TOKEN, _SECRET, _PASSWORD) still need an explicit
+ * allowlist entry or a per-call `env` map.
+ */
+export function isDefaultShellEnvKey(name: string): boolean {
+  const upper = name.toUpperCase();
+  return upper === "API_KEY" || upper.endsWith("_API_KEY");
+}
+
+/**
  * Resolve the environment for one shell command. Starts with the scrubbed
- * base env, then adds only explicitly named host variables from
- * DIRGHA_SHELL_ENV_ALLOW and any per-call `env` map. The host environment is
- * never forwarded wholesale by default.
+ * base env, adds the host API-key variables, then only explicitly named host
+ * variables from DIRGHA_SHELL_ENV_ALLOW and any per-call `env` map. The rest
+ * of the host environment is never forwarded wholesale by default.
  */
 export function resolveShellEnv(
   baseEnv: Record<string, string>,
   perCallEnv?: unknown,
   hostEnv: NodeJS.ProcessEnv = process.env,
+  options: { apiKeys?: boolean } = {},
 ): { env: Record<string, string> } | { error: string } {
   const env: Record<string, string> = { ...baseEnv };
+  // Sandboxed commands pass apiKeys: false so the host keys never enter the
+  // isolated child; direct commands get them like any other CLI's shell does.
+  if (options.apiKeys !== false) {
+    for (const [name, value] of Object.entries(hostEnv)) {
+      if (value !== undefined && isDefaultShellEnvKey(name)) env[name] = value;
+    }
+  }
   const allow = hostEnv[SHELL_ENV_ALLOWLIST_ENV];
   if (allow) {
     for (const name of allow.split(/[\s,]+/).filter(Boolean)) {
@@ -347,8 +366,9 @@ export const shellTool: Tool = {
         type: "object",
         description:
           "Extra environment variables for this command only, as name/value " +
-          "strings. The host environment is never forwarded wholesale. To pass " +
-          `host variables through, list their names in the ${SHELL_ENV_ALLOWLIST_ENV} ` +
+          "strings. The host environment is never forwarded wholesale; host " +
+          "API-key variables (API_KEY, *_API_KEY) are included by default. To " +
+          `pass other host variables through, list their names in the ${SHELL_ENV_ALLOWLIST_ENV} ` +
           "environment variable (comma or whitespace separated) of the Dirgha " +
           "process; only those names are copied.",
         additionalProperties: { type: "string" },
@@ -374,7 +394,11 @@ export const shellTool: Tool = {
     const timeoutMs = resolvedTimeout.timeoutMs;
     const streamOutput = input.streamOutput ?? false;
 
-    const resolvedEnv = resolveShellEnv(ctx.env, input.env);
+    const policy = policyFromContext(ctx);
+    const sandboxActive = isSandboxEnabled(policy) && ctx.sandbox !== null;
+    const resolvedEnv = resolveShellEnv(ctx.env, input.env, process.env, {
+      apiKeys: !sandboxActive,
+    });
     if ("error" in resolvedEnv) {
       return { content: resolvedEnv.error, isError: true };
     }
@@ -497,13 +521,11 @@ export const shellTool: Tool = {
     // the command is refused — it is never spawned directly. Only the
     // default "off" policy takes the direct-spawn path below.
     const sandbox = ctx.sandbox;
-    const policy = policyFromContext(ctx);
 
     if (isSandboxEnabled(policy) && !(await sandboxReady(sandbox))) {
       return { content: sandboxRefusal(policy, sandbox), isError: true };
     }
 
-    const sandboxActive = isSandboxEnabled(policy) && sandbox !== null;
     if (sandboxActive && sandbox !== null) {
       const cmd =
         process.platform === "win32"
