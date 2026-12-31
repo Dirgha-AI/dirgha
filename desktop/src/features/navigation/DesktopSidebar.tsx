@@ -235,7 +235,8 @@ export function DesktopSidebar({
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
-  const canCreateThread = projectCanExecute(selectedProject);
+  // With no folder open yet, New Session opens the folder picker.
+  const canCreateThread = selectedProject === null || projectCanExecute(selectedProject);
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
     const recoveredProjectIds = new Set(
       projects
