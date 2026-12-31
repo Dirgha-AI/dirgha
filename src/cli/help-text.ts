@@ -74,7 +74,7 @@ Work:
   agents <status|...>                 Custom agent definitions and background runs
   computer [--json]                   Opt-in computer-use bridge (needs native host)
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
-  work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  work <create|list|update|doc|...>   Work items, PRDs, specs, notes and decisions
   db migrate sqlite→postgres          SQLite store to PostgreSQL: dry-run diff, verification, receipt
   swarm <validate|plan|run|status|verify>
                                       SwarmSpec v1 validate/plan, run, status and receipt-bundle verify

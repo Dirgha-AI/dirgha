@@ -106,6 +106,16 @@
   plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
   Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
   `src/fleet/__tests__/dag-plane.test.ts`.
+- **Native project documents and nested pages (`dirgha work doc`, A10).** Typed
+  `spec`, `prd`, `note` and `decision` pages live in `.dirgha/work/documents.json`
+  with project and work-item references, cycle-safe nesting, search/filter/tree
+  views, stable IDs and revisions, and agent source provenance. `doc share`
+  exports a page and its descendants to a versioned JSON bundle without
+  overwriting existing files; `doc import` validates and atomically imports
+  bundle/Markdown/stdin/directory input. Directory imports preserve folders as
+  nested pages without following symlinks. This is explicit local file sharing,
+  not hosted links, permissions, remote sync or collaborative editing. See
+  [work-documents.md](docs/work-documents.md) for the complete boundary.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

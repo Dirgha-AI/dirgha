@@ -137,6 +137,31 @@ to the server in-process without spawning a process.
 
 ## Verification
 
+### Native work documents: specs, requirements, notes and decisions
+
+Project documents live alongside work items in `.dirgha/work/`, but do not
+rewrite work-item Markdown, the static repo wiki or any remote tracker. Use
+`dirgha work doc create --kind spec|prd|note|decision`, with `--parent` for
+nested pages and optional `--project` / `--item` links. `work doc list`, `show`,
+`update` and `tree` provide human and JSON inspection and revisioned changes.
+
+`work doc share <DOC-id> --out <bundle.json>` copies a complete subtree to a
+non-overwriting, local `dirgha.work-documents.v1` JSON artifact. Another agent
+can inspect that artifact, then run `work doc import <bundle.json>`. This is
+file-based sharing only: Dirgha does not report a hosted link, remote sync or
+permissions that it did not establish.
+
+`work doc import <Markdown-file|directory> --agent <session-or-name>` ingests
+authored content as inert Markdown, annotates source provenance, and preserves
+folder nesting as note pages. `--stdin` requires `--title`; `--stdin --bundle`
+imports JSON through a pipe instead. Directory symlinks and non-Markdown
+files are not followed, and duplicate/bad bundles are refused atomically.
+See [work-documents.md](work-documents.md) for options and provider boundaries.
+Offline coverage lives in `src/work/__tests__/documents.test.ts` and
+`src/cli/subcommands/__tests__/work-documents.test.ts`.
+
+## CLI verification
+
 ```bash
 npx vitest run \
   src/cli/__tests__/loop.test.ts \

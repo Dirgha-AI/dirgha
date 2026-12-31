@@ -219,6 +219,14 @@ Commands:
       summary and close it. Dry-run by default; --apply executes.
   providers [--json]
 
+  Native typed documents — specs, PRDs, notes and decisions:
+  doc create --title <text> --kind <kind> --body <markdown>
+  doc list / show <DOC-id> / update <DOC-id> / tree [DOC-id]
+  doc share <DOC-id> --out <bundle.json>
+  doc import <markdown|directory|bundle.json> --agent <name>
+      Nested pages, local-only sharing and offline agent/Markdown import live
+      under .dirgha/work/. Run 'dirgha work doc --help' for full options.
+
 Options:
   --provider <source>   local | linear | github (default: inferred from the id
                         prefix, else local)
@@ -1502,6 +1510,10 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       const cwd = ctx?.cwd ?? process.cwd();
+      if (['doc', 'docs', 'document', 'documents'].includes(positionals[0] ?? '')) {
+        const { runWorkDocuments } = await import('./work-documents.js');
+        return runWorkDocuments(argv, flags, cwd);
+      }
       if (flags.help === true || flags.h === true || positionals.length === 0) {
         stdout.write(HELP);
         return positionals.length === 0 && flags.help !== true && flags.h !== true ? 1 : 0;

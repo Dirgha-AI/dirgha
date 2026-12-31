@@ -44,6 +44,11 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-gpu",
   "sarif",
   "all",
+  "bundle",
+  "markdown",
+  "stdin",
+  "root",
+
   // Sandbox network opt-in/out are switches, not value carriers: without
   // this entry `--sandbox-allow-network "prompt"` would swallow the
   // prompt as the flag's value. (--sandbox itself takes a value.)
@@ -187,6 +192,8 @@ const VALUE_FLAGS = new Set<string>([
   "artifact",
   "annotations",
   "body",
+  "body-file",
+  "agent",
   "pr",
   "title",
   "audit-dir",
@@ -392,6 +399,7 @@ const VALUE_FLAGS = new Set<string>([
   "proposed-action",
   "action-id",
   "item",
+  "labels",
   "interval",
   "max-parallel",
   "max-ticks",

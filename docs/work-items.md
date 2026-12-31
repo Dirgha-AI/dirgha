@@ -7,6 +7,10 @@ repository under `.dirgha/work/`. It needs no external service and adds no
 dependencies: the CLI and the agent loop run on Node built-ins and the
 existing TypeScript stack.
 
+See also: [native work documents](work-documents.md) for typed specs, PRDs,
+notes, decisions, nested pages, local bundle sharing and agent/Markdown import.
+These are independent of the markdown work-item bridge described below.
+
 ## Linear capability gap list
 
 | Linear capability | Before | Now |

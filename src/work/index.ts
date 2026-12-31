@@ -22,6 +22,7 @@ import {
 
 export * from './types.js';
 export * from './query.js';
+export * from './documents.js';
 export * from './local-provider.js';
 export * from './linear-provider.js';
 export * from './github-provider.js';
