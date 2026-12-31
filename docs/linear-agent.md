@@ -125,9 +125,10 @@ returns one); raw tokens are never printed.
 
 Both accept optional `externalUrls` in the input
 (`createSessionOnIssue(issueId, { externalUrls })`). Target IDs must be
-non-empty; each URL entry must have a non-empty string URL and, when provided,
-a string label. Targets, URLs and labels are trimmed (a blank label becomes
-`Link`). GraphQL errors are surfaced. `{ sessionId }` is returned with a
+non-empty; each URL must be absolute HTTP(S) and unique. Labels are optional:
+when provided, they must be strings; blank labels become `Link`. Targets,
+URLs and labels are trimmed. URLs are also checked for duplicates after
+normalization. GraphQL errors are surfaced. `{ sessionId }` is returned with a
 trimmed ID only after Linear returns a non-blank ID. An empty URL list is
 omitted. From the CLI:
 

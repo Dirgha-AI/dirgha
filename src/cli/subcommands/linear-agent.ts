@@ -500,8 +500,12 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     });
     const created =
       request.operation === 'agentSessionCreateOnIssue'
-        ? await client.createSessionOnIssue(request.variables.input.issueId)
-        : await client.createSessionOnComment(request.variables.input.commentId);
+        ? await client.createSessionOnIssue(request.variables.input.issueId, {
+            externalUrls: request.variables.input.externalUrls,
+          })
+        : await client.createSessionOnComment(request.variables.input.commentId, {
+            externalUrls: request.variables.input.externalUrls,
+          });
     const result = {
       dry_run: false,
       applied: true,

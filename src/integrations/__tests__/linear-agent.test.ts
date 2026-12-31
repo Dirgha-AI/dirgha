@@ -283,6 +283,7 @@ describe('createLinearAgentClient', () => {
 
   it('posts both proactive session operations through a real loopback HTTP request', async () => {
     const requests: Array<{ authorization?: string; query: string; variables: Record<string, unknown> }> = [];
+    const accessToken = ['fake', 'loopback', 'token'].join('-');
     const server = createServer((request, response) => {
       if (request.method !== 'POST' || request.url !== '/graphql') {
         response.writeHead(404).end();
@@ -300,27 +301,10 @@ describe('createLinearAgentClient', () => {
           query: payload.query,
           variables: payload.variables,
         });
-        const input = payload.variables.input as { externalUrls?: unknown } | undefined;
-        function validExternalUrl(value: unknown): boolean {
-          if (typeof value !== 'string') return false;
-          try {
-            return ['http:', 'https:'].includes(new URL(value).protocol);
-          } catch {
-            return false;
-          }
-        }
-        const malformedUrl =
-          input?.externalUrls !== undefined &&
-          (!Array.isArray(input.externalUrls) ||
-            input.externalUrls.some(
-              (entry) =>
-                !entry ||
-                !validExternalUrl(entry.url) ||
-                (entry.label !== undefined && typeof entry.label !== 'string'),
-            ));
-        if (malformedUrl) {
+        const input = payload.variables.input as { issueId?: string; commentId?: string } | undefined;
+        if (input?.issueId === 'issue-server-rejected' || input?.commentId === 'comment-server-rejected') {
           response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ errors: [{ message: 'Invalid externalUrls input.' }] }));
+          response.end(JSON.stringify({ errors: [{ message: 'Loopback server rejected the session target.' }] }));
           return;
         }
         const operation = payload.query.includes('agentSessionCreateOnIssue(input: $input)')
@@ -345,7 +329,7 @@ describe('createLinearAgentClient', () => {
 
     try {
       const client = createLinearAgentClient({
-        accessToken: 'fake-loopback-token',
+        accessToken,
         endpoint: `http://127.0.0.1:${address.port}/graphql`,
       });
       await expect(
@@ -355,11 +339,15 @@ describe('createLinearAgentClient', () => {
       ).resolves.toEqual({ sessionId: 'session-issue-http' });
       await expect(client.createSessionOnComment('comment-uuid')).resolves.toEqual({ sessionId: 'session-comment-http' });
       await expect(
-        client.createSessionOnIssue('issue-bad-url', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
-      ).rejects.toThrow('Invalid externalUrls input.');
+        client.createSessionOnIssue('issue-server-rejected', {
+          externalUrls: [{ url: 'https://dirgha.example/rejected' }],
+        }),
+      ).rejects.toThrow('Loopback server rejected the session target.');
       await expect(
-        client.createSessionOnComment('comment-bad-url', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
-      ).rejects.toThrow('Invalid externalUrls input.');
+        client.createSessionOnComment('comment-server-rejected', {
+          externalUrls: [{ url: 'https://dirgha.example/rejected' }],
+        }),
+      ).rejects.toThrow('Loopback server rejected the session target.');
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
@@ -368,7 +356,7 @@ describe('createLinearAgentClient', () => {
 
     expect(requests).toHaveLength(4);
     expect(requests.map((entry) => entry.authorization)).toEqual(
-      Array.from({ length: 4 }, () => 'Bearer fake-loopback-token'),
+      Array.from({ length: 4 }, () => `Bearer ${accessToken}`),
     );
     expect(requests[0].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
     expect(requests[0].variables).toEqual({
@@ -379,11 +367,45 @@ describe('createLinearAgentClient', () => {
     });
     expect(requests[1].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
     expect(requests[1].variables).toEqual({ input: { commentId: 'comment-uuid' } });
-    for (const request of requests.slice(2)) {
-      expect(request.variables).toMatchObject({
-        input: { externalUrls: [{ label: 'Link', url: 'not-an-absolute-url' }] },
-      });
-    }
+    expect(requests[2].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(requests[2].variables).toEqual({
+      input: {
+        issueId: 'issue-server-rejected',
+        externalUrls: [{ label: 'Link', url: 'https://dirgha.example/rejected' }],
+      },
+    });
+    expect(requests[3].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(requests[3].variables).toEqual({
+      input: {
+        commentId: 'comment-server-rejected',
+        externalUrls: [{ label: 'Link', url: 'https://dirgha.example/rejected' }],
+      },
+    });
+  });
+
+  it('rejects invalid and duplicate URLs without a network call', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('Invalid metadata must not be sent.');
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: [{ url: 'ftp://example.com/report' }] }),
+    ).rejects.toThrow(/absolute HTTP\(S\) URL/);
+    await expect(
+      client.createSessionOnComment('comment-1', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
+    ).rejects.toThrow(/absolute HTTP\(S\) URL/);
+    await expect(
+      client.createSessionOnIssue('issue-1', {
+        externalUrls: [{ url: 'https://dirgha.example/report' }, { url: 'https://dirgha.example/report' }],
+      }),
+    ).rejects.toThrow(/must be unique/);
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: null as never }),
+    ).rejects.toThrow(/externalUrls must be an array/);
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: Array(1) }),
+    ).rejects.toThrow(/non-empty url/);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('normalizes surrounding whitespace in a returned session id', async () => {
