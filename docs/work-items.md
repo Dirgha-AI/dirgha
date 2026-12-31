@@ -125,6 +125,32 @@ and `status:canceled` back to the same statuses, and a closed issue maps to
 undo a close). The plan shape is `{ create, update, push, skipped }`; writes
 only happen with `--apply`.
 
+## Decision log document (`dirgha work decisions --sync-doc`)
+
+`dirgha work decisions --sync-doc [--doc-title <title>] [--doc-id <id>]
+[--project <id> | --team <id> | --issue <id>] [--verify] [--apply] [--json]`
+publishes the signed work-decision log as a Linear document (A10).
+
+- The body is deterministic Markdown (`renderDecisionLogDocument` in
+  `src/work/decision-doc.ts`): a table of issued time, decision, work item,
+  reason code, actor, receipt id and signing key id, plus a rationale list.
+  No wall-clock fields.
+- Sync is by exact title (default `Dirgha decision log`): `documents(first: 10,
+  filter: { title: { eq } })` finds an existing document; identical content is
+  `unchanged`, different content is updated with `documentUpdate`, and no
+  match creates a document with `documentCreate`.
+- **Dry-run by default.** Without `--apply` nothing is sent to Linear and no
+  credentials are needed; the output is `docSync: { dry_run, action, title,
+  content, document_id?, container?, reason, applied }`. `--apply` needs
+  `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+- Creating a document needs exactly one container: `--project` (UUID or
+  `P-XXX` identifier), `--team` (UUID) or `--issue` (UUID or `ENG-123`).
+  `--doc-id` updates a specific document without the title lookup and always
+  writes (there is no lookup to compare against); the existing document title
+  is kept unless `--doc-title` is passed explicitly.
+- With `--verify`, receipts are checked first and an invalid receipt blocks
+  the sync (`docSyncError`, exit 1).
+
 ## Work metrics (`dirgha work metrics`)
 
 `dirgha work metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]`
@@ -213,6 +239,35 @@ $ dirgha work metrics --since 2026-12-01 --json
   "items": [ ... ]
 }
 ```
+
+## Providers
+
+`--provider local|linear|github|gitlab` selects the tracker (a prefixed id
+such as `gitlab:group/project#12` infers it); `work providers` lists which
+providers are configured.
+
+- **local** — `.dirgha/work/items.json`, the default.
+- **linear** — GraphQL (`LINEAR_API_KEY` or `DIRGHA_LINEAR_API_KEY`).
+- **github** — the `gh` CLI (`--repo owner/name` or `DIRGHA_WORK_REPO`).
+- **gitlab** — GitLab REST API v4 (`src/work/gitlab-provider.ts`) against a
+  self-managed GitLab CE instance or gitlab.com. `--repo group/project` (or
+  `GITLAB_PROJECT`) accepts a numeric project id or a `group/project` path;
+  `GITLAB_TOKEN`, `DIRGHA_GITLAB_TOKEN` or `GITLAB_PRIVATE_TOKEN` is sent as
+  `PRIVATE-TOKEN`; `GITLAB_URL` / `DIRGHA_GITLAB_URL` overrides
+  `https://gitlab.com`. A `gitlab:group/project#12` ref carries its own
+  project, so `work show gitlab:group/project#12` needs no `--repo`. Issues
+  map to work items with id `gitlab:<project>#<iid>`, assignee name, labels
+  and acceptance criteria; status maps to GitLab scoped labels
+  `status::<status>` plus the opened/closed state (`closed` → `done` unless a
+  canceled status label is present), so statuses round-trip. Only the
+  provider's own status values are swapped on update — a project's
+  `status::blocked` or `status::icebox` labels are left in place. GitLab's API
+  splits the `labels` parameter on every comma and cannot carry a comma or
+  double quote inside a label, so such labels are rejected before any write.
+  `create`, `update`, `comment` and `close`
+  need a token and fail closed without one; reads work without a token for
+  public projects. The provider is built on the MIT-licensed GitLab API
+  shape; no GitLab code was copied.
 
 ## Agent loop and the Linear Agent bridge
 

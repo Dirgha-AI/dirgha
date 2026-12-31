@@ -27,6 +27,21 @@
   served models; `dirgha serve keygen` writes an Ed25519 signing key.
   Docs: `docs/serving-benchmark.md`; tests: `src/providers/__tests__/vllm.test.ts`,
   `src/serving/__tests__/`, `src/cli/subcommands/__tests__/serve.test.ts`.
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
 - **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
   `dirgha pr review --import=<sarif|json>` merges external findings with tool
   attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
@@ -45,6 +60,33 @@
   `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
   `src/merge/__tests__/auto-approve.test.ts`,
   `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
+- **GitLab work-item provider (`dirgha work --provider gitlab`, D4).**
+  `createGitLabProvider` (`src/work/gitlab-provider.ts`) implements
+  `WorkItemProvider` over the GitLab REST API v4 (`/api/v4/projects/:id/issues`
+  and issue notes) with a personal, project or group token (`PRIVATE-TOKEN`;
+  `GITLAB_TOKEN` / `DIRGHA_GITLAB_TOKEN` / `GITLAB_PRIVATE_TOKEN`),
+  `--repo group/project` (or `GITLAB_PROJECT`) and `GITLAB_URL` /
+  `DIRGHA_GITLAB_URL` for self-managed instances. Issues map to work items
+  with id `gitlab:<project>#<iid>`; status maps to scoped labels
+  `status::<status>` plus the opened/closed state, and `create`, `update`,
+  `comment` and `close` require a token. `--provider gitlab`, `gitlab:` refs
+  and `work providers` are wired; `fetchImpl` is injectable so tests run
+  offline. Docs: `docs/work-items.md`; tests:
+  `src/work/__tests__/gitlab-provider.test.ts`,
+  `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and
@@ -95,6 +137,12 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
+  Each checkpointed GPU attempt writes a hash-chained receipt naming its
+  checkpoints and the pre-interrupt checkpoint it restored from; the verifier
+  fails closed on a tampered receipt, a broken checkpoint or receipt link, and
+  any step or loss discontinuity across a resume. Tests:
+  `src/fleet/__tests__/gpu-checkpoint.test.ts`.
 - **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
   Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
   `dag claim --box-labels` places a GPU node only on a box whose labels match

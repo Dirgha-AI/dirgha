@@ -80,6 +80,10 @@ import {
   providerForRef,
   listWorkDecisions,
   recordWorkDecision,
+  buildDecisionDocContainer,
+  createLinearDocumentClient,
+  syncDecisionDoc,
+  type DecisionDocSyncResult,
   verifyWorkDecisions,
   workDecisionSummary,
   queryWorkItems,
@@ -111,11 +115,12 @@ const HELP = `Usage: dirgha work <command> [options]
 Native, local-first work items for the issue -> PR loop. The local provider
 stores everything under .dirgha/work/ (items, cycles, projects, views,
 activity) with no external service. Optional providers: linear (GraphQL;
-LINEAR_API_KEY), github (gh CLI; --repo owner/name).
+LINEAR_API_KEY), github (gh CLI; --repo owner/name), gitlab (REST API v4;
+--repo group/project, GITLAB_TOKEN, GITLAB_URL).
 
 Commands:
   list [filters] [--sort <field>] [--order asc|desc] [--limit N] [--view <name>]
-       [--provider local|linear|github] [--repo owner/name] [--json]
+       [--provider local|linear|github|gitlab] [--repo owner/name] [--json]
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
                --parent <id>
@@ -176,6 +181,14 @@ Commands:
       provider-prefixed (local:local-1) id. --verify checks every receipt
       against --public-key (or the workspace audit key) and exits 1 on any
       failure.
+  decisions --sync-doc [--doc-title <title>] [--doc-id <id>]
+            [--project <id> | --team <id> | --issue <id>] [--verify]
+            [--apply] [--json]
+      Publish the signed decision log as a Linear document. Dry-run by
+      default: prints the planned action and never calls Linear; --apply
+      creates the document (needs one container: --project, --team or
+      --issue) or updates the existing document with the same title when its
+      content differs. With --verify, an invalid receipt blocks the sync.
   close <id> [--message <text>] [--provider ...] [--json]
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
@@ -208,9 +221,10 @@ Commands:
   providers [--json]
 
 Options:
-  --provider <source>   local | linear | github (default: inferred from the id
-                        prefix, else local)
-  --repo <owner/name>   GitHub repository (github provider)
+  --provider <source>   local | linear | github | gitlab (default: inferred
+                        from the id prefix, else local)
+  --repo <owner/name>   GitHub repository (github provider) or group/project
+                        (gitlab provider)
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
@@ -222,13 +236,13 @@ Options:
   --help, -h            Show this help.
 `;
 
-const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github'];
+const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github', 'gitlab'];
 const RELATION_TYPES: readonly WorkRelationType[] = ['blocks', 'blocked_by', 'related', 'duplicate'];
 
 function asSource(value: string | boolean | undefined): WorkItemSource | undefined {
   if (typeof value !== 'string') return undefined;
   if (!SOURCES.includes(value as WorkItemSource)) {
-    throw new Error(`Unknown provider '${value}'. Use local, linear or github.`);
+    throw new Error(`Unknown provider '${value}'. Use local, linear, github or gitlab.`);
   }
   return value as WorkItemSource;
 }
@@ -624,7 +638,12 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       ...(existingPr ? { existingPr } : {}),
       ...(typeof flags.session === 'string' ? { sessionId: flags.session } : {}),
       provider: provider.source,
-      hasToken: provider.source === 'linear' ? Boolean(process.env.LINEAR_API_KEY) : true,
+      hasToken:
+        provider.source === 'linear'
+          ? Boolean(process.env.LINEAR_API_KEY)
+          : provider.source === 'gitlab'
+            ? Boolean(process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN)
+            : true,
     });
     const apply = flags.apply === true;
     if (!apply) {
@@ -1381,8 +1400,47 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           : getOrCreateAuditKeyPair(cwd).publicKey;
       verification = verifyWorkDecisions(receipts, publicKey);
     }
+    let docSync: DecisionDocSyncResult | undefined;
+    let docRefusal: string | undefined;
+    if (flags['sync-doc'] === true) {
+      if (verification && !verification.ok) {
+        docRefusal = `refusing to sync an unverified decision log: ${verification.failures.length} of ${summaries.length} receipt(s) invalid`;
+      } else {
+        const apply = flags.apply === true;
+        const container = buildDecisionDocContainer({
+          ...(typeof flags.project === 'string' ? { projectId: flags.project } : {}),
+          ...(typeof flags.team === 'string' ? { teamId: flags.team } : {}),
+          ...(typeof flags.issue === 'string' ? { issueId: flags.issue } : {}),
+        });
+        const client = apply
+          ? createLinearDocumentClient({
+              apiKey: process.env.DIRGHA_LINEAR_API_KEY || process.env.LINEAR_API_KEY,
+              accessToken: process.env.DIRGHA_LINEAR_ACCESS_TOKEN,
+            })
+          : undefined;
+        docSync = await syncDecisionDoc({
+          summaries,
+          ...(client ? { client } : {}),
+          ...(typeof flags['doc-title'] === 'string' ? { title: flags['doc-title'] } : {}),
+          ...(typeof flags['doc-id'] === 'string' ? { documentId: flags['doc-id'] } : {}),
+          ...(container ? { container } : {}),
+          apply,
+        });
+      }
+    }
     if (flags.json) {
-      stdout.write(`${JSON.stringify({ decisions: summaries, ...(verification ? { verification } : {}) }, null, 2)}\n`);
+      stdout.write(
+        `${JSON.stringify(
+          {
+            decisions: summaries,
+            ...(verification ? { verification } : {}),
+            ...(docSync ? { docSync } : {}),
+            ...(docRefusal ? { docSyncError: docRefusal } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
     } else {
       if (summaries.length === 0) stdout.write('No work decisions recorded.\n');
       for (const summary of summaries) {
@@ -1397,8 +1455,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             : `Verification failed: ${verification.failures.length} of ${summaries.length} receipt(s) invalid.\n`,
         );
       }
+      if (docRefusal) stderr.write(`${docRefusal}\n`);
+      if (docSync) {
+        const target = docSync.document_id ? ` (${docSync.document_id})` : '';
+        stdout.write(`Decision document: ${docSync.action} '${docSync.title}'${target} — ${docSync.reason}\n`);
+        if (docSync.dry_run) stdout.write('Dry run: nothing sent to Linear; pass --apply to sync.\n');
+        else if (docSync.applied) stdout.write(`Synced Linear document '${docSync.title}' (${docSync.action}).\n`);
+      }
     }
-    return verification && !verification.ok ? 1 : 0;
+    return (verification && !verification.ok) || docRefusal ? 1 : 0;
   }
 
   function runProviders(flags: Record<string, string | boolean>): number {
@@ -1431,6 +1496,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         source: 'github',
         configured: Boolean(process.env.DIRGHA_WORK_REPO ?? process.env.GITHUB_REPO),
         detail: '--repo owner/name or DIRGHA_WORK_REPO',
+      },
+      {
+        source: 'gitlab',
+        configured: Boolean(
+          process.env.GITLAB_PROJECT &&
+            (process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN),
+        ),
+        detail: '--repo group/project (or GITLAB_PROJECT) and GITLAB_TOKEN (or DIRGHA_GITLAB_TOKEN)',
       },
     ];
     if (flags.json) stdout.write(`${JSON.stringify({ providers }, null, 2)}\n`);
