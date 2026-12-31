@@ -35,6 +35,7 @@ import { hostExecTool } from "./host-exec.js";
 import { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
 import { webFetchTool } from "./webfetch.js";
 import { webSearchTool } from "./websearch.js";
+import { createAskUserTool } from "./ask-user.js";
 
 import { agentServerTool } from "./agent-server.js";
 import { gpuComputeTool } from "./gpu-compute.js";
@@ -42,6 +43,7 @@ import { imageGenerateTool, videoGenerateTool, audioGenerateTool, speechToTextTo
 
 export { createMultimodalTool } from "./multimodal.js";
 export { hostExecTool } from "./host-exec.js";
+export { createAskUserTool } from "./ask-user.js";
 
 export { createCronTool } from "./cron.js";
 export { createCheckpointTool } from "./checkpoint.js";
@@ -63,6 +65,7 @@ export {
 } from "./task-manager.js";
 const cronTool = createCronTool();
 const checkpointTool = createCheckpointTool();
+const askUserTool = createAskUserTool();
 
 export * from "./registry.js";
 export * from "./permission.js";
@@ -121,6 +124,7 @@ export const builtInTools: Tool[] = [
   taskListTool,
   taskDeleteTool,
   taskSummaryTool,
+  askUserTool,
 ];
 
 export {
