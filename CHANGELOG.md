@@ -55,6 +55,8 @@
 - **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
   is now in the coverage gate with thresholds set just under the measured
   baseline, so a regression in receipt signing or chain verification fails CI.
+- **Desktop conversation rewind-to-message (Trae parity DE-13).** `thread/fork` now accepts an optional `fromMessageIndex`, so a fork can keep only the first N messages of the source thread. The Checkpoints panel adds a **Rewind** action that restores the checkpoint (files) and forks the thread at that checkpoint's message boundary, then reports the new thread. Tests: `app_server/test_thread_rewind.py`, `desktop/src/features/inspector/conversation-rewind.test.tsx`.
+
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
