@@ -14,6 +14,13 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
+  A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
+  or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
+  errors keep their own message, a non-EventEmitter server return is reported as a boot failure
+  instead of a silent exit 0, and the post-listen `/v1/health` probe turns 401/403 into
+  authentication guidance and 5xx into provider-config guidance with credential-shaped text
+  redacted. Tests: the gateway cases in `bin/dirgha.test.mjs`.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
