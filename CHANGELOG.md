@@ -641,6 +641,11 @@
   button is disabled and the hint reads "Connect a model to send." instead of
   sending a Turn that fails server-side on first run. While the connection
   list is still loading the previous behaviour is kept.
+- **Desktop no longer shows raw pipe errno text for a stopped local service.**
+  `serviceErrorText` (`desktop/src/app/errorText.ts`) rewrites "The pipe is
+  being closed (os error 232)" style app-server bridge errors into a sentence
+  with a next step ("Restart the service … Settings → General →
+  Diagnostics"). Used by the runtime notice and the model picker error text.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
