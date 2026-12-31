@@ -107,6 +107,15 @@ const VALUE_FLAGS = new Set<string>([
   // dirgha db migrate sqlite→postgres: source store and target connection.
   "sqlite",
   "postgres-url",
+  // dirgha swarm: DAG control-plane state, run options and verify target.
+  "state-dir",
+  "root",
+  "adapter",
+  "workers",
+  "workdir",
+  "ttl-s",
+  "timeout-s",
+  "dir",
   // dirgha automations: schedule, timezone and overlap/missed policies.
   "schedule",
   "timezone",

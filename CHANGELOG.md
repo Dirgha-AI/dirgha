@@ -22,6 +22,40 @@
   remains the system of record for native project updates. Tests:
   `src/work/__tests__/project-updates.test.ts` and
   `src/cli/subcommands/__tests__/work-project-updates.test.ts`.
+- **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
+  The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
+  validation and wave planning, shared-host runtime, run-store status and
+  offline attempt-receipt verification through
+  `dag_ctl --state-dir <dir> --json swarm ...`, keeping the backend's error
+  codes and validation details (`validation_error`, `budget_exceeded`,
+  `export_verify_failed`) and failing closed on non-JSON output. State resolves
+  from `--state-dir`, `DIRGHA_DAG_STATE_DIR`, then `.dirgha/swarm`;
+  `DIRGHA_DAG_BIN` selects an installed `dag` executable instead of
+  `python3 -m dag_ctl`. Docs: `docs/SWARM.md`; tests:
+  `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
+  output and error paths, plus live Python validate/plan when pyyaml and
+  jsonschema are present).
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  switchover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
+- **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
+  Reads `dirgha.receipt/v1` receipts and computes per-service availability,
+  nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
+  configurable window, with published SLI definitions and targets (0.999
+  availability, 1000 ms p95, 30-day window). A `--status-out` file feeds
+  `scripts/status-page.mjs` so the dashboard reads measured data. Missing data
+  is `unknown`, never 1.0 or zero latency; malformed receipts are counted and
+  skipped. Tests: `scripts/__tests__/slo-from-receipts.test.mjs` (seeded
+  receipts, breach, no-data, malformed, CLI and status-page render), wired
+  into `npm run test:ops`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
