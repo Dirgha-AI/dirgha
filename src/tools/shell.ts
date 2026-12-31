@@ -47,6 +47,57 @@ interface Input {
   timeoutMs?: number;
   /** Stream output chunks via onProgress as they arrive (default: false). */
   streamOutput?: boolean;
+  /** Explicit extra environment variables for this command only. */
+  env?: Record<string, string>;
+}
+
+/** Comma/whitespace-separated host env names to pass through to shell commands. */
+export const SHELL_ENV_ALLOWLIST_ENV = "DIRGHA_SHELL_ENV_ALLOW";
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Resolve the environment for one shell command. Starts with the scrubbed
+ * base env, then adds only explicitly named host variables from
+ * DIRGHA_SHELL_ENV_ALLOW and any per-call `env` map. The host environment is
+ * never forwarded wholesale by default.
+ */
+export function resolveShellEnv(
+  baseEnv: Record<string, string>,
+  perCallEnv?: unknown,
+  hostEnv: NodeJS.ProcessEnv = process.env,
+): { env: Record<string, string> } | { error: string } {
+  const env: Record<string, string> = { ...baseEnv };
+  const allow = hostEnv[SHELL_ENV_ALLOWLIST_ENV];
+  if (allow) {
+    for (const name of allow.split(/[\s,]+/).filter(Boolean)) {
+      if (!ENV_NAME_RE.test(name)) {
+        return {
+          error: `${SHELL_ENV_ALLOWLIST_ENV} contains an invalid variable name`,
+        };
+      }
+      const value = hostEnv[name];
+      if (value !== undefined) env[name] = value;
+    }
+  }
+  if (perCallEnv !== undefined) {
+    if (
+      perCallEnv === null ||
+      typeof perCallEnv !== "object" ||
+      Array.isArray(perCallEnv)
+    ) {
+      return { error: "env must be an object mapping names to strings" };
+    }
+    for (const [name, value] of Object.entries(perCallEnv)) {
+      if (!ENV_NAME_RE.test(name)) {
+        return { error: `env contains an invalid variable name: ${name}` };
+      }
+      if (typeof value !== "string") {
+        return { error: `env value for ${name} must be a string` };
+      }
+      env[name] = value;
+    }
+  }
+  return { env };
 }
 
 /** Cached PowerShell executable detection (probed async at first use). */
@@ -292,6 +343,16 @@ export const shellTool: Tool = {
           "Accumulated output is still returned in the final result. " +
           "Default: false.",
       },
+      env: {
+        type: "object",
+        description:
+          "Extra environment variables for this command only, as name/value " +
+          "strings. The host environment is never forwarded wholesale. To pass " +
+          `host variables through, list their names in the ${SHELL_ENV_ALLOWLIST_ENV} ` +
+          "environment variable (comma or whitespace separated) of the Dirgha " +
+          "process; only those names are copied.",
+        additionalProperties: { type: "string" },
+      },
     },
     required: ["command"],
   },
@@ -312,6 +373,12 @@ export const shellTool: Tool = {
     }
     const timeoutMs = resolvedTimeout.timeoutMs;
     const streamOutput = input.streamOutput ?? false;
+
+    const resolvedEnv = resolveShellEnv(ctx.env, input.env);
+    if ("error" in resolvedEnv) {
+      return { content: resolvedEnv.error, isError: true };
+    }
+    const commandEnv = resolvedEnv.env;
 
     let effectiveCommand = input.command;
     let pythonFallback = false;
@@ -353,7 +420,7 @@ export const shellTool: Tool = {
           ? ctx.secretBroker.resolveReport(ctx.sessionId, ctx.invocationId ?? "")
           : undefined;
         const env = buildSandboxEnv({
-          baseEnv: ctx.env,
+          baseEnv: commandEnv,
           broker: ctx.secretBroker,
           sessionId: ctx.sessionId,
           invocationId: ctx.invocationId,
@@ -456,7 +523,7 @@ export const shellTool: Tool = {
           // the child sees exactly the scrubbed base env. The direct-spawn
           // path below intentionally never consults the broker.
           env: buildSandboxEnv({
-            baseEnv: ctx.env,
+            baseEnv: commandEnv,
             broker: ctx.secretBroker,
             sessionId: ctx.sessionId,
             invocationId: ctx.invocationId,
@@ -529,14 +596,14 @@ export const shellTool: Tool = {
             const shell = await resolveWindowsShell();
             return spawn(shell.cmd, shell.args(command), {
               cwd,
-              env: ctx.env,
+              env: commandEnv,
               stdio: ["pipe", "pipe", "pipe"],
               windowsHide: true,
             });
           })()
         : spawn("/bin/sh", ["-c", command], {
             cwd,
-            env: ctx.env,
+            env: commandEnv,
             stdio: ["pipe", "pipe", "pipe"],
             detached: true, // own process group — kill(-pgid) reaches piped descendants
           });
