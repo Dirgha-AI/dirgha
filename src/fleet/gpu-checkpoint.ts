@@ -66,25 +66,31 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
   let loss = true;
   if (receipts.length === 0) return { ok: false, errors: ["empty receipt chain"], attempts: 0, head: null, continuity: { steps: false, loss: false, links: false } };
   const runId = receipts[0].run_id;
+  const statuses = new Set(["completed", "interrupted", "failed"]);
+  const baselineBefore = (index: number): CheckpointRecord | null => {
+    for (let k = index - 1; k >= 0; k--) {
+      if (receipts[k].checkpoints.length > 0) return receipts[k].checkpoints[receipts[k].checkpoints.length - 1];
+    }
+    return null;
+  };
   let prior: AttemptReceipt | null = null;
   for (let i = 0; i < receipts.length; i++) {
     const r = receipts[i];
     const { receipt_sha256, ...body } = r;
+    if (r.schema !== GPU_ATTEMPT_RECEIPT_SCHEMA) errors.push(`attempt ${r.attempt}: unknown receipt schema ${String(r.schema)}`);
+    if (!statuses.has(r.status)) errors.push(`attempt ${r.attempt}: unknown receipt status ${String(r.status)}`);
     if (receiptHash(body) !== receipt_sha256) errors.push(`attempt ${r.attempt}: receipt hash mismatch`);
     if (r.attempt !== i + 1) errors.push(`attempt ${r.attempt}: expected attempt ${i + 1}`);
     if (r.run_id !== runId) { links = false; errors.push(`attempt ${r.attempt}: run id ${r.run_id} does not match ${runId}`); }
+    // The baseline is the latest checkpoint anywhere before this attempt: an
+    // attempt interrupted between checkpoints inherits the older checkpoint.
+    const baseline = prior === null ? null : baselineBefore(i);
     if (prior === null) {
       if (r.parent_receipt_sha256 !== null) { links = false; errors.push("first attempt must not have a parent receipt"); }
       if (r.resumed_from !== null) { links = false; errors.push("first attempt must not resume from a checkpoint"); }
     } else {
       if (r.parent_receipt_sha256 !== prior.receipt_sha256) { links = false; errors.push(`attempt ${r.attempt}: parent receipt does not link to attempt ${prior.attempt}`); }
       if (prior.status === "completed") { links = false; errors.push(`attempt ${r.attempt}: resumes after attempt ${prior.attempt} already completed`); }
-      // The baseline is the latest checkpoint anywhere before this attempt: an
-      // attempt interrupted between checkpoints inherits the older checkpoint.
-      let baseline: CheckpointRecord | null = null;
-      for (let k = i - 1; k >= 0 && baseline === null; k--) {
-        if (receipts[k].checkpoints.length > 0) baseline = receipts[k].checkpoints[receipts[k].checkpoints.length - 1];
-      }
       if (!r.resumed_from) {
         links = false; steps = false; loss = false;
         errors.push(`attempt ${r.attempt}: missing resumed_from`);
@@ -100,6 +106,8 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
         }
         if (r.last_step === null) {
           steps = false; errors.push(`attempt ${r.attempt}: resumed attempt records no last step`);
+        } else if (baseline && r.last_step < baseline.step) {
+          steps = false; errors.push(`attempt ${r.attempt}: last step ${r.last_step} is before the restored checkpoint step ${baseline.step}`);
         }
         if (r.first_step === null) {
           if (baseline && r.last_step !== null && r.last_step !== baseline.step) {
@@ -113,15 +121,18 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
         }
       }
     }
+    if (r.first_step !== null && r.last_step !== null && r.last_step < r.first_step) {
+      steps = false; errors.push(`attempt ${r.attempt}: last step ${r.last_step} is before the first step ${r.first_step}`);
+    }
     if (r.checkpoints.length > 0) {
       for (let j = 1; j < r.checkpoints.length; j++) {
         if (r.checkpoints[j].step <= r.checkpoints[j - 1].step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint steps are not increasing`); }
       }
-      const lastCkpt = r.checkpoints[r.checkpoints.length - 1];
-      if (r.last_step === null || lastCkpt.step > r.last_step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint past the last recorded step`); }
-    }
-    if (prior && prior.last_step !== null && r.last_step !== null && r.last_step < prior.last_step) {
-      steps = false; errors.push(`attempt ${r.attempt}: step went backwards`);
+      for (const ckpt of r.checkpoints) {
+        if (r.first_step !== null && ckpt.step < r.first_step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint step ${ckpt.step} is before the first recorded step ${r.first_step}`); }
+        if (baseline && ckpt.step <= baseline.step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint step ${ckpt.step} is not past the restored checkpoint step ${baseline.step}`); }
+        if (r.last_step === null || ckpt.step > r.last_step) { steps = false; errors.push(`attempt ${r.attempt}: checkpoint step ${ckpt.step} is past the last recorded step ${String(r.last_step)}`); }
+      }
     }
     prior = r;
   }

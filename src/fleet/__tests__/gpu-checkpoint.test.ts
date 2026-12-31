@@ -92,4 +92,28 @@ describe("gpu checkpoint receipt chain", () => {
     const afterDone = receipt(2, completed.receipt_sha256, resumedFrom);
     expect(verifyAttemptChain([completed, afterDone]).continuity.links).toBe(false);
   });
+
+  it("accepts a resume whose last step is below the prior attempt's uncheckpointed tail", () => {
+    const first = receipt(1, null, null, { last_step: 14, last_loss: 9 });
+    const resumedFrom = { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 };
+    const second = receipt(2, first.receipt_sha256, resumedFrom, { first_step: 3, last_step: 12, checkpoints: [{ step: 4, loss: 9, file: "checkpoint-4.json", sha256: "sha256:" + "b".repeat(64) }] });
+    expect(verifyAttemptChain([first, second])).toMatchObject({ ok: true, continuity: { steps: true, loss: true, links: true } });
+  });
+
+  it("rejects checkpoints outside the recorded step bounds and unknown receipt fields", () => {
+    const first = receipt(1, null, null);
+    const resumedFrom = { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 };
+    const earlyCkpt = receipt(2, first.receipt_sha256, resumedFrom, { first_step: 3, last_step: 6, checkpoints: [{ step: 2, loss: 9, file: "checkpoint-2.json", sha256: "sha256:" + "b".repeat(64) }] });
+    expect(verifyAttemptChain([first, earlyCkpt]).continuity.steps).toBe(false);
+    const pastLast = receipt(2, first.receipt_sha256, resumedFrom, { first_step: 3, last_step: 3, checkpoints: [{ step: 4, loss: 9, file: "checkpoint-4.json", sha256: "sha256:" + "b".repeat(64) }] });
+    expect(verifyAttemptChain([first, pastLast]).continuity.steps).toBe(false);
+    const firstCkptBeforeFirstStep = receipt(1, null, null, { first_step: 5, last_step: 6, checkpoints: [{ step: 3, loss: 9, file: "checkpoint-3.json", sha256: "sha256:" + "a".repeat(64) }] });
+    expect(verifyAttemptChain([firstCkptBeforeFirstStep]).continuity.steps).toBe(false);
+    const lastBeforeFirst = receipt(1, null, null, { first_step: 5, last_step: 4, checkpoints: [] });
+    expect(verifyAttemptChain([lastBeforeFirst]).continuity.steps).toBe(false);
+    const badSchema = receipt(1, null, null, { schema: "dirgha.gpu.attempt-receipt/v0" as AttemptReceipt["schema"] });
+    expect(verifyAttemptChain([badSchema]).ok).toBe(false);
+    const badStatus = receipt(1, null, null, { status: "unknown" as AttemptReceipt["status"] });
+    expect(verifyAttemptChain([badStatus]).ok).toBe(false);
+  });
 });
