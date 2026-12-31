@@ -184,6 +184,7 @@ function buildSteps(files: DiffFile[]): ReviewStep[] {
       steps.push({
         index: steps.length + 1,
         file: file.path,
+        ...(file.oldPath !== file.newPath ? { oldFile: file.oldPath } : {}),
         hunk: hunk.index,
         header: hunk.header,
         newStart: hunk.newStart,
@@ -290,6 +291,8 @@ export interface CollectReviewDiffOptions {
 export async function collectReviewDiff(options: CollectReviewDiffOptions): Promise<{
   base: string;
   head: string;
+  /** Immutable commit resolved before collecting the diff, for provenance. */
+  headSha: string;
   diffText: string;
 }> {
   const { gitRunner, cwd, base } = options;
@@ -300,9 +303,20 @@ export async function collectReviewDiff(options: CollectReviewDiffOptions): Prom
   if (!head) {
     throw new ReviewAnnotationError('Cannot review a detached HEAD; pass --head=<branch>.');
   }
+  const headSha = assertOk(
+    await gitRunner('git', ['rev-parse', '--verify', '--end-of-options', `${head}^{commit}`], { cwd }),
+    `git rev-parse ${head}^{commit}`,
+  ).stdout.trim();
+  if (!/^[0-9a-f]{40}$/i.test(headSha)) {
+    throw new ReviewAnnotationError(`Could not resolve review head '${head}' to a full commit SHA.`);
+  }
   const result = assertOk(
-    await gitRunner('git', ['diff', '--no-color', '--unified=3', `${base}...${head}`], { cwd }),
-    `git diff ${base}...${head}`,
+    await gitRunner(
+      'git',
+      ['diff', '--no-color', '--unified=3', '--end-of-options', `${base}...${headSha}`],
+      { cwd },
+    ),
+    `git diff ${base}...${headSha}`,
   );
-  return { base, head, diffText: result.stdout };
+  return { base, head, headSha, diffText: result.stdout };
 }

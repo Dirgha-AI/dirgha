@@ -118,6 +118,8 @@ export interface ReviewFinding extends Required<Omit<FindingInput, 'side' | 'sou
 export interface ReviewStep {
   index: number;
   file: string;
+  /** Old path when this hunk belongs to a renamed file; needed for LEFT comments. */
+  oldFile?: string;
   hunk: number;
   header: string;
   newStart: number;

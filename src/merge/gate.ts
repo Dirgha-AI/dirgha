@@ -203,14 +203,52 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
     );
   }
 
-  // 7. Approvals bound to the exact head SHA.
-  const approvals = input.reviews.filter(
+  // COMMENTED/PENDING do not withdraw a submitted decision. Ignore DISMISSED
+  // in the active-review fold: GitHub mutates the dismissed review itself, and
+  // this compact representation has no review id to distinguish it from other
+  // decisions by the same author. A lone dismissed change request therefore
+  // leaves no outstanding CHANGES_REQUESTED; ambiguous mixed histories fail
+  // closed until a later exact-head approval.
+  const latestByReviewer = new Map<string, PrReview>();
+  const requestedByReviewer = new Map<string, string>();
+  const staleReapprovals = new Map<string, string>();
+  for (const review of input.reviews) {
+    const key = review.author.trim().toLowerCase();
+    if (review.state === 'CHANGES_REQUESTED') {
+      requestedByReviewer.set(key, review.author);
+      staleReapprovals.delete(key);
+    } else if (review.state === 'APPROVED' && requestedByReviewer.has(key)) {
+      if (review.commitId?.toLowerCase() === input.headSha.toLowerCase()) staleReapprovals.delete(key);
+      else staleReapprovals.set(key, review.author);
+    }
+    if (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED') {
+      latestByReviewer.set(key, review);
+    }
+  }
+  const latestDecisions = [...latestByReviewer.values()];
+  const changeRequests = latestDecisions.filter((review) => review.state === 'CHANGES_REQUESTED');
+  if (changeRequests.length > 0 || staleReapprovals.size > 0) {
+    const requests = changeRequests.length > 0
+      ? `outstanding changes requested by ${changeRequests.map((review) => review.author).sort().join(', ')}`
+      : '';
+    const stale = staleReapprovals.size > 0
+      ? `re-approval not bound to head from ${[...staleReapprovals.values()].sort().join(', ')}`
+      : '';
+    push(
+      'no_outstanding_change_requests',
+      'fail',
+      `${[requests, stale].filter(Boolean).join('; ')}; resolve with a later exact-head approval or dismissal`,
+    );
+  } else {
+    push('no_outstanding_change_requests', 'pass', 'no outstanding changes-requested review');
+  }
+  const approvals = latestDecisions.filter(
     (review) =>
       review.state === 'APPROVED' &&
       typeof review.commitId === 'string' &&
       review.commitId.toLowerCase() === input.headSha.toLowerCase(),
   );
-  const staleApprovals = input.reviews.filter(
+  const staleApprovals = latestDecisions.filter(
     (review) =>
       review.state === 'APPROVED' &&
       (!review.commitId || review.commitId.toLowerCase() !== input.headSha.toLowerCase()),

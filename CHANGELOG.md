@@ -64,6 +64,8 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **Native PR reviews and approvals (`dirgha pr review --inline`, `--approve`, and `--request-changes`).**
+  Atomically submits anchored RIGHT/LEFT comments and an optional decision, with exact-head provenance, declared agent attribution, optional signed receipts, and no-network dry runs. `dirgha pr merge` delegates to the existing head-matched, dry-run-by-default merge gate; outstanding change requests block even with zero required approvals. Docs: `docs/pr-stack-review.md`. Tests: `src/pr/__tests__/review-submit.test.ts`, `src/cli/subcommands/__tests__/pr-review-submit.test.ts` and merge-gate regressions.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

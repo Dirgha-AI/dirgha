@@ -62,8 +62,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   "fixture",
   "keep-worktree",
   "apply",
-  // PR loop switches: posting and pre-approval.
+  // PR loop switches: posting, formal review decisions and pre-approval.
   "post",
+  "inline",
+  "request-changes",
   "yes",
   "no-post",
   // Work board / agent switches (SANC-373).

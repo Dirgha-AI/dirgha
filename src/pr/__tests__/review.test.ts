@@ -168,11 +168,13 @@ describe('review artifact', () => {
 });
 
 describe('collectReviewDiff', () => {
-  it('uses the three-dot diff and resolves the current branch', async () => {
+  it('uses the three-dot diff and resolves the current branch to an immutable commit', async () => {
     const calls: string[][] = [];
+    const headSha = 'a'.repeat(40);
     const runner: CommandRunner = async (command, args): Promise<CommandResult> => {
       calls.push([command, ...args]);
       if (args[0] === 'branch') return { stdout: 'feat/x\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-parse') return { stdout: `${headSha}\n`, stderr: '', exitCode: 0 };
       return { stdout: SAMPLE_DIFF, stderr: '', exitCode: 0 };
     };
     const result = await collectReviewDiff({
@@ -180,10 +182,37 @@ describe('collectReviewDiff', () => {
       cwd: '/repo',
       base: 'main',
     });
-    expect(result).toMatchObject({ base: 'main', head: 'feat/x', diffText: SAMPLE_DIFF });
+    expect(result).toMatchObject({ base: 'main', head: 'feat/x', headSha, diffText: SAMPLE_DIFF });
     expect(calls).toEqual([
       ['git', 'branch', '--show-current'],
-      ['git', 'diff', '--no-color', '--unified=3', 'main...feat/x'],
+      ['git', 'rev-parse', '--verify', '--end-of-options', 'feat/x^{commit}'],
+      ['git', 'diff', '--no-color', '--unified=3', '--end-of-options', `main...${headSha}`],
     ]);
+  });
+
+  it('resolves an explicitly named head without reading the checked-out branch', async () => {
+    const headSha = 'b'.repeat(40);
+    let diffRange = '';
+    const runner: CommandRunner = async (_command, args): Promise<CommandResult> => {
+      if (args[0] === 'branch') throw new Error('Unexpected branch lookup');
+      if (args[0] === 'rev-parse') {
+        expect(args).toEqual(['rev-parse', '--verify', '--end-of-options', 'old-topic^{commit}']);
+        return { stdout: `${headSha}\n`, stderr: '', exitCode: 0 };
+      }
+      diffRange = args.at(-1)!;
+      return { stdout: SAMPLE_DIFF, stderr: '', exitCode: 0 };
+    };
+    const result = await collectReviewDiff({ gitRunner: runner, cwd: '/repo', base: 'main', head: 'old-topic' });
+    expect(result.headSha).toBe(headSha);
+    expect(diffRange).toBe(`main...${headSha}`);
+  });
+
+  it('fails closed when the reviewed head cannot be resolved to a full commit', async () => {
+    const runner: CommandRunner = async (): Promise<CommandResult> => ({
+      stdout: 'not-a-commit\n', stderr: '', exitCode: 0,
+    });
+    await expect(collectReviewDiff({
+      gitRunner: runner, cwd: '/repo', base: 'main', head: 'topic',
+    })).rejects.toThrow(/full commit SHA/);
   });
 });
