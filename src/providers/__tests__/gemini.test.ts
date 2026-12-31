@@ -77,14 +77,18 @@ describe("GeminiProvider construction", () => {
       model: "gemini-2.5-flash",
       messages: [],
     });
-    expect(fromGemini.url).toContain("key=gemini-env-key");
+    const header = (init: RequestInit) =>
+      (init.headers as Record<string, string>)["x-goog-api-key"];
+    expect(header(fromGemini.init)).toBe("gemini-env-key");
+    expect(fromGemini.url).not.toContain("gemini-env-key");
 
     vi.stubEnv("GEMINI_API_KEY", undefined);
     const fromGoogle = await send(new GeminiProvider({}), {
       model: "gemini-2.5-flash",
       messages: [],
     });
-    expect(fromGoogle.url).toContain("key=google-env-key");
+    expect(header(fromGoogle.init)).toBe("google-env-key");
+    expect(fromGoogle.url).not.toContain("google-env-key");
   });
 
   it("lets an explicit apiKey override the environment", async () => {
@@ -93,21 +97,23 @@ describe("GeminiProvider construction", () => {
       model: "gemini-2.5-flash",
       messages: [],
     });
-    expect(sent.url).toContain("key=sk-test");
+    expect((sent.init.headers as Record<string, string>)["x-goog-api-key"]).toBe("sk-test");
+    expect(sent.url).not.toContain("sk-test");
     expect(sent.url).not.toContain("gemini-env-key");
   });
 });
 
 describe("GeminiProvider request shape", () => {
-  it("targets streamGenerateContent with alt=sse, the key in the URL and no Authorization header", async () => {
+  it("targets streamGenerateContent with alt=sse, the key in the x-goog-api-key header and no Authorization header", async () => {
     const sent = await send(new GeminiProvider({ apiKey: "sk-test" }), baseReq);
     expect(sent.url).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=sk-test",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
     );
     expect(sent.init.method).toBe("POST");
     expect(sent.init.headers).toEqual({
-      "Content-Type": "application/json",
       Accept: "text/event-stream",
+      "Content-Type": "application/json",
+      "x-goog-api-key": "sk-test",
     });
     expect(sent.body).toEqual({
       contents: [{ role: "user", parts: [{ text: "hi" }] }],
@@ -122,7 +128,7 @@ describe("GeminiProvider request shape", () => {
     for (const modelId of ["google/gemini-2.5-flash", "gemini/gemini-2.5-flash", "gemini-2.5-flash"]) {
       const sent = await send(base, { ...baseReq, model: modelId });
       expect(sent.url).toBe(
-        "https://gemini.example/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=sk-test",
+        "https://gemini.example/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
       );
     }
   });
@@ -357,6 +363,20 @@ describe("GeminiProvider error paths", () => {
     expect(e.provider).toBe("gemini");
     expect(e.retryable).toBe(true);
     expect(e.message).toContain("Network error: fetch failed");
+  });
+
+  it("never puts the API key into a network error message", async () => {
+    const key = "AIzaSySyntheticKeyForTests-0123456789";
+    const providerWithKey = new GeminiProvider({ apiKey: key });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("fetch failed")));
+    const err = await collect(providerWithKey.stream(baseReq)).catch((e: unknown) => e);
+    const message = (err as ProviderError).message;
+    expect(message).toContain("check your internet connection");
+    expect(message).not.toContain(key);
+    expect(message).not.toContain("key=");
+    expect(message).toContain(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+    );
   });
 
   it("throws 'Empty response body' when the response has no stream", async () => {

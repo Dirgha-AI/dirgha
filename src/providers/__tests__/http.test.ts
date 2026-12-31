@@ -306,3 +306,59 @@ describe("streamSSE", () => {
     expect(payloads).toEqual(["chunk-0", "chunk-1", "chunk-2", "chunk-3"]);
   });
 });
+
+describe("credential redaction in network errors", () => {
+  const key = "AIzaSySyntheticKeyForTests-0123456789";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=${key}`;
+  const target =
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse";
+
+  it("keeps the key out of the streamSSE network error and its target", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("fetch failed")));
+    const err = await collect(
+      streamSSE({ url, apiKey: key, auth: "none", body: {}, providerName: "gemini" }),
+    ).catch((e: unknown) => e);
+    const message = (err as ProviderError).message;
+    expect(message).toContain("Network error: fetch failed");
+    expect(message).toContain(`target: ${target}`);
+    expect(message).not.toContain(key);
+    expect(message).not.toContain("key=");
+  });
+
+  it("keeps the key out of a postJSON network error and its target", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("fetch failed")));
+    const err = await postJSON({
+      url,
+      apiKey: key,
+      auth: "none",
+      body: {},
+      providerName: "gemini",
+    }).catch((e: unknown) => e);
+    const message = (err as ProviderError).message;
+    expect(message).toContain(`target: ${target}`);
+    expect(message).not.toContain(key);
+    expect(message).not.toContain("key=");
+  });
+
+  it("redacts the key and userinfo from a transport error that quotes the URL", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(
+        new TypeError(`connect failed for https://user:${key}@api.example/v1?key=${key}&alt=sse`),
+      ),
+    );
+    const err = await collect(
+      streamSSE({
+        url: `https://user:${key}@api.example/v1?key=${key}&alt=sse`,
+        apiKey: key,
+        auth: "none",
+        body: {},
+        providerName: "example",
+      }),
+    ).catch((e: unknown) => e);
+    const message = (err as ProviderError).message;
+    expect(message).not.toContain(key);
+    expect(message).not.toContain("user:");
+    expect(message).not.toContain("key=");
+  });
+});
