@@ -14,6 +14,16 @@
 ## [Unreleased]
 
 ### Added
+- **High-availability reference topology design (`docs/operations/HA-TOPOLOGY.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with synchronous standby and asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  failover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
