@@ -171,7 +171,7 @@ describe("host_exec", () => {
     expect(body.host_id).toBe(f.hostId);
     expect(body.containment).toBe("none");
     expect(body.stdout).toBe("from-the-host\n");
-    expect(String(body.verify_with)).toContain("dirgha evidence verify --receipt");
+    expect(String(body.verify_with)).toContain("dirgha-hostd verify-ledger --ledger");
   });
 
   it("refuses to act when the operator key is not registered with the host", async () => {
