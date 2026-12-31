@@ -541,6 +541,11 @@
   `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
   `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
   rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
+- **Desktop no longer shows raw pipe errno text for a stopped local service.**
+  `serviceErrorText` (`desktop/src/app/errorText.ts`) rewrites "The pipe is
+  being closed (os error 232)" style app-server bridge errors into a sentence
+  with a next step ("Restart the service … Settings → General →
+  Diagnostics"). Used by the runtime notice and the model picker error text.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
