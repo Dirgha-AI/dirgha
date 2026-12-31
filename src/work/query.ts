@@ -8,7 +8,6 @@
  */
 
 import {
-  WorkItemError,
   type WorkItem,
   type WorkItemFilter,
   type WorkItemListOptions,
