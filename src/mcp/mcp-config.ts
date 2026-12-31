@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isProjectPathTrusted } from '../cli/config.js';
 
 const MCP_CONFIG_PATH = join(homedir(), '.dirgha', 'mcp.json');
 
@@ -126,10 +127,15 @@ export async function loadProjectMcpServers(
   const result: Record<string, McpServerEntry> = {};
   let dir = resolve(startDir);
   for (let i = 0; i < 6; i++) {
-    for (const rel of ['.mcp.json', join('.cursor', 'mcp.json')]) {
-      const entries = await readProjectConfigFile(join(dir, rel));
-      for (const [name, entry] of Object.entries(entries)) {
-        if (!(name in result)) result[name] = entry;
+    // Project MCP configs run commands from the checkout: they are read only
+    // for a project the user has explicitly trusted (the same trust store
+    // that gates `.dirgha/config.json` mcpServers). Default-deny.
+    if (isProjectPathTrusted(dir)) {
+      for (const rel of ['.mcp.json', join('.cursor', 'mcp.json')]) {
+        const entries = await readProjectConfigFile(join(dir, rel));
+        for (const [name, entry] of Object.entries(entries)) {
+          if (!(name in result)) result[name] = entry;
+        }
       }
     }
     const parent = dirname(dir);

@@ -4,8 +4,8 @@
  */
 
 import { readFile, readlink } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
@@ -399,12 +399,16 @@ export const DEFAULT_CONFIG: DirghaConfig = {
 
 // ── Trust store for project-level config ──────────────────────────────
 
-const TRUST_STORE_PATH = join(homedir(), ".dirgha", "trusted-projects.json");
+function trustStorePath(): string {
+  // Resolved per call: a test fixture or subprocess may redirect HOME after
+  // this module is first imported.
+  return join(homedir(), ".dirgha", "trusted-projects.json");
+}
 
 function readTrustStore(): Set<string> {
   try {
-    if (!existsSync(TRUST_STORE_PATH)) return new Set();
-    const raw = JSON.parse(readFileSync(TRUST_STORE_PATH, "utf8"));
+    if (!existsSync(trustStorePath())) return new Set();
+    const raw = JSON.parse(readFileSync(trustStorePath(), "utf8"));
     if (Array.isArray(raw)) return new Set(raw.map(String));
     return new Set();
   } catch {
@@ -412,12 +416,35 @@ function readTrustStore(): Set<string> {
   }
 }
 
+/** The trust-store key for a directory: the symlink target when it is one. */
+function projectTrustKey(dir: string): string {
+  try {
+    return readlinkSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** Whether a directory is a trusted project root or lies inside one. */
+export function isProjectPathTrusted(dir: string): boolean {
+  const trusted = readTrustStore();
+  if (trusted.size === 0) return false;
+  let current = projectTrustKey(dir);
+  for (let i = 0; i < 64; i++) {
+    if (trusted.has(current)) return true;
+    const parent = dirname(current);
+    if (!parent || parent === current) return false;
+    current = parent;
+  }
+  return false;
+}
+
 function writeTrustStore(roots: Set<string>): void {
   try {
     const dir = join(homedir(), ".dirgha");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     writeFileSync(
-      TRUST_STORE_PATH,
+      trustStorePath(),
       JSON.stringify([...roots], null, 2),
       "utf8",
     );

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runHeadless } from "../headless-run.js";
+import { trustProject } from "../../__tests__/fixtures/project-trust.js";
 import { DEFAULT_CONFIG, type DirghaConfig } from "../config.js";
 import { askSubcommand } from "../subcommands/ask.js";
 import { resolveConfiguredMcpSpecs, loadHeadlessMcpTools } from "../headless-mcp.js";
@@ -46,6 +47,7 @@ function tempDir(prefix = "dirgha-headless-mcp-"): string {
 }
 
 function writeProjectMcp(cwd: string, logPath: string): void {
+  trustProject(cwd);
   writeFileSync(
     join(cwd, ".mcp.json"),
     JSON.stringify({
