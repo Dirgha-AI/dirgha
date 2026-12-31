@@ -82,13 +82,15 @@ function renderComposer(
       skillIds?: string[],
       messageId?: string,
     ) => Promise<InteractiveDelivery | null>;
+    editable?: boolean;
+    disabledReason?: string | null;
   } = {},
 ) {
   const onCommand = overrides.onCommand ?? vi.fn(async () => true);
   const onSend = overrides.onSend ?? vi.fn(async () => null);
   render(
     <Composer
-      editable
+      editable={overrides.editable ?? true}
       canExecute
       busy={false}
       conversationStarted={false}
@@ -101,7 +103,7 @@ function renderComposer(
       goal={null}
       goalOutcome={null}
       goalTurns={[]}
-      disabledReason={null}
+      disabledReason={overrides.disabledReason ?? null}
       transcriptMode="normal"
       onTranscriptModeChange={vi.fn()}
       onModelChange={vi.fn()}
@@ -252,5 +254,26 @@ describe("Composer slash command keyboard navigation", () => {
     fireEvent.click(screen.getByRole("option", { name: /\/new/ }));
     expect(prompt.value).toBe("/new");
     expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+  });
+});
+
+describe("Composer disabled state", () => {
+  it("looks disabled and stops inviting typing when the composer cannot send", () => {
+    renderComposer(null, {
+      editable: false,
+      disabledReason: "Waiting for the local App Server.",
+    });
+    const prompt = screen.getByLabelText("Task instruction") as HTMLTextAreaElement;
+    expect(prompt.disabled).toBe(true);
+    expect(prompt.getAttribute("placeholder")).toBe("Waiting for the local App Server.");
+    expect(prompt.closest("[data-disabled]")).not.toBeNull();
+    expect(prompt.getAttribute("placeholder")).not.toMatch(/Type \/ for commands/);
+  });
+
+  it("keeps the invitation and has no disabled marker while editable", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText("Task instruction");
+    expect(prompt.getAttribute("placeholder")).toMatch(/Type \/ for commands/);
+    expect(prompt.closest("[data-disabled]")).toBeNull();
   });
 });

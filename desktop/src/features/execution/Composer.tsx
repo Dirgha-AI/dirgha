@@ -606,7 +606,7 @@ export function Composer({
         onSendNow={queue.sendNow}
         onRetry={queue.retry}
       />
-      <div className={styles.composer}>
+      <div className={styles.composer} data-disabled={!editable || undefined}>
         <label className={styles.promptLabel} htmlFor="turn-prompt">
           {t("composer.taskInstruction", "Task instruction")}
         </label>
@@ -621,15 +621,17 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           placeholder={
-            active
-              ? t(
-                  "composer.placeholder.active",
-                  "Send guidance or corrections to the active Turn… Type / for commands, @ to mention a file",
-                )
-              : t(
-                  "composer.placeholder.idle",
-                  "Ask Dirgha to build, inspect, or verify… Type / for commands, @ to mention a file",
-                )
+            !editable
+              ? (disabledReason ?? t("composer.placeholder.disabled", "The composer is unavailable right now."))
+              : active
+                ? t(
+                    "composer.placeholder.active",
+                    "Send guidance or corrections to the active Turn… Type / for commands, @ to mention a file",
+                  )
+                : t(
+                    "composer.placeholder.idle",
+                    "Ask Dirgha to build, inspect, or verify… Type / for commands, @ to mention a file",
+                  )
           }
           rows={1}
           disabled={!editable}

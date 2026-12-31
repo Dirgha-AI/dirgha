@@ -64,6 +64,29 @@
   color: var(--text-tertiary);
 }
 
+/* A composer that cannot send looks inert: no focus ring, dimmed border and
+   a not-allowed cursor, so it never invites typing. */
+.composer[data-disabled="true"] {
+  border-color: var(--border-subtle);
+  border-style: dashed;
+  opacity: 0.72;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.composer[data-disabled="true"]:focus-within {
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+
+.composer[data-disabled="true"] textarea {
+  cursor: not-allowed;
+}
+
+.composer[data-disabled="true"] textarea::placeholder {
+  font-style: italic;
+}
+
 .toolbar {
   display: flex;
   min-height: 44px;
