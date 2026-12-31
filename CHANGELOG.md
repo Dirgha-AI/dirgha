@@ -44,6 +44,11 @@
   versions (agent · several agents · your edit · external edit · restored),
   restore-by-append and per-document / nested-bundle Markdown export. Tests:
   `desktop/src/features/plan/planningArtifacts.test.ts`.
+- **Desktop: the model picker's first-run blocked state reads plainly.**
+  A connection without a key is a disabled option labelled "OpenAI · needs an
+  API key" (was " · credential needed"), and the picker no longer shows an
+  empty auto-focused search field while nothing can be searched. Tests:
+  `desktop/src/features/execution/ModelPicker.test.tsx`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
