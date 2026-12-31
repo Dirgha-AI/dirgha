@@ -1286,3 +1286,14 @@
     overflow-y: auto;
   }
 }
+
+.artifactReceipt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 0 8px;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+}
+.artifactReceipt code { color: var(--text-primary); word-break: break-all; }
