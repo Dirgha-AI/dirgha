@@ -265,6 +265,15 @@
   plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
   Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
   `src/fleet/__tests__/dag-plane.test.ts`.
+- **A17 automation workflows (`docs/AUTOMATIONS.md`).** Durable cron
+  schedules and named-event triggers now run trusted shell commands or real
+  headless-agent prompts through `automations add|run|emit|tick|serve`. The
+  foreground scheduler reloads cross-process changes and atomically claims due
+  cron slots; v1 stores migrate compatibly. Event ids suppress completed
+  duplicates across restarts, output tails and failures persist, and the real
+  default runner fixes prior CLI no-runner success reporting. Offline tests
+  cover execution, duplicate behavior, store locking, scheduler signals and
+  CLI contracts.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

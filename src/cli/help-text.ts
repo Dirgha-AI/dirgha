@@ -102,8 +102,9 @@ Control:
                                       required gates) without modifying the tree
 
 Automation:
-  automations <list|add|remove|pause|resume|run|tick>
-                                      Durable scheduled automations (cron + timezone)
+  automations <list|add|remove|pause|resume|run|emit|tick|serve>
+                                      Durable cron/event workflows for commands
+                                      and headless agents (foreground scheduler)
 
   codemap [--json] [--out <file>] [--dry-run]
                                       Deterministic repository map (modules, edges, tests)
