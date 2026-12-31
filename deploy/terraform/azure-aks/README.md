@@ -10,7 +10,9 @@ The module declares no provider: resources use the caller's `azurerm` provider
 credentials and subscription. Set `subscription_id` on the caller's `azurerm`
 provider block or through `ARM_SUBSCRIPTION_ID`; the module takes no
 subscription variable, and its `subscription_id` output reports the
-subscription it actually ran against.
+subscription it actually ran against. The `dirgha deploy --target azure
+--render` CLI render generates a two-stage root around this module and the
+release module.
 
 ## What it creates
 
@@ -84,6 +86,10 @@ module "cluster" {
   master_key   = var.master_key
 }
 ```
+
+`dirgha deploy --target azure --render` writes a two-stage root around this
+module: `cluster/` calls it with `provider "azurerm"`, and `release/` reads the
+applied cluster and the Key Vault secret and calls `dirgha-release`.
 
 ## Notes
 

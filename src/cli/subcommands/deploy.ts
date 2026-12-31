@@ -5,18 +5,21 @@
  *   dirgha deploy --list-targets [--json]
  *
  * The CLI never creates cloud resources. It validates the request, prints a
- * plan, and for `aws` renders two Terraform stages: `cluster/` (the
- * `deploy/terraform/aws-eks` cluster module) and `release/` (the
- * `deploy/terraform/dirgha-release` module: the Helm release of
- * `deploy/helm/dirgha`, control plane + policy gate). Applying stays with the
- * operator; `--terraform-plan` plans the cluster stage only, because the
- * release stage reads the cluster the operator applies first.
+ * plan, and for `aws`, `gcp` and `azure` renders two Terraform stages:
+ * `cluster/` (the `deploy/terraform/aws-eks`, `gcp-gke` or `azure-aks`
+ * cluster module) and `release/` (the `deploy/terraform/dirgha-release`
+ * module: the Helm release of `deploy/helm/dirgha`, control plane + policy
+ * gate). Applying stays with the operator; `--terraform-plan` plans the
+ * cluster stage only, because the release stage reads the cluster the
+ * operator applies first.
  *
  * Options:
  *   --target <t>             aws | gcp | azure | cerebrium
  *   --cluster-name <n>       cluster / release prefix (default: dirgha)
  *   --region <r>             target region (default: the target's default)
  *   --namespace <ns>         Kubernetes namespace (default: dirgha)
+ *   --project-id <id>        GCP project id (gcp only; empty uses the provider default)
+ *   --subscription-id <id>   Azure subscription id (azure only; empty uses the provider default)
  *   --image-digest <d>       sha256:<64 hex> pin for the control-plane image
  *   --master-key-env <VAR>   env var holding DIRGHA_MASTER_KEY for the render
  *   --master-key-secret <s>  pre-existing master-key Secret name in --namespace
@@ -59,8 +62,8 @@ function printDeployHelp(): void {
   stdout.write(`Usage: dirgha deploy --target <aws|gcp|azure|cerebrium> [options]
 
 Plan a self-hosted Dirgha deployment. Never creates cloud resources: it
-prints the plan and, for aws and gcp, renders two Terraform stages: cluster/
-(deploy/terraform/aws-eks | gcp-gke) and release/
+prints the plan and, for aws, gcp and azure, renders two Terraform stages:
+cluster/ (deploy/terraform/aws-eks | gcp-gke | azure-aks) and release/
 (deploy/terraform/dirgha-release, the deploy/helm/dirgha chart: control plane
 + policy gate).
 
@@ -70,6 +73,7 @@ Options:
   --region <r>             target region (default: per target)
   --namespace <ns>         Kubernetes namespace (default: dirgha)
   --project-id <id>        GCP project id (gcp only; empty uses the provider default)
+  --subscription-id <id>   Azure subscription id (azure only; empty uses the provider default)
   --image-digest <d>       sha256:<64 hex> pin for the control-plane image
   --master-key-env <VAR>   env var holding DIRGHA_MASTER_KEY for the render
   --master-key-secret <s>  pre-existing master-key Secret name in --namespace
@@ -90,6 +94,8 @@ Examples:
   MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target gcp \\
     --project-id my-project --image-digest sha256:<digest> \\
     --master-key-env MASTER_KEY --render
+  dirgha deploy --target azure --subscription-id <subscription-guid> \\
+    --image-digest sha256:<digest> --master-key-env MASTER_KEY --render
   dirgha deploy --target cerebrium --json
 `);
 }
@@ -203,7 +209,7 @@ function terraformBinary(): string | null {
 
 export const deploySubcommand: Subcommand = {
   name: "deploy",
-  description: "Plan a self-hosted deployment target (aws EKS and gcp GKE modules + Helm; azure AKS, cerebrium spec)",
+  description: "Plan a self-hosted deployment target (aws EKS, gcp GKE and azure AKS modules + Helm; cerebrium spec)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseFlags(argv);
     const f = parsed.flags;
@@ -234,6 +240,7 @@ export const deploySubcommand: Subcommand = {
       masterKeySecret: typeof f["master-key-secret"] === "string" ? f["master-key-secret"] : undefined,
       masterKeyEnv: typeof f["master-key-env"] === "string" ? f["master-key-env"] : undefined,
       projectId: typeof f["project-id"] === "string" ? f["project-id"] : undefined,
+      subscriptionId: typeof f["subscription-id"] === "string" ? f["subscription-id"] : undefined,
       existingNamespace: f["existing-namespace"] === true,
       profile: typeof f.profile === "string" ? f.profile : undefined,
       cwd: ctx.cwd,

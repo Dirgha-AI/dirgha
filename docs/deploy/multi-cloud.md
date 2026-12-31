@@ -2,19 +2,18 @@
 
 <!-- evidence: src/cli/subcommands/__tests__/deploy.test.ts -->
 
-**Status:** `aws` (EKS) and `gcp` (GKE) ship Terraform modules + the
-shared Helm release; `azure` (AKS) is a roadmap target served by the same Helm
-chart; `cerebrium` is a written adapter design. The CLI is a planner: it
-renders and validates, it never creates cloud resources.
+**Status:** `aws` (EKS), `gcp` (GKE) and `azure` (AKS) ship Terraform modules
++ the shared Helm release; `cerebrium` is a written adapter design. The CLI is
+a planner: it renders and validates, it never creates cloud resources.
 
 ## 1. One command, four targets
 
 ```bash
 dirgha deploy --target aws --render                  # Terraform root for EKS
 dirgha deploy --target gcp --project-id my-project --render   # Terraform root for GKE
+dirgha deploy --target azure --subscription-id <guid> --render # Terraform root for AKS
 MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target aws \
   --image-digest sha256:<digest> --master-key-env MASTER_KEY --terraform-plan
-dirgha deploy --target azure                         # plan only (module is roadmap)
 dirgha deploy --target cerebrium                     # plan only (adapter spec)
 dirgha deploy --list-targets --json
 ```
@@ -26,6 +25,7 @@ dirgha deploy --list-targets --json
 | `--region <r>` | per target | `us-east-1`, `us-central1`, `eastus`, `global` |
 | `--namespace <ns>` | `dirgha` | Kubernetes namespace |
 | `--project-id <id>` | none | GCP project id (`gcp` only; empty uses the provider's default project) |
+| `--subscription-id <id>` | none | Azure subscription GUID (`azure` only; empty uses the provider's default subscription) |
 | `--image-digest <d>` | none | `sha256:<64 hex>` pin; printed by `scripts/cloud-smoke.sh`; required for `--terraform-plan` |
 | `--master-key-env <VAR>` | none | name of an env var holding `DIRGHA_MASTER_KEY`; written to `terraform.tfvars` with mode 0600 and never echoed |
 | `--master-key-secret <s>` | none | name of a pre-existing master-key Secret in `--namespace`; skips Secret creation and renders `create_namespace = false` |
@@ -33,7 +33,7 @@ dirgha deploy --list-targets --json
 | `--profile <p>` | `enterprise` | `enterprise` enables the fail-closed org policy lock; `default` leaves it off |
 | `--out <dir>` | `dirgha-deploy/<target>` | where `--render` writes the Terraform root |
 | `--ref <git-ref>` | `main` | git ref used when the module is fetched from GitHub |
-| `--render` | off | write `main.tf`, `variables.tf`, `terraform.tfvars` (`aws` and `gcp`; `azure` when its module lands); refuses to overwrite existing files |
+| `--render` | off | write `main.tf`, `variables.tf`, `terraform.tfvars` for `aws`, `gcp` and `azure`; refuses to overwrite existing files |
 | `--force` | off | allow `--render` to overwrite files in `--out` |
 | `--terraform-plan` | off | render, then run `terraform init` + `terraform plan` in the `cluster/` stage (the `release/` stage reads the cluster, so it is planned after the operator applies stage 1) |
 | `--list-targets` | off | print the target table |
@@ -41,7 +41,7 @@ dirgha deploy --list-targets --json
 
 Exit codes: `0` planned or rendered; `2` usage error, unknown target, an
 existing file in `--out` without `--force`, or an action the target does not
-support (for example `--render --target azure`); a non-zero `terraform` exit
+support (for example `--render --target cerebrium`); a non-zero `terraform` exit
 is passed through unchanged.
 
 With `--json` the CLI prints exactly one `{ok,data}` / `{ok,error}` line on
@@ -52,8 +52,8 @@ The render writes **two stages**, applied in order:
 
 | Stage | Directory | Module | Why a separate stage |
 |---|---|---|---|
-| 1 | `cluster/` | `deploy/terraform/aws-eks` or `gcp-gke` | VPC + cluster + CSI driver (and the master key in Secret Manager on GCP) — no cluster exists yet |
-| 2 | `release/` | `deploy/terraform/dirgha-release` | the Helm release; its `kubernetes`/`helm` providers read the applied cluster with data sources (`aws_eks_cluster` + `aws_eks_cluster_auth` on AWS, `google_container_cluster` + `google_client_config` on GCP), which only resolve once stage 1 has been applied |
+| 1 | `cluster/` | `deploy/terraform/aws-eks`, `gcp-gke` or `azure-aks` | VPC + cluster + CSI driver (and the master key in Secret Manager on GCP / Key Vault on Azure) — no cluster exists yet |
+| 2 | `release/` | `deploy/terraform/dirgha-release` | the Helm release; its `kubernetes`/`helm` providers read the applied cluster with data sources (`aws_eks_cluster` + `aws_eks_cluster_auth` on AWS, `google_container_cluster` + `google_client_config` on GCP, `azurerm_kubernetes_cluster` on Azure), which only resolve once stage 1 has been applied |
 
 Two stages are required because the `kubernetes` and `helm` providers reject
 provider configurations that are unknown at plan time; a single root whose
@@ -71,8 +71,8 @@ when either is missing; set them in `release/terraform.tfvars`, or pass
 already carries them. A `--master-key-env` value is written with mode 0600
 (also when `--force` rewrites an existing file) and is never echoed: to
 `release/terraform.tfvars` on AWS, and to `cluster/terraform.tfvars` on GCP
-where the cluster stage stores it in Secret Manager and the release stage reads
-it back. `--master-key-secret` and `--existing-namespace` render
+and Azure where the cluster stage stores it in Secret Manager / Key Vault and
+the release stage reads it back. `--master-key-secret` and `--existing-namespace` render
 `create_namespace = false`, because the Secret must already live in an
 existing namespace.
 
@@ -103,8 +103,9 @@ the control plane and the Lokahi policy gate in the same pod:
 
 Two modules carry that:
 
-- **cluster module** (`deploy/terraform/aws-eks`): the cluster, the EBS CSI
-  driver and a `storage_provisioner` string;
+- **cluster module** (`deploy/terraform/aws-eks`, `gcp-gke` or `azure-aks`):
+  the cluster, the CSI driver / storage integration and a `storage_provisioner`
+  string (plus the master-key source on GCP and Azure);
 - **release module** (`deploy/terraform/dirgha-release`): the namespace, the
   `/data` StorageClass, the master-key Secret and the Helm release. It
   declares no provider blocks — the root configures `kubernetes` and `helm`
@@ -189,21 +190,36 @@ release, namespace, storage, chart, image, profile) and `control_plane`.
 
 Full inputs and notes: [`deploy/terraform/gcp-gke/README.md`](../../deploy/terraform/gcp-gke/README.md).
 
-## 5. Azure — `azure-aks` roadmap
+## 5. Azure — `azure-aks` + `dirgha-release` (shipped)
 
-Azure reuses `dirgha-release` (the same `deploy/helm/dirgha` chart) unchanged;
-the work is the `azure-aks` cluster module and its `storage_provisioner`.
+```bash
+dirgha deploy --target azure --cluster-name dirgha-prod --region eastus \
+  --subscription-id <subscription-guid> --image-digest sha256:<digest> \
+  --master-key-env DIRGHA_MASTER_KEY --render
+cd dirgha-deploy/azure/cluster && terraform init -input=false && terraform plan -input=false && terraform apply
+cd ../release && terraform init -input=false && terraform plan -input=false && terraform apply
+```
 
-| Need | Azure (`azure-aks`) |
-|---|---|
-| Cluster | AKS, workload identity, private API server |
-| Data StorageClass | Azure Disk CSI (`disk.csi.azure.com`), Azure Files CSI for `ReadWriteMany` |
-| Secret for the master key | Key Vault + CSI driver, or pre-created Kubernetes Secret |
-| Identity for CSI | kubelet managed identity with `Managed Disk Contributor` |
+| Piece | Where | Resource |
+|---|---|---|
+| Network | `azure-aks` | Resource group `<cluster>-rg`, VNet `10.42.0.0/16` and AKS subnet `/20` (Azure CNI) |
+| Cluster | `azure-aks` | AKS, system-assigned identity, private API server by default (public requires explicit CIDRs, never `0.0.0.0/0`), OIDC issuer + workload identity, Key Vault secrets provider, one autoscaling node pool (`Standard_D2s_v5` ×1–4) |
+| Secret | `azure-aks` + `dirgha-release` | RBAC-authorized Key Vault (`<cluster-without-dashes, ≤20>-kv`, purge protection on) with `Key Vault Secrets Officer` for the applying principal and `Key Vault Secrets User` for the kubelet identity; secret `<cluster>-dirgha-master-key` created when `master_key` is set; the release stage reads it with `data "azurerm_key_vault_secret"` and creates the Kubernetes Secret |
+| StorageClass | `dirgha-release` | `<cluster>-azure-disk` (Azure Managed Disk CSI `disk.csi.azure.com`, `StandardSSD_LRS`, `WaitForFirstConsumer`, `Retain`) |
+| Release | `dirgha-release` | `helm_release.dirgha` from `deploy/helm/dirgha`, `atomic`, `wait`, one replica, org policy lock for `profile = enterprise` |
 
-The `dirgha deploy` plan for `azure` prints the default region, the shared
-Helm command and the roadmap warning; `--render` refuses with exit 2 until the
-module exists.
+The generated `cluster/` root sets `provider "azurerm"` (with `subscription_id`
+when `--subscription-id` is passed) and calls `azure-aks`. The generated
+`release/` root reads the applied cluster with
+`data "azurerm_kubernetes_cluster"` (client certificate from `kube_config`;
+local accounts stay enabled for that), reads the master key with
+`data "azurerm_key_vault"` + `data "azurerm_key_vault_secret"` (unless
+`existing_master_key_secret` names a pre-created Kubernetes Secret), and calls
+`dirgha-release` once. Release outputs: `dirgha` (cluster, region,
+subscription, resource_group, release, namespace, storage, chart, image,
+profile) and `control_plane`.
+
+Full inputs and notes: [`deploy/terraform/azure-aks/README.md`](../../deploy/terraform/azure-aks/README.md).
 
 ## 6. Cerebrium — serverless GPU adapter
 
@@ -217,25 +233,25 @@ start, isolation, H100 / A100 / RTX scaling and pay-per-second accounting.
 checks the two-stage output, runs `terraform fmt -check` / `init -backend=false`
 / `validate` on every module and every rendered stage, and dry-runs
 `helm lint` + `helm template` per cloud with the cloud's StorageClass. Last
-local run: 14 checks passed for `aws` and `gcp` (Terraform 1.9.8, Helm 3.16.3;
-providers initialised with `-backend=false`). No cloud credentials were used; a
-real `terraform plan` needs cloud credentials and is the operator's first step.
+local run: 19 checks passed for `aws`, `gcp` and `azure` (Terraform
+1.9.8, Helm 3.16.3; providers initialised with `-backend=false`). No cloud
+credentials were used; a real `terraform plan` needs cloud credentials and is
+the operator's first step.
 
 - `terraform fmt -check` and `terraform validate` on `deploy/terraform/aws-eks`,
-  `deploy/terraform/gcp-gke`, `deploy/terraform/dirgha-release`, and both
-  rendered stages (`cluster/` and `release/`) for `aws` and `gcp` (Terraform
-  1.9.8, providers initialised with `-backend=false`). No cloud credentials
-  were used; a real `terraform plan` needs cloud credentials and is the
-  operator's first step.
+  `gcp-gke`, `azure-aks`, `dirgha-release`, and both rendered stages
+  (`cluster/` and `release/`) for `aws`, `gcp` and `azure` (Terraform 1.9.8,
+  providers initialised with `-backend=false`). No cloud credentials were used;
+  a real `terraform plan` needs cloud credentials and is the operator's first step.
 - `helm template` on `deploy/helm/dirgha` with the values `dirgha-release`
   renders per cloud: the deployment resolves to `repository@sha256:<digest>`,
   the org policy lock ConfigMap renders, and the cloud StorageClass and
   master-key references appear.
-- `dirgha deploy` unit tests (30 cases): target validation (including
-  `--project-id` for `gcp` only), plan shape for all four targets, the
-  two-stage `--render` output for `aws` and `gcp`, local and GitHub module
-  sources, overwrite refusal and `--force`, master key via env (0600, also on a
-  `--force` rewrite, HCL-escaped, never echoed) and via Secret name
-  (`create_namespace = false`), refusal of `--apply`, refusal of `--render` on
-  a roadmap target, `--terraform-plan` running in `cluster/` with one JSON
-  envelope, and `--list-targets --json`.
+- `dirgha deploy` unit tests (35 cases): target validation (including
+  `--project-id` for `gcp` only and `--subscription-id` for `azure` only),
+  plan shape for all four targets, the two-stage `--render` output for `aws`,
+  `gcp` and `azure`, local and GitHub module sources, overwrite refusal and
+  `--force`, master key via env (0600, also on a `--force` rewrite, HCL-escaped,
+  never echoed) and via Secret name (`create_namespace = false`), refusal of
+  `--apply`, refusal of `--render` on a spec-only target, `--terraform-plan`
+  running in `cluster/` with one JSON envelope, and `--list-targets --json`.
