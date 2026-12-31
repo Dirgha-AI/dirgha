@@ -215,7 +215,7 @@ describe('linear work provider', () => {
     const updateCall = queries.find((entry) => entry.query.includes('mutation IssueUpdate'));
     expect(updateCall?.variables.input).toEqual({ stateId: 'state-review' });
     const commentCall = queries.find((entry) => entry.query.includes('mutation CommentCreate'));
-    expect(commentCall?.variables.input).toEqual({ issueId: 'ENG-123', body: 'PR #7 opened' });
+    expect(commentCall?.variables.input).toEqual({ issueId: 'uuid-1', body: 'PR #7 opened' });
   });
 
   it('surfaces GraphQL errors and missing credentials', async () => {

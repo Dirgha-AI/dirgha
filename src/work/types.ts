@@ -104,12 +104,14 @@ export interface WorkItemCreateInput {
 export interface WorkItemUpdateInput {
   status?: WorkItemStatus;
   labels?: string[];
-  assignee?: string;
+  /** Assignee name. `null` or an empty string clears it (local and Linear). */
+  assignee?: string | null;
   comment?: string;
   title?: string;
   description?: string;
   priority?: number;
-  project?: string;
+  /** Project name. `null` or an empty string clears it (local and Linear). */
+  project?: string | null;
   team?: string;
   /** `null` clears the cycle. */
   cycle?: string | null;

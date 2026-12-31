@@ -346,6 +346,153 @@ describe("Linear work item fields and hierarchy", () => {
     ).toHaveLength(2);
   });
 
+  it('clears nullable assignee and project relations instead of resolving empty names', async () => {
+    const updates: Record<string, unknown>[] = [];
+    let current = { ...child(), children: { nodes: [] } };
+    const { fetchImpl } = await fakeLinear((request) => {
+      if (request.query.includes('mutation IssueUpdate')) {
+        const input = request.variables.input as Record<string, unknown>;
+        updates.push(input);
+        current = {
+          ...current,
+          assignee: input.assigneeId === null ? null : current.assignee,
+          project: input.projectId === null ? null : current.project,
+        };
+        return mutation(request, 'issueUpdate');
+      }
+      return { issue: current };
+    });
+    const provider = createLinearProvider({ apiKey: 'test', fetchImpl });
+
+    // Empty strings are the CLI's existing clearing convention for local items.
+    // A Linear adapter must translate them to native nulls, not look up a user
+    // or project whose name is the empty string.
+    await provider.update('ENG-2', { assignee: '', project: '' });
+    expect(updates).toEqual([{ assigneeId: null, projectId: null }]);
+    const cleared = await provider.update('ENG-2', { assignee: null, project: null });
+    expect(updates[1]).toEqual({ assigneeId: null, projectId: null });
+    expect(cleared.assignee).toBeUndefined();
+    expect(cleared.project).toBeUndefined();
+  });
+
+  it('allows cross-team parents when creating, reparenting and moving teams', async () => {
+    const updates: Record<string, unknown>[] = [];
+    const comments: Record<string, unknown>[] = [];
+    const design = { id: 'team-design', key: 'DESIGN', name: 'Design' };
+    const designParent = {
+      ...parent(),
+      id: '44444444-4444-4444-8444-444444444444',
+      identifier: 'DESIGN-1',
+      team: design,
+    };
+    let current = { ...child(), children: { nodes: [] } };
+    const { fetchImpl, requests } = await fakeLinear((request) => {
+      if (request.query.includes('query Teams'))
+        return { teams: { nodes: [parent().team!, design] } };
+      if (request.query.includes('query WorkItemRef')) {
+        const ref = String(request.variables.id);
+        if (ref === designParent.id || ref === designParent.identifier)
+          return { issue: designParent };
+        if (ref === parent().id || ref === parent().identifier)
+          return { issue: parent() };
+        return { issue: ref === current.id || ref === current.identifier ? current : null };
+      }
+      if (request.query.includes('mutation IssueCreate'))
+        return mutation(request, 'issueCreate');
+      if (request.query.includes('mutation IssueUpdate')) {
+        const input = request.variables.input as Record<string, unknown>;
+        updates.push(input);
+        if (input.teamId === design.id)
+          current = { ...current, team: design, identifier: 'DESIGN-2' };
+        if (input.parentId === designParent.id) current = { ...current, parent: designParent };
+        return { issueUpdate: { success: true, issue: current } };
+      }
+      if (request.query.includes('mutation CommentCreate')) {
+        comments.push(request.variables.input as Record<string, unknown>);
+        return { commentCreate: { success: true } };
+      }
+      const ref = String(request.variables.id);
+      return { issue: ref === current.id || ref === current.identifier ? current : null };
+    });
+    const provider = createLinearProvider({ apiKey: 'test', fetchImpl });
+
+    await provider.create({ title: 'Cross-team child', parent: 'ENG-1', team: 'Design' });
+    const create = requests.find((request) => request.query.includes('mutation IssueCreate'))!;
+    expect(create.variables.input).toMatchObject({ teamId: design.id, parentId: parent().id });
+
+    const moved = await provider.update('ENG-2', { team: 'DESIGN', comment: 'Moved' });
+    expect(updates[0]).toEqual({ teamId: design.id });
+    expect(moved.id).toBe('linear:DESIGN-2');
+    expect(moved.parent).toBe('linear:ENG-1');
+    expect(comments).toEqual([{ issueId: current.id, body: 'Moved' }]);
+    const reparented = await provider.update('DESIGN-2', { team: 'DESIGN', parent: 'DESIGN-1' });
+    expect(updates[1]).toEqual({ teamId: design.id, parentId: designParent.id });
+    expect(reparented.parent).toBe('linear:DESIGN-1');
+  });
+
+  it('rejects ancestor cycles through native IDs before mutation', async () => {
+    const target = { ...child(), identifier: 'ENG-2' };
+    const ancestor = { ...parent(), parent: target };
+    const newParent = {
+      ...parent(),
+      id: '33333333-3333-4333-8333-333333333333',
+      identifier: 'ENG-3',
+      parent: { id: ancestor.id, identifier: ancestor.identifier },
+    };
+    const issues = [target, ancestor, newParent];
+    const find = (ref: string) => issues.find((issue) => issue.id === ref || issue.identifier === ref) ?? null;
+    const { fetchImpl, requests } = await fakeLinear((request) => {
+      if (request.query.includes('query WorkItemRef'))
+        return { issue: find(linearIssueId(String(request.variables.id))) };
+      return { issue: target };
+    });
+    const provider = createLinearProvider({ apiKey: 'test', fetchImpl });
+
+    // UUID addressing of the target must not hide the cycle: newParent ->
+    // ancestor -> target would become a cycle if target adopted newParent.
+    await expect(provider.update(target.id, { parent: 'ENG-3' })).rejects.toThrow(
+      'parent/child cycle',
+    );
+    expect(requests.filter((request) => request.query.includes('WorkItemRef')).map((request) => request.variables.id)).toEqual([
+      target.id,
+      'ENG-3',
+      ancestor.id,
+      target.id,
+    ]);
+    expect(requests.some((request) => request.query.includes('mutation'))).toBe(false);
+  });
+
+  it('fails closed on incomplete, cyclic or unverifiably deep ancestry', async () => {
+    const target = parent();
+    let mode: 'missing' | 'preexisting' | 'deep' = 'missing';
+    let deepLookups = 0;
+    const { fetchImpl, requests } = await fakeLinear((request) => {
+      const ref = String(request.variables.id);
+      if (ref === target.id || ref === target.identifier) return { issue: target };
+      if (mode === 'missing') return { issue: null };
+      if (mode === 'preexisting') {
+        const first = { ...child(), id: '33333333-3333-4333-8333-333333333333', identifier: 'ENG-100' };
+        const second = { ...child(), id: '44444444-4444-4444-8444-444444444444', identifier: 'ENG-101', parent: { id: first.id } };
+        first.parent = { id: second.id };
+        return { issue: [first, second].find((issue) => issue.id === ref || issue.identifier === ref) ?? null };
+      }
+      // Every synthetic parent has one more parent beyond the traversal limit.
+      const nativeId = `00000000-0000-4000-8000-${String(deepLookups + 1).padStart(12, '0')}`;
+      deepLookups += 1;
+      const nextId = `00000000-0000-4000-8000-${String(deepLookups + 1).padStart(12, '0')}`;
+      return { issue: { ...child(), id: nativeId, identifier: nativeId, parent: { id: nextId } } };
+    });
+    const provider = createLinearProvider({ apiKey: 'test', fetchImpl });
+
+    await expect(provider.update(target.id, { parent: 'ENG-404' })).rejects.toThrow('not found');
+    mode = 'preexisting';
+    await expect(provider.update(target.id, { parent: 'ENG-100' })).rejects.toThrow('already contains a cycle');
+    mode = 'deep';
+    await expect(provider.update(target.id, { parent: 'ENG-900' })).rejects.toThrow('ancestry exceeds 100');
+    expect(deepLookups).toBe(100);
+    expect(requests.some((request) => request.query.includes('mutation'))).toBe(false);
+  });
+
   it('requires an HTTP(S) endpoint without an explicit test transport', () => {
     expect(() => createLinearProvider({ apiKey: 'test', endpoint: 'file:///etc/passwd' })).toThrow(WorkItemError);
     expect(() => createLinearProvider({ apiKey: 'test', endpoint: 'linear:test', fetchImpl: async () => new Response() })).not.toThrow();
@@ -355,22 +502,25 @@ describe("Linear work item fields and hierarchy", () => {
     const { fetchImpl, requests } = await fakeLinear((request) => {
       if (request.query.includes("query Teams"))
         return { teams: { nodes: [parent().team!, { id: "team-design", key: "DESIGN", name: "Design" }] } };
+      if (request.query.includes("mutation IssueCreate"))
+        return mutation(request, "issueCreate");
       return { issue: { ...parent(), children: { nodes: [] } } };
     });
     const provider = createLinearProvider({ apiKey: "test", fetchImpl });
 
-    await expect(
-      provider.create({ title: "Self child", parent: "ENG-1", team: "DESIGN" }),
-    ).rejects.toThrow("same team");
+    await provider.create({ title: "Cross-team child", parent: "ENG-1", team: "DESIGN" });
+    expect(requests.find((request) => request.query.includes("mutation IssueCreate"))?.variables.input).toMatchObject({
+      teamId: "team-design",
+      parentId: parent().id,
+    });
     await expect(
       provider.update("ENG-1", { parent: "linear:eng-1" }),
     ).rejects.toThrow("own parent");
     await expect(
       provider.update("not an id", { parent: null }),
     ).rejects.toThrow("Invalid Linear issue id");
-    expect(requests.some((request) => request.query.includes("mutation"))).toBe(
-      false,
-    );
+    expect(requests.filter((request) => request.query.includes("mutation"))).toHaveLength(1);
+    expect(requests.find((request) => request.query.includes("mutation"))?.query).toContain("IssueCreate");
     const { fetchImpl: rejectedFetch } = await fakeLinear(() => ({
       commentCreate: { success: false },
     }));

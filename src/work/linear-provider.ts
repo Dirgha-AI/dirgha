@@ -55,6 +55,7 @@ interface LinearIssueRef {
     key?: string | null;
     name?: string | null;
   } | null;
+  parent?: LinearIssueRef | null;
 }
 
 export interface LinearIssueNode extends LinearIssueRef {
@@ -135,8 +136,13 @@ const GET_QUERY = `query WorkItem($id: String!) {
   }
 }`;
 
+const LINEAR_PARENT_LOOKUP_LIMIT = 100;
+
 const ISSUE_REF_QUERY = `query WorkItemRef($id: String!) {
-  issue(id: $id) { id identifier team { id key name } }
+  issue(id: $id) {
+    id identifier team { id key name }
+    parent { id identifier team { id key name } }
+  }
 }`;
 
 const CHILDREN_QUERY = `query WorkItemChildren($id: String!, $after: String) {
@@ -258,12 +264,6 @@ export function linearIssueId(id: string): string {
   return uuid ? unwrapped : unwrapped.toUpperCase();
 }
 
-function equalLinearIssueId(left: string, right: string): boolean {
-  return (
-    linearIssueId(left).toLowerCase() === linearIssueId(right).toLowerCase()
-  );
-}
-
 export function toWorkItem(node: LinearIssueNode): WorkItem {
   const description = node.description ?? "";
   const item: WorkItem = {
@@ -369,6 +369,50 @@ export function createLinearProvider(
     if (!data.issue)
       throw new WorkItemError(`Linear issue '${id}' not found.`);
     return data.issue;
+  }
+
+  async function assertNoParentCycle(
+    issue: LinearIssueRef,
+    parent: LinearIssueRef,
+  ): Promise<void> {
+    const issueId = issue.id.toLowerCase();
+    const visited = new Set<string>();
+    let ancestor: LinearIssueRef | undefined = parent;
+    // Every lookup resolves the preceding node's native UUID, so comparing
+    // strings cannot miss a cycle through mixed UUID / ENG identifier refs.
+    for (let depth = 0; depth < LINEAR_PARENT_LOOKUP_LIMIT; depth += 1) {
+      if (!ancestor) return;
+      if (!ancestor.id) {
+        throw new WorkItemError(
+          `Linear returned incomplete ancestry for '${issue.identifier ?? issue.id}'; refusing to reparent.`,
+        );
+      }
+      const id = ancestor.id.toLowerCase();
+      if (id === issueId) {
+        if (depth === 0) {
+          throw new WorkItemError("A Linear issue cannot be its own parent.");
+        }
+        throw new WorkItemError(
+          `Linear parent '${parent.identifier ?? parent.id}' would create a parent/child cycle with '${issue.identifier ?? issue.id}'.`,
+        );
+      }
+      if (visited.has(id)) {
+        throw new WorkItemError(
+          `Linear ancestry for '${parent.identifier ?? parent.id}' already contains a cycle at '${ancestor.identifier ?? ancestor.id}'; refusing to reparent.`,
+        );
+      }
+      visited.add(id);
+      const next = ancestor.parent;
+      if (!next) return;
+      // Do not spend lookup 101 merely to discover that the chain is too deep.
+      if (depth + 1 === LINEAR_PARENT_LOOKUP_LIMIT) {
+        throw new WorkItemError(
+          `Linear parent ancestry exceeds ${LINEAR_PARENT_LOOKUP_LIMIT} issues; refusing to reparent because a cycle cannot be ruled out.`,
+        );
+      }
+      ancestor = await resolveIssueRef(next.id);
+    }
+    // The bounded loop either finds a root or throws at its limit.
   }
 
   async function getNode(id: string): Promise<LinearIssueNode> {
@@ -619,11 +663,7 @@ export function createLinearProvider(
       const teamId = parent?.team?.id && input.team === undefined
         ? parent.team.id
         : await resolveTeamId(teamKey);
-      if (parent?.team?.id && parent.team.id !== teamId) {
-        throw new WorkItemError(
-          "Linear sub-items must belong to the same team as their parent.",
-        );
-      }
+      // Linear permits sub-items in a different team from their parent.
       const inputFields: Record<string, unknown> = {
         teamId,
         title: input.title.trim(),
@@ -666,25 +706,22 @@ export function createLinearProvider(
         update.description = input.description;
       if (input.priority !== undefined) update.priority = input.priority;
       if (input.estimate !== undefined) update.estimate = input.estimate;
-      let teamId =
-        input.team !== undefined ? await resolveTeamId(input.team) : undefined;
-      if (input.team !== undefined) update.teamId = teamId;
+      let teamId: string | undefined;
+      if (input.team !== undefined) {
+        if (!input.team.trim())
+          throw new WorkItemError("Linear team cannot be empty.");
+        teamId = await resolveTeamId(input.team);
+        // A sub-item and its parent may belong to different Linear teams.
+        update.teamId = teamId;
+      }
       if (input.parent !== undefined && input.parent !== null) {
+        const current = await resolveIssueRef(issueId);
         const parent = await resolveIssueRef(input.parent);
-        if (
-          (parent.identifier &&
-            equalLinearIssueId(parent.identifier, issueId)) ||
-          parent.id.toLowerCase() === issueId.toLowerCase()
-        ) {
-          throw new WorkItemError("A Linear issue cannot be its own parent.");
-        }
-        teamId ??= await teamIdForIssue(issueId);
-        if (parent.team?.id !== teamId) {
-          throw new WorkItemError(
-            "Linear sub-items must belong to the same team as their parent.",
-          );
-        }
+        // Detect both direct self-parenting (including UUID aliases) and an
+        // ancestor chain that leads back to this issue before writing anything.
+        await assertNoParentCycle(current, parent);
         update.parentId = parent.id;
+        teamId ??= current.team?.id ?? undefined;
       } else if (input.parent === null) {
         update.parentId = null;
       }
@@ -693,9 +730,15 @@ export function createLinearProvider(
         update.stateId = await resolveStateIdForTeam(teamId, input.status);
       }
       if (input.assignee !== undefined)
-        update.assigneeId = await resolveAssigneeId(input.assignee);
+        update.assigneeId =
+          input.assignee === null || !input.assignee.trim()
+            ? null
+            : await resolveAssigneeId(input.assignee);
       if (input.project !== undefined)
-        update.projectId = await resolveProjectId(input.project);
+        update.projectId =
+          input.project === null || !input.project.trim()
+            ? null
+            : await resolveProjectId(input.project);
       if (input.labels !== undefined) {
         teamId ??= await teamIdForIssue(issueId);
         update.labelIds = await resolveLabelIds(teamId, input.labels);
@@ -706,6 +749,7 @@ export function createLinearProvider(
       } else if (input.cycle === null) {
         update.cycleId = null;
       }
+      let updatedIssueId = issueId;
       if (Object.keys(update).length > 0) {
         const data = await graphql<{
           issueUpdate: { success: boolean; issue: LinearIssueNode | null };
@@ -713,15 +757,17 @@ export function createLinearProvider(
         if (!data.issueUpdate.success || !data.issueUpdate.issue) {
           throw new WorkItemError("Linear issueUpdate did not succeed.");
         }
+        updatedIssueId = data.issueUpdate.issue.id;
       }
       if (input.comment) {
         const data = await graphql<{ commentCreate: { success: boolean } }>(COMMENT_MUTATION, {
-          input: { issueId, body: input.comment },
+          input: { issueId: updatedIssueId, body: input.comment },
         });
         if (!data.commentCreate?.success) throw new WorkItemError("Linear commentCreate did not succeed.");
       }
-      // Updating a parent may change its hierarchy as well as its scalar fields.
-      return getItem(issueId);
+      // A team change may replace the public identifier. Follow comments and
+      // the hierarchy readback using the mutation's stable native UUID.
+      return getItem(updatedIssueId);
     },
 
     async comment(id: string, body: string): Promise<void> {

@@ -87,14 +87,23 @@ LINEAR_API_KEY=... dirgha work update linear:ENG-2 --parent none --estimate none
 The adapter resolves Linear teams, workflow states, users, projects, labels and
 cycles to their native IDs. Names are case-insensitive and must be unique;
 error messages never echo the authorization header. Creating a sub-item
-inherits its parent's team and sends Linear's `parentId`, not a description
-link or synthesized `/` identifier. Explicitly selecting a different parent
-team is refused. Existing labels must already exist in the selected team;
-Dirgha does not create or rename Linear labels. `show` and unbounded parent
-listings follow Linear connection pagination so children beyond the first page
-are not silently omitted. The standalone `cycle`, `project`, `relate` and saved
-view management commands remain local-provider features; update a Linear
-issue's project and cycle with `work update`.
+sends Linear's `parentId`, not a description link or synthesized `/`
+identifier, and inherits its parent's team by default. An explicit `--team`
+may differ because Linear allows cross-team sub-items. Use `--assignee none`
+or `--project none` (a quoted empty string also works) to clear those nullable
+relations. Existing labels must already exist in the selected team; Dirgha
+does not create or rename Linear labels. `show` and unbounded parent listings
+follow Linear connection pagination so children beyond the first page are not
+silently omitted. The standalone `cycle`, `project`, `relate` and saved view
+management commands remain local-provider features; update a Linear issue's
+project and cycle with `work update`.
+
+Reparenting resolves native issue IDs and rejects direct self-parenting and
+ancestor cycles before sending `issueUpdate`; an ancestry that cannot be
+resolved, already contains a cycle, or is deeper than 100 lookups is refused
+rather than risking an ambiguous mutation. Concurrent remote changes remain
+subject to Linear's native mutation validation. Offline fixtures cover these
+GraphQL contracts; no live Linear workspace is required by the unit suite.
 
 ## Sync
 

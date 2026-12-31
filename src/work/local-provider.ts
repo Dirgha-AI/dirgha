@@ -339,7 +339,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       }
     }
     if (input.assignee !== undefined) {
-      const assignee = input.assignee.trim() || undefined;
+      const assignee = input.assignee?.trim() || undefined;
       if (assignee !== current.assignee) {
         updated.assignee = assignee;
         activity.push({ type: 'assigned', detail: assignee ?? 'unassigned' });
@@ -353,7 +353,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       }
     }
     if (input.project !== undefined) {
-      const resolved = await resolveProjectName(input.project);
+      const resolved = await resolveProjectName(input.project ?? '');
       const project = resolved || undefined;
       if (project !== current.project) {
         updated.project = project;

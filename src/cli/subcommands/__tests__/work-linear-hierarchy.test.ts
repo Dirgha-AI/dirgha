@@ -75,8 +75,10 @@ describe('Linear work-item CLI hierarchy', () => {
         if (input.description !== undefined) item.description = String(input.description);
         if (input.priority !== undefined) item.priority = Number(input.priority);
         if ('estimate' in input) item.estimate = input.estimate as number | undefined;
-        if (input.assigneeId !== undefined) item.assignee = { id: String(input.assigneeId), name: 'Salik' };
-        if (input.projectId !== undefined) item.project = { id: String(input.projectId), name: 'Parser' };
+        if (input.assigneeId !== undefined)
+          item.assignee = input.assigneeId === null ? null : { id: String(input.assigneeId), name: 'Salik' };
+        if (input.projectId !== undefined)
+          item.project = input.projectId === null ? null : { id: String(input.projectId), name: 'Parser' };
         if (input.labelIds) item.labels = { nodes: (input.labelIds as string[]).map((id) => ({ id, name: 'bug' })) };
         if (input.cycleId) item.cycle = { id: String(input.cycleId), name: 'Sprint 1', number: 1 };
         result = { issueUpdate: { success: true, issue: item } };
@@ -116,6 +118,14 @@ describe('Linear work-item CLI hierarchy', () => {
     });
     const show = await run(cmd, ['show', 'linear:ENG-1', '--json']);
     expect(show.code).toBe(0); expect((show.json as WorkItem).children?.map((entry) => entry.id)).toEqual(['linear:ENG-3']);
+    const cleared = await run(cmd, [
+      'update', 'linear:ENG-3', '--assignee', 'none', '--project', 'none', '--json',
+    ]);
+    expect(cleared.code).toBe(0);
+    expect(cleared.json).not.toHaveProperty('assignee');
+    expect(cleared.json).not.toHaveProperty('project');
+    const clearingMutation = requests.filter((request) => request.query.includes('mutation IssueUpdate')).at(-1)!;
+    expect(clearingMutation.variables.input).toEqual({ assigneeId: null, projectId: null });
     const list = await run(cmd, ['list', '--provider', 'linear', '--parent', 'linear:ENG-1', '--json']);
     expect(list.code).toBe(0); expect((list.json as { items: WorkItem[] }).items.map((entry) => entry.id)).toEqual(['linear:ENG-3']);
     for (const parent of ['ENG-1', parentId]) {

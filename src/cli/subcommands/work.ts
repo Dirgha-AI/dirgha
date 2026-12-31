@@ -440,7 +440,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     // Only providers with native sub-items can enumerate children. In
     // particular, GitHub's issue list is not a child listing.
     const children = item.children ?? (provider.source === 'local' || provider.source === 'linear'
-      ? await provider.list({ parent: item.id, limit: 250 })
+      ? await provider.list({ parent: item.id })
       : []);
     if (flags.json) stdout.write(`${JSON.stringify({ ...item, activity, children }, null, 2)}\n`);
     else stdout.write(workItemToMarkdown(item, { activity, children }));
@@ -481,8 +481,16 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (typeof flags.description === 'string') input.description = flags.description;
     if (typeof flags.status === 'string') input.status = asStatus(flags.status);
     if (typeof flags.priority === 'string') input.priority = parseIntegerFlag('priority', flags.priority);
-    if (typeof flags.assignee === 'string') input.assignee = flags.assignee;
-    if (typeof flags.project === 'string') input.project = flags.project;
+    if (typeof flags.assignee === 'string') {
+      input.assignee = provider.source === 'linear' && flags.assignee.toLowerCase() === 'none'
+        ? null
+        : flags.assignee;
+    }
+    if (typeof flags.project === 'string') {
+      input.project = provider.source === 'linear' && flags.project.toLowerCase() === 'none'
+        ? null
+        : flags.project;
+    }
     if (typeof flags.team === 'string') input.team = flags.team;
     if (typeof flags.cycle === 'string') input.cycle = flags.cycle === 'none' ? null : flags.cycle;
     if (flags['clear-cycle'] === true) input.cycle = null;
