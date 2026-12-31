@@ -94,6 +94,7 @@ record.
 | [0004: fail-closed WASM policy gate](adr/0004-fail-closed-wasm-policy-gate.md) | The gate allows only on a measured, known verdict | You change policy evaluation |
 | [0005: signed, offline-verifiable receipts](adr/0005-signed-offline-verifiable-receipts.md) | Every consequential action leaves a signed receipt | You add a new module, action or receipt kind |
 | [0006: local-first work items](adr/0006-local-first-work-items.md) | Work items are local JSON with seven states; trackers are optional connectors and decisions leave signed receipts | You add a tracker connector or a state |
+| [0007: SQLite → PostgreSQL migration](adr/0007-sqlite-to-postgres-migration.md) | SQLite stays the default store; the migration is one-way, verified and receipted | You touch the store or the migration tool |
 
 Write a new ADR when a choice constrains future maintainers: copy the
 structure of an existing record (Context, Decision, Consequences, Status) and
