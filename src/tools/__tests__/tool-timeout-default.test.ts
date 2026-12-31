@@ -91,7 +91,9 @@ describe("per-tool timeout default", () => {
     expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_TOOL_TIMEOUT_MS);
     expect(result.isError).toBe(true);
     expect(result.error?.kind).toBe("timeout");
-    expect(result.error?.message).toContain('Tool "hung_tool" timed out after 120000ms');
+    expect(result.error?.message).toContain(
+      'Tool "hung_tool" did not settle after its 120000ms timeout.',
+    );
   });
 
   it("keeps a tool's own timeout instead of the default", async () => {
@@ -109,6 +111,8 @@ describe("per-tool timeout default", () => {
     expect(elapsed).toBeLessThan(DEFAULT_TOOL_TIMEOUT_MS);
     expect(result.isError).toBe(true);
     expect(result.error?.kind).toBe("timeout");
-    expect(result.error?.message).toContain('Tool "short_tool" timed out after 5000ms');
+    expect(result.error?.message).toContain(
+      'Tool "short_tool" did not settle after its 5000ms timeout.',
+    );
   });
 });
