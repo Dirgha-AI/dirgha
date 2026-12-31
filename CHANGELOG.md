@@ -733,6 +733,11 @@
   (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
   refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
   with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
+- **Desktop: New Session with no folder open opens the folder picker.** Clicking
+  the sidebar New Session with no project selected now opens the project folder picker
+  instead of doing nothing; the sidebar button is enabled in that state. Test:
+  `desktop/src/App.test.tsx`.
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
