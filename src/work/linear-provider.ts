@@ -265,7 +265,7 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return parsed.data;
   }
 
-  async function* paginate<T, Connection extends LinearConnection>(
+  async function* paginate<T, Connection extends LinearConnection<T>>(
     query: string,
     variables: Record<string, unknown>,
     connection: (data: T) => Connection | null | undefined,
