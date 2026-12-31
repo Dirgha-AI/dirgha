@@ -93,6 +93,24 @@ describe("gpu checkpoint receipt chain", () => {
     expect(verifyAttemptChain([completed, afterDone]).continuity.links).toBe(false);
   });
 
+  it("accepts a failed attempt that recorded no progress as a chain link without claims", () => {
+    const first = receipt(1, null, null);
+    const failed = receipt(2, first.receipt_sha256, null, {
+      status: "failed",
+      resume_ack: null,
+      first_step: null,
+      first_loss: null,
+      last_step: null,
+      last_loss: null,
+      checkpoints: [],
+    });
+    expect(verifyAttemptChain([first, failed])).toMatchObject({ ok: true, continuity: { steps: true, loss: true, links: true } });
+    const third = receipt(3, failed.receipt_sha256, { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 });
+    expect(verifyAttemptChain([first, failed, third])).toMatchObject({ ok: true, attempts: 3, continuity: { steps: true, loss: true, links: true } });
+    const claiming = receipt(2, first.receipt_sha256, null, { status: "failed", resume_ack: null });
+    expect(verifyAttemptChain([first, claiming]).ok).toBe(false);
+  });
+
   it("accepts a resume whose last step is below the prior attempt's uncheckpointed tail", () => {
     const first = receipt(1, null, null, { last_step: 14, last_loss: 9 });
     const resumedFrom = { step: 2, loss: 9, checkpoint_sha256: first.checkpoints[0].sha256 };

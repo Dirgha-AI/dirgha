@@ -14,6 +14,15 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha fleet` GPU launch core (`src/fleet/gpu-launch.ts`).**
+  Provisions an InstaBox GPU box through the `instabox` CLI (`--gpu TYPE[:COUNT]
+  --queue`), passes the 10 GiB disk preflight, claims a GPU-labeled DAG node
+  with the box's labels, runs a checkpoint-aware workload (`DIRGHA_RUN_DIR`,
+  `DIRGHA_CHECKPOINT_EVERY`, `DIRGHA_RESUME_FROM`), collects checkpoints and
+  writes a hash-chained attempt receipt. Teardown releases the lease and stops
+  the box, verified, on clean exit, job failure, abort and after a controller
+  crash through the stale-run reaper; resume restores the last checkpoint on a
+  fresh box. Tests: `src/fleet/__tests__/gpu-launch.test.ts`.
 - **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
   The CLI plans a self-hosted deployment, validates the request (target,
   cluster name, namespace, image digest, master-key source) and, for `aws`,
