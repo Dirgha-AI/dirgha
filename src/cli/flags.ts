@@ -521,6 +521,13 @@ const OPTIONAL_VALUE_FLAGS = new Set<string>([
   "theme",
 ]);
 
+/** Whether a raw option takes a separate value under parseFlags semantics. */
+export function isValueFlagToken(arg: string): boolean {
+  if (arg.startsWith("--") && !arg.includes("=")) return VALUE_FLAGS.has(arg.slice(2));
+  if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 1) return VALUE_SHORT_FLAGS.has(arg.slice(1));
+  return false;
+}
+
 export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];

@@ -36,6 +36,7 @@ import {
   loadSubcommand,
   suggestCommand,
 } from "./subcommands/index.js";
+import { extractLinearCodeCliTail, isLinearCodeListTail } from "./subcommands/linear-code-options.js";
 
 // Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
 // extensions) is lazy-loaded inside main() — see the staged imports there.
@@ -523,12 +524,13 @@ if (flags.otel === true) {
     const manifestEntry = verb ? findSubcommandManifest(verb) : undefined;
     if (verb && manifestEntry) {
       const verbIdx = rawArgs.indexOf(verb);
+      const linearCodeTail = verb === "linear-code" ? extractLinearCodeCliTail(rawArgs) : undefined;
       let tail =
-        verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+        linearCodeTail ?? (verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1));
       const helpScoped = isHelpTail(tail);
       // Profile inspection is intentionally inert: no provider hydration,
       // update check, extension loading or telemetry precedes the local read.
-      const inertScoped = helpScoped || (verb === "linear-code" && tail[0] === "list");
+      const inertScoped = helpScoped || (verb === "linear-code" && isLinearCodeListTail(tail));
       if (!inertScoped) await ensureStage1();
       const cmd = await loadSubcommand(verb);
       if (cmd) {

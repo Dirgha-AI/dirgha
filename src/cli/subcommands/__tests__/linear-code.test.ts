@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { createInternalLinearCodeAgent, createLinearCodeSubcommand, LINEAR_CODE_USAGE, normalizeLinearCodeArgv, resolveLinearCodeModel } from '../linear-code.js';
-import { runLinearCodeArgv, linearCodeLaunch } from '../../../integrations/linear-code.js';
+import { runLinearCodeArgv, linearCodeLaunch, LINEAR_CODE_MAX_TIMEOUT_MS } from '../../../integrations/linear-code.js';
 import type { LinearCodeCommandInput } from '../../../integrations/linear-code.js';
 import type { HeadlessRunOptions } from '../headless-run.js';
 import type { DirghaConfig } from '../config.js';
@@ -47,6 +47,68 @@ describe('linear-code CLI', () => {
     expect(result.environments[0]!.prepareEnv).toBeUndefined();
   });
 
+
+  it('gives explicit config precedence and rejects duplicate scalar or run-only list options', async () => {
+    const { config, home, worktrees } = await fixture({ test: [process.execPath, '-e', 'process.exit(0)'] });
+    const envConfig = path.join(home, 'environment-default.json');
+    const defaultConfig = JSON.parse(await readFile(config, 'utf8')) as { environments: Array<{ id: string }> };
+    defaultConfig.environments[0]!.id = 'environment-default';
+    await writeFile(envConfig, JSON.stringify(defaultConfig));
+    const cli = harness(home);
+    expect(await cli.run(['--json', '--config', config, 'list'])).toBe(0);
+    let result = JSON.parse(cli.out.mock.calls.at(-1)![0]) as { environments: Array<{ id: string }> };
+    expect(result.environments[0]!.id).toBe('eng-service');
+
+    const withEnvironmentDefault = createLinearCodeSubcommand({
+      homeDir: home, env: { PATH: process.env.PATH, LINEAR_CODE_CONFIG: envConfig },
+      stdout: cli.out, stderr: cli.err, agent: cli.agent,
+    });
+    expect(await withEnvironmentDefault.run(['list', '--json'])).toBe(0);
+    result = JSON.parse(cli.out.mock.calls.at(-1)![0]) as { environments: Array<{ id: string }> };
+    expect(result.environments[0]!.id).toBe('environment-default');
+    expect(await withEnvironmentDefault.run(['--config', config, 'list', '--json'])).toBe(0);
+    result = JSON.parse(cli.out.mock.calls.at(-1)![0]) as { environments: Array<{ id: string }> };
+    expect(result.environments[0]!.id).toBe('eng-service');
+    expect(await withEnvironmentDefault.run([`--config=${config}`, 'list', '--json'])).toBe(0);
+    result = JSON.parse(cli.out.mock.calls.at(-1)![0]) as { environments: Array<{ id: string }> };
+    expect(result.environments[0]!.id).toBe('eng-service');
+    for (const args of [
+      ['--config', envConfig, '--config', config, 'list'],
+      ['test', '--config', envConfig, '--config', config, '--session-id', 'unused'],
+      ['--config', config, '--config=' + envConfig, 'list'],
+    ]) {
+      cli.err.mockClear();
+      expect(await withEnvironmentDefault.run(args)).toBe(2);
+      expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain('may only be supplied once');
+    }
+    for (const args of [
+      ['list', '--config', '/missing.json', '--timeout-ms=bad'],
+      ['--timeout-ms=bad', '--config', '/missing.json', 'list'],
+      ['list', '--config', '/missing.json', '--model=claude'],
+      ['--model=claude', '--config', '/missing.json', 'list'],
+      ['--issue=ENG-42', '--config', '/missing.json', 'list'],
+    ]) {
+      cli.err.mockClear();
+      expect(await withEnvironmentDefault.run(args)).toBe(2);
+      expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain('list accepts only');
+    }
+    cli.err.mockClear();
+    expect(await cli.run(['list', '--config', '/missing.json'])).toBe(2);
+    expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain('Cannot read Linear coding environments');
+    expect(cli.agent).not.toHaveBeenCalled();
+
+    cli.err.mockClear();
+    expect(await cli.run(['implement', '--config', '/missing.json', '--model', 'claude',
+      '--timeout-ms', String(LINEAR_CODE_MAX_TIMEOUT_MS + 1), 'task'])).toBe(2);
+    expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain(String(LINEAR_CODE_MAX_TIMEOUT_MS));
+    expect(cli.agent).not.toHaveBeenCalled();
+
+    cli.err.mockClear();
+    expect(await cli.run(['test', '--config', config, '--worktree-root', worktrees,
+      '--timeout-ms', String(LINEAR_CODE_MAX_TIMEOUT_MS + 1), '--json'])).toBe(2);
+    expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain(String(LINEAR_CODE_MAX_TIMEOUT_MS));
+    expect(cli.agent).not.toHaveBeenCalled();
+  }, 15_000);
 
   it('runs internal implement and real test, then resumes investigate without rerunning setup', async () => {
     const { config, home, worktrees } = await fixture({ test: [process.execPath, '-e', 'console.log("real tests pass"); if (process.cwd().endsWith("repo")) process.exit(1)'] });

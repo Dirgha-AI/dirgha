@@ -11,7 +11,7 @@ import { stderr, stdout } from 'node:process';
 import type { Subcommand } from './index.js';
 import { parseFlags } from '../flags.js';
 import {
-  LINEAR_CODE_MODES, LinearCodeCommandError, LinearCodeError,
+  LINEAR_CODE_MODES, LinearCodeCommandError, LinearCodeError, LINEAR_CODE_MAX_TIMEOUT_MS,
   allocateLinearCodeSession, listLinearCodeEnvironments,
   loadLinearCodeConfiguration, loadLinearCodeSessionState, runLinearCodeArgv, runLinearCodeSession,
   selectLinearCodeEnvironment,
@@ -20,6 +20,10 @@ import {
   type LinearCodeCommandRunner, type LinearCodeInput, type LinearCodeMode,
   type LinearCodeRunOptions,
 } from '../../integrations/linear-code.js';
+
+import { normalizeLinearCodeArgv, repeatedLinearCodeOption } from './linear-code-options.js';
+
+export { normalizeLinearCodeArgv } from './linear-code-options.js';
 
 export const LINEAR_CODE_USAGE = [
   'Usage: dirgha linear-code <investigate|implement|test|list> [options]',
@@ -68,11 +72,13 @@ function stringFlag(flags: Flags, name: string): string | undefined {
   if (typeof value !== 'string' || value.length === 0) throw new LinearCodeError(`--${name} requires a value.`);
   return value;
 }
-function positiveInteger(flags: Flags, name: string): number | undefined {
+function positiveInteger(flags: Flags, name: string, maximum = Number.MAX_SAFE_INTEGER): number | undefined {
   const value = stringFlag(flags, name);
   if (value === undefined) return undefined;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed <= 0) throw new LinearCodeError(`--${name} must be a positive integer.`);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > maximum) {
+    throw new LinearCodeError(`--${name} must be an integer between 1 and ${maximum}.`);
+  }
   return parsed;
 }
 const enabled = (value: string | boolean | undefined): boolean => value === true || value === 'true';
@@ -80,21 +86,7 @@ const LINEAR_CODE_FLAGS = new Set([
   'config', 'issue', 'title', 'environment', 'session-id', 'worktree-root',
   'reprepare', 'timeout-ms', 'model', 'm', 'max-turns', 'mcp', 'json', 'help', 'h',
 ]);
-const LINEAR_CODE_VALUE_SHORT_FLAGS: Readonly<Record<string, string>> = {
-  i: 'issue', e: 'environment', s: 'session-id',
-};
-
-/** Local aliases do not change shared parser behaviour for other commands. */
-export function normalizeLinearCodeArgv(argv: readonly string[]): string[] {
-  let positionalOnly = false;
-  return argv.map((token) => {
-    if (token === '--') positionalOnly = true;
-    if (positionalOnly) return token;
-    const match = /^-([ies])(?:=(.*))?$/.exec(token);
-    const flag = match?.[1];
-    return flag ? `--${LINEAR_CODE_VALUE_SHORT_FLAGS[flag]}${match?.[2] === undefined ? '' : `=${match[2]}`}` : token;
-  });
-}
+const LINEAR_CODE_LIST_FLAGS = new Set(['config', 'json', 'help', 'h']);
 
 /** Resolve explicit model values before allocation so ambiguity is a usage error. */
 export async function resolveLinearCodeModel(model: string | undefined): Promise<string | undefined> {
@@ -164,7 +156,8 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
     async run(argv: string[]): Promise<number> {
       const out = deps.stdout ?? ((text: string) => stdout.write(text));
       const err = deps.stderr ?? ((text: string) => stderr.write(text));
-      const { flags, positionals } = parseFlags(normalizeLinearCodeArgv(argv));
+      const normalized = normalizeLinearCodeArgv(argv);
+      const { flags, positionals } = parseFlags(normalized);
       const fail = (message: string, usage: boolean): number => {
         err(`${message}\n`);
         if (usage) err(`${LINEAR_CODE_USAGE}\n`);
@@ -172,6 +165,8 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
       };
       try {
         if (flags.help || flags.h) { out(`${LINEAR_CODE_USAGE}\n`); return 0; }
+        const repeated = repeatedLinearCodeOption(normalized);
+        if (repeated) return fail(`--${repeated} may only be supplied once.`, true);
         const unsupported = Object.keys(flags).filter(name => !LINEAR_CODE_FLAGS.has(name));
         if (unsupported.length) {
           return fail(`Unknown option(s): ${unsupported.map(name => `${name.length === 1 ? '-' : '--'}${name}`).join(', ')}`, true);
@@ -181,24 +176,28 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
           flags.model = flags.m;
         }
         const action = positionals[0];
-        if (action === 'list' && positionals.length > 1) return fail('list does not accept a prompt.', true);
-        if (action !== 'list' && !(LINEAR_CODE_MODES as readonly string[]).includes(action ?? '')) {
+        const mode = action as LinearCodeMode | undefined;
+        if (action === 'list') {
+          if (positionals.length > 1) return fail('list does not accept a prompt.', true);
+          const runOnly = Object.keys(flags).filter(name => !LINEAR_CODE_LIST_FLAGS.has(name));
+          if (runOnly.length) {
+            return fail(`list accepts only --config, --json and --help; run-only option(s): ${runOnly.join(', ')}.`, true);
+          }
+        } else if (!(LINEAR_CODE_MODES as readonly string[]).includes(action ?? '')) {
           return fail('Expected investigate, implement, test, or list.', true);
         }
-        const mode = action as LinearCodeMode | undefined;
-        const prompt = positionals.slice(1).join(' ').trim();
-        if (action !== 'list' && mode !== 'test' && !prompt) return fail(`${mode} requires a prompt.`, true);
-        if (enabled(flags.reprepare) && !stringFlag(flags, 'session-id')) {
-          return fail('--reprepare requires --session-id; never reprepare a guessed id.', true);
-        }
-        if (enabled(flags.mcp) && mode !== 'investigate' && mode !== 'implement' && mode !== undefined) {
-          return fail('--mcp applies only to investigate or implement.', true);
-        }
-        const model = mode === undefined || mode === 'test'
-          ? undefined : await resolveLinearCodeModel(stringFlag(flags, 'model'));
+
+        // Validate every run-only option before model selection, config loading,
+        // session allocation or adapter creation. list handles neither timeouts
+        // nor provider/model options and follows the same rule in either order.
+        const timeoutMs = mode === undefined || action === 'list' ? undefined
+          : positiveInteger(flags, 'timeout-ms', LINEAR_CODE_MAX_TIMEOUT_MS);
+        const maxTurns = mode === undefined || action === 'list' ? undefined : positiveInteger(flags, 'max-turns');
         const sessionId = stringFlag(flags, 'session-id');
         if (sessionId) validateLinearCodeSessionId(sessionId);
         const homeDir = deps.homeDir ?? homedir();
+        const model = mode === undefined || mode === 'test' || action === 'list'
+          ? undefined : await resolveLinearCodeModel(stringFlag(flags, 'model'));
         const configFile = resolve(stringFlag(flags, 'config') ?? deps.env?.LINEAR_CODE_CONFIG ??
           process.env.LINEAR_CODE_CONFIG ?? resolve(homeDir, '.dirgha', 'linear-code.json'));
         const config = await loadLinearCodeConfiguration(configFile);
@@ -208,13 +207,19 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
           else for (const environment of environments) out(`${environment.id}  ${environment.repository}  ${environment.issues?.join(',')}\n`);
           return 0;
         }
+        const prompt = positionals.slice(1).join(' ').trim();
+        if (mode !== 'test' && !prompt) return fail(`${mode} requires a prompt.`, true);
+        if (enabled(flags.reprepare) && !sessionId) {
+          return fail('--reprepare requires --session-id; never reprepare a guessed id.', true);
+        }
+        if (enabled(flags.mcp) && mode !== 'investigate' && mode !== 'implement') {
+          return fail('--mcp applies only to investigate or implement.', true);
+        }
         const issue = stringFlag(flags, 'issue');
         const input: LinearCodeInput = {
           action: 'created', mode, sessionId: sessionId ?? randomUUID(), prompt,
           ...(issue !== undefined ? { issue: { identifier: issue, title: stringFlag(flags, 'title') ?? issue } } : {}),
         };
-        const timeoutMs = positiveInteger(flags, 'timeout-ms');
-        const maxTurns = positiveInteger(flags, 'max-turns');
         const worktreeRoot = stringFlag(flags, 'worktree-root');
         const environmentId = stringFlag(flags, 'environment');
         const reprepare = enabled(flags.reprepare);

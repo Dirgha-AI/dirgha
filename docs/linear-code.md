@@ -68,8 +68,13 @@ configuration is for the local operator, not an untrusted issue field.
   command. Literal secret-looking names (`*_TOKEN`, `*_PASSWORD`, etc.) are
   rejected. `prepareEnv` names variables read from the invoker's process
   environment and added only to preparation subprocesses; other external
-  commands use the shared sensitive-variable filter. Do not include secrets in
-  the profile file or commands.
+  commands use the shared sensitive-variable filter. Inherited Git controls
+  and interpreter/loader startup controls (including `GIT_CONFIG_*`,
+  `NODE_OPTIONS`, `PYTHONPATH`, `PYTHONSTARTUP`, and dynamic-loader overrides)
+  are removed from external commands. A local operator can deliberately
+  restore a non-secret setting by naming it in the profile's `env`, or pass a
+  preparation-only value through `prepareEnv`. Do not include secrets in the
+  profile file or commands.
 - `prepare` and `commands.*` are arrays of executable and separate arguments,
   **not shell commands**. Shell pipelines, expansions, and redirections are not
   enabled. Placeholders `{{prompt}}`, `{{issue}}`, `{{title}}`, and
@@ -100,8 +105,14 @@ configuration is for the local operator, not an untrusted issue field.
 
 ```sh
 # Inspect profiles without provider credentials, updates, extensions,
-# telemetry, or command execution.
+# telemetry, Git operations, or command execution. Options may precede `list`.
 dirgha linear-code list --config ~/.dirgha/linear-code.json
+
+# An explicit --config overrides LINEAR_CODE_CONFIG, including before the verb.
+# Supply it only once. list accepts just --config, --json, and help controls.
+dirgha linear-code --json --config ~/.dirgha/linear-code.json list
+dirgha --config ~/.dirgha/linear-code.json --json linear-code list
+dirgha --config=$HOME/.dirgha/linear-code.json --json linear-code list
 
 # Read-only investigation. Same-session resume does not run preparation again.
 dirgha linear-code investigate --issue ENG-123 --session-id eng-123 \
@@ -132,13 +143,17 @@ quiescence guarantee for background work; stop or supervise it in the agent's
 own configuration before relying on a separately run test.
 
 All Git operations use the configured local repository or allocated worktree,
-not inherited `GIT_DIR`, `GIT_WORK_TREE`, or other repository-selector variables.
+not inherited Git repository selectors or inherited `GIT_*` configuration.
+Explicit non-secret profile environment settings still apply to configured
+external commands.
 
 `--json` includes the environment, source repository, allocated worktree, base
 commit, phase results, and `testExecuted` in addition to the session id. Without
 it the human-readable summary prints those coordinates explicitly. Errors from
 setup, an agent, or the test command produce a nonzero exit instead of a success
-result. Shared timeouts default to 30 minutes; override with `--timeout-ms`.
+result. Shared timeouts default to 30 minutes; override with `--timeout-ms`, an
+integer from 1 through 86,400,000 (24 hours). Values outside that range are
+rejected before model resolution, allocation, or command execution.
 
 The worktree and small metadata file are kept under
 `~/.dirgha/linear-code/worktrees/<session-id>` (or `--worktree-root`). Metadata

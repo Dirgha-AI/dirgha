@@ -30,6 +30,9 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const OUTPUT_TAIL_CHARS = 16_000;
 const TERMINATION_GRACE_MS = 1_000;
 const COMMIT_OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
+// Keep configured runs bounded to one day, safely below Node's timer limit.
+export const LINEAR_CODE_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+const INHERITED_INJECTION_CONTROL = /^(?:GIT(?:_.*)?|NODE_(?:OPTIONS|PATH|REPL_HISTORY|EXTRA_CA_CERTS)|PYTHON(?:PATH|HOME|STARTUP)|RUBY(?:OPT|LIB)|PERL(?:5)?(?:OPT|LIB)|BASH_ENV|ENV|ZDOTDIR|LD_.*|DYLD_.*|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS)$/i;
 const ENVIRONMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const PREFIX = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -164,6 +167,13 @@ export class LinearCodeCommandError extends LinearCodeError {
     super(message);
     this.name = 'LinearCodeCommandError';
   }
+}
+
+export function validateLinearCodeTimeout(timeoutMs: number): number {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > LINEAR_CODE_MAX_TIMEOUT_MS) {
+    throw new LinearCodeError(`Command timeout must be a positive safe integer no greater than ${LINEAR_CODE_MAX_TIMEOUT_MS}ms.`);
+  }
+  return timeoutMs;
 }
 
 function text(value: unknown, label: string): string {
@@ -373,8 +383,17 @@ export function linearCodeArgv(template: readonly string[], prompt: string, issu
   return argv;
 }
 
+function externalEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
+  // Inherited Git and interpreter/loader overrides can redirect operations or
+  // execute code before a nominated child reaches its own validation logic.
+  // A local operator may explicitly opt into one through the profile's env.
+  const clean = Object.fromEntries(Object.entries(inherited)
+    .filter(([name]) => !INHERITED_INJECTION_CONTROL.test(name)));
+  return safeEnvironment({ ...clean, ...environment.env });
+}
+
 function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
-  const env = safeEnvironment({ ...inherited, ...environment.env });
+  const env = externalEnvironment(environment, inherited);
   for (const name of environment.prepareEnv ?? []) {
     if (inherited[name] !== undefined) env[name] = inherited[name]!;
   }
@@ -385,7 +404,7 @@ function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inheri
 function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
   // Prepare-only variables, including inherited LINEAR_API_KEY and provider credentials,
   // never pass to code or test commands. Ordinary repository overrides are allowed.
-  const env: Record<string, string> = safeEnvironment({ ...inherited, ...environment.env });
+  const env: Record<string, string> = externalEnvironment(environment, inherited);
   for (const name of environment.prepareEnv ?? []) delete env[name];
   return env;
 }
@@ -420,7 +439,7 @@ async function git(repository: string, args: string[]): Promise<string> {
   // different Git worktree. Never let those variables select a repository or
   // index other than the explicitly configured, checked checkout.
   for (const name of Object.keys(env)) {
-    if (/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|IMPLICIT_WORK_TREE)$/i.test(name)) {
+    if (name.toUpperCase() === 'GIT' || /^GIT_/.test(name.toUpperCase())) {
       delete env[name];
     }
   }
@@ -572,6 +591,9 @@ export async function allocateLinearCodeSession(
   input: LinearCodeInput,
   options: LinearCodeRunOptions = {},
 ): Promise<LinearCodeExecution> {
+  // Validate at the allocation API boundary too: invalid timers must not
+  // create a session directory or resolve Git state before a command runs.
+  validateLinearCodeTimeout(options.timeoutMs ?? 30 * 60 * 1000);
   const scoped = await canonicalSessionOptions(options);
   const sessionId = validateLinearCodeSessionId(input.sessionId);
   const workspace = join(sessionRoot(scoped), sessionId);
@@ -621,8 +643,7 @@ export async function runLinearCodeSession(
   const issue = bindIssue(allocation.issue, input.issue);
   const environment = selectLinearCodeEnvironment(config, issue, allocation.environmentId);
   const inherited = options.env ?? process.env;
-  const timeoutMs = options.timeoutMs ?? 30 * 60 * 1000;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new LinearCodeError('Command timeout must be a positive finite number.');
+  const timeoutMs = validateLinearCodeTimeout(options.timeoutMs ?? 30 * 60 * 1000);
   const execute = options.runCommand ?? runLinearCodeArgv;
   const prompt = buildLinearCodePrompt({ ...input, issue }, environment);
   const mode = input.mode ?? (input.action === 'created' ? allocation.mode : 'investigate');
@@ -735,6 +756,7 @@ export function linearCodeLaunch(
 }
 
 export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<LinearCodeCommandOutput> {
+  const timeoutMs = validateLinearCodeTimeout(input.timeoutMs);
   return new Promise((resolveCommand, rejectCommand) => {
     let stdout = '';
     let stderr = '';
@@ -755,7 +777,7 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
       settled = true;
       clearTimeout(killTimer);
       if (terminationTimer) clearTimeout(terminationTimer);
-      const suffix = timedOut ? ` (timed out after ${input.timeoutMs}ms)` : '';
+      const suffix = timedOut ? ` (timed out after ${timeoutMs}ms)` : '';
       const reason = outputExceeded ? ' exceeded the output limit' : suffix;
       const failure = code ?? signal;
       rejectCommand(new LinearCodeCommandError(
@@ -819,7 +841,7 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
     const killTimer = setTimeout(() => {
       timedOut = true;
       killGroup(process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL');
-    }, input.timeoutMs);
+    }, timeoutMs);
     killTimer.unref();
   });
 }

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -8,7 +9,8 @@ import {
   allocateLinearCodeSession, buildLinearCodePrompt, linearCodeArgv,
   LinearCodeCommandError, LinearCodeError, listLinearCodeEnvironments,
   loadLinearCodeConfiguration, loadLinearCodeSessionState, parseLinearCodeConfiguration,
-  runLinearCodeSession, selectLinearCodeEnvironment, withLinearCodeSessionLock,
+  runLinearCodeArgv, runLinearCodeSession, selectLinearCodeEnvironment, withLinearCodeSessionLock,
+  validateLinearCodeTimeout, LINEAR_CODE_MAX_TIMEOUT_MS,
   type LinearCodeCommandInput, type LinearCodeConfiguration, type LinearCodeInput,
 } from '../linear-code.js';
 
@@ -156,10 +158,12 @@ describe('Linear Code session allocation and execution', () => {
   it('does not run implement or test when preparation fails; preserved state can be diagnosed', async () => {
     const root = await repository();
     const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
-    const config = configuration(root, { prepare: [['npm', 'ci']] });
+    // Do not depend on an npm cache miss to make this fixture fail: cached npm
+    // ci can succeed and would also violate the offline suite's network rule.
+    const config = configuration(root, { prepare: [[process.execPath, '-e', 'process.exit(7)']] });
     const options = { worktreeRoot };
     const allocation = await allocateLinearCodeSession(config, input(), options);
-    await expect(runLinearCodeSession(config, allocation, input(), options)).rejects.toMatchObject({ name: 'LinearCodeCommandError', phase: 'prepare', exitCode: expect.any(Number) });
+    await expect(runLinearCodeSession(config, allocation, input(), options)).rejects.toMatchObject({ name: 'LinearCodeCommandError', phase: 'prepare', exitCode: 7 });
     expect(allocation.prepared).toBe(false);
     expect(allocation.steps).toEqual([]);
     expect(await readFile(path.join(allocation.workspace, 'tracked.txt'), 'utf8')).toBe('base\n');
@@ -311,6 +315,103 @@ describe('Linear Code session allocation and execution', () => {
         else process.env[name] = value;
       }
     }
+  });
+
+  it('ignores inherited dynamic Git configuration, object paths and hook paths', async () => {
+    const root = await repository();
+    const otherRoot = await repository();
+    const hooks = await temporary('dirgha-linear-code-inherited-hooks-');
+    await writeFile(path.join(hooks, 'post-checkout'), '#!/bin/sh\nprintf inherited > inherited-hook-ran\n');
+    await chmod(path.join(hooks, 'post-checkout'), 0o700);
+    const previous = { ...process.env };
+    Object.assign(process.env, {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'core.repositoryFormatVersion',
+      GIT_CONFIG_VALUE_0: 'not-a-number',
+      GIT_CONFIG_KEY_1: 'core.hooksPath',
+      GIT_CONFIG_VALUE_1: hooks,
+      GIT_CONFIG_PARAMETERS: `'core.hooksPath=${hooks}'`,
+      GIT_OBJECT_DIRECTORY: path.join(otherRoot, '.git', 'objects'),
+    });
+    try {
+      // Prove this fixture is poisonous with a disposable worktree, not by
+      // changing any ref in the repository allocated by the product. Ordinary
+      // Git honours these injected hook paths; the implementation must not.
+      const probeRoot = await temporary('dirgha-linear-code-inherited-git-probe-');
+      const probeWorkspace = path.join(probeRoot, 'poisoned');
+      await exec('git', ['worktree', 'add', '--detach', probeWorkspace, 'HEAD'], { cwd: root, env: process.env });
+      expect(await readFile(path.join(probeWorkspace, 'inherited-hook-ran'), 'utf8')).toBe('inherited');
+      const allocation = await allocateLinearCodeSession(configuration(root), input(), {
+        worktreeRoot: await temporary('dirgha-linear-code-dynamic-git-config-'),
+      });
+      expect(await readFile(path.join(allocation.workspace, 'tracked.txt'), 'utf8')).toBe('base\n');
+      await expect(readFile(path.join(allocation.workspace, 'inherited-hook-ran'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      delete process.env.GIT_CONFIG_COUNT;
+      delete process.env.GIT_CONFIG_KEY_0;
+      delete process.env.GIT_CONFIG_VALUE_0;
+      delete process.env.GIT_CONFIG_KEY_1;
+      delete process.env.GIT_CONFIG_VALUE_1;
+      delete process.env.GIT_CONFIG_PARAMETERS;
+      delete process.env.GIT_OBJECT_DIRECTORY;
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
+  it('filters inherited runtime injection controls from a real external test command', async () => {
+    const root = await repository();
+    const config = configuration(root, { commands: {
+      test: [process.execPath, '-e', 'console.log(JSON.stringify({ pythonPath: process.env.PYTHONPATH ?? null, pythonStartup: process.env.PYTHONSTARTUP ?? null, nodeOptions: process.env.NODE_OPTIONS ?? null, gitConfig: process.env.GIT_CONFIG_PARAMETERS ?? null, preserved: process.env.CI, configured: process.env.ALLOWED_TEST_VALUE }))'],
+    }, env: { ALLOWED_TEST_VALUE: 'explicit-profile-value' } });
+    const options = {
+      worktreeRoot: await temporary('dirgha-linear-code-runtime-filter-'),
+      env: {
+        PATH: process.env.PATH, CI: 'true', PYTHONPATH: '/injected/python-path',
+        PYTHONSTARTUP: '/injected/startup.py', NODE_OPTIONS: '--require=/injected/startup.cjs',
+        GIT_CONFIG_PARAMETERS: "'core.hooksPath=/injected/hooks'",
+      },
+      timeoutMs: 10_000,
+    };
+    const allocation = await allocateLinearCodeSession(config, input({ mode: 'test', prompt: '' }), options);
+    const result = await runLinearCodeSession(config, allocation, input({ mode: 'test', prompt: '' }), options);
+    expect(JSON.parse(result.steps[0]!.stdoutTail)).toEqual({
+      pythonPath: null, pythonStartup: null, nodeOptions: null, gitConfig: null,
+      preserved: 'true', configured: 'explicit-profile-value',
+    });
+    expect(JSON.stringify(result)).not.toContain('/injected/python-path');
+  });
+
+  it('rejects a timer-overflow timeout before starting an external command', async () => {
+    const root = await temporary('dirgha-linear-code-overflow-timeout-');
+    await expect(runLinearCodeArgv({
+      phase: 'test', argv: [process.execPath, '-e', 'require("node:fs").writeFileSync("overflow-started", "yes")'],
+      cwd: root, env: { PATH: process.env.PATH }, timeoutMs: LINEAR_CODE_MAX_TIMEOUT_MS + 1,
+    })).rejects.toThrow(new RegExp(`no greater than ${LINEAR_CODE_MAX_TIMEOUT_MS}ms`));
+    await expect(readFile(path.join(root, 'overflow-started'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([NaN, Infinity, -Infinity, 0, -1, 60_000.1, Number.MAX_SAFE_INTEGER + 1, LINEAR_CODE_MAX_TIMEOUT_MS + 1])(
+    'rejects an unsafe worker timeout (%s) before allocation or spawning', async (timeoutMs) => {
+      const root = await temporary('dirgha-linear-code-invalid-timeout-');
+      const command = {
+        phase: 'test' as const,
+        argv: [process.execPath, '-e', 'require("node:fs").writeFileSync("invalid-timeout-started", "yes")'],
+        cwd: root, env: { PATH: process.env.PATH }, timeoutMs,
+      };
+      await expect(runLinearCodeArgv(command)).rejects.toThrow(/positive safe integer/);
+      await expect(readFile(path.join(root, 'invalid-timeout-started'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      const config = configuration(await repository());
+      await expect(allocateLinearCodeSession(config, input(), {
+        worktreeRoot: root, timeoutMs,
+      })).rejects.toThrow(/positive safe integer/);
+      expect(existsSync(path.join(root, 'session-1'))).toBe(false);
+    });
+
+  it('still accepts the finite integer 24-hour timeout bound', () => {
+    expect(validateLinearCodeTimeout(LINEAR_CODE_MAX_TIMEOUT_MS)).toBe(LINEAR_CODE_MAX_TIMEOUT_MS);
   });
 
   it('runs a real argv subprocess in the worktree and interpolates no shell syntax', async () => {
