@@ -2,8 +2,8 @@ apiVersion: v2
 name: dirgha-control-plane
 description: Production non-root Helm chart for the self-hosted Dirgha control plane (enterprise in-VPC deployment)
 type: application
-version: 0.1.0
-appVersion: "2.1.4"
+version: 0.1.1
+appVersion: "2.2.10"
 license: Apache-2.0
 home: https://github.com/Dirgha-AI/dirgha
 maintainers:

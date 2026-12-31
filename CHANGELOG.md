@@ -14,6 +14,25 @@
 ## [Unreleased]
 
 ### Added
+- **Control-plane image publishing: GHCR release workflow, keyless cosign signature, SBOM and provenance attestations, version-vector tags (`deploy/Dockerfile`, `.github/workflows/container-publish.yml`, `scripts/publish-image.mjs`).**
+  `deploy/Dockerfile` keeps the repository layout under `/app` and copies the
+  control plane's real import closure (`packages/integrations/src`,
+  `src/spend`, `src/evidence/canonical.ts`), so the module graph loads at build
+  time instead of failing on `/integrations/src/events.mjs`. The image passes
+  `scripts/cloud-smoke.sh` (uid 65532, no shell/npm, exit 78 without
+  `DIRGHA_MASTER_KEY`, healthcheck, register/me round-trip, 50 MB compressed).
+  `.github/workflows/container-publish.yml` publishes
+  `ghcr.io/dirgha/control-plane` on `v*` tags after checking the release
+  version vector (`package.json`, lockfile, modules manifest, desktop version
+  files, Helm chart, release module, cloud templates), tags the image from that
+  vector (`2.2.10`, `v2.2.10`, `2.2`, `latest`, `sha-<12>`), signs the digest
+  keyless with cosign, attests a CycloneDX SBOM and SLSA build provenance,
+  verifies the signature and attestations, and writes `image-digest.json` for
+  digest pinning. `scripts/publish-image.mjs` runs the same vector check
+  locally (`--dry-run`, `--print-tags`, `--expect-tag`, `--push`). Version
+  references in the chart and the three cloud templates move to `2.2.10` (chart
+  `0.1.1`). Tests: `scripts/__tests__/publish-image.test.mjs`; smoke:
+  `scripts/cloud-smoke.sh`.
 - **`dirgha fleet launch --gpu` CLI, resume flag and acceptance script.**
   `--gpu TYPE[:COUNT]`, `--checkpoint every=N`, `--gpu-cmd <cmd>`, `--steps`
   and `--resume <run-id>` wire the GPU launch into `dirgha fleet launch` with

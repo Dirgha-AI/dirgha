@@ -89,6 +89,10 @@ Every Kubernetes target installs `deploy/helm/dirgha` — one release carrying
 the control plane and the Lokahi policy gate in the same pod:
 
 - the control plane image (`ghcr.io/dirgha/control-plane`), pinned by digest;
+  `.github/workflows/container-publish.yml` publishes it on a `v*` tag with
+  tags derived from the release version vector, a keyless cosign signature, a
+  CycloneDX SBOM attestation and SLSA build provenance (see
+  [`deploy/README.md`](../../deploy/README.md#published-image-signature-and-sbom));
 - the gate's fail-closed organization policy lock (`orgPolicyLock.enabled`,
   mounted read-only at `/etc/dirgha/policy.json`, `DIRGHA_ORG_POLICY`);
 - the probes on `/api/health`, NetworkPolicy, non-root security context and

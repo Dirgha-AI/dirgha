@@ -120,7 +120,7 @@ describe("control-plane deploy assets (D-PKG-014)", () => {
   });
 
   it("ships AWS, Azure and GCP templates that fail closed on an unpinned image", () => {
-    const expectedImage = "ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST";
+    const expectedImage = "ghcr.io/dirgha/control-plane:2.2.10@sha256:REPLACE_WITH_IMAGE_DIGEST";
     const aws = JSON.parse(read("deploy", "aws", "ecs-task-definition.json")) as {
       containerDefinitions: Array<{
         image: string;

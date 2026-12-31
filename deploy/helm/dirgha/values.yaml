@@ -18,7 +18,7 @@ image:
   repository: ghcr.io/dirgha/control-plane
   # tag is a placeholder for local trials; production installs must pin
   # image.digest (or a fully qualified repository:tag@sha256:<digest>).
-  tag: "2.1.4"
+  tag: "2.2.10"
   digest: ""
   pullPolicy: IfNotPresent
 
