@@ -92,8 +92,9 @@ predicates on `issues`. Account routing similarly applies
 of each selected issue's requests rather than only that account's subset.
 The public `customers` and `customerNeeds` connections supply these reads;
 this slice has **no invented native revenue-filter/order argument**. Reads
-are bounded at 250 issues for account/revenue ordering and 250 requests per
-read, at most 100 per page. Reached limits set
+are bounded at 250 issues for account/revenue ordering and one shared
+budget of 250 requests across all issues in each joined read, at most 100
+per page. Reached limits set
 `customerRequestsTruncated` and a visible warning:
 counts, totals or revenue order are not a complete workspace rollup. Missing
 or repeated cursors, duplicate requests and cross-issue responses fail.

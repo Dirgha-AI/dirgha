@@ -18,11 +18,12 @@
   `next`, and `agent` support `--customer`, `--has-customer`,
   `--important-request`, and `--sort revenue`, with request/customer context
   in `show`, `start`, and agent output. Exact or unique-partial account
-  resolution rejects ambiguous names, full per-issue request joins compute
+  resolution rejects ambiguous names, per-issue request joins compute
   unique-customer revenue with unknown revenue last, and automatic or
   explicit agent sessions retain fresh customer evidence. Linear remains
-  the read-only system of record; reads are capped at 250 issues and 250
-  requests per issue and expose incomplete-read warnings. Docs:
+  the read-only system of record; reads are capped at 250 issues, with one
+  shared 250-request budget across all issues in each joined read and
+  incomplete-read warnings. Docs:
   `docs/work-items.md`, `docs/CLI-REFERENCE.md`; tests:
   `src/work/__tests__/linear-customers.test.ts`,
   `src/cli/subcommands/__tests__/work-customers.test.ts`.
