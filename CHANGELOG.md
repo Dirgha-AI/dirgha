@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
+  Dry-run by default: prints the schema and row diff and the DDL that would
+  run; `--apply` migrates and verifies, exiting 1 when verification fails
+  (`--apply --dry-run` is a usage error); every completed migration (dry run
+  or apply) writes a signed `db.migration` receipt (`--receipt-out`, default
+  `.dirgha/receipts/`), and a failure before a plan is produced (unopenable
+  SQLite file, psql error) exits 1 without one. The launcher routes
+  `db migrate` to the TypeScript CLI while `db plan|check` stay native-host
+  verbs. Docs: `docs/DB-MIGRATION.md`, ADR 0007. Tests:
+  `src/cli/subcommands/__tests__/db-migrate.test.ts` and the launcher routing
+  test in `bin/dirgha.test.mjs`.
 - **psql target and signed receipt for store migrations (`src/db/postgres-psql.ts`, `src/db/receipt.ts`).**
   `createPsqlTarget(url)` speaks to PostgreSQL through the `psql` CLI (no new
   dependency): it inspects `information_schema` columns/counts and
