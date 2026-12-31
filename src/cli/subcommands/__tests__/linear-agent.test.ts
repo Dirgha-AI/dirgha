@@ -160,6 +160,7 @@ describe('dirgha linear-agent CLI', () => {
       scopes: string[];
       state: string;
       authorize_url: string;
+      app_create_url: string;
       manifest: Record<string, unknown>;
     };
     expect(out).toMatchObject({
@@ -179,14 +180,23 @@ describe('dirgha linear-agent CLI', () => {
     expect(url.searchParams.get('state')).toBe('state-123');
     expect(url.searchParams.get('actor')).toBe('app');
     expect(out.manifest).toEqual({
-      name: 'Dirgha Agent',
-      description: 'Dirgha Agent - Dirgha agent application for Linear.',
-      developer: 'Dirgha',
-      scopes: ['read', 'write', 'app:assignable', 'app:mentionable'],
-      redirectUris: ['http://127.0.0.1:8787/callback'],
-      actor: 'app',
-      webhookEvents: ['AgentSessionEvent'],
+      $schema: 'https://linear.app/.well-known/oauth-app-manifest.schema.json',
+      schemaVersion: '1.0.0',
+      distribution: 'private',
+      display: { description: 'Dirgha Agent - Dirgha agent application for Linear.' },
+      developer: { name: 'Dirgha' },
+      oauth: {
+        client_name: 'Dirgha Agent',
+        client_uri: 'https://github.com/Dirgha-AI/dirgha',
+        redirect_uris: ['http://127.0.0.1:8787/callback'],
+        grant_types: ['authorization_code'],
+      },
     });
+    const createUrl = new URL(out.app_create_url);
+    expect(`${createUrl.origin}${createUrl.pathname}`).toBe(
+      'https://linear.app/settings/api/applications/private/new',
+    );
+    expect(JSON.parse(createUrl.searchParams.get('manifest') ?? '')).toEqual(out.manifest);
   });
 
   it('supports custom scopes, name and description in the manifest', async () => {
@@ -197,9 +207,25 @@ describe('dirgha linear-agent CLI', () => {
         '--scopes',
         'read,app:mentionable',
         '--name',
-        'Dirgha Linear',
+        'Dirgha Assistant',
         '--description',
         'Picks up issues',
+        '--client-uri',
+        'https://dirgha.example/docs',
+        '--developer',
+        'Dirgha AI',
+        '--distribution',
+        'public',
+        '--icon-url',
+        'https://dirgha.example/icon.png',
+        '--webhook-url',
+        'https://agents.example.test/hook',
+        '--webhook-events',
+        'AgentSessionEvent,Issue',
+        '--webhook-enabled',
+        'false',
+        '--webhook-change-batching-secs',
+        '60',
         '--redirect-uri',
         'https://agents.example.test/cb',
         '--state',
@@ -211,8 +237,17 @@ describe('dirgha linear-agent CLI', () => {
     expect(output.stdout).toContain('Authorize URL: https://linear.app/oauth/authorize?');
     expect(output.stdout).toContain('Scopes: read, app:mentionable');
     expect(output.stdout).toContain('State: s1');
-    expect(output.stdout).toContain('"name": "Dirgha Linear"');
+    expect(output.stdout).toContain('"schemaVersion": "1.0.0"');
     expect(output.stdout).toContain('"description": "Picks up issues"');
+    expect(output.stdout).toContain('App creation URL: https://linear.app/settings/api/applications/public/new?');
+    expect(output.stdout).toContain('"client_name": "Dirgha Assistant"');
+    expect(output.stdout).toContain('"client_uri": "https://dirgha.example/docs"');
+    expect(output.stdout).toContain('"distribution": "public"');
+    expect(output.stdout).toContain('"enabled": false');
+    expect(output.stdout).toContain('Custom webhook callback timeout: 60s');
+    expect(output.stdout).toContain('"resourceTypes": [');
+    expect(output.stdout).toContain('"AgentSessionEvent"');
+    expect(output.stdout).toContain('"Issue"');
   });
 
   it('rejects missing client id, bad scopes and a missing client secret', async () => {
@@ -225,7 +260,9 @@ describe('dirgha linear-agent CLI', () => {
     expect(output.stderr).toContain('Unknown Linear OAuth scope');
 
     const noSecret = createLinearAgentSubcommand({ env: { LINEAR_CLIENT_ID: 'demo' } });
-    expect(await noSecret.run(['auth', '--code', 'code-1'], {})).toBe(1);
+    expect(await noSecret.run([
+      'auth', '--code', 'code-1', '--state', 'state-1', '--expected-state', 'state-1',
+    ], {})).toBe(1);
     expect(output.stderr).toContain('Missing Linear client secret: set LINEAR_CLIENT_SECRET');
   });
 
@@ -249,7 +286,18 @@ describe('dirgha linear-agent CLI', () => {
       fetchImpl,
     });
     const code = await sub.run(
-      ['auth', '--code', 'auth-code-1', '--redirect-uri', 'http://127.0.0.1:8787/callback', '--json'],
+      [
+        'auth',
+        '--code',
+        'auth-code-1',
+        '--state',
+        'state-1',
+        '--expected-state',
+        'state-1',
+        '--redirect-uri',
+        'http://127.0.0.1:8787/callback',
+        '--json',
+      ],
       {},
     );
     expect(code).toBe(0);
@@ -288,7 +336,10 @@ describe('dirgha linear-agent CLI', () => {
       fetchImpl: failingFetch,
     });
     const failed = await failing.run(
-      ['auth', '--code', 'code-1', '--client-secret-env', 'DIRGHA_LINEAR_SECRET', '--json'],
+      [
+        'auth', '--code', 'code-1', '--state', 'state-1', '--expected-state', 'state-1',
+        '--client-secret-env', 'DIRGHA_LINEAR_SECRET', '--json',
+      ],
       {},
     );
     expect(failed).toBe(1);
@@ -312,6 +363,10 @@ describe('dirgha linear-agent CLI', () => {
         'code-1',
         '--client-secret-env',
         'DIRGHA_LINEAR_SECRET',
+        '--state',
+        'state-1',
+        '--expected-state',
+        'state-1',
         '--redirect-uri',
         'http://127.0.0.1:8787/callback',
       ],
@@ -335,7 +390,10 @@ describe('dirgha linear-agent CLI', () => {
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     const code = await sub.run(
-      ['auth', '--code', 'code-1', '--client-secret-env', 'MY_LINEAR_SECRET', '--json'],
+      [
+        'auth', '--code', 'code-1', '--state', 'state-1', '--expected-state', 'state-1',
+        '--client-secret-env', 'MY_LINEAR_SECRET', '--json',
+      ],
       {},
     );
     expect(code).toBe(1);
@@ -387,6 +445,15 @@ describe('dirgha linear-agent CLI', () => {
     );
     expect(missing).toBe(1);
     expect(output.stderr).toContain('OAuth state mismatch');
+    expect(mismatchFetch).not.toHaveBeenCalled();
+
+    const noExpectedState = createLinearAgentSubcommand({
+      env,
+      fetchImpl: mismatchFetch as unknown as typeof fetch,
+    });
+    const unverified = await noExpectedState.run(['auth', '--code', 'code-1', '--json'], {});
+    expect(unverified).toBe(1);
+    expect(output.stderr).toContain('--code requires --expected-state');
     expect(mismatchFetch).not.toHaveBeenCalled();
 
     const noCode = createLinearAgentSubcommand({ env });
@@ -499,7 +566,7 @@ describe('createShellSessionHandler', () => {
 
   it('strips Linear credentials and the webhook secret from the child environment', async () => {
     const handler = createShellSessionHandler(
-      'printf "%s|%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${LINEAR_CLIENT_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
+      'printf "%s|%s|%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${LINEAR_CLIENT_SECRET:-none}" "${DIRGHA_LINEAR_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
       {
         env: {
           PATH: process.env.PATH ?? '',
@@ -507,6 +574,7 @@ describe('createShellSessionHandler', () => {
           LINEAR_ACCESS_TOKEN: 'secret-token',
           LINEAR_WEBHOOK_SECRET: 'secret-webhook',
           LINEAR_CLIENT_SECRET: 'secret-client',
+          DIRGHA_LINEAR_SECRET: 'custom-secret-client',
         },
       },
     );
@@ -516,7 +584,7 @@ describe('createShellSessionHandler', () => {
       issue: { identifier: 'ENG-9' },
       prompt: '',
     });
-    expect(outcome.summary).toBe('none|none|none|ENG-9');
+    expect(outcome.summary).toBe('none|none|none|none|ENG-9');
   });
 
   it('falls back to a default summary when the command prints nothing', async () => {

@@ -46,30 +46,69 @@ Token exchange posts `application/x-www-form-urlencoded` to
 
 The token response is mapped to `{ accessToken, tokenType, expiresIn, scope,
 refreshToken? }`. Non-200 responses, missing `access_token` and invalid JSON
-throw `LinearOAuthError` with the HTTP status and OAuth error code; secrets
-and tokens are never included in error messages. The GraphQL client sends
+refreshToken? }`. Non-success responses, invalid or unreadable JSON, missing
+`access_token` and rejected object bodies throw `LinearOAuthError` with the HTTP
+status and OAuth error code. Authorization-code secrets are redacted from token-
+exchange errors; error-body snippets are bounded to 256 characters. A mismatched
+or absent state fails closed before exchanging a code. The GraphQL client sends
 OAuth access tokens as `Authorization: Bearer <token>`; API keys are sent as
 the bare header value.
 
 ## App manifest
 
-`buildLinearAppManifest({ name, description?, redirectUris, scopes? })` returns
-the manifest used to register the Linear application:
+`buildLinearAppManifest({ name, description?, redirectUris, developer?, clientUri?, distribution?, iconUrl?, webhookUrl?, webhookEnabled?, webhookEvents? })`
+returns a manifest matching [Linear's published OAuth app manifest schema](https://linear.app/.well-known/oauth-app-manifest.schema.json).
+The optional `webhook` block requires an HTTPS URL and at least one resource
+event; `--webhook-url https://…` supplies it from the CLI.
+`--webhook-change-batching-secs <integer>` maps the existing Dirgha timing
+option to Linear REST's separate callback timeout (it is not OAuth app manifest
+metadata).
 
 ```json
 {
-  "name": "Dirgha Agent",
-  "description": "Dirgha Agent - Dirgha agent application for Linear.",
-  "developer": "Dirgha",
-  "scopes": ["read", "write", "app:assignable", "app:mentionable"],
-  "redirectUris": ["http://127.0.0.1:8787/callback"],
-  "actor": "app",
-  "webhookEvents": ["AgentSessionEvent"]
+  "$schema": "https://linear.app/.well-known/oauth-app-manifest.schema.json",
+  "schemaVersion": "1.0.0",
+  "distribution": "private",
+  "display": {
+    "description": "Dirgha agent application for Linear.",
+    "iconUrl": "https://example.com/icon.png"
+  },
+  "developer": { "name": "Dirgha" },
+  "oauth": {
+    "client_name": "Dirgha Agent",
+    "client_uri": "https://github.com/Dirgha-AI/dirgha",
+    "redirect_uris": ["http://127.0.0.1:8787/callback"],
+    "grant_types": ["authorization_code"]
+  },
+  "webhook": {
+    "enabled": true,
+    "url": "https://agent.example.com/linear/agent",
+    "resourceTypes": ["AgentSessionEvent"]
+  }
 }
 ```
 
-`webhookUrl` is included when provided. Creating the application in Linear
-remains an operator step in Linear's API settings.
+Generate a registration summary with no network calls:
+
+```bash
+dirgha linear-agent auth \
+  --client-id demo \
+  --redirect-uri http://127.0.0.1:8787/callback \
+  --webhook-url https://agent.example.com/linear/agent --json
+```
+
+The output includes `app_create_url`, which links to the relevant `private` or
+`public` Linear application-creation page with the pre-filled `manifest` query
+parameter. Creating the application and completing the consent grant remain
+explicit operator steps.
+
+**Scopes and `actor` are authorization parameters, not manifest fields.** Linear's
+published schema rejects `scopes`, `actor` and `webhookEvents` as extra top-level
+properties. The auth command adds `read,write,app:assignable,app:mentionable` and
+`actor=app` to the authorization URL; the manifest encodes the app identity and
+its redirects. Unknown scopes, `admin` with an app actor, app-only scopes with a
+user actor, and `actor=user` combined with `app:assignable` or `app:mentionable`
+are rejected before opening the consent flow. See [Linear's authentication guide](https://linear.app/developers/authentication).
 
 ## Dry run
 

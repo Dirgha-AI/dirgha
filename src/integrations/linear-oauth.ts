@@ -18,22 +18,15 @@
  *       grant_type=refresh_token: refresh_token, client_id, client_secret
  *     Response: { access_token, token_type, expires_in, scope, refresh_token? }
  *
- * App manifest shape returned by `buildLinearAppManifest`:
- *   {
- *     "name": "...",
- *     "description": "...",
- *     "developer": "Dirgha",
- *     "scopes": ["read", "write", "app:assignable", "app:mentionable"],
- *     "redirectUris": ["http://127.0.0.1:8787/callback"],
- *     "actor": "app",
- *     "webhookUrl": "https://...",           // omitted unless provided
- *     "webhookEvents": ["AgentSessionEvent"] // agent-session events by default
- *   }
- * Linear application registration itself is an operator step in Linear; this
- * module only builds the manifest and the OAuth URLs/exchanges.
+ * The manifest helpers emit Linear's published OAuth app manifest schema:
+ * `schemaVersion`, `developer`, `oauth` and an optional `webhook` block.
+ * Scopes and `actor=app` belong to the authorization request, not the app
+ * manifest. `buildLinearAppManifestUrl` wraps the JSON in Linear's pre-filled
+ * application-creation URL; registration remains an explicit operator step.
  *
- * Secrets and tokens never appear in error messages: `LinearOAuthError`
- * carries the HTTP status and the OAuth error code/description only.
+ * Authorization codes and configured OAuth secrets are redacted from bounded
+ * token-request error details. `LinearOAuthError` carries the HTTP status and
+ * the OAuth error code/description; raw token responses are never included.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -42,6 +35,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const LINEAR_AUTHORIZE_ENDPOINT = 'https://linear.app/oauth/authorize';
 export const LINEAR_TOKEN_ENDPOINT = 'https://api.linear.app/oauth/token';
+export const LINEAR_APP_CREATE_ENDPOINT = 'https://linear.app/settings/api/applications/new';
+export const LINEAR_APP_MANIFEST_SCHEMA_URL =
+  'https://linear.app/.well-known/oauth-app-manifest.schema.json';
 export const LINEAR_OAUTH_DEFAULT_SCOPES = [
   'read',
   'write',
@@ -55,14 +51,56 @@ export const LINEAR_OAUTH_KNOWN_SCOPES = [
   'comments:create',
   'timeSchedule:write',
   'admin',
+  'oauth:create',
+  'customer:read',
+  'customer:write',
+  'initiative:read',
+  'initiative:write',
+  'customView:read',
   'app:assignable',
   'app:mentionable',
 ] as const;
 export const LINEAR_OAUTH_DEFAULT_DEVELOPER = 'Dirgha';
 export const LINEAR_OAUTH_DEFAULT_MANIFEST_NAME = 'Dirgha Agent';
+export const LINEAR_OAUTH_DEFAULT_CLIENT_URI = 'https://github.com/Dirgha-AI/dirgha';
 export const LINEAR_OAUTH_DEFAULT_WEBHOOK_EVENTS = ['AgentSessionEvent'] as const;
+export const LINEAR_WEBHOOK_RESOURCE_TYPES = [
+  'AgentSessionEvent',
+  'Comment',
+  'CustomerNeed',
+  'Customer',
+  'Cycle',
+  'Document',
+  'Reaction',
+  'FeatureFlagChangeRequest',
+  'AppUserNotification',
+  'InitiativeUpdate',
+  'Initiative',
+  'IssueLabel',
+  'IssueSLA',
+  'Attachment',
+  'Issue',
+  'OAuthAuthorization',
+  'PermissionChange',
+  'ProjectLabel',
+  'ProjectUpdate',
+  'Project',
+  'ReleaseNote',
+  'Release',
+  'User',
+] as const;
 
 const KNOWN_SCOPES = new Set<string>(LINEAR_OAUTH_KNOWN_SCOPES);
+const APP_ONLY_SCOPES = new Set<string>([
+  'customer:read',
+  'customer:write',
+  'initiative:read',
+  'initiative:write',
+  'customView:read',
+  'app:assignable',
+  'app:mentionable',
+]);
+const WEBHOOK_RESOURCE_TYPES = new Set<string>(LINEAR_WEBHOOK_RESOURCE_TYPES);
 
 export class LinearOAuthError extends Error {
   readonly code: string;
@@ -149,6 +187,12 @@ export function buildLinearAuthorizeUrl(input: BuildLinearAuthorizeUrlInput): st
   if (actor !== 'app' && actor !== 'user') {
     throw new LinearOAuthError("actor must be 'app' or 'user'.", 'invalid_actor');
   }
+  if (actor === 'app' && scopes.includes('admin')) {
+    throw new LinearOAuthError('The admin scope cannot be requested with actor=app.', 'invalid_scope');
+  }
+  if (actor === 'user' && scopes.some((scope) => APP_ONLY_SCOPES.has(scope))) {
+    throw new LinearOAuthError('App-only scopes cannot be requested with actor=user.', 'invalid_scope');
+  }
   const url = new URL(LINEAR_AUTHORIZE_ENDPOINT);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', clientId);
@@ -197,6 +241,15 @@ export interface RefreshLinearTokenInput extends LinearOAuthFetchOptions {
   clientSecret: string;
 }
 
+function redactLinearOAuthSecrets(message: string, params: Record<string, string>): string {
+  let redacted = message;
+  for (const key of ['client_secret', 'code', 'refresh_token']) {
+    const secret = params[key];
+    if (secret) redacted = redacted.split(secret).join('<redacted>');
+  }
+  return redacted.slice(0, 256);
+}
+
 async function postLinearToken(
   params: Record<string, string>,
   options: LinearOAuthFetchOptions,
@@ -222,9 +275,21 @@ async function postLinearToken(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new LinearOAuthError(`Linear OAuth token request failed: ${detail}`, 'network_error');
+    throw new LinearOAuthError(
+      `Linear OAuth token request failed: ${redactLinearOAuthSecrets(detail, params)}`,
+      'network_error',
+    );
   }
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    throw new LinearOAuthError(
+      'Linear OAuth token response could not be read.',
+      'network_error',
+      response.status,
+    );
+  }
   let payload: Record<string, unknown> = {};
   let parsedOk = false;
   if (text.trim().length > 0) {
@@ -239,8 +304,12 @@ async function postLinearToken(
     }
   }
   if (!response.ok) {
-    const oauthError = typeof payload.error === 'string' ? payload.error : '';
-    const description = typeof payload.error_description === 'string' ? payload.error_description : '';
+    const oauthError =
+      typeof payload.error === 'string' ? redactLinearOAuthSecrets(payload.error, params) : '';
+    const description =
+      typeof payload.error_description === 'string'
+        ? redactLinearOAuthSecrets(payload.error_description, params)
+        : '';
     const detail = [oauthError, description].filter((part) => part.length > 0).join(': ');
     throw new LinearOAuthError(
       `Linear OAuth token request failed with HTTP ${response.status}${detail ? ` (${detail})` : ''}`,
@@ -322,59 +391,147 @@ export async function refreshLinearToken(input: RefreshLinearTokenInput): Promis
   );
 }
 
+export type LinearAppDistribution = 'private' | 'public';
+export type LinearWebhookResourceType = (typeof LINEAR_WEBHOOK_RESOURCE_TYPES)[number];
+
 export interface BuildLinearAppManifestInput {
   name: string;
   description?: string;
   developer?: string;
+  clientUri?: string;
   redirectUris: readonly string[];
-  scopes?: readonly string[];
+  distribution?: LinearAppDistribution;
+  iconUrl?: string;
   webhookUrl?: string;
+  webhookEnabled?: boolean;
   webhookEvents?: readonly string[];
 }
 
 export interface LinearAppManifest {
-  name: string;
-  description: string;
-  developer: string;
-  scopes: string[];
-  redirectUris: string[];
-  actor: LinearOAuthActor;
-  webhookUrl?: string;
-  webhookEvents: string[];
+  $schema: typeof LINEAR_APP_MANIFEST_SCHEMA_URL;
+  schemaVersion: '1.0.0';
+  distribution: LinearAppDistribution;
+  display: { description: string; iconUrl?: string };
+  developer: { name: string };
+  oauth: {
+    client_name: string;
+    client_uri: string;
+    redirect_uris: string[];
+    grant_types: ['authorization_code'];
+  };
+  webhook?: {
+    enabled: boolean;
+    url: string;
+    resourceTypes: LinearWebhookResourceType[];
+  };
+}
+
+function requireManifestName(value: unknown, field: string): string {
+  const name = requireTrimmedString(value, field);
+  if (name.length < 2 || name.length > 80) {
+    throw new LinearOAuthError(`${field} must be between 2 and 80 characters.`, 'invalid_manifest');
+  }
+  return name;
+}
+
+function validateUniqueValues(values: readonly string[], field: string): void {
+  if (new Set(values).size !== values.length) {
+    throw new LinearOAuthError(`${field} must contain unique values.`, 'invalid_manifest');
+  }
 }
 
 export function buildLinearAppManifest(input: BuildLinearAppManifestInput): LinearAppManifest {
-  const name = requireTrimmedString(input.name, 'name');
+  const name = requireManifestName(input.name, 'name');
+  if (/linear/i.test(name) || /https?:\/\//i.test(name)) {
+    throw new LinearOAuthError(
+      'The Linear OAuth client name must not contain "Linear" or a URL.',
+      'invalid_manifest',
+    );
+  }
   if (!Array.isArray(input.redirectUris) || input.redirectUris.length === 0) {
     throw new LinearOAuthError(
       'At least one redirect URI is required for the Linear app manifest.',
       'invalid_redirect_uri',
     );
   }
+  if (input.redirectUris.length > 32) {
+    throw new LinearOAuthError('A Linear app manifest accepts at most 32 redirect URIs.', 'invalid_manifest');
+  }
   const redirectUris = input.redirectUris.map((uri) => validateHttpUrl(uri, 'redirectUris'));
-  const scopes = normalizeLinearOAuthScopes(input.scopes);
-  const developer =
-    typeof input.developer === 'string' && input.developer.trim().length > 0
-      ? input.developer.trim()
-      : LINEAR_OAUTH_DEFAULT_DEVELOPER;
+  validateUniqueValues(redirectUris, 'redirectUris');
+
+  const developer = requireManifestName(input.developer ?? LINEAR_OAUTH_DEFAULT_DEVELOPER, 'developer');
   const description =
     typeof input.description === 'string' && input.description.trim().length > 0
       ? input.description.trim()
       : `${name} - Dirgha agent application for Linear.`;
-  const webhookUrl =
-    input.webhookUrl === undefined ? undefined : validateHttpUrl(input.webhookUrl, 'webhookUrl');
-  const webhookEvents =
-    input.webhookEvents && input.webhookEvents.length > 0
-      ? Array.from(input.webhookEvents).map((event) => requireTrimmedString(event, 'webhookEvents'))
-      : [...LINEAR_OAUTH_DEFAULT_WEBHOOK_EVENTS];
+  if (description.length > 1000) {
+    throw new LinearOAuthError('description must be at most 1000 characters.', 'invalid_manifest');
+  }
+  const distribution = input.distribution ?? 'private';
+  if (distribution !== 'private' && distribution !== 'public') {
+    throw new LinearOAuthError("distribution must be 'private' or 'public'.", 'invalid_manifest');
+  }
+  const clientUri = validateHttpUrl(
+    input.clientUri ?? LINEAR_OAUTH_DEFAULT_CLIENT_URI,
+    'clientUri',
+  );
+  const iconUrl = input.iconUrl === undefined ? undefined : validateHttpUrl(input.iconUrl, 'iconUrl');
+
+  if (
+    input.webhookUrl === undefined &&
+    (input.webhookEvents !== undefined || input.webhookEnabled !== undefined)
+  ) {
+    throw new LinearOAuthError(
+      'webhookEvents and webhookEnabled require webhookUrl.',
+      'invalid_webhook_url',
+    );
+  }
+  let webhook: LinearAppManifest['webhook'];
+  if (input.webhookUrl !== undefined) {
+    const webhookUrl = validateHttpUrl(input.webhookUrl, 'webhookUrl');
+    if (new URL(webhookUrl).protocol !== 'https:') {
+      throw new LinearOAuthError('webhookUrl must use https.', 'invalid_webhook_url');
+    }
+    const events = input.webhookEvents ?? LINEAR_OAUTH_DEFAULT_WEBHOOK_EVENTS;
+    if (events.length === 0 || events.length > LINEAR_WEBHOOK_RESOURCE_TYPES.length) {
+      throw new LinearOAuthError('webhookEvents must contain between 1 and 23 events.', 'invalid_manifest');
+    }
+    const resourceTypes = events.map((event) => {
+      const resource = requireTrimmedString(event, 'webhookEvents');
+      if (!WEBHOOK_RESOURCE_TYPES.has(resource)) {
+        throw new LinearOAuthError(`Unknown Linear webhook resource type: ${resource}`, 'invalid_manifest');
+      }
+      return resource as LinearWebhookResourceType;
+    });
+    validateUniqueValues(resourceTypes, 'webhookEvents');
+    webhook = {
+      enabled: input.webhookEnabled ?? true,
+      url: webhookUrl,
+      resourceTypes,
+    };
+  }
+
   return {
-    name,
-    description,
-    developer,
-    scopes,
-    redirectUris,
-    actor: 'app',
-    ...(webhookUrl !== undefined ? { webhookUrl } : {}),
-    webhookEvents,
+    $schema: LINEAR_APP_MANIFEST_SCHEMA_URL,
+    schemaVersion: '1.0.0',
+    distribution,
+    display: { description, ...(iconUrl !== undefined ? { iconUrl } : {}) },
+    developer: { name: developer },
+    oauth: {
+      client_name: name,
+      client_uri: clientUri,
+      redirect_uris: redirectUris,
+      grant_types: ['authorization_code'],
+    },
+    ...(webhook !== undefined ? { webhook } : {}),
   };
+}
+
+export function buildLinearAppManifestUrl(manifest: LinearAppManifest): string {
+  const url = new URL(
+    `https://linear.app/settings/api/applications/${manifest.distribution}/new`,
+  );
+  url.searchParams.set('manifest', JSON.stringify(manifest));
+  return url.toString();
 }

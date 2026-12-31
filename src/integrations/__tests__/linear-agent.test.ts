@@ -365,8 +365,9 @@ describe('Linear OAuth re-exports', () => {
       buildLinearAuthorizeUrl({ clientId: 'client-1', redirectUri: 'http://127.0.0.1/cb', state }),
     ).toContain('actor=app');
     expect(
-      buildLinearAppManifest({ name: 'Dirgha Agent', redirectUris: ['http://127.0.0.1/cb'] }).scopes,
-    ).toEqual(['read', 'write', 'app:assignable', 'app:mentionable']);
+      buildLinearAppManifest({ name: 'Dirgha Agent', redirectUris: ['http://127.0.0.1/cb'] }).oauth
+        .redirect_uris,
+    ).toEqual(['http://127.0.0.1/cb']);
     expect(typeof exchangeLinearCode).toBe('function');
   });
 });

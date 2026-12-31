@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  LINEAR_APP_MANIFEST_SCHEMA_URL,
   LINEAR_AUTHORIZE_ENDPOINT,
   LINEAR_OAUTH_DEFAULT_SCOPES,
   LINEAR_TOKEN_ENDPOINT,
   LinearOAuthError,
   buildLinearAppManifest,
+  buildLinearAppManifestUrl,
   buildLinearAuthorizeUrl,
   createLinearOAuthState,
   exchangeLinearCode,
@@ -88,6 +90,12 @@ describe('buildLinearAuthorizeUrl', () => {
       /http or https/,
     );
     expect(() => buildLinearAuthorizeUrl({ ...base, actor: 'robot' as never })).toThrow(/actor/);
+    expect(() => buildLinearAuthorizeUrl({ ...base, scopes: ['read', 'admin'] })).toThrow(
+      /admin scope cannot be requested with actor=app/,
+    );
+    expect(() =>
+      buildLinearAuthorizeUrl({ ...base, scopes: ['read', 'app:mentionable'], actor: 'user' }),
+    ).toThrow(/App-only scopes cannot be requested with actor=user/);
   });
 });
 
@@ -96,6 +104,11 @@ describe('normalizeLinearOAuthScopes', () => {
     expect(normalizeLinearOAuthScopes()).toEqual([...LINEAR_OAUTH_DEFAULT_SCOPES]);
     expect(normalizeLinearOAuthScopes([' read ', 'write'])).toEqual(['read', 'write']);
     expect(normalizeLinearOAuthScopes(['read', 'timeSchedule:write'])).toEqual(['read', 'timeSchedule:write']);
+    expect(normalizeLinearOAuthScopes(['customer:read', 'initiative:write', 'customView:read'])).toEqual([
+      'customer:read',
+      'initiative:write',
+      'customView:read',
+    ]);
     expect(() => normalizeLinearOAuthScopes([''])).toThrow(/must not be empty/);
     expect(() => normalizeLinearOAuthScopes(['read', 42 as unknown as string])).toThrow(/must be strings/);
     expect(() => normalizeLinearOAuthScopes(['read', 'unknown'])).toThrow(/Unknown Linear OAuth scope/);
@@ -192,6 +205,26 @@ describe('exchangeLinearCode', () => {
     expect((error as Error).message).not.toContain('secret-1');
   });
 
+  it('redacts echoed credentials from OAuth error responses', async () => {
+    const { fetchImpl } = recordingFetch(() =>
+      jsonResponse(
+        { error: 'invalid_grant', error_description: 'Reject secret-1 and code-1' },
+        400,
+      ),
+    );
+    const error = await exchangeLinearCode({
+      code: 'code-1',
+      clientId: 'client-1',
+      clientSecret: 'secret-1',
+      redirectUri: 'http://127.0.0.1:8787/callback',
+      fetch: fetchImpl,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LinearOAuthError);
+    expect((error as Error).message).toContain('Reject <redacted> and <redacted>');
+    expect((error as Error).message).not.toContain('secret-1');
+    expect((error as Error).message).not.toContain('code-1');
+  });
+
   it('reports non-JSON error bodies and network failures', async () => {
     const serverError = recordingFetch(() => new Response('upstream down', { status: 502 }));
     await expect(
@@ -216,6 +249,26 @@ describe('exchangeLinearCode', () => {
         fetch: networkFetch,
       }),
     ).rejects.toMatchObject({ code: 'network_error' });
+  });
+
+  it('normalizes response body read failures', async () => {
+    const unreadable = {
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new Error('stream reset');
+      },
+    } as Response;
+    const fetchImpl = vi.fn(async () => unreadable) as unknown as typeof fetch;
+    await expect(
+      exchangeLinearCode({
+        code: 'code-1',
+        clientId: 'client-1',
+        clientSecret: 'secret-1',
+        redirectUri: 'http://127.0.0.1:8787/callback',
+        fetch: fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: 'network_error', status: 200 });
   });
 
   it('throws on a missing access_token or invalid JSON response', async () => {
@@ -317,49 +370,110 @@ describe('refreshLinearToken', () => {
 });
 
 describe('buildLinearAppManifest', () => {
-  it('builds the agent app manifest with defaults', () => {
+  it('builds the official v1 manifest and a pre-filled creation URL', () => {
     const manifest = buildLinearAppManifest({
       name: 'Dirgha Agent',
       redirectUris: ['http://127.0.0.1:8787/callback'],
     });
     expect(manifest).toEqual({
-      name: 'Dirgha Agent',
-      description: 'Dirgha Agent - Dirgha agent application for Linear.',
-      developer: 'Dirgha',
-      scopes: ['read', 'write', 'app:assignable', 'app:mentionable'],
-      redirectUris: ['http://127.0.0.1:8787/callback'],
-      actor: 'app',
-      webhookEvents: ['AgentSessionEvent'],
+      $schema: LINEAR_APP_MANIFEST_SCHEMA_URL,
+      schemaVersion: '1.0.0',
+      distribution: 'private',
+      display: { description: 'Dirgha Agent - Dirgha agent application for Linear.' },
+      developer: { name: 'Dirgha' },
+      oauth: {
+        client_name: 'Dirgha Agent',
+        client_uri: 'https://github.com/Dirgha-AI/dirgha',
+        redirect_uris: ['http://127.0.0.1:8787/callback'],
+        grant_types: ['authorization_code'],
+      },
     });
-    expect('webhookUrl' in manifest).toBe(false);
+    expect(manifest).not.toHaveProperty('actor');
+    expect(manifest).not.toHaveProperty('scopes');
+
+    const createUrl = new URL(buildLinearAppManifestUrl(manifest));
+    expect(`${createUrl.origin}${createUrl.pathname}`).toBe(
+      'https://linear.app/settings/api/applications/private/new',
+    );
+    expect(JSON.parse(createUrl.searchParams.get('manifest') ?? '')).toEqual(manifest);
   });
 
-  it('accepts description, developer, scopes and webhook settings', () => {
+  it('accepts display, developer, distribution and HTTPS webhook settings', () => {
     const manifest = buildLinearAppManifest({
       name: 'Dirgha Agent',
       description: 'Picks up Linear issues and comments.',
       developer: 'Dirgha AI',
+      clientUri: 'https://agents.example.test/docs',
+      distribution: 'public',
+      iconUrl: 'https://agents.example.test/icon.png',
       redirectUris: ['https://agents.example.test/linear/callback'],
-      scopes: ['read', 'app:assignable'],
       webhookUrl: 'https://agents.example.test/linear/webhook',
+      webhookEnabled: false,
       webhookEvents: ['AgentSessionEvent', 'Issue'],
     });
-    expect(manifest).toMatchObject({
+    expect(manifest).toEqual({
+      $schema: LINEAR_APP_MANIFEST_SCHEMA_URL,
+      schemaVersion: '1.0.0',
+      distribution: 'public',
+      display: {
+        description: 'Picks up Linear issues and comments.',
+        iconUrl: 'https://agents.example.test/icon.png',
+      },
+      developer: { name: 'Dirgha AI' },
+      oauth: {
+        client_name: 'Dirgha Agent',
+        client_uri: 'https://agents.example.test/docs',
+        redirect_uris: ['https://agents.example.test/linear/callback'],
+        grant_types: ['authorization_code'],
+      },
+      webhook: {
+        enabled: false,
+        url: 'https://agents.example.test/linear/webhook',
+        resourceTypes: ['AgentSessionEvent', 'Issue'],
+      },
+    });
+    const createUrl = new URL(buildLinearAppManifestUrl(manifest));
+    expect(createUrl.pathname).toBe('/settings/api/applications/public/new');
+    expect(JSON.parse(createUrl.searchParams.get('manifest') ?? '')).toEqual(manifest);
+  });
+
+  it('defaults webhook subscriptions to AgentSessionEvent when a URL is supplied', () => {
+    const manifest = buildLinearAppManifest({
       name: 'Dirgha Agent',
-      description: 'Picks up Linear issues and comments.',
-      developer: 'Dirgha AI',
-      scopes: ['read', 'app:assignable'],
-      redirectUris: ['https://agents.example.test/linear/callback'],
-      actor: 'app',
-      webhookUrl: 'https://agents.example.test/linear/webhook',
-      webhookEvents: ['AgentSessionEvent', 'Issue'],
+      redirectUris: ['https://agents.example.test/callback'],
+      webhookUrl: 'https://agents.example.test/webhook',
+    });
+    expect(manifest.webhook).toEqual({
+      enabled: true,
+      url: 'https://agents.example.test/webhook',
+      resourceTypes: ['AgentSessionEvent'],
     });
   });
 
-  it('validates the name, redirect URIs, scopes and webhook URL', () => {
-    expect(() => buildLinearAppManifest({ name: '', redirectUris: ['http://127.0.0.1/cb'] })).toThrow(
-      /name/,
+  it('rejects names and metadata forbidden by the official schema', () => {
+    const base = { name: 'Dirgha Agent', redirectUris: ['http://127.0.0.1/cb'] };
+    expect(() => buildLinearAppManifest({ ...base, name: '' })).toThrow(/name/);
+    expect(() => buildLinearAppManifest({ ...base, name: 'Dirgha Linear' })).toThrow(
+      /must not contain/,
     );
+    expect(() => buildLinearAppManifest({ ...base, name: 'x'.repeat(81) })).toThrow(
+      /between 2 and 80/,
+    );
+    expect(() => buildLinearAppManifest({ ...base, developer: 'D' })).toThrow(/developer/);
+    expect(() => buildLinearAppManifest({ ...base, description: 'x'.repeat(1001) })).toThrow(
+      /1000 characters/,
+    );
+    expect(() => buildLinearAppManifest({ ...base, distribution: 'global' as never })).toThrow(
+      /distribution/,
+    );
+    expect(() => buildLinearAppManifest({ ...base, clientUri: '/relative' })).toThrow(/absolute URL/);
+    expect(() => buildLinearAppManifest({ ...base, iconUrl: 'ftp://example.test/icon' })).toThrow(
+      /http or https/,
+    );
+  });
+
+  it('validates redirect URIs, HTTPS webhooks and resource subscriptions', () => {
+    const base = { name: 'Dirgha Agent', redirectUris: ['http://127.0.0.1/cb'] };
     expect(() => buildLinearAppManifest({ name: 'Dirgha Agent', redirectUris: [] })).toThrow(
       /redirect URI/,
     );
@@ -368,17 +482,35 @@ describe('buildLinearAppManifest', () => {
     ).toThrow(/absolute URL/);
     expect(() =>
       buildLinearAppManifest({
-        name: 'Dirgha Agent',
-        redirectUris: ['http://127.0.0.1/cb'],
-        scopes: ['nope'],
+        ...base,
+        redirectUris: [...base.redirectUris, ...base.redirectUris],
       }),
-    ).toThrow(/Unknown Linear OAuth scope/);
+    ).toThrow(/unique values/);
     expect(() =>
       buildLinearAppManifest({
-        name: 'Dirgha Agent',
-        redirectUris: ['http://127.0.0.1/cb'],
-        webhookUrl: 'ftp://example.test/hook',
+        ...base,
+        redirectUris: Array.from({ length: 33 }, (_, index) => `https://example.test/cb/${index}`),
       }),
-    ).toThrow(/http or https/);
+    ).toThrow(/at most 32/);
+    expect(() =>
+      buildLinearAppManifest({ ...base, webhookUrl: 'http://example.test/hook' }),
+    ).toThrow(/must use https/);
+    expect(() => buildLinearAppManifest({ ...base, webhookEvents: ['Issue'] })).toThrow(
+      /require webhookUrl/,
+    );
+    expect(() =>
+      buildLinearAppManifest({
+        ...base,
+        webhookUrl: 'https://example.test/hook',
+        webhookEvents: ['Issue', 'Issue'],
+      }),
+    ).toThrow(/unique values/);
+    expect(() =>
+      buildLinearAppManifest({
+        ...base,
+        webhookUrl: 'https://example.test/hook',
+        webhookEvents: ['NotAResource'],
+      }),
+    ).toThrow(/Unknown Linear webhook resource type/);
   });
 });

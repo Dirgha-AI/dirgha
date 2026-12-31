@@ -419,8 +419,11 @@
   `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
   `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
   missing `access_token` or invalid JSON) and `buildLinearAppManifest`
-  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
-  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  (Linear's official `schemaVersion` / `developer` / `oauth` / optional
+  `webhook` schema) plus `buildLinearAppManifestUrl` (a pre-filled
+  application-creation URL). Manifest OAuth scopes remain on the authorize
+  URL, where Linear expects them, rather than being emitted as unsupported
+  manifest fields. `createLinearAgentClient` sends OAuth access tokens as
   `Authorization: Bearer <token>` (API keys stay raw) and adds
   `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
   `createSessionOnComment` (`agentSessionCreateOnComment`) with the
@@ -429,9 +432,11 @@
   `{ input: { issueId | commentId, externalUrls? } }`), id validation and
   GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
   [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
-  [--expected-state] [--json]` prints the authorize URL, scopes, state and
-  manifest (dry-run, no network) or verifies `--expected-state` against
-  `--state` and exchanges `--code`, printing redacted token metadata;
+  [--expected-state] [--client-uri] [--developer] [--distribution]
+  [--icon-url] [--webhook-url] [--webhook-events] [--json]` prints the
+  authorize URL, scopes, state, manifest and pre-filled app-creation URL
+  (dry-run, no network); exchanging `--code` requires both `--expected-state`
+  and the matching callback `--state` and prints redacted token metadata;
   `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
   `dirgha linear-agent session create (--issue <id> | --comment <id>)
   [--apply] [--json]` prints the mutation and variables by default and calls

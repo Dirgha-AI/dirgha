@@ -92,4 +92,34 @@ describe("parseFlags", () => {
       expect(parsed.unknownFlags).toEqual([]);
     }
   });
+
+  it("registers every Linear OAuth and manifest value flag", () => {
+    const parsed = parseFlags([
+      "linear-agent", "auth", "--client-id", "client-1", "--redirect-uri", "https://example.test/cb",
+      "--scopes", "read,app:assignable", "--state", "state-1", "--client-secret-env", "LINEAR_CLIENT_SECRET",
+      "--code", "code-1", "--expected-state", "state-1", "--client-uri", "https://example.test/docs",
+      "--developer", "Dirgha", "--distribution", "private", "--icon-url", "https://example.test/icon.png",
+      "--webhook-url", "https://example.test/hook", "--webhook-events", "AgentSessionEvent,Issue",
+      "--webhook-enabled", "false", "--webhook-change-batching-secs", "60",
+    ]);
+    expect(parsed.flags).toMatchObject({
+      "client-id": "client-1",
+      "redirect-uri": "https://example.test/cb",
+      scopes: "read,app:assignable",
+      state: "state-1",
+      "client-secret-env": "LINEAR_CLIENT_SECRET",
+      code: "code-1",
+      "expected-state": "state-1",
+      "client-uri": "https://example.test/docs",
+      developer: "Dirgha",
+      distribution: "private",
+      "icon-url": "https://example.test/icon.png",
+      "webhook-url": "https://example.test/hook",
+      "webhook-events": "AgentSessionEvent,Issue",
+      "webhook-enabled": "false",
+      "webhook-change-batching-secs": "60",
+    });
+    expect(parsed.positionals).toEqual(["linear-agent", "auth"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
 });

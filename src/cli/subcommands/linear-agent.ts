@@ -12,8 +12,11 @@
  *   dirgha linear-agent auth [--client-id <id>] [--redirect-uri <url>]
  *                            [--scopes a,b] [--state <s>]
  *                            [--client-secret-env LINEAR_CLIENT_SECRET]
- *                            [--code <code>] [--expected-state <s>]
- *                            [--name <name>] [--description <text>] [--json]
+ *                            [--code <code> --expected-state <s> --state <s>]
+ *                            [--name <name>] [--description <text>]
+ *                            [--client-uri <url>] [--developer <name>]
+ *                            [--distribution private|public] [--icon-url <url>]
+ *                            [--webhook-url <url>] [--webhook-events a,b] [--json]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
  *
@@ -42,11 +45,13 @@ import {
   LINEAR_OAUTH_DEFAULT_MANIFEST_NAME,
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
+  buildLinearAppManifestUrl,
   buildLinearAuthorizeUrl,
   createLinearAgentClient,
   createLinearAgentServer,
   createLinearOAuthState,
   exchangeLinearCode,
+  normalizeLinearOAuthScopes,
   verifyLinearOAuthState,
   verifyLinearSignature,
   verifyLinearTimestamp,
@@ -105,9 +110,18 @@ Options for auth:
   --client-secret-env <n>  Env var holding the OAuth client secret (default LINEAR_CLIENT_SECRET;
                            must start with LINEAR_ or DIRGHA_LINEAR_).
   --code <code>            Authorization code to exchange for tokens.
-  --expected-state <s>     Saved OAuth state to verify against --state before exchanging --code.
+  --expected-state <s>     Saved OAuth state (required with --code).
   --name <name>            Application name for the manifest (default "Dirgha Agent").
   --description <text>     Application description for the manifest.
+  --client-uri <url>       Application homepage (default Dirgha's repository).
+  --developer <name>       Developer name for the manifest (default "Dirgha").
+  --distribution <value>   private (default) or public.
+  --icon-url <url>         Application icon URL.
+  --webhook-url <url>      Public HTTPS webhook endpoint.
+  --webhook-events <a,b>   Webhook resources (default AgentSessionEvent with --webhook-url).
+  --webhook-enabled <bool> Whether the webhook is enabled (default true with --webhook-url).
+  --webhook-change-batching-secs <n>
+                           Callback timeout override reserved to Dirgha's webhook server.
   --json                   Machine-readable output. Tokens are always redacted.
 
 Options for session create:
@@ -150,7 +164,15 @@ export function createShellSessionHandler(
   const timeoutMs = options.timeoutMs ?? 600_000;
   return async (context) => {
     const baseEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
-    for (const key of SECRET_ENV_KEYS) delete baseEnv[key];
+    for (const key of Object.keys(baseEnv)) {
+      if (
+        SECRET_ENV_KEYS.includes(key) ||
+        key.startsWith('LINEAR_') ||
+        key.startsWith('DIRGHA_LINEAR_')
+      ) {
+        delete baseEnv[key];
+      }
+    }
     const env: NodeJS.ProcessEnv = {
       ...baseEnv,
       DIRGHA_LINEAR_SESSION_ID: context.sessionId,
@@ -380,12 +402,13 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     if (code === undefined && expectedState !== undefined) {
       throw new Error('--expected-state requires --code.');
     }
+    if (code !== undefined && expectedState === undefined) {
+      throw new Error('--code requires --expected-state and the matching callback --state.');
+    }
     if (code !== undefined) {
-      if (expectedState !== undefined) {
-        const providedState = flagString(flags, 'state');
-        if (!verifyLinearOAuthState(expectedState, providedState)) {
-          throw new Error('OAuth state mismatch: --state does not match --expected-state.');
-        }
+      const providedState = flagString(flags, 'state');
+      if (!verifyLinearOAuthState(expectedState, providedState)) {
+        throw new Error('OAuth state mismatch: --state does not match --expected-state.');
       }
       const secretEnv = (flagString(flags, 'client-secret-env') ?? 'LINEAR_CLIENT_SECRET').trim();
       if (!secretEnv) throw new Error('--client-secret-env requires a variable name.');
@@ -427,29 +450,73 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     const state = flagString(flags, 'state') ?? createLinearOAuthState();
     const name = flagString(flags, 'name') ?? LINEAR_OAUTH_DEFAULT_MANIFEST_NAME;
     const description = flagString(flags, 'description');
-    const authorizeUrl = buildLinearAuthorizeUrl({ clientId, redirectUri, scopes, state, actor: 'app' });
+    const clientUri = flagString(flags, 'client-uri');
+    const developer = flagString(flags, 'developer');
+    const distribution = flagString(flags, 'distribution');
+    if (distribution !== undefined && distribution !== 'private' && distribution !== 'public') {
+      throw new Error("--distribution must be 'private' or 'public'.");
+    }
+    const iconUrl = flagString(flags, 'icon-url');
+    const webhookUrl = flagString(flags, 'webhook-url');
+    const webhookEnabledFlag = flagString(flags, 'webhook-enabled');
+    if (webhookEnabledFlag !== undefined && !['true', 'false'].includes(webhookEnabledFlag)) {
+      throw new Error('--webhook-enabled must be true or false.');
+    }
+    const batchingSecsFlag = flagString(flags, 'webhook-change-batching-secs');
+    const batchingSecs = batchingSecsFlag === undefined ? undefined : Number(batchingSecsFlag);
+    if (batchingSecs !== undefined && (!Number.isFinite(batchingSecs) || batchingSecs <= 0)) {
+      throw new Error('--webhook-change-batching-secs must be a positive number.');
+    }
+    const webhookEventsFlag = flagString(flags, 'webhook-events');
+    const webhookEvents =
+      webhookEventsFlag === undefined
+        ? undefined
+        : webhookEventsFlag
+            .split(',')
+            .map((event) => event.trim())
+            .filter((event) => event.length > 0);
+    const authorizeUrl = buildLinearAuthorizeUrl({
+      clientId,
+      redirectUri,
+      scopes,
+      state,
+      actor: 'app',
+    });
     const manifest = buildLinearAppManifest({
       name,
       ...(description !== undefined ? { description } : {}),
+      ...(clientUri !== undefined ? { clientUri } : {}),
+      ...(developer !== undefined ? { developer } : {}),
+      ...(distribution !== undefined ? { distribution } : {}),
+      ...(iconUrl !== undefined ? { iconUrl } : {}),
+      ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+      ...(webhookEnabledFlag !== undefined ? { webhookEnabled: webhookEnabledFlag === 'true' } : {}),
+      ...(webhookEvents !== undefined ? { webhookEvents } : {}),
       redirectUris: [redirectUri],
-      scopes,
     });
+    const appCreateUrl = buildLinearAppManifestUrl(manifest);
     const result = {
       dry_run: true,
       actor: 'app',
       client_id: clientId,
       redirect_uri: redirectUri,
-      scopes: manifest.scopes,
+      scopes: normalizeLinearOAuthScopes(scopes),
       state,
       authorize_url: authorizeUrl,
+      app_create_url: appCreateUrl,
+      ...(batchingSecs !== undefined ? { webhook_change_batching_interval_secs: batchingSecs } : {}),
       manifest,
     };
     if (json) {
       stdout.write(`${JSON.stringify(result)}\n`);
     } else {
       stdout.write(`Authorize URL: ${authorizeUrl}\n`);
-      stdout.write(`Scopes: ${manifest.scopes.join(', ')}\n`);
+      stdout.write(`Scopes: ${normalizeLinearOAuthScopes(scopes).join(', ')}\n`);
       stdout.write(`State: ${state}\n`);
+      stdout.write(`App creation URL: ${appCreateUrl}\n`);
+      if (batchingSecs !== undefined) {
+        stdout.write(`Custom webhook callback timeout: ${batchingSecs}s\n`);
+      }
       stdout.write(`App manifest:\n${JSON.stringify(manifest, null, 2)}\n`);
     }
     return 0;
