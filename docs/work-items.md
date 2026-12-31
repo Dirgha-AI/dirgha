@@ -105,8 +105,10 @@ arithmetic mean of non-canceled linked projects' reported progress, or `null`
 when none qualify. These derived figures are not Linear's initiative health
 score: health, lifecycle status and project progress remain separate raw fields.
 There is no `work initiative create`, `update` or `delete`; edit goals and
-initiative/project ownership in Linear. For this A5 `Refer` integration, only
-`list` and `show` are supported. No files below `.dirgha/work/` are changed.
+<!-- evidence: src/work/__tests__/initiatives.test.ts src/cli/subcommands/__tests__/work-initiative.test.ts -->
+initiative/project ownership in Linear. For this A5 `Refer` integration, `list`
+and `show` are supported; they have offline provider/CLI tests, not a live Linear
+availability certification. No files below `.dirgha/work/` are changed.
 
 ## Sync
 
