@@ -158,6 +158,82 @@ export type SessionEntry =
       data?: Record<string, unknown>;
     };
 
+const SESSION_ENTRY_TYPES: ReadonlySet<string> = new Set([
+  "message",
+  "usage",
+  "model_change",
+  "compaction",
+  "branch",
+  "title",
+  "checkpoint",
+  "system",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFiniteTimestamp(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+
+/**
+ * Runtime shape guard for a persisted session-log entry. JSONL lines parsed
+ * by `JSON.parse` are untrusted: a legacy or hand-written record must not flow
+ * into replay as a cast `SessionEntry` when its shape is wrong or its `ts` is
+ * not a finite timestamp.
+ */
+export function isValidSessionEntry(value: unknown): value is SessionEntry {
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  if (!SESSION_ENTRY_TYPES.has(value.type)) return false;
+  if (!isFiniteTimestamp(value.ts)) return false;
+  switch (value.type) {
+    case "message":
+      return isRecord(value.message) && typeof value.message.role === "string";
+    case "usage": {
+      if (!isRecord(value.usage)) return false;
+      return (
+        typeof value.usage.inputTokens === "number" &&
+        typeof value.usage.outputTokens === "number" &&
+        typeof value.usage.cachedTokens === "number" &&
+        typeof value.usage.costUsd === "number"
+      );
+    }
+    case "model_change":
+      return typeof value.from === "string" && typeof value.to === "string";
+    case "compaction":
+      return (
+        (typeof value.keptFrom === "string" ||
+          (isRecord(value.keptFrom) && typeof value.keptFrom.kind === "string")) &&
+        typeof value.summary === "string"
+      );
+    case "branch":
+      return typeof value.parentId === "string" && typeof value.name === "string";
+    case "title":
+      return typeof value.title === "string";
+    case "checkpoint":
+      return (
+        typeof value.checkpointId === "string" &&
+        typeof value.turn === "number" &&
+        typeof value.cwd === "string"
+      );
+    case "system":
+      return typeof value.event === "string";
+    default:
+      return false;
+  }
+}
+
+/** Parse one JSONL session line; null for invalid JSON or a malformed entry. */
+export function parseSessionEntry(line: string): SessionEntry | null {
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return isValidSessionEntry(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface Session {
   readonly id: string;
   readonly path: string;
@@ -401,15 +477,12 @@ export class SessionStore {
       let messageCount = 0;
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
-        try {
-          const entry = JSON.parse(line) as SessionEntry;
-          if (entry.type === "title" && typeof entry.title === "string") {
-            rawTitle = entry.title;
-          } else if (entry.type === "message") {
-            messageCount += 1;
-          }
-        } catch {
-          /* tolerate a truncated/corrupt line */
+        const entry = parseSessionEntry(line);
+        if (!entry) continue;
+        if (entry.type === "title" && typeof entry.title === "string") {
+          rawTitle = entry.title;
+        } else if (entry.type === "message") {
+          messageCount += 1;
         }
       }
       // The picker prints the title: run the display gate on the redacted
@@ -571,11 +644,8 @@ class SessionImpl implements Session {
     const content = await readFile(this.path, "utf8").catch(() => "");
     for (const line of content.split("\n")) {
       if (!line.trim()) continue;
-      try {
-        yield JSON.parse(line) as SessionEntry;
-      } catch {
-        continue;
-      }
+      const entry = parseSessionEntry(line);
+      if (entry) yield entry;
     }
   }
 
@@ -753,11 +823,8 @@ export function parseSessionEntries(content: string): SessionEntry[] {
   const entries: SessionEntry[] = [];
   for (const line of content.split("\n")) {
     if (!line.trim()) continue;
-    try {
-      entries.push(JSON.parse(line) as SessionEntry);
-    } catch {
-      continue;
-    }
+    const entry = parseSessionEntry(line);
+    if (entry) entries.push(entry);
   }
   return entries;
 }
@@ -776,20 +843,14 @@ export async function streamJsonl(
         const line = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
         if (!line.trim()) continue;
-        try {
-          onLine(JSON.parse(line) as SessionEntry);
-        } catch {
-          /* skip */
-        }
+        const entry = parseSessionEntry(line);
+        if (entry) onLine(entry);
       }
     });
     stream.on("end", () => {
       if (buffer.trim()) {
-        try {
-          onLine(JSON.parse(buffer) as SessionEntry);
-        } catch {
-          /* skip */
-        }
+        const entry = parseSessionEntry(buffer);
+        if (entry) onLine(entry);
       }
       resolve();
     });
