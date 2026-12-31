@@ -150,24 +150,24 @@ describe("first-run wizard harness", () => {
     expect(readConfiguredModel()).toBe(PROVIDER_DEFAULTS.GROQ_API_KEY);
   });
 
-  it("selects local Ollama without requesting or storing a key", async () => {
+  it("auto-seeds the running local Ollama model without prompting", async () => {
     const probeOllama = vi.fn(async () => ({
       running: true,
       models: ["llama3.2:3b"],
     }));
-    const { outcome, readLine, runDemo } = await runHarness(["1"], {
+    const { outcome, readLine, runDemo } = await runHarness([], {
       probeOllama,
     });
 
     expect(outcome).toBe("launch");
     expect(probeOllama).toHaveBeenCalledOnce();
-    expect(readLine).toHaveBeenCalledOnce();
-    expect(readLine).toHaveBeenCalledWith("  > ");
+    expect(readLine).not.toHaveBeenCalled();
     expect(saveKeyMock).not.toHaveBeenCalled();
     expect(hydrateEnvMock).not.toHaveBeenCalled();
     expect(runDemo).not.toHaveBeenCalled();
     expect(readConfiguredModel()).toBe("ollama/llama3.2:3b");
     expect(existsSync(KEYSTORE_PATH)).toBe(false);
+    expect(output).toContain("llama3.2:3b");
   });
 
   it("runs the zero-key demo without requesting or storing a key", async () => {
