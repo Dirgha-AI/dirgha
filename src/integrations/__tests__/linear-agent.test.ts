@@ -1,5 +1,8 @@
+import { createConnection } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS,
+  LINEAR_WEBHOOK_ACK_TIMEOUT_MS,
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
   buildLinearAuthorizeUrl,
@@ -73,6 +76,11 @@ function recordingClient(): LinearAgentClient & {
 }
 
 describe('Linear webhook signatures', () => {
+  it('keeps built-in deadlines inside Linear protocol budgets', () => {
+    expect(LINEAR_WEBHOOK_ACK_TIMEOUT_MS).toBeLessThan(5_000);
+    expect(LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS).toBeLessThan(10_000);
+  });
+
   it('signs and verifies the raw body with HMAC-SHA256 hex', () => {
     const body = JSON.stringify(sessionEvent());
     const signature = signLinearWebhook(body, SECRET);
@@ -132,6 +140,21 @@ describe('createLinearAgentClient', () => {
       agentSessionId: 'session-1',
       content: { type: 'thought', body: 'Dirgha picked up ENG-123.' },
     });
+  });
+
+  it('forwards activity cancellation signals to the GraphQL request', async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      requestSignal = init?.signal;
+      return new Response(JSON.stringify({ data: { agentActivityCreate: { success: true } } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const controller = new AbortController();
+    await createLinearAgentClient({ accessToken: 'tok', fetchImpl }).createActivity({
+      agentSessionId: 's',
+      content: { type: 'thought', body: 'Starting.' },
+      signal: controller.signal,
+    });
+    expect(requestSignal).toBe(controller.signal);
   });
 
   it('sends agentSessionUpdate with externalUrls', async () => {
@@ -409,6 +432,34 @@ describe('handleAgentSessionEvent', () => {
     });
   });
 
+  it('aborts a hung initial activity inside its deadline without starting session work', async () => {
+    vi.useFakeTimers();
+    try {
+      const recorder = recordingClient();
+      let signal: AbortSignal | undefined;
+      const client: LinearAgentClient = {
+        ...recorder,
+        createActivity: (input) => {
+          signal = input.signal;
+          return new Promise<void>(() => {});
+        },
+      };
+      const onSession = vi.fn(() => ({ summary: 'should not run' }));
+      const pending = handleAgentSessionEvent(sessionEvent(), {
+        client,
+        onSession,
+        initialActivityTimeoutMs: 25,
+      });
+      const rejection = expect(pending).rejects.toThrow('timed out after 25 ms');
+      await vi.advanceTimersByTimeAsync(25);
+      await rejection;
+      expect(signal?.aborted).toBe(true);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('deduplicates external URLs and skips the session update when there are none', async () => {
     const client = recordingClient();
     await handleAgentSessionEvent(sessionEvent(), {
@@ -586,10 +637,13 @@ describe('createLinearAgentServer', () => {
   it('serves signed webhooks over HTTP and records activities', async () => {
     const client = recordingClient();
     const results: Array<{ sessionId: string; handled: boolean }> = [];
+    let finishSession: ((outcome: LinearAgentSessionOutcome) => void) | undefined;
     const server = createLinearAgentServer({
       secret: SECRET,
       client,
-      onSession: () => ({ summary: 'Done over HTTP.' }),
+      onSession: () => new Promise<LinearAgentSessionOutcome>((resolve) => {
+        finishSession = resolve;
+      }),
       host: '127.0.0.1',
       port: 0,
       onResult: (result) => results.push({ sessionId: result.sessionId, handled: result.handled }),
@@ -605,6 +659,9 @@ describe('createLinearAgentServer', () => {
       });
       expect(ok.status).toBe(200);
       expect(await ok.json()).toEqual({ ok: true, accepted: true });
+      expect(results).toHaveLength(0);
+      await vi.waitFor(() => expect(finishSession).toBeTypeOf('function'));
+      finishSession!({ summary: 'Done over HTTP.' });
       await vi.waitFor(() => expect(results).toHaveLength(1));
       expect(results[0]).toEqual({ sessionId: 'session-1', handled: true });
       expect(client.activities.map((entry) => entry.content.type)).toEqual(['thought', 'response']);
@@ -617,6 +674,52 @@ describe('createLinearAgentServer', () => {
       expect(bad.status).toBe(401);
       expect(await bad.json()).toEqual({ ok: false, error: 'invalid_signature' });
     } finally {
+      await server.close();
+    }
+  });
+
+  it('returns 408 when a request body misses the acknowledgement deadline', async () => {
+    const onSession = vi.fn(() => ({ summary: 'unused' }));
+    const server = createLinearAgentServer({
+      secret: SECRET,
+      client: recordingClient(),
+      onSession,
+      host: '127.0.0.1',
+      port: 0,
+      ackTimeoutMs: 25,
+    });
+    expect(server.server.requestTimeout).toBe(25);
+    expect(server.server.headersTimeout).toBe(25);
+    const address = await server.listen();
+    const socket = createConnection({ host: '127.0.0.1', port: address.port });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('error', reject);
+      });
+      const response = new Promise<string>((resolve, reject) => {
+        let raw = '';
+        socket.on('data', (chunk: Buffer) => {
+          raw += chunk.toString('utf8');
+          if (raw.includes('\r\n\r\n')) resolve(raw);
+        });
+        socket.once('error', reject);
+        socket.setTimeout(2_000, () => {
+          socket.destroy();
+          reject(new Error('Timed out waiting for the webhook 408 response.'));
+        });
+      });
+      socket.write(
+        'POST /webhook HTTP/1.1\r\n' +
+          `Host: 127.0.0.1:${address.port}\r\n` +
+          'Content-Type: application/json\r\n' +
+          'Content-Length: 1024\r\n\r\n' +
+          '{',
+      );
+      expect(await response).toMatch(/^HTTP\/1\.1 408 /);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      socket.destroy();
       await server.close();
     }
   });

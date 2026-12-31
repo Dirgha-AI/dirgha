@@ -74,6 +74,15 @@
   offline. Docs: `docs/work-items.md`; tests:
   `src/work/__tests__/gitlab-provider.test.ts`,
   `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
+- **Bounded Linear Agent webhook acknowledgement and initial activity
+  (`src/integrations/linear-agent.ts`).**
+  The HTTP receiver returns `408 request_timeout` when a request body misses
+  the 4.5-second receipt deadline, leaving headroom under Linear's 5-second
+  acknowledgement requirement. The initial activity mutation is cancelled
+  through its `AbortSignal` after 9 seconds, leaving headroom under the
+  10-second requirement. Regression coverage verifies acknowledgement before
+  session processing completes, timeout cancellation and a slow loopback
+  request body.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

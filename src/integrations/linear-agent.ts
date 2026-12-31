@@ -13,7 +13,9 @@
  *   - `agentSessionCreateOnIssue` and `agentSessionCreateOnComment` create
  *     agent sessions proactively on an issue or a comment.
  *   - Webhook receivers must answer within 5 seconds and emit an activity or
- *     set an external URL within 10 seconds of a `created` event.
+ *     set an external URL within 10 seconds of a `created` event. The HTTP
+ *     server therefore bounds request receipt to 4.5 seconds and the initial
+ *     activity mutation to 9 seconds, leaving transport/scheduling headroom.
  *
  * OAuth 2.0 (`actor=app`), state and app-manifest helpers live in
  * `linear-oauth.ts` and are re-exported from this module.
@@ -29,6 +31,9 @@ export * from './linear-oauth.js';
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
 export const LINEAR_WEBHOOK_TOLERANCE_MS = 60_000;
 export const LINEAR_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
+// Leave transport and scheduling headroom inside Linear's 5s/10s budgets.
+export const LINEAR_WEBHOOK_ACK_TIMEOUT_MS = 4_500;
+export const LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS = 9_000;
 
 export type LinearActivityType = 'thought' | 'action' | 'elicitation' | 'response' | 'error';
 
@@ -62,7 +67,11 @@ export type LinearSessionCreateRequest =
     };
 
 export interface LinearAgentClient {
-  createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
+  createActivity(input: {
+    agentSessionId: string;
+    content: LinearActivityContent;
+    signal?: AbortSignal;
+  }): Promise<void>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
   createSessionOnIssue(
     issueId: string,
@@ -164,6 +173,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
     field: string,
     query: string,
     variables: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
@@ -172,6 +182,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
         authorization,
       },
       body: JSON.stringify({ query, variables }),
+      ...(signal ? { signal } : {}),
     });
     if (!response.ok) {
       throw new Error(`Linear GraphQL request failed with HTTP ${response.status}`);
@@ -205,10 +216,10 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
   }
 
   return {
-    async createActivity({ agentSessionId, content }) {
+    async createActivity({ agentSessionId, content, signal }) {
       await graphql<{ success?: boolean }>('agentActivityCreate', AGENT_ACTIVITY_CREATE, {
         input: { agentSessionId, content },
-      });
+      }, signal);
     },
     async updateSession({ agentSessionId, externalUrls }) {
       await graphql<{ success?: boolean }>('agentSessionUpdate', AGENT_SESSION_UPDATE, {
@@ -312,6 +323,8 @@ export interface HandleAgentSessionEventDeps {
   onSession: (
     context: LinearAgentSessionContext,
   ) => Promise<LinearAgentSessionOutcome> | LinearAgentSessionOutcome;
+  /** Deadline for the first activity, below Linear's 10-second requirement. */
+  initialActivityTimeoutMs?: number;
 }
 
 export interface HandleAgentSessionEventResult {
@@ -338,6 +351,33 @@ function mergeExternalUrls(outcome: LinearAgentSessionOutcome): LinearExternalUr
   return urls;
 }
 
+async function createInitialActivity(
+  deps: HandleAgentSessionEventDeps,
+  input: { agentSessionId: string; content: LinearActivityContent },
+): Promise<void> {
+  const timeoutMs = deps.initialActivityTimeoutMs ?? LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error('initialActivityTimeoutMs must be a positive finite number.');
+  }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(`Initial Linear agent activity timed out after ${timeoutMs} ms.`);
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([
+      deps.client.createActivity({ ...input, signal: controller.signal }),
+      deadline,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function handleAgentSessionEvent(
   event: LinearAgentSessionEvent,
   deps: HandleAgentSessionEventDeps,
@@ -357,7 +397,7 @@ export async function handleAgentSessionEvent(
       : (session.promptContext ?? session.issue?.description ?? '').trim();
 
   let activities = 0;
-  await deps.client.createActivity({
+  await createInitialActivity(deps, {
     agentSessionId: session.id,
     content: {
       type: 'thought',
@@ -462,6 +502,7 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
     const result = handleAgentSessionEvent(event, {
       client: options.client,
       onSession: options.onSession,
+      initialActivityTimeoutMs: options.initialActivityTimeoutMs,
     }).catch((error: unknown) => ({
       sessionId: event.agentSession?.id ?? '',
       action: event.action ?? '',
@@ -477,6 +518,8 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
 export interface LinearAgentServerOptions extends LinearAgentWebhookOptions {
   host?: string;
   port?: number;
+  /** Maximum time to receive a request body before a 408 response. */
+  ackTimeoutMs?: number;
   onResult?: (result: HandleAgentSessionEventResult) => void;
   onError?: (error: unknown) => void;
 }
@@ -487,22 +530,40 @@ export interface LinearAgentServer {
   close(): Promise<void>;
 }
 
-function readRawBody(request: IncomingMessage): Promise<Buffer> {
+class LinearWebhookRequestTimeout extends Error {
+  constructor(timeoutMs: number) {
+    super(`Webhook request body timed out after ${timeoutMs} ms.`);
+    this.name = 'LinearWebhookRequestTimeout';
+  }
+}
+
+function readRawBody(request: IncomingMessage, timeoutMs: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    const timer = setTimeout(() => {
+      request.pause();
+      reject(new LinearWebhookRequestTimeout(timeoutMs));
+    }, timeoutMs);
     request.on('data', (chunk: Buffer | string) => {
       const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
       total += buffer.length;
       if (total > LINEAR_WEBHOOK_MAX_BODY_BYTES) {
+        clearTimeout(timer);
         reject(new Error('Request body exceeds the 1 MiB webhook limit.'));
         request.destroy();
         return;
       }
       chunks.push(buffer);
     });
-    request.on('end', () => resolve(Buffer.concat(chunks)));
-    request.on('error', reject);
+    request.on('end', () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    });
+    request.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
   });
 }
 
@@ -510,11 +571,15 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
   const handler = createLinearAgentWebhookHandler(options);
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 8787;
+  const ackTimeoutMs = options.ackTimeoutMs ?? LINEAR_WEBHOOK_ACK_TIMEOUT_MS;
+  if (!Number.isInteger(ackTimeoutMs) || ackTimeoutMs <= 0) {
+    throw new Error('ackTimeoutMs must be a positive integer.');
+  }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     void (async () => {
       try {
-        const rawBody = await readRawBody(request);
+        const rawBody = await readRawBody(request, ackTimeoutMs);
         const outcome = handler({ headers: request.headers, rawBody });
         response.writeHead(outcome.status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(outcome.body));
@@ -526,13 +591,19 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!response.headersSent) {
-          response.writeHead(400, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ ok: false, error: message }));
+          const timedOut = error instanceof LinearWebhookRequestTimeout;
+          response.writeHead(timedOut ? 408 : 400, {
+            'content-type': 'application/json',
+            ...(timedOut ? { connection: 'close' } : {}),
+          });
+          response.end(JSON.stringify({ ok: false, error: timedOut ? 'request_timeout' : message }));
         }
         options.onError?.(error);
       }
     })();
   });
+  server.requestTimeout = ackTimeoutMs;
+  server.headersTimeout = Math.min(server.headersTimeout, ackTimeoutMs);
 
   return {
     server,
