@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildLinearAgentSessionCreate,
@@ -280,6 +281,89 @@ describe('createLinearAgentClient', () => {
     expect(headers[1].authorization).toBe('api-key');
   });
 
+  it('posts both proactive session operations through a real loopback HTTP request', async () => {
+    const requests: Array<{ authorization?: string; query: string; variables: Record<string, unknown> }> = [];
+    const server = createServer((request, response) => {
+      if (request.method !== 'POST' || request.url !== '/graphql') {
+        response.writeHead(404).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          query: string;
+          variables: Record<string, unknown>;
+        };
+        requests.push({
+          authorization: request.headers.authorization,
+          query: payload.query,
+          variables: payload.variables,
+        });
+        const operation = payload.query.includes('agentSessionCreateOnIssue(input: $input)')
+          ? 'agentSessionCreateOnIssue'
+          : 'agentSessionCreateOnComment';
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            data: {
+              [operation]: {
+                success: true,
+                agentSession: { id: operation === 'agentSessionCreateOnIssue' ? 'session-issue-http' : 'session-comment-http' },
+              },
+            },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Loopback test server has no TCP port.');
+
+    try {
+      const client = createLinearAgentClient({
+        accessToken: 'loopback-oauth-token',
+        endpoint: `http://127.0.0.1:${address.port}/graphql`,
+      });
+      await expect(
+        client.createSessionOnIssue('ENG-123', {
+          externalUrls: [{ label: ' Dashboard ', url: ' https://dirgha.example/sessions/current ' }],
+        }),
+      ).resolves.toEqual({ sessionId: 'session-issue-http' });
+      await expect(client.createSessionOnComment('comment-uuid')).resolves.toEqual({ sessionId: 'session-comment-http' });
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+
+    expect(requests).toHaveLength(2);
+    expect(requests.map((entry) => entry.authorization)).toEqual([
+      'Bearer loopback-oauth-token',
+      'Bearer loopback-oauth-token',
+    ]);
+    expect(requests[0].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(requests[0].variables).toEqual({
+      input: {
+        issueId: 'ENG-123',
+        externalUrls: [{ label: 'Dashboard', url: 'https://dirgha.example/sessions/current' }],
+      },
+    });
+    expect(requests[1].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(requests[1].variables).toEqual({ input: { commentId: 'comment-uuid' } });
+  });
+
+  it('rejects a whitespace-only session id returned by Linear', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: ' \n ' } } } }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(client.createSessionOnIssue('issue-1')).rejects.toThrow(/did not return an agent session id/);
+  });
+
   it('validates session ids and surfaces GraphQL errors for session creation', async () => {
     const unused = vi.fn(async () => new Response(JSON.stringify({ data: {} }), { status: 200 }));
     const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl: unused as unknown as typeof fetch });
@@ -344,6 +428,23 @@ describe('buildLinearAgentSessionCreate', () => {
     expect(() =>
       buildLinearAgentSessionCreate({ issueId: 'issue-1', externalUrls: [{ label: 'PR', url: ' ' }] }),
     ).toThrow(/non-empty url/);
+    expect(() =>
+      buildLinearAgentSessionCreate({
+        issueId: 'issue-1',
+        externalUrls: [{ label: 42 as unknown as string, url: 'https://github.com/acme/repo/pull/7' }],
+      }),
+    ).toThrow(/string label/);
+    expect(
+      buildLinearAgentSessionCreate({
+        commentId: 'comment-1',
+        externalUrls: [{ label: ' ', url: ' https://github.com/acme/repo/pull/7 ' }],
+      }).variables,
+    ).toEqual({
+      input: {
+        commentId: 'comment-1',
+        externalUrls: [{ label: 'Link', url: 'https://github.com/acme/repo/pull/7' }],
+      },
+    });
   });
 
   it('requires exactly one target', () => {

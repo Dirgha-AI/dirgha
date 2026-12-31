@@ -120,7 +120,10 @@ function normalizeSessionExternalUrls(
     if (!entry || typeof entry.url !== 'string' || entry.url.trim().length === 0) {
       throw new Error('Each externalUrls entry requires a non-empty url.');
     }
-    return { label: entry.label || 'Link', url: entry.url };
+    if (entry.label !== undefined && typeof entry.label !== 'string') {
+      throw new Error('Each externalUrls entry requires a string label when provided.');
+    }
+    return { label: entry.label?.trim() || 'Link', url: entry.url.trim() };
   });
 }
 
@@ -198,7 +201,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       request.variables,
     );
     const sessionId = result.agentSession?.id;
-    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error(`Linear ${request.operation} did not return an agent session id.`);
     }
     return { sessionId };

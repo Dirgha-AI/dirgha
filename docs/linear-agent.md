@@ -125,7 +125,10 @@ returns one); raw tokens are never printed.
 
 Both accept optional `externalUrls` in the input
 (`createSessionOnIssue(issueId, { externalUrls })`), validate that the id is
-non-empty, surface GraphQL errors, and return `{ sessionId }`. From the CLI:
+non-empty and every URL entry has a string URL and label, trim surrounding
+whitespace (a blank label becomes `Link`), surface GraphQL errors, and return
+`{ sessionId }` only after Linear returns a non-blank ID. An empty URL list is
+omitted. From the CLI:
 
 ```bash
 dirgha linear-agent session create --issue ENG-123 --json
