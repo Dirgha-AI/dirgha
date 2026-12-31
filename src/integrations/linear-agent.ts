@@ -186,6 +186,9 @@ export interface LinearExternalUrl {
   url: string;
 }
 
+/** Session-create input; the server accepts a URL without a display label. */
+export type LinearExternalUrlInput = Omit<LinearExternalUrl, 'label'> & { label?: string };
+
 export interface LinearCreatedAgentSession {
   sessionId: string;
 }
@@ -214,11 +217,11 @@ export interface LinearAgentClient {
   }): Promise<void>;
   createSessionOnIssue(
     issueId: string,
-    options?: { externalUrls?: LinearExternalUrl[] },
+    options?: { externalUrls?: LinearExternalUrlInput[] },
   ): Promise<LinearCreatedAgentSession>;
   createSessionOnComment(
     commentId: string,
-    options?: { externalUrls?: LinearExternalUrl[] },
+    options?: { externalUrls?: LinearExternalUrlInput[] },
   ): Promise<LinearCreatedAgentSession>;
 }
 
@@ -257,25 +260,43 @@ export const LINEAR_AGENT_SESSION_CREATE_ON_COMMENT_MUTATION = `mutation AgentSe
 }`;
 
 function normalizeSessionExternalUrls(
-  externalUrls: LinearExternalUrl[] | undefined,
+  externalUrls: LinearExternalUrlInput[] | undefined,
 ): LinearExternalUrl[] | undefined {
   if (externalUrls === undefined) return undefined;
   if (!Array.isArray(externalUrls)) {
     throw new Error('externalUrls must be an array.');
   }
   if (externalUrls.length === 0) return undefined;
-  return externalUrls.map((entry) => {
+  const seen = new Set<string>();
+  return Array.from(externalUrls, (entry) => {
     if (!entry || typeof entry.url !== 'string' || entry.url.trim().length === 0) {
       throw new Error('Each externalUrls entry requires a non-empty url.');
     }
-    return { label: entry.label || 'Link', url: entry.url };
+    if (entry.label !== undefined && typeof entry.label !== 'string') {
+      throw new Error('Each externalUrls entry requires a string label when provided.');
+    }
+    const url = entry.url.trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('Each externalUrls entry requires an absolute HTTP(S) URL.');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Each externalUrls entry requires an absolute HTTP(S) URL.');
+    }
+    if (seen.has(parsed.href)) {
+      throw new Error('externalUrls entries must be unique.');
+    }
+    seen.add(parsed.href);
+    return { label: entry.label?.trim() || 'Link', url };
   });
 }
 
 export function buildLinearAgentSessionCreate(input: {
   issueId?: string;
   commentId?: string;
-  externalUrls?: LinearExternalUrl[];
+  externalUrls?: LinearExternalUrlInput[];
 }): LinearSessionCreateRequest {
   const issueId = typeof input.issueId === 'string' ? input.issueId.trim() : '';
   const commentId = typeof input.commentId === 'string' ? input.commentId.trim() : '';
@@ -352,10 +373,10 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       agentSession?: { id?: string };
     }>(request.operation, request.mutation, request.variables);
     const sessionId = result.agentSession?.id;
-    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error(`Linear ${request.operation} did not return an agent session id.`);
     }
-    return { sessionId };
+    return { sessionId: sessionId.trim() };
   }
 
   return {
@@ -374,7 +395,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       return createSession(
         buildLinearAgentSessionCreate({
           issueId,
-          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+          ...(sessionOptions?.externalUrls !== undefined ? { externalUrls: sessionOptions.externalUrls } : {}),
         }),
       );
     },
@@ -382,7 +403,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       return createSession(
         buildLinearAgentSessionCreate({
           commentId,
-          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+          ...(sessionOptions?.externalUrls !== undefined ? { externalUrls: sessionOptions.externalUrls } : {}),
         }),
       );
     },
