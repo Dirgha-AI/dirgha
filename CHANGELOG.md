@@ -649,6 +649,10 @@
   being closed (os error 232)" style app-server bridge errors into a sentence
   with a next step ("Restart the service … Settings → General →
   Diagnostics"). Used by the runtime notice and the model picker error text.
+- **Desktop model chip no longer claims a model is configured when none is.**
+  `ModelPicker` shows "Checking model…" while the connection catalog is
+  still unknown and "No model selected" when a usable provider exists but no
+  model is chosen, instead of the "Configured model" fallback.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and

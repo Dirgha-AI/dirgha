@@ -75,7 +75,7 @@ it("includes the visible model and effort in the trigger's accessible name", () 
   expect(trigger.textContent).toContain("Medium");
 });
 
-it("names the configured-model fallback the same way it renders it", () => {
+it("says it is still checking the model while the catalog is unknown, never a configured one", () => {
   render(
     <ModelPicker
       runtime={runtime}
@@ -90,10 +90,11 @@ it("names the configured-model fallback the same way it renders it", () => {
   const trigger = screen.getByRole("button", {
     name: (name) =>
       name.startsWith("Model for this chat:") &&
-      name.includes("Configured model") &&
+      name.includes("Checking model") &&
       name.includes("Auto"),
   });
-  expect(trigger.textContent).toContain("Configured model");
+  expect(trigger.textContent).toContain("Checking model…");
+  expect(trigger.textContent).not.toContain("Configured model");
 });
 
 const freshCatalog: ConnectionCatalogResult = {
@@ -188,6 +189,38 @@ it("shows No model connected in the chip when no provider is usable", async () =
   });
   expect(trigger.textContent).toContain("No model connected");
   expect(trigger.textContent).not.toContain("gpt-5");
+});
+
+it("reads No model selected when a usable provider exists but no model is chosen", async () => {
+  const usableCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: [
+      {
+        ...freshCatalog.connections[0]!,
+        configured: true,
+        credentialSource: "credential_store",
+        explicit: true,
+      },
+      freshCatalog.connections[1]!,
+    ],
+  };
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: usableCatalog })}
+      project={null}
+      thread={{ ...thread, model: null, connectionId: null }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) =>
+      name.startsWith("Session model:") && name.includes("No model selected"),
+  });
+  expect(trigger.textContent).toContain("No model selected");
+  expect(trigger.textContent).not.toContain("Configured model");
 });
 
 it("shows the model name once the Session selects a local template", async () => {
