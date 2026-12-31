@@ -55,6 +55,8 @@ pub const PR_MERGE_DECISION_SCHEMA: &str = "dirgha.pr.merge-decision/v1";
 pub const PR_DOSSIER_SCHEMA: &str = "dirgha.pr.dossier/v1";
 /// `src/db/receipt.ts` — DB_MIGRATION_SCHEMA.
 pub const DB_MIGRATION_SCHEMA: &str = "dirgha.db.migration/v1";
+/// `src/serving/receipt.ts` — SERVING_BENCHMARK_SCHEMA.
+pub const SERVING_BENCHMARK_SCHEMA: &str = "dirgha.serve.benchmark/v1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -188,6 +190,10 @@ fn verify_attempt(payload: &Map<String, Value>) -> bool {
 
 fn inference_generation(payload: &Map<String, Value>) -> bool {
     string_is(payload, "schema", INFERENCE_RECEIPT_SCHEMA)
+}
+
+fn serve_benchmark(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", SERVING_BENCHMARK_SCHEMA)
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -461,6 +467,19 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[],
     },
     ReceiptKindSpec {
+        kind: "serve.benchmark",
+        title: "Serving throughput and cost benchmark",
+        matches: Some(serve_benchmark),
+        pick_fields: &[
+            "benchmark_id",
+            "model",
+            "quantisation",
+            "config_digest",
+            "endpoint",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: "inference.generation",
         title: "Inference generation receipt",
         matches: Some(inference_generation),
@@ -576,6 +595,7 @@ mod tests {
                 "pr.merge.decision",
                 "pr.dossier",
                 "db.migration",
+                "serve.benchmark",
                 "inference.generation",
                 "guard.decision-log.head",
                 "decision",
@@ -646,6 +666,7 @@ mod tests {
             ("pr.merge.decision", json!({"schema": PR_MERGE_DECISION_SCHEMA})),
             ("pr.dossier", json!({"schema": PR_DOSSIER_SCHEMA})),
             ("db.migration", json!({"schema": DB_MIGRATION_SCHEMA})),
+            ("serve.benchmark", json!({"schema": SERVING_BENCHMARK_SCHEMA})),
             (
                 "inference.generation",
                 json!({"schema": INFERENCE_RECEIPT_SCHEMA}),
@@ -679,6 +700,7 @@ mod tests {
             "pr.merge.decision",
             "pr.dossier",
             "db.migration",
+            "serve.benchmark",
             "inference.generation",
         ] {
             assert_eq!(
