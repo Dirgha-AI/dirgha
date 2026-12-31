@@ -542,6 +542,10 @@ export const ZH_CN: Record<string, string> = {
   "inspector.checkpoints.noThread": "没有打开的会话。",
   "inspector.checkpoints.messages": "共 {{count}} 条消息",
   "inspector.checkpoints.restore": "恢复",
+  "inspector.checkpoints.rewind": "回退到此处",
+  "inspector.checkpoints.rewindConfirm":
+    "回退到检查点{{label}}吗？文件会恢复到该快照，并新建一个只保留到此刻消息的会话。",
+  "inspector.checkpoints.rewound": "已回退 — 已新建会话 {{title}}。",
   "inspector.checkpoints.delete": "删除",
   "inspector.checkpoints.close": "关闭",
   "inspector.checkpoints.restoreConfirm":

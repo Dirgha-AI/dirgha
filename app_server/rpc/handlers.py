@@ -842,10 +842,13 @@ class RpcHandlers:
         }
 
     def _thread_fork(self, params: Params) -> dict[str, Any]:
-        params.only("threadId", "title")
+        params.only("threadId", "title", "fromMessageIndex")
         thread = self.application.threads.fork(
             str(params.string("threadId")),
             title=params.string("title", required=False),
+            from_message_index=params.optional_integer(
+                "fromMessageIndex", maximum=10_000_000
+            ),
         )
         return {"thread": thread_view(thread)}
 
