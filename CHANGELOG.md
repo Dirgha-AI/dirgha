@@ -494,6 +494,13 @@
   ("keeps a never-settling ancillary write within the two-second drain") now
   passes; the run-wall-clock, kernel and cli suites pass (474 tests).
 
+- **Subagent sessions persist each assistant message and tool call once.** The
+  delegator passed the child session to the agent loop (the kernel's single
+  writer) and then re-appended every returned message, so a delegated turn
+  was written twice. The replay is removed and the initial prompt is appended
+  once; `src/subagents/__tests__/delegator-emission-once.test.ts` asserts four
+  message entries for a tool-using turn.
+
 - **REPL prompt after close no longer throws an unhandled rejection.**
   `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
   which skips `rl.prompt()` when the readline interface closed between the end
