@@ -95,6 +95,7 @@ curl -fsS http://127.0.0.1:4100/api/health
   deliberate trade-off for the single-cluster root `dirgha deploy --render`
   writes; a multi-cluster root should instead call the resources with provider
   aliases passed in.
-- `terraform validate` passes on Terraform 1.9.8 with provider versions pinned
-  in `versions.tf`. No cloud credentials were used to build it; the first
-  real `apply` is the operator's call.
+- Requires Terraform 1.6 or newer (the module uses `terraform_data`
+  preconditions). `terraform validate` passes on Terraform 1.9.8 with the
+  provider versions pinned in `versions.tf`. No cloud credentials were used to
+  build it; the first real `apply` is the operator's call.
