@@ -37,6 +37,10 @@ import {
   type ContinuityFlags,
 } from "../session-continuity.js";
 import { loadJsonSchemaArgument } from "../json-schema.js";
+import {
+  parseStreamJsonInput,
+  readStreamText,
+} from "../stream-json-input.js";
 import type { Message } from "../../kernel/types.js";
 
 export const RUN_USAGE = [
@@ -57,6 +61,7 @@ export const RUN_USAGE = [
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
   "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
   "  --json-schema <schema|file>              Require the final output to be JSON matching this schema",
+  "  --input-format <text|stream-json>        Read prompts from stdin as JSONL records (default: text)",
   "  --no-mcp                                 Do not load configured MCP servers",
   "  --continue                               Continue the most recently saved session",
   "  --session <id>                           Continue a saved session by id",
@@ -109,7 +114,18 @@ export const runSubcommand: Subcommand = {
       return RUN_EXIT_USAGE;
     }
     const prompt = positionals.join(" ").trim();
-    if (!prompt) {
+    let inputFormat: "text" | "stream-json" = "text";
+    if (flags["input-format"] !== undefined) {
+      if (flags["input-format"] === "text" || flags["input-format"] === "stream-json") {
+        inputFormat = flags["input-format"];
+      } else {
+        stderr.write(
+          `dirgha run: invalid --input-format (expected: text | stream-json)\n${RUN_USAGE}\n`,
+        );
+        return RUN_EXIT_USAGE;
+      }
+    }
+    if (inputFormat === "text" && !prompt) {
       stderr.write(`${RUN_USAGE}\n`);
       return RUN_EXIT_USAGE;
     }
@@ -272,9 +288,9 @@ export const runSubcommand: Subcommand = {
     // when run is a child process or input is piped in a CI/supervisor.
     process.once("SIGINT", onInterrupt);
     process.once("SIGTERM", onInterrupt);
-    try {
-      return await runHeadless({
-        prompt,
+    const runOne = (promptText: string): Promise<number> =>
+      runHeadless({
+        prompt: promptText,
         cwd,
         config,
         model,
@@ -297,6 +313,30 @@ export const runSubcommand: Subcommand = {
         ...(history !== undefined ? { history } : {}),
         ...(title !== undefined ? { title } : {}),
       });
+    try {
+      if (inputFormat === "stream-json") {
+        const raw = await readStreamText(ctx.stdin ?? process.stdin);
+        const parsed = parseStreamJsonInput(raw);
+        if (parsed.errors.length > 0) {
+          stderr.write(
+            `dirgha run: --input-format stream-json: ${parsed.errors.join("; ")}\n${RUN_USAGE}\n`,
+          );
+          return RUN_EXIT_USAGE;
+        }
+        if (parsed.prompts.length === 0) {
+          stderr.write(
+            `dirgha run: --input-format stream-json: no prompt records on stdin\n${RUN_USAGE}\n`,
+          );
+          return RUN_EXIT_USAGE;
+        }
+        let code = 0;
+        for (const promptText of parsed.prompts) {
+          code = await runOne(promptText);
+          if (code !== 0) break;
+        }
+        return code;
+      }
+      return await runOne(prompt);
     } finally {
       process.removeListener("SIGINT", onInterrupt);
       process.removeListener("SIGTERM", onInterrupt);

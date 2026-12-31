@@ -301,6 +301,7 @@ const VALUE_FLAGS = new Set<string>([
   "provider-timeout-ms",
   "max-wall-clock-ms",
   "json-schema",
+  "input-format",
   "pubkey",
   "reason",
   "release-version",

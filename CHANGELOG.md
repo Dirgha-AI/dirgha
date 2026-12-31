@@ -1,5 +1,12 @@
 # Changelog
 
+- **`dirgha run --input-format stream-json` (2027-01-01, parity CL-H4).**
+  Read prompts from stdin as JSONL records (`{"type":"user","message":{"content":"..."}}`,
+  `{"role":"user","content":"..."}`, `{"text":"..."}`) and run each through the
+  headless loop in order, stopping at an `end`/`end_session` record or EOF. A
+  malformed line or an empty stream fails with a usage error (exit 2).
+  `src/cli/stream-json-input.ts`; test
+  `src/cli/__tests__/run-input-stream-json.test.ts`.
 - **Desktop: a closed App Server pipe reads as a sentence, not a raw OS error.**
   `runtimeNoticeText` maps pipe and OS transport errors (for example "The pipe
   is being closed (os error 232)") in the outage banner to "The local service
