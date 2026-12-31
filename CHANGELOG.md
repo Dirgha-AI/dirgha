@@ -129,6 +129,12 @@
   persisted once per version in `receipts.jsonl`, and the artifact preview
   shows the digest and provenance under the preview bar.
 >>>>>>> 72eed0f3 (fix(artifacts): record sha256 read receipts and show them in the preview panel)
+- **Durable background-job event log: O(1) appends via a checkpoint byte offset (`src/agents/durable.ts`).**
+  Manifests now record `checkpointOffset`, the byte position just past `checkpointSeq`, so
+  `loadManifest` reads only the unapplied tail and `appendJobEvent` no longer replays the whole
+  event history twice per append. Legacy manifests fall back to a full scan once and pick up
+  the offset on the next append. Test: `durable.test.ts` — 50 appends drop from 2,550 re-read
+  events to under 200, with a contiguous event sequence.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
