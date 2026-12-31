@@ -7,10 +7,10 @@
  *                    [--assignee <who>] [--priority <n>] [--project <name>]
  *                    [--cycle <id|name>] [--team <key>] [--sort <field>]
  *                    [--order asc|desc] [--limit N] [--view <name>] [--json]
- *   dirgha work show <id> [--provider ...] [--repo ...] [--json]
+ *   dirgha work show <id> [--children] [--provider ...] [--repo ...] [--json]
  *   dirgha work new --title <title> [--description <text>] [--team <key>]
  *                   [--project <name>] [--label <a,b>] [--priority <n>]
- *                   [--assignee <who>] [--cycle <id|name>] [--parent <id>]
+ *                   [--assignee <who>] [--delegate <who>] [--cycle <id|name>] [--parent <id>]
  *                   [--estimate <n>] [--status <s>] [--provider ...] [--json]
  *   dirgha work update <id> [--status <s>] [--priority <n>] [--assignee <who>]
  *                   [--label <a,b>] [--add-label <a,b>] [--remove-label <a,b>]
@@ -24,6 +24,7 @@
  *   dirgha work sync --issues [--direction one-way|two-way] [--repo owner/name]
  *                   [--limit N] [--apply] [--json]
  *   dirgha work comment <id> --message <text> [--json]
+ *   dirgha work comments <id> [--cursor <c>] [--limit n] [--json]
  *   dirgha work close <id> [--message <text>] [--json]
  *   dirgha work relate <id> <blocks|blocked_by|related|duplicate> <other>
  *                   [--remove] [--json]
@@ -119,11 +120,12 @@ Commands:
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
                --parent <id>
-  show <id> [--provider ...] [--repo ...] [--json]
+  show <id> [--children] [--provider ...] [--repo ...] [--json]
   new --title <title> [--description <text>] [--team <key>] [--project <name>]
       [--label <a,b>] [--priority <n>] [--assignee <who>] [--cycle <id|name>]
       [--parent <id>] [--estimate <n>] [--status <s>] [--provider ...] [--json]
   update <id> [--status <s>] [--priority <n>] [--assignee <who>]
+      [--delegate <who>] [--clear-assignee] [--clear-delegate]
       [--label <a,b>] [--add-label <a,b>] [--remove-label <a,b>]
       [--project <name>] [--cycle <id|name|none>] [--parent <id|none>]
       [--estimate <n|none>] [--title <t>] [--description <d>]
@@ -160,6 +162,7 @@ Commands:
       Dry-run by default; --apply syncs status/link on the provider and
       preserves terminal or human-edited statuses.
   comment <id> --message <text> [--provider ...] [--repo ...] [--json]
+  comments <id> [--cursor <c>] [--limit n] [--provider ...] [--json]
   decide <id> --decision allow|deny|indeterminate|escalate --reason-code <code>
          [--rationale <text>] [--proposed-action <text>] [--actor <name>]
          [--action-id <id>] [--provider ...] [--repo ...]
@@ -212,6 +215,12 @@ Options:
                         prefix, else local)
   --repo <owner/name>   GitHub repository (github provider)
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
+  --assignee <who>      Assignee name/id; --clear-assignee unassigns.
+  --children            Show sub-issues using the resolved item's provider.
+  --delegate <who>      Linear delegate identity; --clear-delegate clears it.
+  --project <name>      Tracker project; GitHub adds membership.
+                        --clear-project removes all GitHub memberships.
+  --estimate <points>   Native Linear estimate (--clear-estimate clears it).
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
   --since <iso>         Reporting window start for work metrics (ISO date).
@@ -364,6 +373,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   const runner = deps.runner ?? execCommandRunner;
   const makeProvider = deps.createProvider ?? createWorkItemProvider;
 
+  function resolveProvider(ref: string, flags: Record<string, string | boolean>, cwd: string) {
+    return providerForRef(
+      ref,
+      asSource(flags.provider),
+      providerOptions(flags, cwd),
+      deps.createProvider,
+    );
+  }
+
   function providerOptions(flags: Record<string, string | boolean>, cwd: string) {
     return {
       cwd,
@@ -426,10 +444,18 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runShow(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work show requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const item = await provider.get(id);
     const activity = provider.listActivity ? await provider.listActivity({ item: item.id }) : [];
-    const children = provider.source === 'local' ? await provider.list({ parent: item.id }) : [];
+    // Preserve local detail reads: their children already live in the local
+    // store. Remote reads stay slim unless the caller opts into another query.
+    const children = flags.children !== true && provider.source !== 'local'
+      ? []
+      : provider.listChildren
+        ? await provider.listChildren(id)
+        : provider.source === 'local' || provider.source === 'linear'
+          ? await provider.list({ parent: item.id })
+          : [];
     if (flags.json) stdout.write(`${JSON.stringify({ ...item, activity, children }, null, 2)}\n`);
     else stdout.write(workItemToMarkdown(item, { activity, children }));
     return 0;
@@ -449,6 +475,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       priority: parseIntegerFlag('priority', flags.priority),
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       assignee: typeof flags.assignee === 'string' ? flags.assignee : undefined,
+      delegate: flags['clear-delegate'] === true ? '' : typeof flags.delegate === 'string' ? flags.delegate : undefined,
       cycle: typeof flags.cycle === 'string' ? flags.cycle : undefined,
       parent: typeof flags.parent === 'string' ? flags.parent : undefined,
       estimate: parseIntegerFlag('estimate', flags.estimate),
@@ -462,7 +489,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runUpdate(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work update requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const current = await provider.get(id);
     const input: WorkItemUpdateInput = {};
     if (typeof flags.title === 'string') input.title = flags.title;
@@ -470,7 +497,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (typeof flags.status === 'string') input.status = asStatus(flags.status);
     if (typeof flags.priority === 'string') input.priority = parseIntegerFlag('priority', flags.priority);
     if (typeof flags.assignee === 'string') input.assignee = flags.assignee;
+    if (flags['clear-assignee'] === true) input.assignee = '';
+    if (typeof flags.delegate === 'string') input.delegate = flags.delegate;
+    if (flags['clear-delegate'] === true) input.delegate = '';
     if (typeof flags.project === 'string') input.project = flags.project;
+    if (flags['clear-project'] === true) input.project = '';
     if (typeof flags.team === 'string') input.team = flags.team;
     if (typeof flags.cycle === 'string') input.cycle = flags.cycle === 'none' ? null : flags.cycle;
     if (flags['clear-cycle'] === true) input.cycle = null;
@@ -513,7 +544,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runStart(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work start requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const item = await provider.get(id);
     const base = typeof flags.base === 'string' ? flags.base : 'main';
     const branch = branchNameForWorkItem(item);
@@ -579,7 +610,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work link requires a work item id.');
     const pr = typeof flags.pr === 'string' ? flags.pr : '';
     if (!/^\d+$/.test(pr)) throw new Error('work link requires --pr <number>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const item = await provider.get(id);
     const body = `PR #${pr} linked to ${item.id}.`;
     const apply = flags.apply === true;
@@ -595,7 +626,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runSubmit(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work submit requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const item = await provider.get(id);
     let headSha = typeof flags['head-sha'] === 'string' ? flags['head-sha'] : '';
     if (!headSha) {
@@ -750,7 +781,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     flags: Record<string, string | boolean>,
     cwd: string,
   ): Promise<{ provider: WorkItemProvider; id: string }> {
-    if (ref) return providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    if (ref) return resolveProvider(ref, flags, cwd);
     const provider = makeProvider({ source: 'local', ...providerOptions(flags, cwd) });
     const items = await provider.list();
     const matches = items.filter(
@@ -907,10 +938,45 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work comment requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : '';
     if (!message.trim()) throw new Error('work comment requires --message <text>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     await provider.comment(id, message);
     if (flags.json) stdout.write(`${JSON.stringify({ work_item: id, commented: true }, null, 2)}\n`);
     else stdout.write(`Commented on ${id}.\n`);
+    return 0;
+  }
+
+  async function runComments(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work comments requires a work item id.');
+    const { provider, id } = resolveProvider(ref, flags, cwd);
+    const limit = parseIntegerFlag('limit', flags.limit);
+    if (limit !== undefined && (limit < 1 || limit > 100)) throw new Error('--limit must be between 1 and 100.');
+    const readOptions = {
+      ...(typeof flags.cursor === 'string' ? { cursor: flags.cursor } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+    let page;
+    if (provider.listComments) {
+      page = await provider.listComments(id, readOptions);
+    } else {
+      if (flags.cursor !== undefined && flags.cursor !== '0') throw new Error(`Provider '${provider.source}' does not expose comment cursors.`);
+      const comments = (await provider.get(id)).comments ?? [];
+      const offset = limit ?? 100;
+      page = { comments: comments.slice(0, offset), hasMore: comments.length > offset, ...(comments.length > offset ? { nextCursor: String(offset) } : {}) };
+    }
+    if (flags.json) {
+      stdout.write(`${JSON.stringify({ work_item: id, ...page }, null, 2)}\n`);
+    } else if (page.comments.length === 0) {
+      stdout.write('No comments.\n');
+    } else {
+      const render = (comment: (typeof page.comments)[number], indent: string): void => {
+        stdout.write(`${indent}${comment.id ? `${comment.id}  ` : ''}${comment.at}  ${comment.author ?? 'unknown'}\n`);
+        stdout.write(`${indent}${comment.body}\n`);
+        for (const reply of comment.replies ?? []) render(reply, `${indent}  `);
+      };
+      for (const comment of page.comments) render(comment, '');
+      if (page.hasMore) stdout.write(`More comments available; use --cursor ${page.nextCursor ?? ''}.\n`);
+    }
     return 0;
   }
 
@@ -918,7 +984,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const ref = positionals[0];
     if (!ref) throw new Error('work close requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : undefined;
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const updated = provider.close
       ? await provider.close(id, { comment: message })
       : await provider.update(id, { status: 'done', comment: message });
@@ -935,7 +1001,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!typeRaw) throw new Error('work relate requires a relation type (blocks, blocked_by, related, duplicate).');
     if (!otherRaw) throw new Error('work relate requires another work item id.');
     const type = asRelationType(typeRaw);
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = resolveProvider(ref, flags, cwd);
     const remove = flags.remove === true;
     let updated: WorkItem;
     if (remove) {
@@ -1004,7 +1070,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         const cycleRef = typeof flags.cycle === 'string' ? flags.cycle : rest[1];
         if (!itemRef) throw new Error('work cycle add requires a work item id.');
         if (!cycleRef) throw new Error('work cycle add requires --cycle <id|name>.');
-        const { provider: itemProvider, id } = providerForRef(itemRef, asSource(flags.provider), providerOptions(flags, cwd));
+        const { provider: itemProvider, id } = resolveProvider(itemRef, flags, cwd);
         const updated = await itemProvider.update(id, { cycle: cycleRef });
         if (flags.json) stdout.write(`${JSON.stringify(updated, null, 2)}\n`);
         else stdout.write(`Added ${updated.id} to ${updated.cycle}.\n`);
@@ -1270,7 +1336,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     let provider: WorkItemProvider;
     let itemId: string | undefined;
     if (ref) {
-      const resolved = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+      const resolved = resolveProvider(ref, flags, cwd);
       provider = resolved.provider;
       itemId = resolved.id;
     } else {
@@ -1320,7 +1386,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       cwd,
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
-    });
+    }, makeProvider);
     const item = await provider.get(id);
     const actionId =
       typeof flags['action-id'] === 'string' && flags['action-id'].trim()
@@ -1470,6 +1536,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runSync(positionals.slice(1), flags, cwd);
           case 'comment':
             return await runComment(positionals.slice(1), flags, cwd);
+          case 'comments':
+            return await runComments(positionals.slice(1), flags, cwd);
           case 'decide':
             return await runDecide(positionals.slice(1), flags, cwd);
           case 'decisions':

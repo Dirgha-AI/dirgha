@@ -32,10 +32,38 @@ export interface WorkRelation {
   item: string;
 }
 
+export interface WorkItemActor {
+  /** Provider-native account UUID or login, when supplied by the tracker. */
+  id?: string;
+  /** Display name; some provider accounts expose only an id or email. */
+  name?: string;
+  email?: string;
+}
+
+/** Tracker-owned SLA timestamps; not a Dirgha policy or enforcement engine. */
+export interface WorkItemSla {
+  startedAt?: string;
+  mediumRiskAt?: string;
+  breachesAt?: string;
+  type?: string;
+}
+
 export interface WorkComment {
+  /** Provider-native id, when one is available. */
+  id?: string;
   at: string;
   author?: string;
+  /** Authentic provider actor, including its native id when available. */
+  actor?: WorkItemActor;
   body: string;
+  parentId?: string;
+  replies?: WorkComment[];
+}
+
+export interface WorkCommentPage {
+  comments: WorkComment[];
+  nextCursor?: string;
+  hasMore: boolean;
 }
 
 export interface WorkItem {
@@ -46,12 +74,16 @@ export interface WorkItem {
   externalId: string;
   title: string;
   description: string;
+  creator?: WorkItemActor;
+  delegate?: WorkItemActor;
   url?: string;
   status: WorkItemStatus;
   /** Linear priority convention: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
   priority?: number;
   team?: string;
   project?: string;
+  /** Tracker-owned, read-only SLA timestamps. */
+  sla?: WorkItemSla;
   assignee?: string;
   labels: string[];
   repo?: string;
@@ -61,8 +93,14 @@ export interface WorkItem {
   updatedAt?: string;
   /** Cycle id or name (local provider: `cycle-1`). */
   cycle?: string;
-  /** Parent work item id for sub-items. */
+  /** Provider-native immutable id (Linear UUID), distinct from the human identifier. */
+  nativeId?: string;
+  /** Canonical parent id for sub-items. */
   parent?: string;
+  /** Provider-native immutable parent UUID; not inferred across providers. */
+  parentNativeId?: string;
+  /** Full assignee identity; `assignee` remains the display-name/login filter field. */
+  assigneeActor?: WorkItemActor;
   /** Directed relations (blocks / blocked_by / related / duplicate). */
   relations?: WorkRelation[];
   /** Optional estimate in points. */
@@ -93,6 +131,8 @@ export interface WorkItemCreateInput {
   repo?: string;
   acceptance?: string[];
   assignee?: string;
+  /** Remote delegate identity (resolved through the provider). */
+  delegate?: string;
   cycle?: string;
   parent?: string;
   estimate?: number;
@@ -103,6 +143,8 @@ export interface WorkItemUpdateInput {
   status?: WorkItemStatus;
   labels?: string[];
   assignee?: string;
+  /** Remote delegate identity (resolved through the provider). */
+  delegate?: string;
   comment?: string;
   title?: string;
   description?: string;
@@ -228,6 +270,10 @@ export interface WorkItemProvider {
   relate?(id: string, type: WorkRelationType, other: string): Promise<WorkItem>;
   unrelate?(id: string, type: WorkRelationType, other: string): Promise<WorkItem>;
   close?(id: string, options?: { comment?: string }): Promise<WorkItem>;
+  /** Tracker comment history, including pagination and native reply metadata. */
+  listComments?(id: string, options?: { cursor?: string; limit?: number }): Promise<WorkCommentPage>;
+  /** Native child issues, when the provider supports sub-issues. */
+  listChildren?(id: string): Promise<WorkItem[]>;
   listActivity?(options?: { item?: string; limit?: number }): Promise<WorkActivityEntry[]>;
   listCycles?(): Promise<WorkCycle[]>;
   getCycle?(idOrName: string): Promise<WorkCycle>;

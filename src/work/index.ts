@@ -84,8 +84,9 @@ export function providerForRef(
   ref: string,
   explicitSource: WorkItemSource | undefined,
   options: Omit<CreateWorkProviderOptions, 'source'>,
+  factory: typeof createWorkItemProvider = createWorkItemProvider,
 ): { provider: WorkItemProvider; id: string } {
   const parsed = parseWorkItemRef(ref);
   const source = explicitSource ?? parsed.source ?? 'local';
-  return { provider: createWorkItemProvider({ ...options, source }), id: parsed.id };
+  return { provider: factory({ ...options, source }), id: parsed.id };
 }

@@ -23,6 +23,7 @@ import {
   type WorkCycle,
   type WorkCycleCreateInput,
   type WorkItem,
+  type WorkCommentPage,
   type WorkItemCreateInput,
   type WorkItemFilter,
   type WorkItemListOptions,
@@ -590,6 +591,25 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     async comment(id: string, body: string): Promise<void> {
       if (!body.trim()) throw new WorkItemError('Comment body is required.');
       await updateItem(id, { comment: body });
+    },
+
+    async listComments(
+      id: string,
+      listOptions: { cursor?: string; limit?: number } = {},
+    ): Promise<WorkCommentPage> {
+      const item = await provider.get(id);
+      const comments = item.comments ?? [];
+      const offset = listOptions.cursor === undefined ? 0 : Number.parseInt(listOptions.cursor, 10);
+      const limit = Math.min(Math.max(listOptions.limit ?? 100, 1), 100);
+      if (!Number.isInteger(offset) || offset < 0 || String(offset) !== (listOptions.cursor ?? '0')) {
+        throw new WorkItemError('Comment cursor must be a non-negative integer.');
+      }
+      const end = offset + limit;
+      return {
+        comments: comments.slice(offset, end),
+        hasMore: end < comments.length,
+        nextCursor: end < comments.length ? String(end) : undefined,
+      };
     },
 
     async relate(id: string, type: WorkRelationType, other: string): Promise<WorkItem> {

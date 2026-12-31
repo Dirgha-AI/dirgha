@@ -7,6 +7,61 @@ repository under `.dirgha/work/`. It needs no external service and adds no
 dependencies: the CLI and the agent loop run on Node built-ins and the
 existing TypeScript stack.
 
+## Remote issue fields and comments (A1)
+
+The existing `local`, `linear` and `github` providers keep the tracker as
+system of record. The local work-item fixtures and activity trails remain in
+`.dirgha/work/`; Linear and GitHub issue records are not replicated.
+
+```bash
+LINEAR_API_KEY=... dirgha work new --provider linear --team ENG \
+  --title "Fix parser" --label Bug --estimate 3 --parent ENG-122 \
+  --project Parser --cycle 7 --assignee ada@example.test --json
+LINEAR_API_KEY=... dirgha work relate linear:ENG-123 blocked_by ENG-122 --json
+LINEAR_API_KEY=... dirgha work show ENG-123 --children --provider linear --json
+LINEAR_API_KEY=... dirgha work comments ENG-123 --provider linear --limit 25 --json
+dirgha work comments owner/repo#42 --provider github --repo owner/repo --json
+```
+
+The Linear adapter resolves team members, labels, projects, cycles and
+workflow-state identifiers through the API, and creates/removes both directed
+blocking and symmetric `related`/`duplicate` relations. It preserves numeric
+estimates, delegate/creator identity, parent links and the native issue
+description. `nativeId`/`parentNativeId` keep immutable Linear UUIDs apart
+from human-readable issue identifiers; `assigneeActor` and `comment.actor`
+retain provider account identities without inventing cross-provider mappings.
+`work show` and `work comments` (or `get`/`listComments` through
+the provider interface) fetch and retain remote comment authors and dates.
+`work show` follows the comment-history cursor; `work comments --limit`
+and `--cursor` select explicit pages. Child filtering and `work show
+--children` use provider-native parent metadata. Author/actor fields are
+exposed on comments and issues.
+
+GitHub reads its native issue title/body/state, labels, assignees, project
+title, actor and comment metadata and uses the `gh` CLI's `--paginate` API
+to complete comment history when the initial GraphQL response fills its
+embedded comment window. Mutations edit core fields and add or remove only
+changed labels and assignees. `--project` adds a GitHub Projects membership
+without guessing which others to remove; `--clear-project` removes all
+memberships explicitly. GitHub has no native equivalent here for estimates,
+delegate, cycles or the Linear relation types: those inputs fail explicitly
+instead of inventing a field. Priority remains a local/Linear field; a
+non-terminal status update reopens a closed GitHub issue and replaces stale
+lifecycle labels when the issue is reopened. Terminal transitions set the
+native GitHub close reason explicitly and remove stale lifecycle labels while
+preserving unrelated labels.
+
+**Boundary (Refer):** Linear SLA administration, customer request records,
+mentions/activity-history ingestion, uploads/attachments and general tracker
+boards/views stay tracker-owned. They are not replica state or another
+project-management application. `work show --json` includes Linear's
+read-only `sla.startedAt`, `sla.mediumRiskAt` and `sla.breachesAt`
+timestamps (plus `sla.type`) when Linear supplies them; SLA configuration
+stays in Linear.
+Dirgha does not replicate SLA status, deadline history, customer requests,
+mentions, activity history or attachments. Provider tests use only fake
+fetch/runners and cannot prove live API access.
+
 ## Linear capability gap list
 
 | Linear capability | Before | Now |

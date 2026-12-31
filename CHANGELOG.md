@@ -75,6 +75,21 @@
   plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
   Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
   `src/fleet/__tests__/dag-plane.test.ts`.
+
+- **A1 issue fields, child issues, relations and authentic comment history.**
+  `WorkItemProvider` now has `unrelate` plus paginated `listComments`; Linear
+  maps delegate/creator, estimates, labels, projects, cycles, parents,
+  bidirectional relations and read-only SLA timestamps, and resolves member,
+  label and project identities rather than using their display names as API
+  ids. `work new|update --delegate`, `--estimate`, `--parent` and `--cycle`,
+  `work show --children`, `work comments` and remote `work relate --remove`
+  expose these through the CLI. GitHub writes core fields and project/label
+  sets without deleting unrelated project entries, keeps issues closed for
+  label-only transitions, reopens them for requested non-terminal states,
+  and reads real comment author/date metadata by following the
+  `gh api --paginate` history. SLA administration, customer requests, mentions
+  and attachments remain Refer; local sessions' activity records remain
+  Dirgha's execution binding.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
