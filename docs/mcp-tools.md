@@ -8,7 +8,7 @@ Every call passes through the safety gate. Tools whose description starts with *
 
 Client-side, when these tools are bridged into a local agent with `bridgeMcpTools`, `createToolExecutor` governs every call before dispatch: deny policy, approval-required refusal, and read-only mode blocking apply to MCP-bridged tools, and a Guard decision record plus receipt is appended for each executed call when the executor has a `guardLog`. The bridge itself performs no permission check and ignores its `ToolContext`; see `docs/GUARD.md` §4.
 
-Total: 24 tools.
+Total: 24 tools. The Savvy computer-use tool surface and client configuration for opencode, Hermes and Codex are in [mcp-guides.md](mcp-guides.md).
 
 | Tool | Description | Inputs |
 |---|---|---|
