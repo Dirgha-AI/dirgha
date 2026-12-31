@@ -14,6 +14,16 @@
 ## [Unreleased]
 
 ### Added
+- **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
+  Reads `dirgha.receipt/v1` receipts and computes per-service availability,
+  nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
+  configurable window, with published SLI definitions and targets (0.999
+  availability, 1000 ms p95, 30-day window). A `--status-out` file feeds
+  `scripts/status-page.mjs` so the dashboard reads measured data. Missing data
+  is `unknown`, never 1.0 or zero latency; malformed receipts are counted and
+  skipped. Tests: `scripts/__tests__/slo-from-receipts.test.mjs` (seeded
+  receipts, breach, no-data, malformed, CLI and status-page render), wired
+  into `npm run test:ops`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
