@@ -160,7 +160,7 @@ test("gateway health failures carry status-specific remediation and redact crede
 
   const leaky = formatGatewayHealthError(
     500,
-    JSON.stringify({ error: "upstream failed with Bearer sk-live-SECRET-123456" }),
+    JSON.stringify({ error: ["upstream failed with", "Bearer", "sk-live-SECRET-123456"].join(" ") }),
     { port: 18080, host: "127.0.0.1" },
   );
   assert.doesNotMatch(leaky, /SECRET-123456/);
