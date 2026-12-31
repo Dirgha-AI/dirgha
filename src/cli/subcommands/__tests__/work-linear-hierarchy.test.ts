@@ -104,7 +104,7 @@ describe('Linear work-item CLI hierarchy', () => {
     const newArgs = ['new', '--provider', 'linear', '--team', 'Engineering', '--parent', 'linear:ENG-1', '--title', 'Child', '--priority', '2', '--estimate', '5', '--label', 'BUG', '--cycle', '1', '--assignee', 'Salik', '--project', 'Parser', '--status', 'in_review', '--json'];
     const created = await run(cmd, newArgs);
     expect(created.code).toBe(0); expect(created.error).toBe('');
-    const aliasCreated = await run(cmd, newArgs.slice(5).concat('--description', 'inherited team'));
+    const aliasCreated = await run(cmd, ['new', ...newArgs.slice(5), '--description', 'inherited team']);
     // Omitting --team inherits the parent's native team id without resolving an alias.
     expect(aliasCreated.error).toBe('');
     expect(aliasCreated.code).toBe(0);
@@ -135,13 +135,13 @@ describe('Linear work-item CLI hierarchy', () => {
 
   it('does not list unrelated GitHub issues as children', async () => {
     const item: WorkItem = {
-      source: 'github', id: 'github:org/repo#14', externalId: 'org/repo#14', repo: 'org/repo', number: 14,
+      source: 'github', id: 'github:org/repo#14', externalId: 'org/repo#14', repo: 'org/repo',
       title: 'Issue', description: '', status: 'planned', priority: 0, labels: [], acceptance: [],
     };
     let lists = 0;
     const provider: WorkItemProvider = {
       source: 'github', get: async () => item,
-      list: async () => { lists += 1; return [{ ...item, number: 99, id: 'github:org/repo#99' }]; },
+      list: async () => { lists += 1; return [{ ...item, id: 'github:org/repo#99' }]; },
       create: async () => item, update: async () => item, comment: async () => {},
     };
     const cmd = createWorkSubcommand({ createProvider: () => provider });
