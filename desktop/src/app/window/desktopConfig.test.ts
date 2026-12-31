@@ -13,6 +13,7 @@ interface TauriConfig {
   app: {
     windows: Array<{
       label: string;
+      title: string;
       width: number;
       height: number;
       minWidth: number;
@@ -36,6 +37,10 @@ describe("the native window configuration", () => {
 
   it("enforces the minimum width the window-state logic clamps to", () => {
     expect(main?.minWidth).toBe(MIN_WINDOW_WIDTH);
+  });
+
+  it("uses the plain Dirgha window title", () => {
+    expect(main?.title).toBe("Dirgha");
   });
 
   it("opens at the size the state defaults use", () => {
