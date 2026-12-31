@@ -67,7 +67,7 @@ it("includes the visible model and effort in the trigger's accessible name", () 
 
   const trigger = screen.getByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") &&
+      name.startsWith("Model for this chat:") &&
       name.includes("gpt-5") &&
       name.includes("Medium"),
   });
@@ -89,7 +89,7 @@ it("names the configured-model fallback the same way it renders it", () => {
 
   const trigger = screen.getByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") &&
+      name.startsWith("Model for this chat:") &&
       name.includes("Configured model") &&
       name.includes("Auto"),
   });
@@ -184,7 +184,7 @@ it("shows No model connected in the chip when no provider is usable", async () =
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   expect(trigger.textContent).toContain("No model connected");
   expect(trigger.textContent).not.toContain("gpt-5");
@@ -203,7 +203,7 @@ it("shows the model name once the Session selects a local template", async () =>
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   expect(trigger.textContent).not.toContain("No model connected");
 });
@@ -224,12 +224,12 @@ it("disables models for a connection with no credential and links to Settings", 
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   fireEvent.click(trigger);
 
   const notice = await screen.findByRole("note");
-  expect(notice.textContent).toContain("OpenAI needs a credential");
+  expect(notice.textContent).toContain("OpenAI needs an API key");
   const connect = screen.getByRole("button", { name: "Connect OpenAI" });
   fireEvent.click(connect);
   expect(onConfigureModel).toHaveBeenCalledTimes(1);
@@ -262,7 +262,7 @@ it("maps a raw connection error to a sentence with a next step", async () => {
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   fireEvent.click(trigger);
 
