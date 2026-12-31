@@ -98,6 +98,9 @@
 - **Docs: built-in tool counts removed (1 Jan 2027).** `docs/ENTERPRISE_STACK.md`,
   `docs/windows-installation.md` and the standalone build comment no longer
   hard-code a built-in tool count; a test guards the docs against the registry.
+- **First-run CTA names unified (1 Jan 2027, D8).** The launchpad and the
+  first-run checklist now use one name for the model step ("Set up a model")
+  and one for the folder step ("Open a folder") instead of three variants.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
