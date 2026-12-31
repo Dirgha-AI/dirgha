@@ -36,6 +36,7 @@ import {
   resolveContinuity,
   type ContinuityFlags,
 } from "../session-continuity.js";
+import { loadJsonSchemaArgument } from "../json-schema.js";
 import type { Message } from "../../kernel/types.js";
 
 export const RUN_USAGE = [
@@ -55,6 +56,7 @@ export const RUN_USAGE = [
   "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
   "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
+  "  --json-schema <schema|file>              Require the final output to be JSON matching this schema",
   "  --no-mcp                                 Do not load configured MCP servers",
   "  --continue                               Continue the most recently saved session",
   "  --session <id>                           Continue a saved session by id",
@@ -168,6 +170,20 @@ export const runSubcommand: Subcommand = {
       stderr.write(`dirgha run: ${error instanceof Error ? error.message : String(error)}\n`);
       return RUN_EXIT_USAGE;
     }
+    let jsonSchema: Record<string, unknown> | undefined;
+    if (flags["json-schema"] !== undefined) {
+      const raw = flags["json-schema"];
+      if (typeof raw !== "string" || raw.trim() === "") {
+        stderr.write(`dirgha run: --json-schema needs a JSON schema or a path to a schema file\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      const loaded = loadJsonSchemaArgument(raw, cwd);
+      if (!loaded.schema) {
+        stderr.write(`dirgha run: --json-schema: ${loaded.error}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      jsonSchema = loaded.schema;
+    }
     const mcpEnabled = flags["no-mcp"] !== true;
     if (flags.session === true) {
       stderr.write("dirgha run: --session requires a session id\n");
@@ -275,6 +291,7 @@ export const runSubcommand: Subcommand = {
           ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
           : {}),
         ...(maxWallClockMs !== undefined ? { maxWallClockMs } : {}),
+        ...(jsonSchema !== undefined ? { jsonSchema } : {}),
         ...(mcpEnabled ? {} : { mcp: false }),
         ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
         ...(history !== undefined ? { history } : {}),

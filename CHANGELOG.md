@@ -51,6 +51,13 @@
   versions (agent · several agents · your edit · external edit · restored),
   restore-by-append and per-document / nested-bundle Markdown export. Tests:
   `desktop/src/features/plan/planningArtifacts.test.ts`.
+- **`dirgha run --json-schema <schema|file>` (2027-01-01, parity CL-H3).**
+  Require the headless run's final assistant text to be JSON matching the
+  supplied JSON Schema (`type`, `enum`, `const`, `anyOf`/`oneOf`/`allOf`,
+  `properties`/`required`/`additionalProperties`, `items`, numeric/string/
+  array bounds). A mismatch fails the run (exit 3) with a schema error in the
+  result document. `src/cli/json-schema.ts`; test
+  `src/cli/__tests__/run-json-schema.test.ts`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
