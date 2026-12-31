@@ -17,6 +17,7 @@ export type ProviderId =
   | "nvidia"
   | "ollama"
   | "llamacpp"
+  | "vllm"
   | "fireworks"
   | "deepseek"
   | "mistral"
@@ -103,6 +104,7 @@ const RULES: RoutingRule[] = [
   },
   { match: (id) => id.startsWith("ollama/"), provider: "ollama" },
   { match: (id) => id.startsWith("llamacpp/"), provider: "llamacpp" },
+  { match: (id) => id.startsWith("vllm/"), provider: "vllm" },
   { match: (id) => id.startsWith("fireworks/"), provider: "fireworks" },
   // Fireworks native model ids use the `accounts/fireworks/models/...` form.
   {

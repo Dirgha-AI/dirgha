@@ -14,6 +14,7 @@ import {
   OpenRouterProvider,
   ProviderError,
   ProviderRegistry,
+  VllmProvider,
 } from "../index.js";
 import {
   CerebrasProvider,
@@ -128,6 +129,7 @@ describe("ProviderRegistry", () => {
       zai: keyed,
       ollama: keyed,
       llamacpp: keyed,
+      vllm: keyed,
       machine1: keyed,
       cluster: keyed,
       dirgha: keyed,
@@ -138,6 +140,7 @@ describe("ProviderRegistry", () => {
       ["gemini-2.0-flash", GeminiProvider, "gemini"],
       ["ollama/llama3.1", OllamaProvider, "ollama"],
       ["llamacpp/qwen2.5-coder", LlamaCppProvider, "llamacpp"],
+      ["vllm/Qwen/Qwen3-8B", VllmProvider, "vllm"],
       ["fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct", FireworksProvider, "fireworks"],
       ["deepseek/deepseek-chat", DeepSeekProvider, "deepseek"],
       ["mistral/mistral-large-latest", MistralProvider, "mistral"],
@@ -164,6 +167,7 @@ describe("ProviderRegistry", () => {
     const registry = new ProviderRegistry();
     expect(registry.forModel("ollama/llama3.1")).toBeInstanceOf(OllamaProvider);
     expect(registry.forModel("llamacpp/qwen2.5-coder")).toBeInstanceOf(LlamaCppProvider);
+    expect(registry.forModel("vllm/Qwen/Qwen3-8B")).toBeInstanceOf(VllmProvider);
     expect(registry.forModel("machine1")).toBeInstanceOf(Machine1Provider);
     expect(registry.forModel("local/qwen3-32b")).toBeInstanceOf(ClusterProvider);
     expect(registry.forModel("dirgha/some-model")).toBeInstanceOf(DirghaProvider);

@@ -439,6 +439,42 @@
       "nonce": "00112233445566778899aabbccddeeff",
       "signature": "jWVlWT9niL93o5Kqei6zCtnnnKuXSlwBy27/k26QlX1ZkwmsscuQdkewQI+Lb5RdskO2psAtsxs4ZHj4nZEfDA=="
     },
+    "serve_benchmark": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "serve.benchmark",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.serve.benchmark/v1",
+        "benchmark_id": "loopback-fixture",
+        "model": "Qwen/Qwen3-8B",
+        "quantisation": "bf16",
+        "config_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "endpoint": "http://127.0.0.1:8000/v1",
+        "batching": {
+          "concurrency": 8,
+          "max_num_seqs": 16,
+          "max_num_batched_tokens": 8192
+        },
+        "hardware": {
+          "gpu": {
+            "model": "L4",
+            "count": 1,
+            "vram_mib": 24576
+          }
+        },
+        "metrics": {
+          "throughput": {
+            "output_tokens_per_second": 1200,
+            "requests_per_second": 12
+          }
+        }
+      },
+      "payload_sha256": "6b45816dfc811d8a30b5064340e779ec8da11d006f4199a845326314f75fe92e",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "18jScqVu0sOL5o0fhxcidv99TWs98rlXTYejw9v2sVkbgdwyCS1VBxzMWejwsCC1cDiFjrvp6rPMjSxdO7osCg=="
+    },
     "guard_decision_log_head": {
       "schema": "dirgha.receipt/v1",
       "kind": "guard.decision-log.head",
@@ -649,6 +685,12 @@
       "ok": true,
       "reason": "ok",
       "kind": "db.migration",
+      "kind_known": true
+    },
+    "serve_benchmark": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "serve.benchmark",
       "kind_known": true
     },
     "guard_decision_log_head": {

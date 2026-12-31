@@ -14,6 +14,19 @@
 ## [Unreleased]
 
 ### Added
+- **vLLM provider adapter and pinned serving benchmark (`src/providers/vllm.ts`, `src/serving/`, `src/cli/subcommands/serve.ts`).**
+  `vllm/<model>` routes to a local vLLM server behind the existing
+  `Provider` port (`VLLM_BASE_URL`/`VLLM_URL`, optional `VLLM_API_KEY`; a
+  root or `/v1` URL is normalised). `dirgha serve bench` validates a
+  `dirgha.serve.config/v1` pin file (hardware, quantisation,
+  batch/concurrency, KV-cache, workload, cost rate), probes the server,
+  runs a closed-loop concurrent workload, and signs throughput, latency and
+  $/M-token numbers into a canonical `dirgha.receipt/v1` of kind
+  `serve.benchmark`; `dirgha serve verify` re-checks the signature, the
+  config digest and every mirrored pin offline. `dirgha serve probe` lists
+  served models; `dirgha serve keygen` writes an Ed25519 signing key.
+  Docs: `docs/serving-benchmark.md`; tests: `src/providers/__tests__/vllm.test.ts`,
+  `src/serving/__tests__/`, `src/cli/subcommands/__tests__/serve.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

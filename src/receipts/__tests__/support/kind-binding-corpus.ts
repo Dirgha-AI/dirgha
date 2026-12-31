@@ -260,6 +260,19 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
       foreign_keys: { source: 0, target: 0, ok: true },
     },
   });
+  add("serve_benchmark", "serve.benchmark", {
+    schema: "dirgha.serve.benchmark/v1",
+    benchmark_id: "loopback-fixture",
+    model: "Qwen/Qwen3-8B",
+    quantisation: "bf16",
+    config_digest: `sha256:${"e".repeat(64)}`,
+    endpoint: "http://127.0.0.1:8000/v1",
+    batching: { concurrency: 8, max_num_seqs: 16, max_num_batched_tokens: 8192 },
+    hardware: { gpu: { model: "L4", count: 1, vram_mib: 24576 } },
+    metrics: {
+      throughput: { output_tokens_per_second: 1200, requests_per_second: 12 },
+    },
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

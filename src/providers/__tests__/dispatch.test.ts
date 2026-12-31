@@ -117,6 +117,9 @@ describe("routeModel", () => {
         "llamacpp",
       );
     });
+    it("vllm/Qwen/Qwen3-8B → vllm", () => {
+      expect(routeModel("vllm/Qwen/Qwen3-8B")).toBe("vllm");
+    });
     it("fireworks/kimi-k2 → fireworks", () => {
       expect(routeModel("fireworks/kimi-k2")).toBe("fireworks");
     });

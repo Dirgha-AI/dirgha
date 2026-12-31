@@ -64,6 +64,8 @@ Work:
                                       Open GPU Cloud Market & provider onboarding
   kiln <recipe|licence|offer|run|receipt>
                                       First-party fine-tuning adapter (TRL SFT)
+  serve <probe|bench|keygen|verify>   Local vLLM serving benchmark with pinned
+                                      config and signed serve.benchmark receipts
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
