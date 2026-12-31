@@ -177,6 +177,23 @@ describe('dirgha work project', () => {
   it('reports invalid input without writing partial project data', async () => {
     const cmd = createWorkSubcommand();
     await runJson(cmd, ['project', 'create', '--name', 'Parser', '--json'], directory);
+    const bareHealth = await runJson(cmd, ['project', 'update', 'Parser', '--health', '--json'], directory);
+    expect(bareHealth.code).toBe(1);
+    expect(bareHealth.stderr).toContain('work project --health requires a value');
+    expect((await runJson(cmd, ['project', 'show', 'Parser', '--json'], directory)).data.project).not.toHaveProperty(
+      'health',
+    );
+    await runJson(cmd, ['project', 'create', '--name', 'Another', '--json'], directory);
+    await runJson(cmd, ['new', '--title', 'Existing membership', '--project', 'Parser', '--json'], directory);
+    const moved = await runJson(cmd, ['project', 'link', 'Another', 'local-1', '--json'], directory);
+    expect(moved.code).toBe(1);
+    expect(moved.stderr).toContain("belongs to project 'Parser'");
+    expect(moved.stderr).toContain('Unlink it');
+    expect((await runJson(cmd, ['show', 'local-1', '--json'], directory)).data.project).toBe('Parser');
+    expect((await runJson(cmd, ['project', 'unlink', 'Parser', 'local-1', '--json'], directory)).code).toBe(0);
+    expect((await runJson(cmd, ['project', 'link', 'Another', 'local-1', '--json'], directory)).data.project).toBe(
+      'Another',
+    );
     const invalid = await runJson(
       cmd,
       ['project', 'post-update', 'Parser', '--body', 'Not real health', '--health', 'done', '--json'],

@@ -272,7 +272,7 @@ function assertMilestoneStatus(status: string): asserts status is WorkProjectMil
 }
 
 function assertProjectDate(value: string | null | undefined): void {
-  if (value === undefined || value === null) return;
+  if (value === undefined || value === null || value.trim() === '') return;
   const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00.000Z`) : undefined;
   if (
     date === undefined ||
@@ -281,6 +281,13 @@ function assertProjectDate(value: string | null | undefined): void {
   ) {
     throw new WorkItemError(`Project target date must be an ISO calendar date (YYYY-MM-DD; got '${value}').`);
   }
+}
+
+function assertProjectTargetDate(value: string | null | undefined): void {
+  // Keep the legacy target-date parser, but let the project layer clear dates
+  // with null, "none", or whitespace instead of rejecting the blank value.
+  if (value?.trim()) assertDate('target', value);
+  assertProjectDate(value);
 }
 
 function findProjectMilestone(project: WorkProject, ref: string): WorkProjectMilestone | undefined {
@@ -810,8 +817,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       if (!PROJECT_STATUSES.includes(status)) {
         throw new WorkItemError(`Unknown project status '${status}'. Use ${PROJECT_STATUSES.join(', ')}.`);
       }
-      assertDate('target', input.targetDate);
-      assertProjectDate(input.targetDate);
+      assertProjectTargetDate(input.targetDate);
       if (input.health !== undefined) assertProjectHealth(input.health);
       const data = await loadProjects();
       const { id } = nextNumberedId('project', data.projects.map((project) => project.id));
@@ -822,7 +828,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         description: input.description,
         lead: input.lead,
         status,
-        targetDate: input.targetDate,
+        ...(input.targetDate?.trim() ? { targetDate: input.targetDate } : {}),
         health: input.health,
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -844,8 +850,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       if (input.status !== undefined && !PROJECT_STATUSES.includes(input.status)) {
         throw new WorkItemError(`Unknown project status '${input.status}'. Use ${PROJECT_STATUSES.join(', ')}.`);
       }
-      assertDate('target', input.targetDate);
-      assertProjectDate(input.targetDate);
+      assertProjectTargetDate(input.targetDate);
       if (input.health !== undefined && input.health !== null) assertProjectHealth(input.health);
       const updated: WorkProject = {
         ...current,
@@ -895,8 +900,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     ): Promise<WorkProjectMilestone> {
       if (!input.name || !input.name.trim()) throw new WorkItemError('Milestone name is required.');
       const status = input.status ?? 'planned';
-      assertDate('target', input.targetDate);
-      assertProjectDate(input.targetDate);
+      assertProjectTargetDate(input.targetDate);
       assertMilestoneStatus(status);
       const data = await loadProjects();
       const wanted = idOrName.trim().toLowerCase();
@@ -915,7 +919,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         name: input.name.trim(),
         description: input.description,
         status,
-        targetDate: input.targetDate,
+        ...(input.targetDate?.trim() ? { targetDate: input.targetDate } : {}),
         createdAt: timestamp,
         updatedAt: timestamp,
         ...(status === 'completed' ? { completedAt: timestamp } : {}),
@@ -940,8 +944,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       milestoneRef: string,
       input: WorkProjectMilestoneUpdateInput,
     ): Promise<WorkProjectMilestone> {
-      assertDate('target', input.targetDate);
-      assertProjectDate(input.targetDate);
+      assertProjectTargetDate(input.targetDate);
       if (input.status !== undefined) assertMilestoneStatus(input.status);
       const data = await loadProjects();
       const wanted = idOrName.trim().toLowerCase();

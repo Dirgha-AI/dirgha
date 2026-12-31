@@ -288,7 +288,10 @@ function asProjectStatus(value: string | boolean | undefined): WorkProject['stat
 }
 
 function asProjectHealth(value: string | boolean | undefined): WorkProject['health'] | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`work project --health requires a value: ${PROJECT_HEALTH_VALUES.join(', ')} or none.`);
+  }
   if (!PROJECT_HEALTH_VALUES.includes(value as NonNullable<WorkProject['health']>)) {
     throw new Error(`Unknown project health '${value}'. Use ${PROJECT_HEALTH_VALUES.join(', ')}.`);
   }
@@ -1298,6 +1301,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         const linked = (item.project ?? '').toLowerCase() === project.name.toLowerCase();
         if (sub === 'unlink' && !linked) {
           throw new Error(`Work item '${item.id}' is not linked to project '${project.name}'.`);
+        }
+        if (sub === 'link' && item.project && !linked) {
+          throw new Error(
+            `Work item '${item.id}' belongs to project '${item.project}'. Unlink it from '${item.project}' before linking it to '${project.name}'.`,
+          );
         }
         const updated = await provider.update(item.id, { project: sub === 'link' ? project.name : '' });
         if (flags.json) stdout.write(`${JSON.stringify(updated, null, 2)}\n`);

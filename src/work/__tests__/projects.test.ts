@@ -100,9 +100,13 @@ describe('local work projects', () => {
     expect(await provider.listProjectDocuments!('Parser')).toEqual([edited]);
 
     time.advance();
-    const cleared = await provider.updateProject!('Parser', { targetDate: null, health: null });
+    const cleared = await provider.updateProject!('Parser', { targetDate: null });
     expect(cleared.targetDate).toBeUndefined();
-    expect(cleared.health).toBeUndefined();
+    expect(cleared.health).toBe('on_track');
+    await provider.updateProject!('Parser', { targetDate: '2027-03-01' });
+    const clearedWhitespace = await provider.updateProject!('Parser', { targetDate: ' ', health: null });
+    expect(clearedWhitespace.targetDate).toBeUndefined();
+    expect(clearedWhitespace.health).toBeUndefined();
     expect((await provider.listProjectUpdates!('Parser')).map((entry) => entry.health)).toEqual([
       'at_risk',
       'on_track',
@@ -131,6 +135,7 @@ describe('local work projects', () => {
     const provider = createLocalProvider({ cwd: directory });
     await provider.createProject!({ name: 'One' });
     await provider.createProject!({ name: 'Two' });
+    expect((await provider.createProject!({ name: 'No target', targetDate: ' ' })).targetDate).toBeUndefined();
     const first = await provider.createProjectMilestone!('One', { name: 'First', status: 'completed' });
     const second = await provider.createProjectMilestone!('Two', { name: 'Second' });
     expect(second.id).toBe('milestone-2');

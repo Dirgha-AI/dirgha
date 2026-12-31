@@ -83,12 +83,14 @@ Project lifecycle status and reported health are independent. `--health`
 accepts `on_track`, `at_risk` or `off_track`; `project post-update` adds an
 append-only update and records any supplied health as the project's current
 health. Earlier updates keep their original health. Project and milestone
-`--target-date` accepts an ISO date, and `none` clears it on update.
+`--target-date` accepts an ISO date, and `none` or a blank value clears it on update.
 
 Milestones have their own `planned`, `in_progress`, `completed` or `canceled`
 status; completing one records `completedAt`. Documents are local Markdown
 records, not remote uploads. `work new --project`, `work update --project` and
-`work project link` assign issue membership; `project unlink` removes only the
+`work project link` assign issue membership; `project link` refuses to move an
+issue already linked to another project until it is explicitly unlinked.
+`project unlink` removes only the
 membership, not the issue or project. `project show` returns the project,
 progress, linked items, milestones, updates and documents. All commands accept
 `--json` for deterministic automation. Existing version-1 `projects.json`
