@@ -483,6 +483,13 @@
   Review entry. Section id `agent-config` and its legacy `models` alias still
   resolve.
 >>>>>>> c81080cb (fix(desktop): move Models & providers to the top of Agent settings (D7))
+- **CI: the integration-gateway package suite (`packages/integrations`) is now a required pre-merge check.**
+  `ci-fast.yml` gains an `integrations` job (`npm --prefix packages/integrations test`,
+  84 tests, zero npm dependencies, Node 24) and the auto-merge guard's `REQUIRED_CHECKS`
+  includes it. `scripts/__tests__/ci-integrations-gate.test.mjs` (wired into the `drift`
+  job) fails if the job, its command, the required-check entry or the package's test
+  script disappears. Previously `packages/integrations/package.json`'s test script was
+  not invoked by any workflow.
 - **Rust core hot paths: gate and receipt verification allocate far less
   (`crates/lokahi-gate/src/lib.rs`, `crates/dirgha-core/src/jcs.rs`,
   `crates/dirgha-core/src/receipt.rs`).** `evaluate_proposal` now borrows
