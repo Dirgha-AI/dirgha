@@ -549,7 +549,7 @@ describe('createShellSessionHandler', () => {
         "'https://github.com%2Facme/repo/pull/19'",
         "'https://github.com@evil.example/acme/repo/pull/20'",
         "'https://github.com/acme/repo/pull/21/files'",
-      ].join(''),
+      ].join(' '),
       { env: { PATH: process.env.PATH ?? '' } },
     );
     const outcome = await handler({ sessionId: 'session-safe-links', action: 'created', prompt: '' });
