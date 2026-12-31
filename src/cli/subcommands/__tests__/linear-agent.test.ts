@@ -395,6 +395,108 @@ describe('dirgha linear-agent CLI', () => {
     expect(output.stderr).toContain('--expected-state requires --code');
   });
 
+  it('publishes all five activity variants as dry-run by default', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const sub = createLinearAgentSubcommand({ env: {}, fetchImpl });
+    const types = ['thought', 'action', 'elicitation', 'response', 'error'] as const;
+    for (const type of types) {
+      const content = type === 'action'
+        ? { action: 'search', parameter: 'checkout', result: 'done' }
+        : { body: `A ${type} activity.` };
+      const file = join(dir, `${type}.json`);
+      await writeFile(file, JSON.stringify(content), 'utf8');
+      expect(await sub.run([
+        'activity', 'publish', '--session', 'session-1', '--body-file', file,
+        '--type', type, ...(type === 'thought' ? ['--ephemeral'] : []), '--json',
+      ], {})).toBe(0);
+      const result = JSON.parse(output.stdout.split('\n').filter(Boolean).at(-1)) as {
+        dry_run: boolean;
+        operation: string;
+        mutation: string;
+        variables: { input: Record<string, unknown> };
+      };
+      expect(result.dry_run).toBe(true);
+      expect(result.operation).toBe('agentActivityCreateId');
+      expect(result.mutation).toContain('agentActivityCreateId(input: $input)');
+      expect(result.variables.input).toEqual({
+        agentSessionId: 'session-1', content: { type, ...content }, ...(type === 'thought' ? { ephemeral: true } : {}),
+      });
+      expect(result.variables.input.id).toBeUndefined();
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('applies validated activity publication and returns Linear activity ids', async () => {
+    const file = join(dir, 'activity.json');
+    await writeFile(file, JSON.stringify({ type: 'action', action: 'search', parameter: '' }), 'utf8');
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        variables: { input: {
+          agentSessionId: 'session-1',
+          content: { type: 'action', action: 'search', parameter: '' },
+          id: '123e4567-e89b-42d3-a456-426614174000', ephemeral: true,
+        } },
+      });
+      return new Response(JSON.stringify({
+        data: { agentActivityCreateId: { success: true, agentActivity: { id: 'activity-1' } } },
+      }), { status: 200 });
+    });
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_ACCESS_TOKEN: 'test-only-token' }, fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(await sub.run([
+      'activity', 'publish', '--session', 'session-1', '--body-file', file,
+      '--activity-id', '123e4567-e89b-42d3-a456-426614174000', '--ephemeral', '--apply', '--json',
+    ], {})).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(JSON.parse(output.stdout)).toEqual({
+      dry_run: false, operation: 'agentActivityCreateId',
+      activity_id: 'activity-1', agent_session_id: 'session-1',
+    });
+  });
+
+  it('rejects malformed, conflicting and non-argument-authenticated activity input', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_ACCESS_TOKEN: 'test-only-token' }, fetchImpl,
+    });
+    const invalid = join(dir, 'invalid-activity.json');
+    for (const content of [
+      '[]',
+      JSON.stringify({ type: 'action', action: 'open', parameter: { url: 'https://example.test' } }),
+      JSON.stringify({ type: 'error', body: '' }),
+    ]) {
+      await writeFile(invalid, content, 'utf8');
+      expect(await sub.run([
+        'activity', 'publish', '--session', 'session-1', '--body-file', invalid, '--apply', '--json',
+      ], {})).toBe(1);
+    }
+    const thought = join(dir, 'invalid-thought.json');
+    await writeFile(thought, JSON.stringify({ body: 'Working.' }), 'utf8');
+    for (const extra of [
+      [],
+      ['--type', 'prompt'],
+      ['--api-key', 'test-only-flag-key'],
+      ['--api-key=inline-token'],
+      ['--type', 'response', '--ephemeral'],
+      ['--type', 'thought', '--ephemeral=false'],
+      ['--type', 'thought', '--activity-id', 'not-a-v4-uuid'],
+      ['--type', 'thought', '--action', 'duplicate-input'],
+    ]) {
+      expect(await sub.run([
+        'activity', 'publish', '--session', 'session-1', '--body-file', thought, ...extra, '--apply', '--json',
+      ], {})).toBe(1);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(output.stderr).toContain('Malformed activity content JSON');
+    const noToken = createLinearAgentSubcommand({ env: {}, fetchImpl });
+    expect(await noToken.run([
+      'activity', 'publish', '--session', 'session-1', '--body-file', thought,
+      '--type', 'thought', '--apply', '--json',
+    ], {})).toBe(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('prints the session mutation and variables without calling Linear', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('network should not be called');

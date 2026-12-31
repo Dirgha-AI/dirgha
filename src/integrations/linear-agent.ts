@@ -32,12 +32,97 @@ export const LINEAR_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 
 export type LinearActivityType = 'thought' | 'action' | 'elicitation' | 'response' | 'error';
 
-export interface LinearActivityContent {
-  type: LinearActivityType;
-  body?: string;
-  action?: string;
-  parameter?: string;
-  result?: string;
+/** Agent-owned output. Linear owns prompt activities and the stop signal. */
+export type LinearActivityContent =
+  | { type: Exclude<LinearActivityType, 'action'>; body: string }
+  | { type: 'action'; action: string; parameter: string; result?: string };
+
+export interface LinearActivityCreateInput {
+  agentSessionId: string;
+  content: LinearActivityContent;
+  /** Optional caller-owned UUID v4, used by Linear to deduplicate retries. */
+  activityId?: string;
+  /** Linear permits transient thought and action activities only. */
+  ephemeral?: boolean;
+}
+
+export interface LinearCreatedAgentActivity {
+  activityId: string;
+}
+
+const LINEAR_ACTIVITY_ID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const LINEAR_ACTIVITY_CONTENT_FIELDS = new Set(['type', 'body', 'action', 'parameter', 'result']);
+const LINEAR_ACTIVITY_BODY_TYPES = new Set(['thought', 'elicitation', 'response', 'error']);
+export const LINEAR_ACTIVITY_BODY_MAX_CHARACTERS = 250_000;
+
+export interface LinearActivityMutationInput {
+  agentSessionId: string;
+  content: LinearActivityContent;
+  id?: string;
+  ephemeral?: boolean;
+}
+
+export function buildLinearAgentActivityCreate(input: LinearActivityCreateInput): LinearActivityMutationInput {
+  if (!input || typeof input !== 'object') throw new Error('Linear activity input must be a JSON object.');
+  if (typeof input.agentSessionId !== 'string' || input.agentSessionId.trim().length === 0) {
+    throw new Error('A non-empty agentSessionId is required.');
+  }
+  const content = input.content as unknown;
+  if (!content || typeof content !== 'object' || Array.isArray(content)) {
+    throw new Error('Linear activity content must be a JSON object.');
+  }
+  const raw = content as Record<string, unknown>;
+  for (const field of Object.keys(raw)) {
+    if (!LINEAR_ACTIVITY_CONTENT_FIELDS.has(field)) {
+      throw new Error(`Linear activity content has unknown field: ${field}.`);
+    }
+  }
+
+  let normalized: LinearActivityContent;
+  if (raw.type === 'action') {
+    if (raw.body !== undefined || typeof raw.action !== 'string' || raw.action.length === 0 ||
+        typeof raw.parameter !== 'string') {
+      throw new Error('Linear action content requires non-empty action and a parameter string, with no body.');
+    }
+    if (raw.result !== undefined && typeof raw.result !== 'string') {
+      throw new Error('Linear action result must be a string.');
+    }
+    normalized = {
+      type: 'action',
+      action: raw.action,
+      parameter: raw.parameter,
+      ...(raw.result === undefined ? {} : { result: raw.result }),
+    };
+  } else if (typeof raw.type === 'string' && LINEAR_ACTIVITY_BODY_TYPES.has(raw.type)) {
+    if (typeof raw.body !== 'string' || raw.body.length === 0 ||
+        raw.action !== undefined || raw.parameter !== undefined || raw.result !== undefined) {
+      throw new Error(`Linear ${raw.type} content requires a non-empty body and no action fields.`);
+    }
+    normalized = { type: raw.type as Exclude<LinearActivityType, 'action'>, body: raw.body };
+  } else {
+    throw new Error('Linear activity type must be thought, action, elicitation, response or error; prompt is server-owned.');
+  }
+  for (const value of [normalized.type === 'action' ? normalized.result : normalized.body]) {
+    if (value !== undefined && value.length > LINEAR_ACTIVITY_BODY_MAX_CHARACTERS) {
+      throw new Error(`Linear activity body or result must contain at most ${LINEAR_ACTIVITY_BODY_MAX_CHARACTERS} characters.`);
+    }
+  }
+  if (input.activityId !== undefined &&
+      (typeof input.activityId !== 'string' || !LINEAR_ACTIVITY_ID_V4.test(input.activityId))) {
+    throw new Error('Linear activityId must be a UUID v4.');
+  }
+  if (input.ephemeral !== undefined && typeof input.ephemeral !== 'boolean') {
+    throw new Error('Linear activity ephemeral must be a boolean.');
+  }
+  if (input.ephemeral === true && normalized.type !== 'thought' && normalized.type !== 'action') {
+    throw new Error('Only thought and action activities can be ephemeral.');
+  }
+  return {
+    agentSessionId: input.agentSessionId.trim(),
+    content: normalized,
+    ...(input.activityId === undefined ? {} : { id: input.activityId }),
+    ...(input.ephemeral === undefined ? {} : { ephemeral: input.ephemeral }),
+  };
 }
 
 export interface LinearExternalUrl {
@@ -62,7 +147,7 @@ export type LinearSessionCreateRequest =
     };
 
 export interface LinearAgentClient {
-  createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
+  createActivity(input: LinearActivityCreateInput): Promise<LinearCreatedAgentActivity>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
   createSessionOnIssue(
     issueId: string,
@@ -81,8 +166,8 @@ export interface LinearAgentClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-const AGENT_ACTIVITY_CREATE = `mutation AgentActivityCreate($input: AgentActivityCreateInput!) {
-  agentActivityCreate(input: $input) {
+export const LINEAR_AGENT_ACTIVITY_CREATE_MUTATION = `mutation AgentActivityCreateId($input: AgentActivityCreateInput!) {
+  agentActivityCreateId(input: $input) {
     success
     agentActivity { id }
   }
@@ -205,10 +290,17 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
   }
 
   return {
-    async createActivity({ agentSessionId, content }) {
-      await graphql<{ success?: boolean }>('agentActivityCreate', AGENT_ACTIVITY_CREATE, {
-        input: { agentSessionId, content },
-      });
+    async createActivity(input) {
+      const result = await graphql<{ success?: boolean; agentActivity?: { id?: string } }>(
+        'agentActivityCreateId',
+        LINEAR_AGENT_ACTIVITY_CREATE_MUTATION,
+        { input: buildLinearAgentActivityCreate(input) },
+      );
+      const activityId = result.agentActivity?.id;
+      if (typeof activityId !== 'string' || activityId.trim().length === 0) {
+        throw new Error('Linear agentActivityCreateId did not return an agent activity id.');
+      }
+      return { activityId: activityId.trim() };
     },
     async updateSession({ agentSessionId, externalUrls }) {
       await graphql<{ success?: boolean }>('agentSessionUpdate', AGENT_SESSION_UPDATE, {

@@ -15,9 +15,57 @@ proactively on an issue or a comment.
 | `dirgha linear-agent verify` | Offline check of a captured webhook payload and signature. |
 | `dirgha linear-agent auth` | Prints the `actor=app` authorize URL, scopes, state and app manifest; `--code` exchanges an authorization code for tokens and prints redacted metadata. |
 | `dirgha linear-agent session create` | Prints the `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation and variables; `--apply` calls Linear. |
+| `dirgha linear-agent activity publish` | Validates an activity and prints its id-returning mutation; `--apply` publishes it to an existing agent session. |
 
-Every command that can touch Linear is a dry run by default; only `--apply` on
-`session create` (and `--code` on `auth`) sends a request.
+Commands that publish Linear mutations are dry-run by default; `--apply` is required on `session create`
+and `activity publish`. `auth` sends its token request only with `--code`.
+
+## Dirgha-only Activity API
+
+`createLinearAgentClient(...).createActivity(...)` publishes validated thought, action, elicitation,
+response and error activities through `agentActivityCreateId` and resolves with the nonempty
+`activityId` returned by Linear. There is no hard-coded event id: Linear owns the server receipt.
+Invalid content, HTTP or GraphQL errors, `success !== true`, and a missing returned id fail the
+promise. JSON inputs bypassing TypeScript callers are validated at the transport boundary.
+
+- `thought`, `elicitation`, `response` and `error` require a nonempty `body` string of at most
+  250,000 characters. `prompt` is an inbound signal type, not an emitted activity.
+- `action` requires a nonempty `action` and a `parameter` string. `result` is an optional string;
+  the optional result has the same 250,000-character bound. Use an empty-string `parameter` when
+  there is no parameter. Neither field accepts an object.
+- `activityId`, if supplied, is a caller-generated UUID v4 used as the mutation's idempotency id.
+  It is distinct from the ID returned by Linear.
+- `ephemeral: true` is available only for thought and action. An absent `ephemeral` field is
+  distinct from explicit `false`; neither reports a guessed server value.
+
+`dirgha linear-agent activity publish --session SESSION --body-file activity.json [--type TYPE]
+[--activity-id UUID_V4] [--ephemeral] [--apply] [--json]` exposes the same validation to shell
+callers. The body file must be a JSON object and either provides `type` or is paired with
+`--type`; supplying both is refused. Use exactly one JSON activity per invocation. JSON is the
+only source of activity content, so credentials cannot double as `--body`, `--action`,
+`--parameter` or `--result` values. Credentials are read from the `LINEAR_*` variables above, and
+unknown `--api-key` flags are refused by the common parser.
+
+Without `--apply`, the command performs no network request and prints the mutation and variables
+for inspection (`dry_run: true` in JSON). `--apply` requires a real token or API key and prints
+only the actual returned activity id and validated session id, not the authorization header.
+`--session` is an existing `agentSession.id`, not a placeholder; probing a live session is an
+explicit live test with your own credentials and is not done by offline tests.
+
+Example body file:
+
+```json
+{
+  "type": "action",
+  "action": "search",
+  "parameter": "checkout regression",
+  "result": "Searching the issue history."
+}
+```
+
+The command publishes to an existing session; it neither creates a session nor runs an agent.
+Session status projection, signal selection, and interaction content construction have different
+owners and are not inferred by this transport.
 
 ## OAuth 2.0 (`actor=app`)
 
@@ -114,7 +162,7 @@ returns one); raw tokens are never printed.
 ## Proactive session creation
 
 `createLinearAgentClient()` adds two mutations on the same GraphQL client as
-`agentActivityCreate`:
+`agentActivityCreateId`:
 
 - `createSessionOnIssue(issueId)` sends
   `mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!) { agentSessionCreateOnIssue(input: $input) { success agentSession { id } } }`
@@ -146,8 +194,8 @@ With `--apply` it uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY`.
 | Variable | Used by | Purpose |
 |---|---|---|
 | `LINEAR_WEBHOOK_SECRET` | `serve`, `verify` | Webhook signing secret (override with `--secret-env`) |
-| `LINEAR_ACCESS_TOKEN` | `serve`, `session create --apply` | OAuth access token for the agent application |
-| `LINEAR_API_KEY` | `serve`, `session create --apply` | API key alternative to the access token |
+| `LINEAR_ACCESS_TOKEN` | `serve`, `session create --apply`, `activity publish --apply` | OAuth access token for the agent application |
+| `LINEAR_API_KEY` | `serve`, `session create --apply`, `activity publish --apply` | API key alternative to the access token |
 | `LINEAR_CLIENT_ID` | `auth` | OAuth client id when `--client-id` is omitted |
 | `LINEAR_CLIENT_SECRET` | `auth --code` | OAuth client secret (override with `--client-secret-env`, which must start with `LINEAR_` or `DIRGHA_LINEAR_`) |
 | `LINEAR_REDIRECT_URI` | `auth` | Callback URL when `--redirect-uri` is omitted |

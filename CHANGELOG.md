@@ -13,6 +13,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Linear Agent Activity publication to validate all runtime content variants, use the
+  id-returning GraphQL mutation, carry caller UUID-v4 idempotency and constrained ephemerality,
+  return the real activity ID, and expose a dry-run-by-default `linear-agent activity publish` CLI.
+
 ### Added
 - **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
   `src/tinker/dataset.ts` ingests private JSONL into a content-addressed

@@ -51,6 +51,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "sandbox-deny-network",
   // Enumerated 2026-12-16: read with `=== true` checks, never as strings.
   "dry-run",
+  "ephemeral",
   "require-revocation-list",
   "open-pr",
   "keep-pack",
@@ -187,6 +188,10 @@ const VALUE_FLAGS = new Set<string>([
   "artifact",
   "annotations",
   "body",
+  "body-file",
+  "parameter",
+  "result",
+  "activity-id",
   "pr",
   "title",
   "audit-dir",

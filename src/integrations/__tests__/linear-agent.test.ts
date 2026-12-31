@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildLinearAgentSessionCreate,
+  buildLinearAgentActivityCreate,
   buildLinearAppManifest,
   buildLinearAuthorizeUrl,
   createLinearAgentClient,
@@ -14,6 +15,7 @@ import {
   verifyLinearSignature,
   verifyLinearTimestamp,
   type LinearActivityContent,
+  type LinearActivityCreateInput,
   type LinearAgentClient,
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
@@ -44,11 +46,11 @@ function sessionEvent(overrides: Partial<LinearAgentSessionEvent> = {}): LinearA
 }
 
 function recordingClient(): LinearAgentClient & {
-  activities: Array<{ agentSessionId: string; content: LinearActivityContent }>;
+  activities: LinearActivityCreateInput[];
   sessions: Array<{ agentSessionId: string; externalUrls: Array<{ label: string; url: string }> }>;
   created: Array<{ target: 'issue' | 'comment'; id: string }>;
 } {
-  const activities: Array<{ agentSessionId: string; content: LinearActivityContent }> = [];
+  const activities: LinearActivityCreateInput[] = [];
   const sessions: Array<{ agentSessionId: string; externalUrls: Array<{ label: string; url: string }> }> = [];
   const created: Array<{ target: 'issue' | 'comment'; id: string }> = [];
   return {
@@ -57,6 +59,7 @@ function recordingClient(): LinearAgentClient & {
     created,
     async createActivity(input) {
       activities.push(input);
+      return { activityId: `activity-${activities.length}` };
     },
     async updateSession(input) {
       sessions.push(input);
@@ -105,21 +108,143 @@ describe('Linear webhook signatures', () => {
   });
 });
 
+describe('buildLinearAgentActivityCreate', () => {
+  it('builds all five output variants and preserves valid action fields', () => {
+    for (const type of ['thought', 'elicitation', 'response', 'error'] as const) {
+      expect(buildLinearAgentActivityCreate({ agentSessionId: ' session-1 ', content: { type, body: 'Done.' } }))
+        .toEqual({ agentSessionId: 'session-1', content: { type, body: 'Done.' } });
+    }
+    expect(buildLinearAgentActivityCreate({
+      agentSessionId: 'session-1',
+      content: { type: 'action', action: 'search', parameter: '', result: 'No matches.' },
+      activityId: '123e4567-e89b-42d3-a456-426614174000',
+      ephemeral: true,
+    })).toEqual({
+      agentSessionId: 'session-1',
+      content: { type: 'action', action: 'search', parameter: '', result: 'No matches.' },
+      id: '123e4567-e89b-42d3-a456-426614174000',
+      ephemeral: true,
+    });
+  });
+
+  it('rejects invalid variants before any mutation instead of casting them', () => {
+    const invalid = [
+      null, [], 'thought', { type: 'prompt', body: 'Inbound only' },
+      { type: 'thought', body: 42 }, { type: 'thought' }, { type: 'thought', body: '' },
+      { type: 'thought', body: 'x', action: 'not allowed' },
+      { type: 'thought', body: 'x', extra: true },
+      { type: 'action', action: 'search' },
+      { type: 'action', action: '', parameter: 'x' },
+      { type: 'action', action: 'search', parameter: 'x', body: 'wrong' },
+      { type: 'action', action: 'search', parameter: 'x', result: 1 },
+      { type: 'error', body: 'x'.repeat(250_001) },
+      { type: 'action', action: 'search', parameter: 'x', result: 'x'.repeat(250_001) },
+    ];
+    for (const content of invalid) {
+      expect(() => buildLinearAgentActivityCreate({
+        agentSessionId: 's', content: content as LinearActivityContent,
+      })).toThrow(/Linear|non-empty/);
+    }
+  });
+
+  it('validates session, idempotency and ephemeral fields', () => {
+    const content: LinearActivityContent = { type: 'thought', body: 'Working.' };
+    for (const invalid of ['', ' ']) {
+      expect(() => buildLinearAgentActivityCreate({ agentSessionId: invalid, content })).toThrow(/agentSessionId/);
+    }
+    expect(() => buildLinearAgentActivityCreate({ agentSessionId: 's', content, activityId: 'not-a-v4-uuid' }))
+      .toThrow(/UUID v4/);
+    for (const type of ['elicitation', 'response', 'error'] as const) {
+      expect(() => buildLinearAgentActivityCreate({
+        agentSessionId: 's', content: { type, body: 'x' }, ephemeral: true,
+      })).toThrow(/Only thought and action/);
+    }
+    expect(() => buildLinearAgentActivityCreate({
+      agentSessionId: 's', content, ephemeral: 'true' as unknown as boolean,
+    })).toThrow(/boolean/);
+  });
+});
+
 describe('createLinearAgentClient', () => {
+  it('publishes validated Agent API output through agentActivityCreateId and returns its id', async () => {
+    const calls: Array<{ init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
+      return new Response(JSON.stringify({
+        data: { agentActivityCreateId: { success: true, agentActivity: { id: 'activity-1' } } },
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'token', fetchImpl });
+    await expect(client.createActivity({
+      agentSessionId: 'session-1', content: { type: 'response', body: 'Done.' }, ephemeral: false,
+    })).resolves.toEqual({ activityId: 'activity-1' });
+    const payload = JSON.parse(String(calls[0].init.body)) as {
+      query: string;
+      variables: { input: Record<string, unknown> };
+    };
+    expect(payload.query).toContain('mutation AgentActivityCreateId($input: AgentActivityCreateInput!)');
+    expect(payload.query).toContain('agentActivityCreateId(input: $input)');
+    expect(payload.variables).toEqual({
+      input: { agentSessionId: 'session-1', content: { type: 'response', body: 'Done.' }, ephemeral: false },
+    });
+    await expect(client.createActivity({ agentSessionId: 's', content: { type: 'thought', body: '' } }))
+      .rejects.toThrow(/non-empty body/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the mutation omits the returned activity id', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      data: { agentActivityCreateId: { success: true } },
+    }), { status: 200 })) as unknown as typeof fetch;
+    await expect(createLinearAgentClient({ accessToken: 'token', fetchImpl }).createActivity({
+      agentSessionId: 's', content: { type: 'thought', body: 'Working.' },
+    })).rejects.toThrow(/did not return an agent activity id/);
+  });
+  it('sends all five activity variants with idempotency and constrained ephemerality', async () => {
+    const requests: Array<{ input: LinearActivityCreateInput }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { variables: { input: LinearActivityCreateInput } };
+      requests.push(request.variables);
+      return new Response(JSON.stringify({
+        data: { agentActivityCreateId: { success: true, agentActivity: { id: `a-${requests.length}` } } },
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'token', fetchImpl });
+    const contents: LinearActivityContent[] = [
+      { type: 'thought', body: 'Checking the repository.' },
+      { type: 'action', action: 'open_pr', parameter: 'https://github.com/o/r/pull/1', result: 'created' },
+      { type: 'elicitation', body: 'Which environment?' },
+      { type: 'response', body: 'Dirgha finished ENG-1.' },
+      { type: 'error', body: 'Could not reproduce the failure.' },
+    ];
+    for (const [index, content] of contents.entries()) {
+      await expect(client.createActivity({
+        agentSessionId: 'session-1', content, ephemeral: index < 2,
+      })).resolves.toEqual({ activityId: `a-${index + 1}` });
+    }
+    expect(requests.map(({ input }) => input.content)).toEqual(contents);
+    expect(requests.map(({ input }) => input.ephemeral)).toEqual([true, true, false, false, false]);
+    const content: LinearActivityContent = { type: 'action', action: 'open_pr', parameter: '', result: 'Retry.' };
+    await client.createActivity({
+      agentSessionId: 'session-1', content, activityId: '123e4567-e89b-42d3-a456-426614174000', ephemeral: true,
+    });
+    expect(requests[5].input.id).toBe('123e4567-e89b-42d3-a456-426614174000');
+  });
+
   it('sends agentActivityCreate with the session id and content', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
-      return new Response(JSON.stringify({ data: { agentActivityCreate: { success: true, agentActivity: { id: 'a1' } } } }), {
+      return new Response(JSON.stringify({ data: { agentActivityCreateId: { success: true, agentActivity: { id: 'a1' } } } }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
     }) as unknown as typeof fetch;
     const client = createLinearAgentClient({ accessToken: 'tok-1', fetchImpl });
-    await client.createActivity({
+    await expect(client.createActivity({
       agentSessionId: 'session-1',
       content: { type: 'thought', body: 'Dirgha picked up ENG-123.' },
-    });
+    })).resolves.toEqual({ activityId: 'a1' });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://api.linear.app/graphql');
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer tok-1');
@@ -127,7 +252,7 @@ describe('createLinearAgentClient', () => {
       query: string;
       variables: { input: { agentSessionId: string; content: LinearActivityContent } };
     };
-    expect(payload.query).toContain('agentActivityCreate');
+    expect(payload.query).toContain('agentActivityCreateId');
     expect(payload.variables.input).toEqual({
       agentSessionId: 'session-1',
       content: { type: 'thought', body: 'Dirgha picked up ENG-123.' },
@@ -168,7 +293,7 @@ describe('createLinearAgentClient', () => {
     ).rejects.toThrow(/Invalid activity content/);
 
     const unsuccessful = vi.fn(async () =>
-      new Response(JSON.stringify({ data: { agentActivityCreate: { success: false } } }), { status: 200 }),
+      new Response(JSON.stringify({ data: { agentActivityCreateId: { success: false } } }), { status: 200 }),
     ) as unknown as typeof fetch;
     const client2 = createLinearAgentClient({ accessToken: 'tok', fetchImpl: unsuccessful });
     await expect(

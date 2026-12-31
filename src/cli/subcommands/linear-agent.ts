@@ -16,6 +16,9 @@
  *                            [--name <name>] [--description <text>] [--json]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
+ *   dirgha linear-agent activity publish --session <id> --body-file <path>
+ *                                      [--type <type>] [--activity-id <uuid-v4>]
+ *                                      [--ephemeral] [--apply] [--json]
  *
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
@@ -41,6 +44,8 @@ import { parseFlags } from '../flags.js';
 import {
   LINEAR_OAUTH_DEFAULT_MANIFEST_NAME,
   buildLinearAgentSessionCreate,
+  buildLinearAgentActivityCreate,
+  LINEAR_AGENT_ACTIVITY_CREATE_MUTATION,
   buildLinearAppManifest,
   buildLinearAuthorizeUrl,
   createLinearAgentClient,
@@ -51,6 +56,8 @@ import {
   verifyLinearSignature,
   verifyLinearTimestamp,
   type HandleAgentSessionEventResult,
+  type LinearActivityContent,
+  type LinearActivityCreateInput,
   type LinearAgentClient,
   type LinearAgentSessionContext,
   type LinearAgentSessionEvent,
@@ -59,7 +66,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const HELP = `Usage: dirgha linear-agent <serve|verify|auth|session> [options]
+const HELP = `Usage: dirgha linear-agent <serve|verify|auth|session|activity> [options]
 
 Linear Agent platform integration. Verifies Linear-Signature (HMAC-SHA256 of
 the raw body) and the 60-second timestamp window, emits Agent Activity,
@@ -72,6 +79,8 @@ Commands:
   auth                     Print the OAuth authorize URL, scopes, state and app
                            manifest (dry-run), or exchange --code for tokens.
   session create           Print the agent-session mutation and variables
+                           (dry-run), or call Linear with --apply.
+  activity publish         Print the id-returning Agent Activity mutation
                            (dry-run), or call Linear with --apply.
 
 Options for serve:
@@ -109,6 +118,16 @@ Options for auth:
   --name <name>            Application name for the manifest (default "Dirgha Agent").
   --description <text>     Application description for the manifest.
   --json                   Machine-readable output. Tokens are always redacted.
+
+Options for activity publish:
+  --session <id>           Existing Linear agent session (required).
+  --body-file <path>       Activity content JSON file (required).
+  --type <type>            thought, action, elicitation, response or error;
+                           alternative to content.type, not both.
+  --activity-id <uuid-v4>  Idempotent activity ID for safe retries.
+  --ephemeral              Ephemeral thought/action only.
+  --apply                  Call Linear; without it, print the mutation and variables.
+  --json                   Machine-readable output.
 
 Options for session create:
   --issue <id>             Create an agent session on this Linear issue.
@@ -175,13 +194,29 @@ export function createShellSessionHandler(
   };
 }
 
+async function readActivityContent(filePath: string | undefined): Promise<Record<string, unknown>> {
+  if (!filePath) throw new Error('--body-file <activity-json-path> is required.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(filePath, 'utf8')) as unknown;
+  } catch (error) {
+    throw new Error(`Malformed activity content JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Malformed activity content JSON: --body-file must contain one JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function createDryRunClient(log: (event: Record<string, unknown>, line: string) => void): LinearAgentClient {
   return {
-    async createActivity({ agentSessionId, content }) {
+    async createActivity(input) {
+      const { agentSessionId, content } = buildLinearAgentActivityCreate(input);
       log(
         { event: 'activity', dry_run: true, session_id: agentSessionId, content },
-        `[dry-run] activity ${content.type} on ${agentSessionId}: ${content.body ?? content.action ?? ''}`,
+        `[dry-run] activity ${content.type} on ${agentSessionId}: ${'body' in content ? content.body : content.action}`,
       );
+      return { activityId: 'dry-run-activity' };
     },
     async updateSession({ agentSessionId, externalUrls }) {
       log(
@@ -455,6 +490,68 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     return 0;
   }
 
+  async function runActivity(
+    flags: Record<string, string | boolean>,
+    positionals: string[],
+  ): Promise<number> {
+    if (positionals[0] !== 'publish') {
+      throw new Error("Unknown linear-agent activity command. Use 'dirgha linear-agent activity publish --session <id> --type <type> --json'.");
+    }
+    const agentSessionId = flagString(flags, 'session');
+    if (!agentSessionId) throw new Error('--session <agent-session-id> is required.');
+    const body = await readActivityContent(flagString(flags, 'body-file'));
+    const type = flagString(flags, 'type');
+    if (type !== undefined && body.type !== undefined) {
+      throw new Error('Use either --type or content.type, not both.');
+    }
+    const content: LinearActivityContent = {
+      ...body,
+      ...(type !== undefined ? { type } : {}),
+    } as LinearActivityContent;
+    for (const name of ['body', 'action', 'parameter', 'result']) {
+      if (flags[name] !== undefined) throw new Error(`--${name} belongs inside --body-file JSON.`);
+    }
+    const input: LinearActivityCreateInput = { agentSessionId, content };
+    const activityId = flagString(flags, 'activity-id');
+    if (activityId !== undefined) input.activityId = activityId;
+    if (flags.ephemeral !== undefined) {
+      if (flags.ephemeral !== true) throw new Error('--ephemeral does not take a value.');
+      input.ephemeral = true;
+    }
+    const variables = { input: buildLinearAgentActivityCreate(input) };
+    const operation = 'agentActivityCreateId';
+    const json = flags.json === true;
+    if (flags.apply !== true) {
+      const result = {
+        dry_run: true,
+        operation,
+        mutation: LINEAR_AGENT_ACTIVITY_CREATE_MUTATION,
+        variables,
+      };
+      stdout.write(json
+        ? `${JSON.stringify(result)}\n`
+        : `[dry-run] ${operation}\nvariables: ${JSON.stringify(variables)}\nmutation: ${LINEAR_AGENT_ACTIVITY_CREATE_MUTATION}\n`);
+      return 0;
+    }
+    const client = createLinearAgentClient({
+      ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+      ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
+      ...(env.LINEAR_GRAPHQL_ENDPOINT ? { endpoint: env.LINEAR_GRAPHQL_ENDPOINT } : {}),
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    });
+    const activity = await client.createActivity(input);
+    const result = {
+      dry_run: false,
+      operation,
+      activity_id: activity.activityId,
+      agent_session_id: input.agentSessionId.trim(),
+    };
+    stdout.write(json
+      ? `${JSON.stringify(result)}\n`
+      : `Created Linear agent activity ${activity.activityId} (${operation}).\n`);
+    return 0;
+  }
+
   async function runSession(
     flags: Record<string, string | boolean>,
     positionals: string[],
@@ -519,7 +616,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
 
   return {
     name: 'linear-agent',
-    description: 'Linear Agent platform receiver, OAuth (actor=app) and proactive session creation',
+    description: 'Linear Agent receiver, OAuth, session and validated Agent Activity publishing',
     async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {
@@ -531,6 +628,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
         if (sub === 'serve') return await runServe(flags);
         if (sub === 'verify') return await runVerify(flags);
         if (sub === 'auth') return await runAuth(flags);
+        if (sub === 'activity') return await runActivity(flags, positionals.slice(1));
         if (sub === 'session') return await runSession(flags, positionals.slice(1));
         stderr.write(`Unknown linear-agent command '${sub}'. Run 'dirgha linear-agent --help'.\n`);
         return 1;
