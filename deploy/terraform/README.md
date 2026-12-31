@@ -11,8 +11,10 @@ The plan is in [`docs/deploy/multi-cloud.md`](../../docs/deploy/multi-cloud.md).
 | `azure-aks/` | AKS cluster module; pairs with `dirgha-release` | roadmap |
 | Cerebrium | serverless GPU adapter, not Terraform | design: [`docs/deploy/cerebrium-adapter.md`](../../docs/deploy/cerebrium-adapter.md) |
 
-`dirgha deploy --target aws --render` writes a root that calls both modules:
-the cluster module first, then the release module with the root's
-`kubernetes`/`helm` providers configured from the cluster outputs. A cloud
-module only has to produce a cluster and a `storage_provisioner` string; the
-release module is shared.
+`dirgha deploy --target aws --render` writes two stages: `cluster/` calls the
+cluster module with `provider "aws" { region }`; `release/` reads the applied
+cluster with `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`,
+configures `kubernetes`/`helm` from them, and calls the release module. Two
+stages because those providers cannot be configured from values unknown at
+plan time. A cloud module only has to produce a cluster; the release module
+is shared.

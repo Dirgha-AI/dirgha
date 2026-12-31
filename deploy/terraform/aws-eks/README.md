@@ -6,8 +6,9 @@ managed node group. It does **not** install anything in the cluster: the
 release lives in [`../dirgha-release`](../dirgha-release/README.md), which the
 generated root wires to this module's outputs.
 
-The module sets its own `aws` provider to `var.region`, so every resource it
-creates lands in that region.
+The module declares no provider: its resources use the caller's `aws`
+provider region. The generated `cluster/` root sets
+`provider "aws" { region = var.region }`.
 
 ## What it creates
 
@@ -36,20 +37,23 @@ StorageClass.
 
 ## Usage
 
-Normally through the CLI:
+Normally through the CLI, which renders two stages — this module in `cluster/`,
+and the release in `release/`:
 
 ```bash
 dirgha deploy --target aws --cluster-name dirgha-prod --region eu-west-1 \
-  --image-digest sha256:<digest> --master-key-secret dirgha-master-key \
-  --render
-cd dirgha-deploy/aws
-terraform init -input=false && terraform plan -input=false && terraform apply
+  --image-digest sha256:<digest> --master-key-env DIRGHA_MASTER_KEY --render
+cd dirgha-deploy/aws/cluster && terraform init -input=false && terraform plan -input=false && terraform apply
+cd ../release && terraform init -input=false && terraform plan -input=false && terraform apply
 ```
 
-Or called directly from a root that configures the `kubernetes`/`helm`
-providers itself:
+Or called directly from a root that configures its own `aws` provider:
 
 ```hcl
+provider "aws" {
+  region = "eu-west-1"
+}
+
 module "cluster" {
   source = "git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/aws-eks?ref=main"
 
@@ -57,6 +61,11 @@ module "cluster" {
   region       = "eu-west-1"
 }
 ```
+
+The release stage needs the cluster to exist first: the `kubernetes` and
+`helm` providers cannot be configured from values that are unknown at plan
+time, so `deploy/terraform/dirgha-release` reads the applied cluster with
+`data "aws_eks_cluster"` in a second root.
 
 ## Notes
 

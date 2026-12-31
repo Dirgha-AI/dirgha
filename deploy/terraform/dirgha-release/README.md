@@ -5,10 +5,10 @@ plane with the fail-closed Lokahi policy gate — plus the pieces it needs:
 the namespace, the `/data` StorageClass, and the master-key Secret.
 
 The module declares **no provider blocks**: it inherits `kubernetes` and
-`helm` from the root. That is what lets a root configure those providers from
-a cluster module's outputs (`module.cluster.cluster_endpoint`,
-`cluster_certificate_authority_data`, `data.aws_eks_cluster_auth`), which a
-module that created its own cluster could not do safely in one apply.
+`helm` from the root. That lets the generated `release/` root configure those
+providers from `data "aws_eks_cluster"` and `data "aws_eks_cluster_auth"` —
+data sources that resolve only after the cluster exists, which is why the
+rendered Terraform is two stages (`cluster/`, then `release/`).
 
 Every cloud target reuses this module; only the StorageClass provisioner and
 parameters differ.
@@ -67,6 +67,6 @@ closed without `DIRGHA_MASTER_KEY`. Pick one:
 
 ## Outputs
 
-`namespace`, `release_name`, `chart_version`, `storage_class`,
-`image_digest`, `profile`, `control_plane` (the `kubectl port-forward`
-command and health route).
+`namespace`, `release_name`, `chart_path`, `storage_class`, `image_digest`,
+`profile`, `control_plane` (the `kubectl port-forward` command and health
+route).

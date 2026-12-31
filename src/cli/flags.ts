@@ -106,6 +106,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "render",
   "terraform-plan",
   "list-targets",
+  "existing-namespace",
 ]);
 
 /**

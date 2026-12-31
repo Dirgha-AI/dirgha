@@ -9,7 +9,7 @@ variable "cluster_name" {
 }
 
 variable "region" {
-  description = "AWS region. The module sets its own `aws` provider to this region, so every resource it creates lands here."
+  description = "Region reported in the outputs. The module declares no provider: its resources use the caller's `aws` provider region (the generated root sets `provider \"aws\" { region = var.region }`)."
   type        = string
   default     = "us-east-1"
 }

@@ -1,7 +1,3 @@
-provider "aws" {
-  region = var.region
-}
-
 locals {
   vpc_id             = var.create_vpc ? module.vpc[0].vpc_id : var.vpc_id
   private_subnet_ids = var.create_vpc ? module.vpc[0].private_subnets : var.private_subnet_ids

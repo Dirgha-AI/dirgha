@@ -3,10 +3,13 @@
  *
  * One CLI surface for the four deployment targets. The CLI never creates
  * cloud resources: it validates a request, prints a plan, and (for `aws`)
- * renders a Terraform root that wires `deploy/terraform/aws-eks` (the EKS
- * cluster) to `deploy/terraform/dirgha-release` (the Helm release of
- * `deploy/helm/dirgha`: control plane + fail-closed policy gate). Applying
- * stays with the operator's own `terraform apply`.
+ * renders two Terraform roots: `cluster/` (the `deploy/terraform/aws-eks`
+ * cluster module) and `release/` (the `deploy/terraform/dirgha-release`
+ * module, the Helm release of `deploy/helm/dirgha`: control plane +
+ * fail-closed policy gate). Two stages because the kubernetes and helm
+ * providers need the cluster endpoint at plan time; stage two reads the
+ * cluster the operator applied in stage one. Applying stays with the
+ * operator's own `terraform apply`.
  */
 
 import { relative, resolve, sep } from "node:path";
@@ -95,6 +98,8 @@ export interface DeployRequest {
   masterKeySecret: string | null;
   /** Name of the environment variable holding the master key, or null. */
   masterKeyEnv: string | null;
+  /** True when the namespace already exists (the release does not create it). */
+  existingNamespace: boolean;
   profile: "enterprise" | "default";
 }
 
@@ -108,6 +113,7 @@ export interface DeployRequestInput {
   ref?: string;
   masterKeySecret?: string;
   masterKeyEnv?: string;
+  existingNamespace?: boolean;
   profile?: string;
   cwd: string;
 }
@@ -218,6 +224,7 @@ export function resolveDeployRequest(input: DeployRequestInput): DeployRequestRe
       ref,
       masterKeySecret,
       masterKeyEnv,
+      existingNamespace: input.existingNamespace === true || masterKeySecret !== null,
       profile,
     },
   };
@@ -245,7 +252,7 @@ export interface DeployPlan {
     profile: "enterprise" | "default";
     masterKey: "env" | "secret" | "unset";
   };
-  terraform: { modules: string[]; outDir: string } | null;
+  terraform: { modules: string[]; stages: string[]; outDir: string } | null;
   resources: string[];
   steps: DeployPlanStep[];
   warnings: string[];
@@ -275,7 +282,12 @@ export function buildDeployPlan(
   const masterKey = request.masterKeyEnv ? "env" : request.masterKeySecret ? "secret" : "unset";
   if (request.target === "aws" && masterKey === "unset") {
     warnings.push(
-      "no master key: pass --master-key-env <VAR> or --master-key-secret <name> (or set master_key in terraform.tfvars) — the release refuses to install without one",
+      "no master key: pass --master-key-env <VAR> or --master-key-secret <name> (or set master_key in release/terraform.tfvars) — the release refuses to install without one",
+    );
+  }
+  if (request.target === "aws" && request.masterKeySecret && !request.existingNamespace) {
+    warnings.push(
+      `--master-key-secret ${request.masterKeySecret} must already exist in namespace ${request.namespace}`,
     );
   }
   const modules =
@@ -303,7 +315,10 @@ export function buildDeployPlan(
       profile: request.profile,
       masterKey,
     },
-    terraform: spec.modulePath === null ? null : { modules, outDir: request.outDir },
+    terraform:
+      spec.modulePath === null
+        ? null
+        : { modules, stages: ["cluster", "release"], outDir: request.outDir },
     resources: [],
     steps: [],
     warnings,
@@ -321,12 +336,16 @@ export function buildDeployPlan(
     ];
     base.steps = [
       {
-        step: "render the Terraform root",
+        step: "render the two Terraform stages",
         command: `dirgha deploy --target aws --cluster-name ${request.clusterName} --region ${request.region} --namespace ${request.namespace} --render --out ${request.outDir}`,
       },
       {
-        step: "review and apply (operator-owned; the CLI never applies)",
-        command: `cd ${request.outDir} && terraform init -input=false && terraform plan -input=false && terraform apply`,
+        step: "stage 1 — create the cluster (operator-owned; the CLI never applies)",
+        command: `cd ${request.outDir}/cluster && terraform init -input=false && terraform plan -input=false && terraform apply`,
+      },
+      {
+        step: "stage 2 — install the release once the cluster is up",
+        command: `cd ${request.outDir}/release && terraform init -input=false && terraform plan -input=false && terraform apply`,
       },
       {
         step: "port-forward the control plane and confirm the health route",
@@ -408,7 +427,7 @@ export function resolveAwsModuleSource(
 }
 
 function hclString(value: string): string {
-  return JSON.stringify(value);
+  return JSON.stringify(value).replace(/\$\{/g, "$$$${").replace(/%\{/g, "%%{");
 }
 
 export interface RenderRootOptions {
@@ -418,17 +437,71 @@ export interface RenderRootOptions {
   masterKey?: string | null;
 }
 
-/** Files for the generated Terraform root, relative to the `--out` directory. */
-export function renderAwsTerraformRoot(
-  request: DeployRequest,
-  options: RenderRootOptions,
-): RenderedFile[] {
-  const mainTf = `# Generated by dirgha deploy --target aws --render.
-# Review before apply. dirgha does not run terraform.
-#
-# Two modules: the cluster (VPC, EKS, EBS CSI) and the Dirgha release (the
-# deploy/helm/dirgha chart: control plane + policy gate). The kubernetes and
-# helm providers are configured here from the cluster module's outputs.
+function clusterStageFiles(request: DeployRequest, options: RenderRootOptions): RenderedFile[] {
+  const mainTf = `# Generated by dirgha deploy --target aws --render — stage 1 of 2.
+# Creates the EKS cluster. Review before apply; dirgha does not run terraform.
+#   cd cluster && terraform init -input=false && terraform plan -input=false && terraform apply
+# Then apply the release stage in ../release.
+
+terraform {
+  required_version = ">= 1.6.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.60"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+}
+
+module "cluster" {
+  source = ${hclString(options.clusterSource)}
+
+  cluster_name = var.cluster_name
+  region       = var.region
+}
+
+output "cluster_name" {
+  value = module.cluster.cluster_name
+}
+
+output "cluster_endpoint" {
+  value = module.cluster.cluster_endpoint
+}
+
+output "storage_provisioner" {
+  value = module.cluster.storage_provisioner
+}
+`;
+  const variablesTf = `variable "cluster_name" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+`;
+  const tfvars = `cluster_name = ${hclString(request.clusterName)}
+region       = ${hclString(request.region)}
+`;
+  return [
+    { name: "cluster/main.tf", content: mainTf },
+    { name: "cluster/variables.tf", content: variablesTf },
+    { name: "cluster/terraform.tfvars", content: tfvars },
+  ];
+}
+
+function releaseStageFiles(request: DeployRequest, options: RenderRootOptions): RenderedFile[] {
+  const createNamespace = request.existingNamespace ? "false" : "true";
+  const mainTf = `# Generated by dirgha deploy --target aws --render — stage 2 of 2.
+# Installs deploy/helm/dirgha (control plane + policy gate) on the cluster
+# stage 1 created. The kubernetes and helm providers read the cluster with
+# data sources, so the cluster must exist before this stage is planned:
+#   cd release && terraform init -input=false && terraform plan -input=false && terraform apply
 
 terraform {
   required_version = ">= 1.6.0"
@@ -453,27 +526,24 @@ provider "aws" {
   region = var.region
 }
 
-module "cluster" {
-  source = ${hclString(options.clusterSource)}
-
-  cluster_name = var.cluster_name
-  region       = var.region
+data "aws_eks_cluster" "dirgha" {
+  name = var.cluster_name
 }
 
 data "aws_eks_cluster_auth" "dirgha" {
-  name = module.cluster.cluster_name
+  name = var.cluster_name
 }
 
 provider "kubernetes" {
-  host                   = module.cluster.cluster_endpoint
-  cluster_ca_certificate = base64decode(module.cluster.cluster_certificate_authority_data)
+  host                   = data.aws_eks_cluster.dirgha.endpoint
+  cluster_ca_certificate = base64decode(data.aws_eks_cluster.dirgha.certificate_authority[0].data)
   token                  = data.aws_eks_cluster_auth.dirgha.token
 }
 
 provider "helm" {
   kubernetes {
-    host                   = module.cluster.cluster_endpoint
-    cluster_ca_certificate = base64decode(module.cluster.cluster_certificate_authority_data)
+    host                   = data.aws_eks_cluster.dirgha.endpoint
+    cluster_ca_certificate = base64decode(data.aws_eks_cluster.dirgha.certificate_authority[0].data)
     token                  = data.aws_eks_cluster_auth.dirgha.token
   }
 }
@@ -484,25 +554,22 @@ module "release" {
   namespace                  = var.namespace
   create_namespace           = var.create_namespace
   storage_class_name         = "\${var.cluster_name}-gp3"
-  storage_provisioner        = module.cluster.storage_provisioner
+  storage_provisioner        = "ebs.csi.aws.com"
   image_digest               = var.image_digest
   profile                    = var.profile
   data_volume_size           = var.data_volume_size
   master_key                 = var.master_key
   existing_master_key_secret = var.existing_master_key_secret
-
-  depends_on = [module.cluster]
 }
 
 output "dirgha" {
   value = {
-    cluster   = module.cluster.cluster_name
-    region    = module.cluster.region
-    endpoint  = module.cluster.cluster_endpoint
+    cluster   = var.cluster_name
+    region    = var.region
     release   = module.release.release_name
     namespace = module.release.namespace
     storage   = module.release.storage_class
-    chart     = module.release.chart_version
+    chart     = module.release.chart_path
     image     = module.release.image_digest
     profile   = module.release.profile
   }
@@ -559,7 +626,7 @@ variable "existing_master_key_secret" {
     `cluster_name     = ${hclString(request.clusterName)}`,
     `region           = ${hclString(request.region)}`,
     `namespace        = ${hclString(request.namespace)}`,
-    `create_namespace = true`,
+    `create_namespace = ${createNamespace}`,
     `image_digest     = ${hclString(request.imageDigest)}`,
     `profile          = ${hclString(request.profile)}`,
     `data_volume_size = "20Gi"`,
@@ -590,9 +657,49 @@ variable "existing_master_key_secret" {
   }
   const tfvars = `${tfvarsLines.join("\n")}\n`;
   const files: RenderedFile[] = [
-    { name: "main.tf", content: mainTf },
-    { name: "variables.tf", content: variablesTf },
-    { name: "terraform.tfvars", content: tfvars },
+    { name: "release/main.tf", content: mainTf },
+    { name: "release/variables.tf", content: variablesTf },
+    { name: "release/terraform.tfvars", content: tfvars },
   ];
-  return mode === undefined ? files : files.map((f) => (f.name === "terraform.tfvars" ? { ...f, mode } : f));
+  return mode === undefined
+    ? files
+    : files.map((f) => (f.name === "release/terraform.tfvars" ? { ...f, mode } : f));
+}
+
+/**
+ * Files for the generated two-stage Terraform root, relative to the `--out`
+ * directory: `cluster/` (stage 1) and `release/` (stage 2), plus a README.
+ */
+export function renderAwsTerraformRoot(
+  request: DeployRequest,
+  options: RenderRootOptions,
+): RenderedFile[] {
+  const readme = `# Dirgha on EKS — rendered by \`dirgha deploy --target aws --render\`
+
+Two stages, applied in order. \`dirgha\` never runs terraform for you.
+
+1. **Cluster** — VPC, EKS, EBS CSI driver:
+   \`\`\`
+   cd cluster
+   terraform init -input=false
+   terraform plan -input=false
+   terraform apply
+   \`\`\`
+2. **Release** — \`deploy/helm/dirgha\` (control plane + policy gate) in namespace \`${request.namespace}\`:
+   \`\`\`
+   cd ../release
+   terraform init -input=false
+   terraform plan -input=false
+   terraform apply
+   \`\`\`
+
+The release refuses to install without a pinned \`image_digest\` and a master
+key (\`master_key\` or \`existing_master_key_secret\` in
+\`release/terraform.tfvars\`).
+`;
+  return [
+    ...clusterStageFiles(request, options),
+    ...releaseStageFiles(request, options),
+    { name: "README.md", content: readme },
+  ];
 }

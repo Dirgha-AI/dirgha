@@ -8,9 +8,9 @@ output "release_name" {
   value       = helm_release.dirgha.name
 }
 
-output "chart_version" {
-  description = "Chart version installed."
-  value       = helm_release.dirgha.version
+output "chart_path" {
+  description = "Helm chart the release installed (local path or repository)."
+  value       = local.chart_path
 }
 
 output "storage_class" {

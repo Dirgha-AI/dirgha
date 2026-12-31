@@ -20,8 +20,8 @@ async function workdir(): Promise<string> {
   return mkdtemp(join(tmpdir(), "dirgha-deploy-cli-"));
 }
 
-async function awsRequest(overrides: Record<string, string> = {}): Promise<DeployRequest> {
-  const r = resolveDeployRequest({ target: "aws", cwd: "/tmp", ...overrides });
+async function awsRequest(overrides: Record<string, unknown> = {}): Promise<DeployRequest> {
+  const r = resolveDeployRequest({ target: "aws", cwd: "/tmp", ...overrides } as Parameters<typeof resolveDeployRequest>[0]);
   if (!r.ok) throw new Error(r.error);
   return r.request;
 }
@@ -44,6 +44,7 @@ describe("deploy request validation", () => {
       outDir: "dirgha-deploy/aws",
       masterKeySecret: null,
       masterKeyEnv: null,
+      existingNamespace: false,
       profile: "enterprise",
     });
   });
@@ -82,6 +83,10 @@ describe("deploy request validation", () => {
     const ok = resolveDeployRequest({ target: "aws", masterKeyEnv: "DIRGHA_TEST_KEY", cwd: "/tmp" });
     expect(ok.ok).toBe(true);
     if (ok.ok) expect(ok.request.masterKeyEnv).toBe("DIRGHA_TEST_KEY");
+
+    const secret = resolveDeployRequest({ target: "aws", masterKeySecret: "dirgha-master-key", cwd: "/tmp" });
+    expect(secret.ok).toBe(true);
+    if (secret.ok) expect(secret.request.existingNamespace).toBe(true);
   });
 });
 
@@ -96,6 +101,7 @@ describe("deploy plan", () => {
       "deploy/terraform/aws-eks",
       "deploy/terraform/dirgha-release",
     ]);
+    expect(plan.terraform?.stages).toEqual(["cluster", "release"]);
     expect(plan.release.chart).toBe("deploy/helm/dirgha");
     expect(plan.release.imagePinned).toBe(true);
     expect(plan.release.profile).toBe("enterprise");
@@ -152,7 +158,7 @@ describe("terraform root rendering", () => {
     ).toBe("git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/dirgha-release?ref=main");
   });
 
-  it("renders a root that wires the cluster module to the release module", async () => {
+  it("renders a two-stage root: cluster/ then release/", async () => {
     const request = await awsRequest({
       clusterName: "dirgha-prod",
       region: "eu-west-1",
@@ -164,34 +170,69 @@ describe("terraform root rendering", () => {
       releaseSource: "../../deploy/terraform/dirgha-release",
     });
     const byName = Object.fromEntries(files.map((f) => [f.name, f.content]));
-    expect(Object.keys(byName).sort()).toEqual(["main.tf", "terraform.tfvars", "variables.tf"]);
-    const main = byName["main.tf"];
-    expect(main).toContain('source = "../../deploy/terraform/aws-eks"');
-    expect(main).toContain('source = "../../deploy/terraform/dirgha-release"');
-    expect(main).toContain('provider "kubernetes"');
-    expect(main).toContain('provider "helm"');
-    expect(main).toContain("module.cluster.cluster_endpoint");
-    expect(main).toContain('storage_class_name         = "${var.cluster_name}-gp3"');
-    expect(main).toContain("module.release.control_plane");
-    expect(byName["variables.tf"]).toContain('variable "master_key"');
-    expect(byName["variables.tf"]).toContain('variable "existing_master_key_secret"');
-    expect(byName["terraform.tfvars"]).toContain('cluster_name     = "dirgha-prod"');
-    expect(byName["terraform.tfvars"]).toContain('region           = "eu-west-1"');
-    expect(byName["terraform.tfvars"]).toContain(DIGEST);
-    expect(byName["terraform.tfvars"]).toContain('existing_master_key_secret = "dirgha-master-key"');
+    expect(Object.keys(byName).sort()).toEqual([
+      "README.md",
+      "cluster/main.tf",
+      "cluster/terraform.tfvars",
+      "cluster/variables.tf",
+      "release/main.tf",
+      "release/terraform.tfvars",
+      "release/variables.tf",
+    ]);
+    const cluster = byName["cluster/main.tf"];
+    expect(cluster).toContain('source = "../../deploy/terraform/aws-eks"');
+    expect(cluster).toContain('provider "aws"');
+    expect(cluster).not.toContain("helm");
+    const release = byName["release/main.tf"];
+    expect(release).toContain('source = "../../deploy/terraform/dirgha-release"');
+    expect(release).toContain('data "aws_eks_cluster" "dirgha"');
+    expect(release).toContain('data "aws_eks_cluster_auth" "dirgha"');
+    expect(release).toContain('provider "kubernetes"');
+    expect(release).toContain('provider "helm"');
+    expect(release).toContain("data.aws_eks_cluster.dirgha.endpoint");
+    expect(release).toContain('storage_class_name         = "${var.cluster_name}-gp3"');
+    expect(release).not.toContain("module.cluster");
+    expect(byName["release/variables.tf"]).toContain('variable "master_key"');
+    expect(byName["release/terraform.tfvars"]).toContain('cluster_name     = "dirgha-prod"');
+    expect(byName["release/terraform.tfvars"]).toContain('region           = "eu-west-1"');
+    expect(byName["release/terraform.tfvars"]).toContain(DIGEST);
+    expect(byName["release/terraform.tfvars"]).toContain('existing_master_key_secret = "dirgha-master-key"');
+    expect(byName["release/terraform.tfvars"]).toContain("create_namespace = false");
+    expect(byName["cluster/terraform.tfvars"]).toContain('cluster_name = "dirgha-prod"');
+    expect(byName["README.md"]).toContain("cd cluster");
+    expect(byName["README.md"]).toContain("cd ../release");
   });
 
-  it("writes a master key from the environment into tfvars with mode 0600", async () => {
+  it("creates the namespace unless it already exists", async () => {
+    const fresh = await awsRequest();
+    const freshFiles = renderAwsTerraformRoot(fresh, {
+      clusterSource: "./c",
+      releaseSource: "./r",
+    });
+    expect(freshFiles.find((f) => f.name === "release/terraform.tfvars")?.content).toContain(
+      "create_namespace = true",
+    );
+    const existing = await awsRequest({ existingNamespace: true });
+    const existingFiles = renderAwsTerraformRoot(existing, {
+      clusterSource: "./c",
+      releaseSource: "./r",
+    });
+    expect(existingFiles.find((f) => f.name === "release/terraform.tfvars")?.content).toContain(
+      "create_namespace = false",
+    );
+  });
+
+  it("writes a master key from the environment into tfvars with mode 0600 and escapes HCL templates", async () => {
     const request = await awsRequest({ masterKeyEnv: "DIRGHA_TEST_KEY", imageDigest: DIGEST });
     const files = renderAwsTerraformRoot(request, {
       clusterSource: "./deploy/terraform/aws-eks",
       releaseSource: "./deploy/terraform/dirgha-release",
-      masterKey: "secret-value-123",
+      masterKey: "pass${x}%{y}",
     });
-    const tfvars = files.find((f) => f.name === "terraform.tfvars");
-    expect(tfvars?.content).toContain('master_key                 = "secret-value-123"');
+    const tfvars = files.find((f) => f.name === "release/terraform.tfvars");
+    expect(tfvars?.content).toContain('master_key                 = "pass$${x}%%{y}"');
     expect(tfvars?.mode).toBe(0o600);
-    expect(files.find((f) => f.name === "main.tf")?.content).not.toContain("secret-value-123");
+    expect(files.find((f) => f.name === "release/main.tf")?.content).not.toContain("pass$${x}");
   });
 });
 
@@ -226,15 +267,25 @@ describe("dirgha deploy subcommand", () => {
       data: { rendered: string[]; outDir: string; terraform: { modules: string[] } };
     };
     expect(env.ok).toBe(true);
-    expect(env.data.rendered.sort()).toEqual(["main.tf", "terraform.tfvars", "variables.tf"]);
-    expect(existsSync(join(outDir, "main.tf"))).toBe(true);
-    const main = await readFile(join(outDir, "main.tf"), "utf8");
-    expect(main).toContain('module "cluster"');
-    expect(main).toContain('module "release"');
-    expect(main).toContain("git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/aws-eks?ref=main");
-    const tfvars = await readFile(join(outDir, "terraform.tfvars"), "utf8");
+    expect(env.data.rendered.sort()).toEqual([
+      "README.md",
+      "cluster/main.tf",
+      "cluster/terraform.tfvars",
+      "cluster/variables.tf",
+      "release/main.tf",
+      "release/terraform.tfvars",
+      "release/variables.tf",
+    ]);
+    const cluster = await readFile(join(outDir, "cluster", "main.tf"), "utf8");
+    expect(cluster).toContain('module "cluster"');
+    expect(cluster).toContain("git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/aws-eks?ref=main");
+    const release = await readFile(join(outDir, "release", "main.tf"), "utf8");
+    expect(release).toContain('module "release"');
+    expect(release).toContain("git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/dirgha-release?ref=main");
+    const tfvars = await readFile(join(outDir, "release", "terraform.tfvars"), "utf8");
     expect(tfvars).toContain('cluster_name     = "dirgha-prod"');
     expect(tfvars).toContain('existing_master_key_secret = "dirgha-master-key"');
+    expect(tfvars).toContain("create_namespace = false");
   });
 
   it("uses local module paths that resolve from the render directory", async () => {
@@ -246,11 +297,12 @@ describe("dirgha deploy subcommand", () => {
       deploySubcommand.run(["--target", "aws", "--render", "--out", outDir], { cwd: dir }),
     );
     expect(code).toBe(0);
-    const main = await readFile(join(outDir, "main.tf"), "utf8");
-    expect(main).toContain('source = "../deploy/terraform/aws-eks"');
-    expect(main).toContain('source = "../deploy/terraform/dirgha-release"');
-    expect(existsSync(resolve(outDir, "../deploy/terraform/aws-eks"))).toBe(true);
-    expect(existsSync(resolve(outDir, "../deploy/terraform/dirgha-release"))).toBe(true);
+    const cluster = await readFile(join(outDir, "cluster", "main.tf"), "utf8");
+    const release = await readFile(join(outDir, "release", "main.tf"), "utf8");
+    expect(cluster).toContain('source = "../../deploy/terraform/aws-eks"');
+    expect(release).toContain('source = "../../deploy/terraform/dirgha-release"');
+    expect(existsSync(resolve(outDir, "cluster", "../../deploy/terraform/aws-eks"))).toBe(true);
+    expect(existsSync(resolve(outDir, "release", "../../deploy/terraform/dirgha-release"))).toBe(true);
   });
 
   it("refuses to overwrite an existing render directory unless --force is passed", async () => {
@@ -260,14 +312,14 @@ describe("dirgha deploy subcommand", () => {
       deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--json"], { cwd: dir }),
     );
     expect(first.code).toBe(0);
-    await writeFile(join(outDir, "terraform.tfvars"), "# operator edit\n", "utf-8");
+    await writeFile(join(outDir, "release", "terraform.tfvars"), "# operator edit\n", "utf-8");
 
     const second = await capture(() =>
       deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--json"], { cwd: dir }),
     );
     expect(second.code).toBe(2);
     expect(JSON.parse(second.out).error.code).toBe("CONFLICT");
-    expect(await readFile(join(outDir, "terraform.tfvars"), "utf8")).toBe("# operator edit\n");
+    expect(await readFile(join(outDir, "release", "terraform.tfvars"), "utf8")).toBe("# operator edit\n");
 
     const forced = await capture(() =>
       deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--force", "--json"], {
@@ -275,7 +327,7 @@ describe("dirgha deploy subcommand", () => {
       }),
     );
     expect(forced.code).toBe(0);
-    expect(await readFile(join(outDir, "terraform.tfvars"), "utf8")).toContain('cluster_name     = "dirgha"');
+    expect(await readFile(join(outDir, "release", "terraform.tfvars"), "utf8")).toContain('cluster_name     = "dirgha"');
   });
 
   it("writes the master key from --master-key-env privately and never echoes it", async () => {
@@ -294,16 +346,43 @@ describe("dirgha deploy subcommand", () => {
       );
       expect(code).toBe(0);
       expect(out).not.toContain("0123456789abcdef0123456789abcdef");
-      const tfvars = await readFile(join(outDir, "terraform.tfvars"), "utf8");
+      const tfvars = await readFile(join(outDir, "release", "terraform.tfvars"), "utf8");
       expect(tfvars).toContain('master_key                 = "0123456789abcdef0123456789abcdef"');
       if (process.platform !== "win32") {
-        const info = await stat(join(outDir, "terraform.tfvars"));
+        const info = await stat(join(outDir, "release", "terraform.tfvars"));
         expect(info.mode & 0o777).toBe(0o600);
       }
     } finally {
       delete process.env.DIRGHA_TEST_MASTER_KEY;
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "tightens tfvars to 0600 when --force rerenders a directory with a master key",
+    async () => {
+      const dir = await workdir();
+      const outDir = join(dir, "out");
+      const plain = await capture(() =>
+        deploySubcommand.run(["--target", "aws", "--render", "--out", outDir, "--json"], { cwd: dir }),
+      );
+      expect(plain.code).toBe(0);
+      const tfvarsPath = join(outDir, "release", "terraform.tfvars");
+      expect((await stat(tfvarsPath)).mode & 0o777).not.toBe(0o600);
+      process.env.DIRGHA_TEST_MASTER_KEY = "fedcba9876543210fedcba9876543210";
+      try {
+        const forced = await capture(() =>
+          deploySubcommand.run(
+            ["--target", "aws", "--render", "--force", "--out", outDir, "--master-key-env", "DIRGHA_TEST_MASTER_KEY", "--json"],
+            { cwd: dir },
+          ),
+        );
+        expect(forced.code).toBe(0);
+        expect((await stat(tfvarsPath)).mode & 0o777).toBe(0o600);
+      } finally {
+        delete process.env.DIRGHA_TEST_MASTER_KEY;
+      }
+    },
+  );
 
   it("exits 2 when --master-key-env names an unset variable", async () => {
     const dir = await workdir();
@@ -340,36 +419,14 @@ describe("dirgha deploy subcommand", () => {
     expect(JSON.parse(gcp.out).error.message).toContain("no Terraform module");
   });
 
-  it("requires a digest and a master key for --terraform-plan", async () => {
-    const dir = await workdir();
-    const noDigest = await capture(() =>
-      deploySubcommand.run(
-        ["--target", "aws", "--terraform-plan", "--out", join(dir, "a"), "--master-key-secret", "k", "--json"],
-        { cwd: dir },
-      ),
-    );
-    expect(noDigest.code).toBe(2);
-    expect(JSON.parse(noDigest.out).error.message).toContain("--image-digest");
-
-    const noKey = await capture(() =>
-      deploySubcommand.run(
-        ["--target", "aws", "--terraform-plan", "--out", join(dir, "b"), "--image-digest", DIGEST, "--json"],
-        { cwd: dir },
-      ),
-    );
-    expect(noKey.code).toBe(2);
-    expect(JSON.parse(noKey.out).error.message).toContain("master key");
-    expect(existsSync(join(dir, "b"))).toBe(false);
-  });
-
   it.skipIf(process.platform === "win32")(
-    "keeps stdout to one JSON envelope when --terraform-plan runs a terraform binary",
+    "keeps stdout to one JSON envelope and plans the cluster stage with --terraform-plan",
     async () => {
       const dir = await workdir();
       const binDir = join(dir, "bin");
       await mkdir(binDir, { recursive: true });
       const fake = join(binDir, "terraform");
-      await writeFile(fake, '#!/bin/sh\necho "fake terraform $*"\nexit 0\n', "utf-8");
+      await writeFile(fake, '#!/bin/sh\necho "fake terraform $* in $(pwd)"\nexit 0\n', "utf-8");
       await chmod(fake, 0o755);
       const savedPath = process.env.PATH ?? "";
       process.env.PATH = `${binDir}:${savedPath}`;
@@ -389,6 +446,7 @@ describe("dirgha deploy subcommand", () => {
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]).ok).toBe(true);
         expect(err).toContain("fake terraform init");
+        expect(err).toContain(`in ${join(outDir, "cluster")}`);
       } finally {
         process.env.PATH = savedPath;
       }
