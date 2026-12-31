@@ -210,4 +210,49 @@ describe('dirgha work — hosted customer routing', () => {
     expect(agent.code).toBe(1);
     expect(agent.stderr).toContain('ambiguous');
   });
+
+  it('shows incomplete customer reads in human start and agent output', async () => {
+    const selected = { ...items[0]!, customerRequestsTruncated: true };
+    let mutations = 0;
+    const provider: WorkItemProvider = {
+      source: 'linear',
+      list: async () => [selected],
+      get: async () => selected,
+      create: async () => selected,
+      update: async () => { mutations += 1; return selected; },
+      comment: async () => undefined,
+    };
+    const runCommand = vi.fn(async () => ({ exitCode: 0, stdout: 'done', stderr: '' }));
+    const cmd = createWorkSubcommand({ createProvider: () => provider, runCommand });
+    const start = await jsonOutput(cmd, ['start', 'linear:ENG-1']);
+    expect(start.code, start.stderr).toBe(0);
+    expect(start.stdout).toContain('warning: read cap reached; counts, totals or revenue ordering may be incomplete');
+    expect(mutations).toBe(0);
+    const dryRun = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--command', 'run']);
+    expect(dryRun.code, dryRun.stderr).toBe(0);
+    expect(dryRun.stdout).toContain('warning: read cap reached; counts, totals or revenue ordering may be incomplete');
+    expect(runCommand).not.toHaveBeenCalled();
+    const applied = await jsonOutput(cmd, ['agent', 'linear:ENG-1', '--command', 'run', '--apply', '--no-branch', '--keep-open']);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.stdout).toContain('warning: read cap reached; counts, totals or revenue ordering may be incomplete');
+    expect(runCommand).toHaveBeenCalledOnce();
+    expect(mutations).toBe(1);
+  });
+
+  it('exposes an incomplete customer read in start JSON without performing it on ordinary items', async () => {
+    const selected = { ...items[0]!, customerRequestsTruncated: true };
+    const provider: WorkItemProvider = {
+      source: 'linear', list: async () => [selected], get: async () => selected,
+      create: async () => selected, update: async () => selected, comment: async () => undefined,
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider });
+    const result = await jsonOutput(cmd, ['start', 'linear:ENG-1', '--json']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ dry_run: true, work_item: 'linear:ENG-1', customer_requests_truncated: true });
+    const local = createWorkSubcommand();
+    expect((await jsonOutput(local, ['new', '--title', 'No hosted requests', '--json'])).code).toBe(0);
+    const ordinary = await jsonOutput(local, ['start', 'local-1', '--json']);
+    expect(ordinary.code, ordinary.stderr).toBe(0);
+    expect(JSON.parse(ordinary.stdout)).not.toHaveProperty('customer_requests_truncated');
+  });
 });

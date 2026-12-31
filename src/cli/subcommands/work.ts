@@ -354,13 +354,17 @@ function buildSort(flags: Record<string, string | boolean>): WorkItemSort | unde
   return { field: resolvedField, order: order ?? defaultOrderForSort(resolvedField) };
 }
 
+function printCustomerRequestsTruncatedWarning(item: WorkItem, indent = ''): void {
+  if (item.customerRequestsTruncated) stdout.write(`${indent}warning: read cap reached; counts, totals or revenue ordering may be incomplete\n`);
+}
+
 function printItem(item: WorkItem): void {
   stdout.write(`${item.id}  [${item.status}]  ${item.title}\n`);
   if (item.customerRequests !== undefined) {
     const customers = (item.customers ?? []).map((customer) => customer.name);
     const revenue = item.customerRevenue == null ? 'unknown' : String(item.customerRevenue);
     stdout.write(`  customers: ${customers.join(', ') || '(anonymous / none)'} | requests: ${item.customerRequestCount ?? 0} (${item.customerImportantRequestCount ?? 0} important) | revenue: ${revenue}\n`);
-    if (item.customerRequestsTruncated) stdout.write('  warning: read cap reached; counts, totals or revenue ordering may be incomplete\n');
+    printCustomerRequestsTruncatedWarning(item, '  ');
   }
   if (item.url) stdout.write(`  ${item.url}\n`);
 }
@@ -633,12 +637,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       branch,
       base,
       plan_path: planPath,
+      ...(item.customerRequestsTruncated ? { customer_requests_truncated: true } : {}),
       acceptance: item.acceptance,
       plan,
     };
     if (flags.json) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else {
       stdout.write(`${apply ? 'Started' : 'Would start'} ${item.id} on branch ${branch} (base ${base})\n`);
+      printCustomerRequestsTruncatedWarning(item, '  ');
       if (item.acceptance.length > 0) {
         stdout.write('Acceptance criteria:\n');
         for (const entry of item.acceptance) stdout.write(`  - ${entry}\n`);
@@ -1371,6 +1377,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     else if (!result.picked) stdout.write('No ready work items.\n');
     else {
       stdout.write(`${result.dry_run ? 'Would run' : 'Ran'} ${result.work_item?.id}: ${result.work_item?.title}\n`);
+      if (result.work_item) printCustomerRequestsTruncatedWarning(result.work_item, '  ');
       for (const step of result.steps) {
         stdout.write(`  - ${step.step}: ${step.detail}${step.applied ? '' : ' (dry run)'}\n`);
       }
