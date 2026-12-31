@@ -2127,6 +2127,23 @@ async function executeToolCalls(
     return { call: { ...call, input }, result };
   };
 
+  const blockedApprovalResult = (
+    call: ToolCall,
+    input: unknown,
+    content: string,
+  ): { call: ToolCall; result: ToolResult } => {
+    const result: ToolResult = { content, isError: true };
+    events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+    events.emit({
+      type: "tool_exec_end",
+      id: call.id,
+      output: result.content,
+      isError: true,
+      durationMs: 0,
+    });
+    return { call: { ...call, input }, result };
+  };
+
   const run = async (
     call: ToolCall,
   ): Promise<{ call: ToolCall; result: ToolResult }> => {
@@ -2254,6 +2271,20 @@ async function executeToolCalls(
 
     let permissionApproved = cfg.autoApprove === true;
     if (approvalRequired && !permissionApproved) {
+      const promptAvailable =
+        cfg.approvalBus !== undefined &&
+        (cfg.approvalBus.canPrompt?.() ?? true);
+      if (!promptAvailable) {
+        return blockedApprovalResult(
+          call,
+          input,
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            false,
+          ),
+        );
+      }
       const removeApprovalAbort: { fn: (() => void) | null } = { fn: null };
       let decision: ApprovalDecision = "deny";
       if (cfg.approvalBus) {
@@ -2291,24 +2322,15 @@ async function executeToolCalls(
       }
       removeApprovalAbort.fn?.();
       if (!isApprovalGrant(decision)) {
-        const result: ToolResult = {
-          content: `[MODE BLOCK] Tool call ${call.name} denied by user.`,
-          isError: true,
-        };
-        events.emit({
-          type: "tool_exec_start",
-          id: call.id,
-          name: call.name,
+        return blockedApprovalResult(
+          call,
           input,
-        });
-        events.emit({
-          type: "tool_exec_end",
-          id: call.id,
-          output: result.content,
-          isError: true,
-          durationMs: 0,
-        });
-        return { call, result };
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            true,
+          ),
+        );
       }
       permissionApproved = true;
     }
@@ -2550,6 +2572,21 @@ async function recordBudgetEscalation(
   } catch {
     // Audit/escalation emission must never turn a clean budget stop into a crash.
   }
+}
+
+function approvalBlockMessage(
+  toolName: string,
+  reason: string | undefined,
+  promptAvailable: boolean,
+): string {
+  const why = `approval is required${reason ? ` (${reason})` : ""}`;
+  const enable =
+    `To enable it, run interactively so the approval prompt can be shown, ` +
+    `use --yolo (or /mode yolo in the TUI), or add "${toolName}" to ` +
+    `autoApproveTools in ~/.dirgha/config.json.`;
+  return promptAvailable
+    ? `[MODE BLOCK] ${toolName} was not approved: ${why}. ${enable}`
+    : `[MODE BLOCK] ${toolName} was blocked immediately: ${why}, but no approval prompt is available in this run. ${enable}`;
 }
 
 function truncateForSummary(input: unknown, max = 160): string {

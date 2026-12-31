@@ -574,4 +574,70 @@ describe('runtime permission approvals', () => {
     expect(executor.callCountFor('fs_write')).toBe(1);
     expect(executor.approvals).toEqual([{ permissionApproved: true }]);
   });
+
+  it('blocks immediately with an actionable reason when no approval bus exists', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    const started = Date.now();
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+    });
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(executor.callCountFor('fs_write')).toBe(0);
+    const serialized = JSON.stringify(result.messages);
+    expect(serialized).toContain('[MODE BLOCK] fs_write was blocked immediately');
+    expect(serialized).toContain('approval is required');
+    expect(serialized).toContain('--yolo');
+    expect(serialized).toContain('autoApproveTools');
+    expect(serialized).not.toContain('denied by user');
+  });
+
+  it('blocks immediately when the approval bus has no prompt attached', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    let requests = 0;
+    const started = Date.now();
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+      approvalBus: {
+        requiresApproval: () => false,
+        canPrompt: () => false,
+        request: async () => {
+          requests += 1;
+          return 'approve_once';
+        },
+      },
+    });
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(requests).toBe(0);
+    expect(executor.callCountFor('fs_write')).toBe(0);
+    expect(JSON.stringify(result.messages)).toContain(
+      'no approval prompt is available in this run',
+    );
+  });
+
+  it('reports a denied or timed-out prompt explicitly without blaming the user', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+      approvalBus: {
+        requiresApproval: () => false,
+        canPrompt: () => true,
+        request: async () => 'deny',
+      },
+    });
+
+    expect(executor.callCountFor('fs_write')).toBe(0);
+    const serialized = JSON.stringify(result.messages);
+    expect(serialized).toContain('[MODE BLOCK] fs_write was not approved');
+    expect(serialized).toContain('runtime approval required');
+    expect(serialized).toContain('--yolo');
+    expect(serialized).not.toContain('denied by user');
+  });
 });

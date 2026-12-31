@@ -458,6 +458,9 @@ export function createModeAwareApprovalBus(
       const record = controller.decide(requestFromToolInput(toolName, input, opts.cwd));
       return record.decision !== "allow";
     },
+    canPrompt() {
+      return opts.inner.canPrompt?.() ?? true;
+    },
     async request(req) {
       const record = controller.decide(requestFromApproval(req));
       if (record.decision === "allow") return "approve";

@@ -38,6 +38,7 @@ const MUTATING = new Set(["start", "inject", "respond"]);
 function denyingBus(): ApprovalBus {
   return {
     requiresApproval: () => true,
+    canPrompt: () => false,
     async request() {
       return "deny";
     },

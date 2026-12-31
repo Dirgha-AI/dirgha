@@ -130,6 +130,15 @@ describe('TUI approval: default single-approver behaviour', () => {
     expect(frames.at(-1)).toBeNull();
   });
 
+  it('reports whether the prompt listener is attached', () => {
+    const bus = createInkApprovalBus();
+    expect(bus.canPrompt()).toBe(false);
+    const unsubscribe = bus.subscribe(() => undefined);
+    expect(bus.canPrompt()).toBe(true);
+    unsubscribe();
+    expect(bus.canPrompt()).toBe(false);
+  });
+
   it('still times out to deny', async () => {
     vi.useFakeTimers();
     try {
