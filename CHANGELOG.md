@@ -80,8 +80,8 @@
   the 4.5-second receipt deadline, leaving headroom under Linear's 5-second
   acknowledgement requirement, including a bounded check for incomplete headers.
   The initial activity mutation is cancelled through its `AbortSignal` after
-  a 9-second budget that includes body receipt and signature verification,
-  leaving headroom under the 10-second requirement. Both budgets are validated
+  a 9-second budget that starts with the first request data and includes
+  body receipt and signature verification, leaving headroom under the 10-second requirement. Both budgets are validated
   before acknowledgement. Regression coverage verifies acknowledgement before
   session processing completes, budget accounting, timeout cancellation and
   slow loopback request bodies and headers.

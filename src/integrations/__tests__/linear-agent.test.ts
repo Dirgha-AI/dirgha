@@ -743,7 +743,7 @@ describe('createLinearAgentServer', () => {
       port: 0,
       ackTimeoutMs: 25,
     });
-    expect(server.server.requestTimeout).toBe(0);
+    expect(server.server.requestTimeout).toBe(25);
     expect(server.server.headersTimeout).toBe(25);
     expect(server.server).toHaveProperty('connectionsCheckingInterval', 25);
     const address = await server.listen();
@@ -777,11 +777,7 @@ describe('createLinearAgentServer', () => {
       const [headers, rawBody] = rawResponse.split('\r\n\r\n');
       expect(headers?.toLowerCase()).toContain('content-type: application/json');
       const expectedBody = JSON.stringify({ ok: false, error: 'request_timeout' });
-      expect(rawBody?.split('\r\n').slice(0, 3)).toEqual([
-        expectedBody.length.toString(16),
-        expectedBody,
-        '0',
-      ]);
+      expect(rawBody).toBe(expectedBody);
       expect(onSession).not.toHaveBeenCalled();
     } finally {
       socket.destroy();
@@ -826,6 +822,58 @@ describe('createLinearAgentServer', () => {
           'Content-Length: 1024\r\n',
       );
       expect(await response).toMatch(/^HTTP\/1\.1 408 /);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      socket.destroy();
+      await server.close();
+    }
+  });
+
+  it('accounts for slow headers when the body stalls before the shared acknowledgement deadline', async () => {
+    const onSession = vi.fn(() => ({ summary: 'unused' }));
+    const errors: unknown[] = [];
+    let now = Date.now();
+    const server = createLinearAgentServer({
+      secret: SECRET,
+      client: recordingClient(),
+      onSession,
+      onError: (error) => errors.push(error),
+      now: () => now,
+      host: '127.0.0.1',
+      port: 0,
+      ackTimeoutMs: 100,
+    });
+    const address = await server.listen();
+    const socket = createConnection({ host: '127.0.0.1', port: address.port });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('error', reject);
+      });
+      const response = new Promise<string>((resolve, reject) => {
+        let raw = '';
+        socket.on('data', (chunk: Buffer) => {
+          raw += chunk.toString('utf8');
+        });
+        socket.on('end', () => resolve(raw));
+        socket.once('error', reject);
+        socket.setTimeout(1_000, () => {
+          reject(new Error('Timed out waiting for the aggregate body timeout.'));
+        });
+      });
+      socket.write(
+        'POST /webhook HTTP/1.1\r\n' +
+          `Host: 127.0.0.1:${address.port}\r\n` +
+          'Content-Type: application/json\r\n',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      now += 50;
+      socket.write('Content-Length: 1024\r\n\r\n{');
+      const rawResponse = await response;
+      expect(rawResponse).toMatch(/^HTTP\/1\.1 408 /);
+      expect(rawResponse.toLowerCase()).toContain('content-type: application/json');
+      expect(rawResponse.split('\r\n\r\n')[1]).toBe(JSON.stringify({ ok: false, error: 'request_timeout' }));
+      expect(String(errors[0])).toContain('Webhook request body timed out after 50 ms.');
       expect(onSession).not.toHaveBeenCalled();
     } finally {
       socket.destroy();

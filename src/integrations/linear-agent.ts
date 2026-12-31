@@ -25,6 +25,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 
 export * from './linear-oauth.js';
 
@@ -589,17 +590,23 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
     throw new Error('ackTimeoutMs must be a positive integer.');
   }
 
+  const clock = options.now ?? Date.now;
+  // Observe the first network byte before Node's HTTP parser. This covers slow headers,
+  // bodies and keep-alive requests with one common acknowledgement/activity origin.
+  const firstByteReceivedAt = new WeakMap<Socket, number>();
+  const timeoutBody = JSON.stringify({ ok: false, error: 'request_timeout' });
   const server = createServer(
     {
-      // Node checks native header timeouts on a coarse interval, not on the deadline itself.
-      // Keep its worst-case overshoot within the acknowledgement budget's headroom.
+      // Include the socket checker overshoot in the 5s acknowledgement headroom.
       connectionsCheckingInterval: Math.min(ackTimeoutMs, 250),
     },
     (request: IncomingMessage, response: ServerResponse) => {
-      const receivedAt = Date.now();
+      const receivedAt = firstByteReceivedAt.get(request.socket) ?? clock();
+      firstByteReceivedAt.delete(request.socket);
+      const remainingAckMs = Math.max(1, ackTimeoutMs - Math.max(0, clock() - receivedAt));
       void (async () => {
         try {
-          const rawBody = await readRawBody(request, ackTimeoutMs);
+          const rawBody = await readRawBody(request, remainingAckMs);
           const outcome = handler({ headers: request.headers, rawBody, receivedAt });
           response.writeHead(outcome.status, { 'content-type': 'application/json' });
           response.end(JSON.stringify(outcome.body));
@@ -614,17 +621,41 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
             const timedOut = error instanceof LinearWebhookRequestTimeout;
             response.writeHead(timedOut ? 408 : 400, {
               'content-type': 'application/json',
-              ...(timedOut ? { connection: 'close' } : {}),
+              ...(timedOut
+                ? { connection: 'close', 'content-length': Buffer.byteLength(timeoutBody) }
+                : {}),
             });
-            response.end(JSON.stringify({ ok: false, error: timedOut ? 'request_timeout' : message }));
+            response.end(timedOut ? timeoutBody : JSON.stringify({ ok: false, error: message }));
           }
           options.onError?.(error);
         }
       })();
     },
   );
-  server.requestTimeout = 0; // The per-body timer above returns a JSON 408 without this racing it.
+  server.requestTimeout = ackTimeoutMs;
   server.headersTimeout = Math.min(server.headersTimeout, ackTimeoutMs);
+  server.on('connection', (socket: Socket) => {
+    socket.prependListener('data', () => {
+      if (!firstByteReceivedAt.has(socket)) firstByteReceivedAt.set(socket, clock());
+    });
+  });
+  server.on('clientError', (error: NodeJS.ErrnoException, socket: Socket) => {
+    if (error.code !== 'ERR_HTTP_REQUEST_TIMEOUT') {
+      socket.destroy();
+      return;
+    }
+    // Node's aggregate request timer covers both headers and the body. Keep
+    // its response consistent with readRawBody's application-side deadline.
+    if (socket.writable) {
+      socket.end(
+        'HTTP/1.1 408 Request Timeout\r\n' +
+          'Content-Type: application/json\r\n' +
+          `Content-Length: ${Buffer.byteLength(timeoutBody)}\r\n` +
+          'Connection: close\r\n\r\n' +
+          timeoutBody,
+      );
+    }
+  });
 
   return {
     server,
