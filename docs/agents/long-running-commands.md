@@ -7,7 +7,9 @@ An explicit `timeoutMs` is honoured as given — it is not clamped down to the
 default. Commands that exceed the timeout are killed (SIGTERM → SIGKILL) and
 the result names the timeout (`(timeout after Nms)`). The agent loop's own
 tool timeout defaults to 600s and adds a 10s grace over an explicit tool
-`timeoutMs`.
+`timeoutMs`. A tool that declares no timeout of its own is cut off by the
+executor after a 120s default with the error
+`Tool "<name>" timed out after 120000ms.`.
 There is no built-in background-job queue or resume mechanism.
 
 ## Exit codes

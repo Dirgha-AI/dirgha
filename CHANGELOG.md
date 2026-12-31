@@ -455,6 +455,15 @@
   ("keeps a never-settling ancillary write within the two-second drain") now
   passes; the run-wall-clock, kernel and cli suites pass (474 tests).
 
+- **Per-tool timeout default of 120 s (D-03).** A tool that declares no
+  timeout of its own ran with no executor deadline, so one hung call (an
+  `npx` install, a stuck request) could stall the run. The executor now
+  falls back to `DEFAULT_TOOL_TIMEOUT_MS` (120 000 ms) when a tool sets
+  neither `timeoutMs` nor `resolveTimeoutMs`: the call is aborted and
+  returns the timeout error `Tool "<name>" timed out after 120000ms.`.
+  A tool's own `timeoutMs` still wins, and `timeoutMs: 0` still means no
+  limit. Test: `src/tools/__tests__/tool-timeout-default.test.ts`.
+
 - **REPL prompt after close no longer throws an unhandled rejection.**
   `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
   which skips `rl.prompt()` when the readline interface closed between the end
