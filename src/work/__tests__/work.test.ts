@@ -149,6 +149,7 @@ describe('linear work provider', () => {
 
   it('gets, creates, updates and comments through GraphQL', async () => {
     const queries: Array<{ query: string; variables: Record<string, unknown> }> = [];
+    let issue = LINEAR_ISSUE;
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
       queries.push(body);
@@ -175,19 +176,29 @@ describe('linear work provider', () => {
         );
       }
       if (body.query.includes('mutation IssueCreate')) {
-        return new Response(JSON.stringify({ data: { issueCreate: { success: true, issue: LINEAR_ISSUE } } }));
+        const input = body.variables.input as Record<string, unknown>;
+        issue = {
+          ...issue,
+          title: String(input.title),
+          description: String(input.description),
+          priority: Number(input.priority),
+        };
+        return new Response(JSON.stringify({ data: { issueCreate: { success: true, issue } } }));
       }
       if (body.query.includes('mutation IssueUpdate')) {
+        const input = body.variables.input as Record<string, unknown>;
+        if (input.stateId === 'state-review') issue = { ...issue, state: { name: 'In Review', type: 'started' } };
+        issue = { ...issue, description: String(input.description) };
         return new Response(
           JSON.stringify({
-            data: { issueUpdate: { success: true, issue: { ...LINEAR_ISSUE, state: { name: 'In Review', type: 'started' } } } },
+            data: { issueUpdate: { success: true, issue } },
           }),
         );
       }
       if (body.query.includes('mutation CommentCreate')) {
         return new Response(JSON.stringify({ data: { commentCreate: { success: true } } }));
       }
-      return new Response(JSON.stringify({ data: { issue: LINEAR_ISSUE } }));
+      return new Response(JSON.stringify({ data: { issue } }));
     }) as typeof fetch;
 
     const provider = createLinearProvider({ accessToken: 'oauth-token', fetchImpl });

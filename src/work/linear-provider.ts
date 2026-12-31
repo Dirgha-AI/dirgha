@@ -595,12 +595,6 @@ export function createLinearProvider(
         }
       }
       let items = nodes.map(toWorkItem);
-      if (listOptions.parent) {
-        items = items.filter(
-          (item) =>
-            item.parent && equalLinearIssueId(item.parent, listOptions.parent!),
-        );
-      }
       if (listOptions.status)
         items = items.filter((item) => item.status === listOptions.status);
       if (listOptions.limit !== undefined)
@@ -619,20 +613,17 @@ export function createLinearProvider(
       const parent = input.parent
         ? await resolveIssueRef(input.parent)
         : undefined;
-      const parentTeam = parent?.team?.key ?? parent?.team?.name ?? undefined;
-      const teamKey = input.team ?? parentTeam ?? options.defaultTeam;
+      const teamKey = input.team ?? parent?.team?.key ?? options.defaultTeam;
       if (!teamKey)
         throw new WorkItemError("Linear issue creation requires --team <key>.");
-      if (
-        parentTeam &&
-        input.team &&
-        parentTeam.toLowerCase() !== input.team.toLowerCase()
-      ) {
+      const teamId = parent?.team?.id && input.team === undefined
+        ? parent.team.id
+        : await resolveTeamId(teamKey);
+      if (parent?.team?.id && parent.team.id !== teamId) {
         throw new WorkItemError(
           "Linear sub-items must belong to the same team as their parent.",
         );
       }
-      const teamId = parent?.team?.id ?? (await resolveTeamId(teamKey));
       const inputFields: Record<string, unknown> = {
         teamId,
         title: input.title.trim(),

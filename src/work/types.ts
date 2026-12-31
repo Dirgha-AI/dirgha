@@ -63,6 +63,8 @@ export interface WorkItem {
   cycle?: string;
   /** Parent work item id for sub-items. */
   parent?: string;
+  /** Direct children, returned when the provider includes a hierarchy with `get()`. */
+  children?: WorkItem[];
   /** Directed relations (blocks / blocked_by / related / duplicate). */
   relations?: WorkRelation[];
   /** Optional estimate in points. */

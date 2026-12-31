@@ -396,6 +396,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const items = await provider.list({ status: filter.status, parent: filter.parent });
     return queryWorkItems(items, {
       ...filter,
+      // Linear resolves every accepted parent form (canonical id, bare key,
+      // UUID) to a native UUID; raw strings cannot safely filter this response.
+      parent: source === 'linear' ? undefined : filter.parent,
       ...(sort ? { sort: sort.field, order: sort.order } : {}),
       ...(limit !== undefined ? { limit } : {}),
     });
@@ -434,7 +437,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
     const item = await provider.get(id);
     const activity = provider.listActivity ? await provider.listActivity({ item: item.id }) : [];
-    const children = item.children ?? (await provider.list({ parent: item.id, limit: 250 }));
+    // Only providers with native sub-items can enumerate children. In
+    // particular, GitHub's issue list is not a child listing.
+    const children = item.children ?? (provider.source === 'local' || provider.source === 'linear'
+      ? await provider.list({ parent: item.id, limit: 250 })
+      : []);
     if (flags.json) stdout.write(`${JSON.stringify({ ...item, activity, children }, null, 2)}\n`);
     else stdout.write(workItemToMarkdown(item, { activity, children }));
     return 0;

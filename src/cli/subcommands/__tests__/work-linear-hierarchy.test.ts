@@ -1,7 +1,7 @@
 /** Licensed under the Apache License, Version 2.0. */
 import { describe, expect, it, vi } from 'vitest';
 import { createLinearProvider, type LinearIssueNode } from '../../../work/linear-provider.js';
-import type { WorkItem } from '../../../work/index.js';
+import type { WorkItem, WorkItemProvider } from '../../../work/index.js';
 import { createWorkSubcommand } from '../work.js';
 
 interface Request { query: string; variables: Record<string, unknown>; }
@@ -69,7 +69,16 @@ describe('Linear work-item CLI hierarchy', () => {
         const item = find(String(request.variables.id))!;
         if (input.parentId === null) item.parent = null;
         else if (input.parentId) item.parent = { id: String(input.parentId), identifier: find(String(input.parentId))!.identifier, team };
+        if (input.teamId !== undefined) item.team = null;
+        if (input.stateId) item.state = { id: String(input.stateId), name: 'Done', type: 'completed' };
         if (input.title !== undefined) item.title = String(input.title);
+        if (input.description !== undefined) item.description = String(input.description);
+        if (input.priority !== undefined) item.priority = Number(input.priority);
+        if ('estimate' in input) item.estimate = input.estimate as number | undefined;
+        if (input.assigneeId !== undefined) item.assignee = { id: String(input.assigneeId), name: 'Salik' };
+        if (input.projectId !== undefined) item.project = { id: String(input.projectId), name: 'Parser' };
+        if (input.labelIds) item.labels = { nodes: (input.labelIds as string[]).map((id) => ({ id, name: 'bug' })) };
+        if (input.cycleId) item.cycle = { id: String(input.cycleId), name: 'Sprint 1', number: 1 };
         result = { issueUpdate: { success: true, issue: item } };
       } else if (request.query.includes('query WorkflowTeam')) {
         result = { issue: { team } };
@@ -79,6 +88,8 @@ describe('Linear work-item CLI hierarchy', () => {
         result = { team: { labels: { nodes: [{ id: 'label-bug', name: 'bug' }, { id: 'label-feature', name: 'feature' }] } } };
       } else if (request.query.includes('query TeamCycles')) {
         result = { team: { cycles: { nodes: [{ id: 'cycle-1', name: 'Sprint 1', number: 1 }] } } };
+      } else if (request.query.includes('query Teams')) {
+        result = { teams: { nodes: [...new Set([...issues.values()].map((item) => item.team).filter(Boolean))] } };
       } else if (request.query.includes('query Users')) result = { users: { nodes: [{ id: 'user-1', name: 'Salik' }] } };
       else if (request.query.includes('query Projects')) result = { projects: { nodes: [{ id: 'project-1', name: 'Parser' }] } };
       else result = { issue: read(String(request.variables.id)) };
@@ -90,8 +101,14 @@ describe('Linear work-item CLI hierarchy', () => {
       if (!providers.has(key)) providers.set(key, createLinearProvider({ apiKey: 'test', ...linear, fetchImpl }));
       return providers.get(key)!;
     } });
-    const created = await run(cmd, ['new', '--provider', 'linear', '--team', 'ENG', '--parent', 'linear:ENG-1', '--title', 'Child', '--priority', '2', '--estimate', '5', '--label', 'BUG', '--cycle', '1', '--assignee', 'Salik', '--project', 'Parser', '--status', 'in_review', '--json']);
+    const newArgs = ['new', '--provider', 'linear', '--team', 'Engineering', '--parent', 'linear:ENG-1', '--title', 'Child', '--priority', '2', '--estimate', '5', '--label', 'BUG', '--cycle', '1', '--assignee', 'Salik', '--project', 'Parser', '--status', 'in_review', '--json'];
+    const created = await run(cmd, newArgs);
     expect(created.code).toBe(0); expect(created.error).toBe('');
+    const aliasCreated = await run(cmd, newArgs.slice(5).concat('--description', 'inherited team'));
+    // Omitting --team inherits the parent's native team id without resolving an alias.
+    expect(aliasCreated.error).toBe('');
+    expect(aliasCreated.code).toBe(0);
+
     expect((created.json as WorkItem).id).toBe('linear:ENG-3');
     expect(created.json).toMatchObject({
       parent: 'linear:ENG-1', priority: 2, estimate: 5, status: 'in_review',
@@ -101,12 +118,36 @@ describe('Linear work-item CLI hierarchy', () => {
     expect(show.code).toBe(0); expect((show.json as WorkItem).children?.map((entry) => entry.id)).toEqual(['linear:ENG-3']);
     const list = await run(cmd, ['list', '--provider', 'linear', '--parent', 'linear:ENG-1', '--json']);
     expect(list.code).toBe(0); expect((list.json as { items: WorkItem[] }).items.map((entry) => entry.id)).toEqual(['linear:ENG-3']);
-    expect(requests.some((request) => request.variables.filter !== undefined && JSON.stringify(request.variables.filter).includes(parentId))).toBe(true);
+    for (const parent of ['ENG-1', parentId]) {
+      const byParent = await run(cmd, ['list', '--provider', 'linear', '--parent', parent, '--json']);
+      expect(byParent.code).toBe(0);
+      expect((byParent.json as { items: WorkItem[] }).items.map((entry) => entry.id)).toEqual(['linear:ENG-3']);
+    }
     expect((await run(cmd, ['update', 'linear:ENG-3', '--parent', 'linear:ENG-2', '--json'])).code).toBe(0);
     expect(issues.get('ENG-3')?.parent?.id).toBe(otherId);
     expect((await run(cmd, ['update', 'linear:ENG-3', '--parent', 'linear:ENG-3', '--json'])).code).toBe(1);
     expect(issues.get('ENG-3')?.parent?.id).toBe(otherId);
     expect((await run(cmd, ['update', 'linear:ENG-3', '--parent', 'none', '--json'])).code).toBe(0);
     expect(issues.get('ENG-3')?.parent).toBeNull();
+    expect((await run(cmd, ['update', 'linear:ENG-3', '--team', 'eng', '--json'])).code).toBe(0);
+    expect(requests.some((request) => request.variables.filter !== undefined && JSON.stringify(request.variables.filter).includes(parentId))).toBe(true);
+  });
+
+  it('does not list unrelated GitHub issues as children', async () => {
+    const item: WorkItem = {
+      source: 'github', id: 'github:org/repo#14', externalId: 'org/repo#14', repo: 'org/repo', number: 14,
+      title: 'Issue', description: '', status: 'planned', priority: 0, labels: [], acceptance: [],
+    };
+    let lists = 0;
+    const provider: WorkItemProvider = {
+      source: 'github', get: async () => item,
+      list: async () => { lists += 1; return [{ ...item, number: 99, id: 'github:org/repo#99' }]; },
+      create: async () => item, update: async () => item, comment: async () => {},
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => provider });
+    const shown = await run(cmd, ['show', 'org/repo#14', '--json']);
+    expect(shown.code).toBe(0);
+    expect((shown.json as WorkItem).children).toEqual([]);
+    expect(lists).toBe(0);
   });
 });

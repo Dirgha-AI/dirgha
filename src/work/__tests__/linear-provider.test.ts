@@ -287,9 +287,12 @@ describe("Linear work item fields and hierarchy", () => {
 
   it("updates fields, reparents by UUID and clears optional fields without a fake no-op mutation", async () => {
     const updates: Record<string, unknown>[] = [];
+    let current = child();
     const { fetchImpl, requests } = await fakeLinear((request) => {
       if (request.query.includes("IssueTeam"))
-        return { issue: { team: { id: "team-eng" } } };
+        return { issue: { team: current.team ?? { id: "team-eng" } } };
+      if (request.query.includes("query Teams"))
+        return { teams: { nodes: [parent().team!] } };
       if (request.query.includes("query Projects"))
         return {
           projects: { nodes: [{ id: "project-parser", name: "Parser" }] },
@@ -299,16 +302,20 @@ describe("Linear work item fields and hierarchy", () => {
           team: { labels: { nodes: [{ id: "label-bug", name: "bug" }] } },
         };
       }
+      if (request.query.includes("query TeamCycles"))
+        return { team: { cycles: { nodes: [] } } };
       if (request.query.includes("mutation IssueUpdate")) {
-        updates.push(request.variables.input as Record<string, unknown>);
+        const input = request.variables.input as Record<string, unknown>;
+        updates.push(input);
+        if (input.parentId === null) current = { ...current, parent: null };
+        if (input.parentId) current = { ...current, parent: parent() };
+        if (input.teamId) current = { ...current, team: null };
+        if (input.stateId) current = { ...current, state: { id: input.stateId as string, name: "Done", type: "completed" } };
         return mutation(request, "issueUpdate");
       }
-      return {
-        issue:
-          request.variables.id === "ENG-1"
-            ? { ...parent(), children: { nodes: [] } }
-            : child(),
-      };
+      if (request.query.includes("query WorkItemRef"))
+        return { issue: request.variables.id === "ENG-2" ? current : parent() };
+      return { issue: current };
     });
     const provider = createLinearProvider({ apiKey: "test", fetchImpl });
     const updated = await provider.update("ENG-2", {
@@ -345,9 +352,11 @@ describe("Linear work item fields and hierarchy", () => {
   });
 
   it("validates hierarchy and lookup errors before creating or updating an issue", async () => {
-    const { fetchImpl, requests } = await fakeLinear(() => ({
-      issue: { ...parent(), children: { nodes: [] } },
-    }));
+    const { fetchImpl, requests } = await fakeLinear((request) => {
+      if (request.query.includes("query Teams"))
+        return { teams: { nodes: [parent().team!, { id: "team-design", key: "DESIGN", name: "Design" }] } };
+      return { issue: { ...parent(), children: { nodes: [] } } };
+    });
     const provider = createLinearProvider({ apiKey: "test", fetchImpl });
 
     await expect(
