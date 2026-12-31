@@ -94,10 +94,13 @@ export async function loadSkills(opts: LoadSkillsOptions = {}): Promise<Skill[]>
     COMPAT_SKILL_ROOTS.map(root => discover(join(cwd, root), 'project')),
   )).flat();
   const userSkills = await discover(join(home, '.dirgha', 'skills'), 'user');
+  const userCompatSkills = (await Promise.all(
+    COMPAT_SKILL_ROOTS.map(root => discover(join(home, root), 'user')),
+  )).flat();
   const packageSkills = (await Promise.all(packageRoots.map(root => discover(root, 'package')))).flat();
 
   const byName = new Map<string, Skill>();
-  for (const skill of [...builtinSkills, ...packageSkills, ...userSkills, ...compatSkills, ...projectSkills]) {
+  for (const skill of [...builtinSkills, ...packageSkills, ...userCompatSkills, ...userSkills, ...compatSkills, ...projectSkills]) {
     byName.set(skill.meta.name, skill);
   }
   return [...byName.values()];

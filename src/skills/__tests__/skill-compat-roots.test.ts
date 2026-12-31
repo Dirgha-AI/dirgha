@@ -53,4 +53,16 @@ describe("skill compatibility roots", () => {
     expect(hit?.meta.description).toBe("dirgha root");
     expect(skills.filter((skill) => skill.meta.name === "team-conventions")).toHaveLength(1);
   });
+
+  it("loads user skills from ~/.agents/skills and ~/.claude/skills", async () => {
+    const cwd = await sandbox();
+    await seedSkill(cwd, "home/.agents/skills", "user-agents", "from home .agents/skills");
+    await seedSkill(cwd, "home/.claude/skills", "user-claude", "from home .claude/skills");
+
+    const skills = await loadSkills({ cwd, userHome: join(cwd, "home"), includeBuiltin: false });
+    const byName = new Map(skills.map((skill) => [skill.meta.name, skill]));
+
+    expect(byName.get("user-agents")?.source).toBe("user");
+    expect(byName.get("user-claude")?.source).toBe("user");
+  });
 });
