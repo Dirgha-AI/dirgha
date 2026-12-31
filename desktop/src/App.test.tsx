@@ -2047,7 +2047,7 @@ describe("desktop command center", () => {
     }));
     const { unmount } = render(<App runtime={runtime} />);
 
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
     expect(screen.getByText("0 of 3")).toBeTruthy();
     // The checklist is not a modal: the launchpad behind it stays in the DOM.
     expect(
@@ -2057,7 +2057,7 @@ describe("desktop command center", () => {
     ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Configure provider: Connect a model provider",
+        name: "Set up a model: Choose a model",
       }),
     );
     const dialog = await screen.findByRole(
@@ -2074,7 +2074,7 @@ describe("desktop command center", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
     expect(
       JSON.parse(
@@ -2085,7 +2085,7 @@ describe("desktop command center", () => {
 
     render(<App runtime={runtime} />);
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
   });
 
@@ -2116,13 +2116,13 @@ describe("desktop command center", () => {
       ).toEqual(["provider-key", "workspace", "first-message"]),
     );
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
     unmount();
 
     render(<App runtime={runtime} />);
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
   });
 
@@ -2140,7 +2140,7 @@ describe("desktop command center", () => {
     }));
     render(<App runtime={runtime} />);
 
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
     expect(screen.getByText("0 of 3")).toBeTruthy();
     expect(
       await screen.findByRole("heading", {
@@ -4218,7 +4218,7 @@ describe("desktop command center", () => {
     ).toBeTruthy();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Session model/ }),
+      await screen.findByRole("button", { name: /^Model for this chat/ }),
     );
     fireEvent.change(await screen.findByLabelText("Connection"), {
       target: { value: "ollama" },
@@ -4342,7 +4342,7 @@ describe("desktop command center", () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
-    const model = await screen.findByRole("button", { name: /^Session model/ });
+    const model = await screen.findByRole("button", { name: /^Model for this chat/ });
     const permissions = screen.getByRole("combobox", {
       name: "New submissions access",
     });
@@ -4356,7 +4356,7 @@ describe("desktop command center", () => {
     fireEvent.click(highEffort);
     expect(highEffort.getAttribute("aria-checked")).toBe("true");
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Context window cap" }),
+      screen.getByRole("combobox", { name: "Context limit" }),
       { target: { value: "64000" } },
     );
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -4714,7 +4714,7 @@ describe("a Session whose file can't be read", () => {
     expect(screen.queryByText("Start with a task.")).toBeNull();
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /^Session model/ }).textContent,
+        screen.getByRole("button", { name: /^Model for this chat/ }).textContent,
       ).toContain("gpt-5"),
     );
     expect(

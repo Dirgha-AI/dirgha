@@ -79,7 +79,7 @@ export function OnboardingLaunchpad({
         {hasConfiguredModel
           ? t(
               "app.start.body",
-              "Continue the same Sessions from Dirgha CLI, with tools, approvals, changes, and tests kept in one local workspace.",
+              "Continue the same chats from the Dirgha CLI, with tools, approvals, changes, and tests kept in one local workspace.",
             )
           : t(
               "app.start.connectModelBody",

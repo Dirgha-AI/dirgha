@@ -23,9 +23,9 @@ export interface OnboardingStepDefinition {
 export const ONBOARDING_STEPS: readonly OnboardingStepDefinition[] = [
   {
     id: "provider-key",
-    title: "Connect a model provider",
-    body: "Add an API key, or point Dirgha at a local model server.",
-    action: "Configure provider",
+    title: "Choose a model",
+    body: "Add an API key, or use a model running on this computer.",
+    action: "Set up a model",
   },
   {
     id: "workspace",
@@ -36,7 +36,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDefinition[] = [
   {
     id: "first-message",
     title: "Send your first message",
-    body: "Ask for something small and watch the Turn run.",
+    body: "Ask for something small and watch the reply.",
     action: "Write a message",
   },
 ] as const;
