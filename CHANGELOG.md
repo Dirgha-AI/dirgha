@@ -72,6 +72,9 @@
 - **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
   first run writes that model to `~/.dirgha/config.json` and launches
   straight into the prompt instead of waiting for a wizard choice.
+- **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
+  `task_list`, `task_delete` and `task_summary` are registered in the CLI's
+  built-in tool set so the agent can keep a live task list.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration

@@ -45,6 +45,14 @@ export { hostExecTool } from "./host-exec.js";
 export { createCronTool } from "./cron.js";
 export { createCheckpointTool } from "./checkpoint.js";
 export { createTaskTool } from "./task.js";
+import {
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
+} from "./task-manager.js";
+
 export {
   taskCreateTool,
   taskUpdateTool,
@@ -105,6 +113,11 @@ export const builtInTools: Tool[] = [
   videoGenerateTool,
   audioGenerateTool,
   speechToTextTool,
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
 ];
 
 export {
