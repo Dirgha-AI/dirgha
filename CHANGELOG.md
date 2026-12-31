@@ -246,6 +246,8 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **Native PR reviews and approvals (`dirgha pr review --inline`, `--approve`, and `--request-changes`).**
+  Atomically submits anchored RIGHT/LEFT comments and an optional decision, with immutable base/head provenance checked against the remote PR, declared agent attribution, optional signed receipts, and no-network dry runs. `dirgha pr merge` delegates to the existing head-matched, dry-run-by-default merge gate; outstanding change requests block even with zero required approvals. Docs: `docs/pr-stack-review.md`. Tests: `src/pr/__tests__/review-submit.test.ts`, `src/cli/subcommands/__tests__/pr-review-submit.test.ts` and merge-gate regressions.
 - **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
   Each checkpointed GPU attempt writes a hash-chained receipt naming its
   checkpoints and the pre-interrupt checkpoint it restored from; the verifier

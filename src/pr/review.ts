@@ -192,6 +192,7 @@ function buildSteps(files: DiffFile[]): ReviewStep[] {
       steps.push({
         index: steps.length + 1,
         file: file.path,
+        ...(file.oldPath !== file.newPath ? { oldFile: file.oldPath } : {}),
         hunk: hunk.index,
         header: hunk.header,
         newStart: hunk.newStart,
@@ -209,6 +210,8 @@ export interface BuildReviewArtifactOptions {
   diffText: string;
   base: string;
   head: string;
+  baseSha?: string;
+  headSha?: string;
   findings?: FindingInput[];
 }
 
@@ -232,6 +235,8 @@ export function buildReviewArtifact(options: BuildReviewArtifactOptions): Review
     version: 1,
     base: options.base,
     head: options.head,
+    ...(options.baseSha ? { baseSha: options.baseSha } : {}),
+    ...(options.headSha ? { headSha: options.headSha } : {}),
     diffSha256: createHash('sha256').update(options.diffText).digest('hex'),
     files: files.map((file) => ({ path: file.path, ...diffFileStats(file) })),
     steps,
@@ -297,10 +302,13 @@ export interface CollectReviewDiffOptions {
   head?: string;
 }
 
-/** Collect the three-dot PR diff (`base...head`) without colors. */
+/** Resolve both endpoints before collecting the three-dot PR diff, without colors. */
 export async function collectReviewDiff(options: CollectReviewDiffOptions): Promise<{
   base: string;
   head: string;
+  /** Immutable commits resolved before collecting the diff, for provenance. */
+  baseSha: string;
+  headSha: string;
   diffText: string;
 }> {
   const { gitRunner, cwd, base } = options;
@@ -311,9 +319,25 @@ export async function collectReviewDiff(options: CollectReviewDiffOptions): Prom
   if (!head) {
     throw new ReviewAnnotationError('Cannot review a detached HEAD; pass --head=<branch>.');
   }
+  const resolveCommit = async (ref: string, role: 'base' | 'head'): Promise<string> => {
+    const sha = assertOk(
+      await gitRunner('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { cwd }),
+      `git rev-parse ${ref}^{commit}`,
+    ).stdout.trim();
+    if (!/^[0-9a-f]{40}$/i.test(sha)) {
+      throw new ReviewAnnotationError(`Could not resolve review ${role} '${ref}' to a full commit SHA.`);
+    }
+    return sha;
+  };
+  const headSha = await resolveCommit(head, 'head');
+  const baseSha = await resolveCommit(base, 'base');
   const result = assertOk(
-    await gitRunner('git', ['diff', '--no-color', '--unified=3', `${base}...${head}`], { cwd }),
-    `git diff ${base}...${head}`,
+    await gitRunner(
+      'git',
+      ['diff', '--no-color', '--unified=3', '--end-of-options', `${baseSha}...${headSha}`],
+      { cwd },
+    ),
+    `git diff ${baseSha}...${headSha}`,
   );
-  return { base, head, diffText: result.stdout };
+  return { base, head, baseSha, headSha, diffText: result.stdout };
 }

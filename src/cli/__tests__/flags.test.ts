@@ -42,6 +42,13 @@ describe("parseFlags", () => {
     expect(unknown.unknownFlags).toEqual(["z"]);
   });
 
+  it("consumes a separated agent identity without treating it as a positional", () => {
+    const parsed = parseFlags(["review", "--as-agent", "dirgha-b5", "--dry-run"]);
+    expect(parsed.flags["as-agent"]).toBe("dirgha-b5");
+    expect(parsed.positionals).toEqual(["review"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
   it("value flag at end of argv degrades to boolean true", () => {
     const parsed = parseFlags(["--model"]);
     expect(parsed.flags.model).toBe(true);

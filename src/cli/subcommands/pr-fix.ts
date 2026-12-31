@@ -231,7 +231,11 @@ export function createPrFixSubcommand(deps: PrFixDeps = {}): Subcommand {
               model,
               provider,
             });
-            return reviewed.artifact;
+            return {
+              ...reviewed.artifact,
+              baseSha: collected.baseSha,
+              headSha: collected.headSha,
+            };
           },
           gitRunner: runner,
           cwd,

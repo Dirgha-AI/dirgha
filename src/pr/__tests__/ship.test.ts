@@ -17,6 +17,8 @@ const DIFF = [
 ].join('\n');
 
 const ok = (stdout = ''): CommandResult => ({ stdout, stderr: '', exitCode: 0 });
+const HEAD = 'a'.repeat(40);
+const BASE = 'c'.repeat(40);
 
 function fakeGit(overrides: { push?: CommandResult } = {}): { runner: CommandRunner; calls: string[][] } {
   const calls: string[][] = [];
@@ -24,6 +26,11 @@ function fakeGit(overrides: { push?: CommandResult } = {}): { runner: CommandRun
     calls.push(args);
     if (args[0] === 'branch' && args[1] === '--show-current') return ok('feat/x\n');
     if (args[0] === 'log') return ok('feat: change a\n');
+    if (args[0] === 'rev-parse') {
+      if (args[3] === 'feat/x^{commit}') return ok(`${HEAD}\n`);
+      if (args[3] === 'main^{commit}') return ok(`${BASE}\n`);
+      return ok();
+    }
     if (args[0] === 'diff' && args[1] === '--stat') return ok(' a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n');
     if (args[0] === 'diff') return ok(DIFF);
     if (args[0] === 'push') return overrides.push ?? ok();
@@ -82,6 +89,9 @@ describe('runShip', () => {
     expect(result.pullRequest.created).toBe(false);
     expect(result.review.files).toBe(1);
     expect(result.review.hunks).toBe(1);
+    expect(git.calls).toContainEqual(['rev-parse', '--verify', '--end-of-options', 'feat/x^{commit}']);
+    expect(git.calls).toContainEqual(['rev-parse', '--verify', '--end-of-options', 'main^{commit}']);
+    expect(git.calls.some((args) => args[0] === 'diff' && args.includes(`${BASE}...${HEAD}`))).toBe(true);
     expect(git.calls.some((args) => args[0] === 'push')).toBe(false);
     expect(gh.calls.some((args) => args[1] === 'create')).toBe(false);
     expect(gh.calls.some((args) => args[1] === 'comment')).toBe(false);
@@ -136,6 +146,7 @@ describe('runShip', () => {
     expect(result.pullRequest.existing).toBe(true);
     expect(result.pullRequest.number).toBe(12);
     expect(gh.calls.some((args) => args[1] === 'create')).toBe(false);
+    expect(gh.calls.some((args) => args[1] === 'review')).toBe(false);
     expect(result.steps.find((step) => step.id === 'post')!.detail).toContain('PR #12');
   });
 

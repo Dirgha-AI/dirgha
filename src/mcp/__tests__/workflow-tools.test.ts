@@ -451,7 +451,10 @@ describe("workflow MCP tools", () => {
       verdict: "allow",
       required_approvals: 1,
     });
-    expect(result.json.gates).toHaveLength(10);
+    expect(result.json.gates).toHaveLength(11);
+    expect(result.json.gates).toContainEqual(
+      expect.objectContaining({ id: "no_outstanding_change_requests", status: "pass" }),
+    );
     expect(calls.some((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "merge")).toBe(
       false,
     );

@@ -8,7 +8,10 @@
  *   dirgha pr review [--step] [--base=<branch>] [--head=<branch>]
  *                    [--diff=<file>] [--annotations=<file>]
  *                    [--out=<file>] [--md=<file>] [--json]
- *                    [--post] [--pr=<n>] [--dry-run]
+ *                    [--post] [--pr=<n>] [--dry-run] [--inline]
+ *                    [--approve | --request-changes] [--reviewer=<name>]
+ *                    [--as-agent=<name>] [--head-sha=<full reviewed SHA>]
+ *   dirgha pr merge ...  delegate to the deterministic merge check/apply gate
  *   dirgha pr from-issue <n> [--base=<branch>] [--branch=<name>]
  *                           [--issue-file=<file>] [--apply] [--json]
  *   dirgha pr open [--base=<branch>] [--head=<branch>] [--title=<t>]
@@ -40,13 +43,14 @@ import {
   type RoutingRule,
 } from '../../pr/routing.js';
 import { runPrReceipt } from './pr-receipt.js';
-import { execCommandRunner } from '../../git/runner.js';
+import { execCommandRunner, type CommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
 import { redactSecretsInText } from '../../security/builtin-secret-scanner.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
+  appendReviewAttribution,
   buildModelReviewPrompt,
   buildPrReviewReceiptPayload,
   buildReviewArtifact,
@@ -69,6 +73,12 @@ import {
   parsePullRequestRecords,
   parseUnifiedDiff,
   postPullRequestComment,
+  buildInlineReviewComments,
+  submitPullRequestReview,
+  type PostCommentResult,
+  type PrReviewer,
+  type GhRunner,
+  type ReviewSubmissionResult,
   renderReviewMarkdown,
   renderShipResult,
   importExternalFindings,
@@ -92,6 +102,7 @@ import {
 import { loadReviewCriteria, reviewClientFromEnv, runModelReview } from '../../pr/review-adapter.js';
 import { providerForRef, type WorkItem } from '../../work/index.js';
 import { prFixSubcommand } from './pr-fix.js';
+import { mergeSubcommand } from './merge.js';
 
 function printPrHelp(): void {
   stdout.write(`Usage: dirgha pr <command> [options]
@@ -110,28 +121,48 @@ Commands:
   train --plan=<file.json> [--json]
       Print a non-executing ordered merge-train plan (conflicts, checks and
       approval gaps block or order entries; nothing is merged).
-  review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
+  review [--step] [--base=<branch>] [--head=<ref>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
-         [--post] [--pr=<n>] [--dry-run]
+         [--post] [--pr=<n>] [--dry-run] [--inline]
+         [--approve | --request-changes] [--reviewer=<name>]
+         [--as-agent=<name>] [--head-sha=<full reviewed SHA>]
          [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
          [--security] [--security-external]
          [--import=<sarif|json>] [--triage=<F1=dismissed,F2=acknowledged>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
-      JSON + Markdown review artifact. --import merges external findings from
-      a SARIF 2.1.0 log or JSON list (attributed to the tool, filtered to
-      files the diff touches). --triage moves findings between open, resolved,
-      dismissed and acknowledged; only open high/critical findings block a
-      merge. --post posts the Markdown as a PR
-      comment (--pr=<n> or the current branch's PR); --dry-run prints the
-      command instead of posting. --model runs the model review adapter
-      (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
-      DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
-      the diff through the provider registry and adds its findings to the
-      artifact (source: model, never auto-applied); --bug-finder --dry-run
-      prints the prompt without calling the model. --security runs the
-      built-in secret scanner over every added line (source: security,
-      secrets redacted); --security-external also runs the local external
-      scanners and keeps findings on added diff lines.
+      JSON + Markdown review artifact with globally indexed review steps.
+      --import merges external findings from a SARIF 2.1.0 log or JSON list
+      (attributed to the tool, filtered to files the diff touches). --triage
+      moves findings between open, resolved, dismissed and acknowledged; only
+      open high/critical findings block a merge. --post defaults to the
+      original single PR comment (including --out findings, which cannot
+      become inline). --inline submits one native review and fails if any
+      finding is not on a hunk line. --approve or --request-changes submits
+      that formal review event; these options imply native review submission
+      and require --post. Live submission requires --head-sha=<full reviewed
+      commit SHA>. It resolves --base and --head (or the current branch) to
+      immutable commits before generating the diff, and refuses if the
+      reviewed endpoints do not match the PR's current remote base and head.
+      An arbitrary --diff file may be reviewed or formally dry-run but cannot
+      be submitted live because its commit provenance cannot be verified.
+      Inline comments are versioned PR code comments, not pre-existing
+      GitHub server comments. --dry-run does not call the forge.
+      --as-agent=<name> visibly attributes a CLI-authored review as an agent
+      (including each inline comment and a signed review receipt); the forge's
+      authenticated account remains unchanged. --reviewer=<name> identifies a
+      human review; models record model/provider attribution automatically.
+      --model runs the model review adapter (requires DIRGHA_REVIEW_BASE_URL or
+      OPENAI_BASE_URL and DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed
+      bug finder over the diff through the provider registry and adds findings
+      with source: model (never auto-applied); --bug-finder --dry-run prints
+      the prompt without calling the model. --security runs the built-in
+      secret scanner and redacts guided patches; --security-external also
+      runs local external scanners and keeps findings on added diff lines.
+  merge --pr=<n> --review=<file> [--reviewer=<name>] [--apply] [--json]
+      Alias for 'dirgha merge check', the deterministic merge gate. Dry-run by
+      default; --apply squash-merges only when every deterministic gate passes.
+      See 'dirgha merge --help' for independent-review, policy and receipt options.
+
   from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
                [--apply] [--json]
       Draft a branch name and PR title/body (with Closes #<n>) from an issue
@@ -285,26 +316,68 @@ async function runStack(
 export async function runReview(
   flags: Record<string, string | boolean>,
   cwd: string,
-  deps: { complete?: CompleteFn } = {},
+  deps: { complete?: CompleteFn; ghRunner?: GhRunner; gitRunner?: CommandRunner } = {},
 ): Promise<number> {
   try {
+    for (const flag of ['approve', 'request-changes', 'inline']) {
+      if (flags[flag] !== undefined && flags[flag] !== true) {
+        throw new Error(`--${flag} is a switch and takes no value.`);
+      }
+    }
+    if (flags['as-agent'] !== undefined &&
+      (typeof flags['as-agent'] !== 'string' || flags['as-agent'] === 'true' ||
+        !flags['as-agent'].trim() || /[\r\n]/.test(flags['as-agent']))) {
+      throw new Error('--as-agent requires a non-empty, single-line <name>.');
+    }
+    if (flags.reviewer !== undefined &&
+      (typeof flags.reviewer !== 'string' || !flags.reviewer.trim() || /[\r\n]/.test(flags.reviewer))) {
+      throw new Error('--reviewer requires a non-empty, single-line <name>.');
+    }
+    if (flags.approve === true && flags['request-changes'] === true) {
+      throw new Error('--approve and --request-changes are mutually exclusive.');
+    }
+    if ((flags.approve === true || flags['request-changes'] === true || flags.inline === true) && flags.post !== true) {
+      throw new Error('--inline, --approve and --request-changes require --post.');
+    }
+    const formalReview = flags.inline === true || flags.approve === true || flags['request-changes'] === true;
+    if (formalReview && flags['dry-run'] !== true && !/^[0-9a-f]{40}$/i.test(String(flags['head-sha'] ?? ''))) {
+      throw new Error('Live inline/formal review submission requires --head-sha=<full reviewed commit SHA>.');
+    }
+    if (formalReview && flags['dry-run'] !== true && flags.diff !== undefined) {
+      throw new Error(
+        'Live formal reviews require a Git-collected diff with verified base/head provenance; --diff is supported for offline review and --dry-run.',
+      );
+    }
+    const ghRunner = deps.ghRunner ?? defaultGhRunner;
     const base = typeof flags.base === 'string' ? flags.base : 'main';
     const headFlag = typeof flags.head === 'string' ? flags.head : undefined;
 
     let diffText: string;
     let head: string;
+    let reviewedBaseSha: string | undefined;
+    let reviewedHeadSha: string | undefined;
     if (typeof flags.diff === 'string') {
       diffText = await readFile(flags.diff, 'utf8');
       head = headFlag ?? 'worktree';
     } else {
       const collected = await collectReviewDiff({
-        gitRunner: execCommandRunner,
+        gitRunner: deps.gitRunner ?? execCommandRunner,
         cwd,
         base,
         head: headFlag,
       });
       diffText = collected.diffText;
       head = collected.head;
+      reviewedBaseSha = collected.baseSha;
+      reviewedHeadSha = collected.headSha;
+    }
+    if (
+      formalReview && flags['dry-run'] !== true &&
+      reviewedHeadSha?.toLowerCase() !== String(flags['head-sha']).toLowerCase()
+    ) {
+      throw new Error(
+        'The Git head used to generate the diff does not match --head-sha; generate the review from the exact reviewed commit.',
+      );
     }
 
     const annotations = await readAnnotations(flags);
@@ -490,7 +563,7 @@ export async function runReview(
     }
     const modelName = typeof flags.model === 'string' ? flags.model : undefined;
     let artifact;
-    let reviewer: { kind: 'human' | 'model' | 'agent'; name: string; model?: string; provider?: string };
+    let reviewer: PrReviewer;
     if (modelName) {
       const configured = reviewClientFromEnv(process.env, { model: modelName });
       if (!configured) {
@@ -510,12 +583,34 @@ export async function runReview(
       });
       artifact =
         annotations.length > 0
-          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
-          : reviewed.artifact;
+          ? buildReviewArtifact({
+              diffText,
+              base,
+              head,
+              ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+              ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+              findings: [...annotations, ...reviewed.findings],
+            })
+          : {
+              ...reviewed.artifact,
+              ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+              ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+            };
       reviewer = reviewed.reviewer;
     } else {
-      artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+      artifact = buildReviewArtifact({
+        diffText,
+        base,
+        head,
+        ...(reviewedBaseSha ? { baseSha: reviewedBaseSha } : {}),
+        ...(reviewedHeadSha ? { headSha: reviewedHeadSha } : {}),
+        findings: annotations,
+      });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
+    }
+    if (typeof flags['as-agent'] === 'string') {
+      if (flags.reviewer !== undefined) throw new Error('Use --as-agent=<name> or --reviewer=<name>, not both.');
+      reviewer = { ...reviewer, kind: 'agent', name: flags['as-agent'] };
     }
     if (typeof flags.triage === 'string') {
       const transitions: FindingTriageTransition[] = parseTriageSpec(flags.triage);
@@ -545,7 +640,8 @@ export async function runReview(
             }
           : undefined,
         repo: typeof flags.repo === 'string' ? flags.repo : undefined,
-        headSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+        baseSha: reviewedBaseSha,
+        headSha: reviewedHeadSha ?? (typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined),
         reviewer,
         costUsd: typeof flags['cost-usd'] === 'string' ? Number(flags['cost-usd']) : undefined,
       });
@@ -553,18 +649,37 @@ export async function runReview(
       await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
     }
     const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
-    const markdown = renderReviewMarkdown(artifact);
+    const markdown = formalReview || typeof flags['as-agent'] === 'string'
+      ? appendReviewAttribution(renderReviewMarkdown(artifact), reviewer)
+      : renderReviewMarkdown(artifact);
 
-    let postResult:
-      | { posted: boolean; dryRun: boolean; pr: number; command: string[]; detail?: string }
-      | undefined;
+    let postResult: PostCommentResult | ReviewSubmissionResult | undefined;
     if (flags.post === true) {
       const explicitPr = typeof flags.pr === 'string' ? Number(flags.pr) : undefined;
       if (explicitPr !== undefined && (!Number.isInteger(explicitPr) || explicitPr < 1)) {
         throw new Error('--pr must be a positive integer.');
       }
       const dryRun = flags['dry-run'] === true;
-      if (dryRun && explicitPr === undefined) {
+      if (formalReview) {
+        const pr = explicitPr ?? (dryRun ? 0 : await resolvePullRequestNumber(ghRunner, cwd));
+        const event = flags.approve === true
+          ? 'APPROVE'
+          : flags['request-changes'] === true
+            ? 'REQUEST_CHANGES'
+            : 'COMMENT';
+        postResult = await submitPullRequestReview(ghRunner, cwd, {
+          pr,
+          body: markdown,
+          event,
+          comments: flags.inline === true ? buildInlineReviewComments(artifact, reviewer) : [],
+          expectedBaseRef: base,
+          expectedBaseSha: reviewedBaseSha,
+          expectedHeadSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+          reviewer,
+          ...(typeof flags.repo === 'string' ? { repo: flags.repo } : {}),
+          dryRun,
+        });
+      } else if (dryRun && explicitPr === undefined) {
         postResult = {
           posted: false,
           dryRun: true,
@@ -573,8 +688,8 @@ export async function runReview(
           detail: 'pass --pr=<n> to resolve the number',
         };
       } else {
-        const pr = await resolvePullRequestNumber(defaultGhRunner, cwd, explicitPr);
-        postResult = await postPullRequestComment(defaultGhRunner, cwd, {
+        const pr = await resolvePullRequestNumber(ghRunner, cwd, explicitPr);
+        postResult = await postPullRequestComment(ghRunner, cwd, {
           pr,
           body: markdown,
           dryRun,
@@ -609,7 +724,13 @@ export async function runReview(
       stdout.write(markdown);
     }
     if (postResult) {
-      if (postResult.posted) {
+      if ('submitted' in postResult) {
+        stderr.write(
+          postResult.submitted
+            ? `Submitted ${postResult.event} review to PR #${postResult.pr} on ${postResult.headSha} with ${postResult.inlineComments} inline comment(s).\n`
+            : `Dry run: would submit ${postResult.event} review to PR #${postResult.pr || '<current>'} with ${postResult.inlineComments} inline comment(s); gh ${postResult.command.join(' ')}. No forge calls were made.\n`,
+        );
+      } else if (postResult.posted) {
         stderr.write(
           `Posted review comment to PR #${postResult.pr}${postResult.detail ? `: ${postResult.detail}` : ''}\n`,
         );
@@ -776,6 +897,8 @@ async function runAutofix(
         diffText: collected.diffText,
         base,
         head: collected.head,
+        baseSha: collected.baseSha,
+        headSha: collected.headSha,
         findings: await readAnnotations(flags),
       });
     } else {
@@ -1001,38 +1124,54 @@ async function runTrain(
   return 0;
 }
 
-export const prSubcommand: Subcommand = {
-  name: 'pr',
-  description: 'Stacked pull requests, guided diff review, bounded autofix and ship',
-  async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
-    const { flags, positionals } = parseFlags(argv);
-    const cwd = ctx?.cwd ?? process.cwd();
-    if (flags.help === true || flags.h === true) {
-      printPrHelp();
-      return 0;
-    }
-    if (positionals.length === 0) {
-      printPrHelp();
+export interface PrCliDeps {
+  reviewGhRunner?: GhRunner;
+  reviewGitRunner?: CommandRunner;
+  merge?: Subcommand;
+}
+
+export function createPrSubcommand(deps: PrCliDeps = {}): Subcommand {
+  const merge = deps.merge ?? mergeSubcommand;
+  return {
+    name: 'pr',
+    description: 'Stacked pull requests, guided diff review, bounded autofix and ship',
+    async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+      const { flags, positionals } = parseFlags(argv);
+      const cwd = ctx?.cwd ?? process.cwd();
+      if ((flags.help === true || flags.h === true) && positionals[0] !== 'merge') {
+        printPrHelp();
+        return 0;
+      }
+      if (positionals.length === 0) {
+        printPrHelp();
+        return 1;
+      }
+      const sub = positionals[0];
+      if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
+      if (sub === 'route') return runRoute(flags, cwd);
+      if (sub === 'train') return runTrain(flags, cwd);
+      if (sub === 'review') return runReview(flags, cwd, { ghRunner: deps.reviewGhRunner, gitRunner: deps.reviewGitRunner });
+      if (sub === 'merge') {
+        const mergeIndex = argv.indexOf('merge');
+        const args = mergeIndex >= 0 ? argv.slice(mergeIndex + 1) : [];
+        return merge.run(args[0] === 'check' ? args : ['check', ...args], ctx);
+      }
+      if (sub === 'from-issue') return runFromIssue(flags, positionals.slice(1), cwd);
+      if (sub === 'open') return runOpen(flags, cwd);
+      if (sub === 'autofix') return runAutofix(flags, cwd);
+      if (sub === 'ship') return runShipCli(flags, cwd);
+      if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
+      if (sub === 'fix') {
+        const fixIndex = argv.indexOf('fix');
+        return prFixSubcommand.run(
+          fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
+          ctx,
+        );
+      }
+      stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
       return 1;
-    }
-    const sub = positionals[0];
-    if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
-    if (sub === 'route') return runRoute(flags, cwd);
-    if (sub === 'train') return runTrain(flags, cwd);
-    if (sub === 'review') return runReview(flags, cwd);
-    if (sub === 'from-issue') return runFromIssue(flags, positionals.slice(1), cwd);
-    if (sub === 'open') return runOpen(flags, cwd);
-    if (sub === 'autofix') return runAutofix(flags, cwd);
-    if (sub === 'ship') return runShipCli(flags, cwd);
-    if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
-    if (sub === 'fix') {
-      const fixIndex = argv.indexOf('fix');
-      return prFixSubcommand.run(
-        fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
-        ctx,
-      );
-    }
-    stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
-    return 1;
-  },
-};
+    },
+  };
+}
+
+export const prSubcommand: Subcommand = createPrSubcommand();
