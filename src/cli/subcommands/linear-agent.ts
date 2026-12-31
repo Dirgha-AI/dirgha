@@ -22,7 +22,7 @@
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
  * Agent Activity (`thought`, `response` or `error`) and sets the session's
- * `externalUrls` when the handler returns a pull request URL. `--dry-run`
+ * `externalUrls` when the handler returns one or more pull request URLs. `--dry-run`
  * records activities locally instead of calling Linear. `verify` checks a
  * captured webhook payload offline. `auth` prints the `actor=app` authorize
  * URL, scopes, state and app manifest without network access, or exchanges an
@@ -88,8 +88,8 @@ Options for serve:
                            DIRGHA_LINEAR_SESSION_ID, DIRGHA_LINEAR_ACTION,
                            DIRGHA_LINEAR_ISSUE_ID, DIRGHA_LINEAR_ISSUE_IDENTIFIER,
                            DIRGHA_LINEAR_ISSUE_TITLE and DIRGHA_LINEAR_PROMPT.
-                           Its stdout becomes the response activity; a GitHub
-                           pull request URL in stdout is attached to the session.
+                           Its stdout becomes the response activity; GitHub
+                           pull request URLs in stdout are attached to the session.
                            Linear credentials and the webhook secret are removed
                            from the child environment.
   --dry-run                Record activities locally instead of calling Linear.
@@ -280,11 +280,13 @@ export function createShellSessionHandler(
       else context.signal?.addEventListener('abort', abort, { once: true });
     });
     const text = String(out).trim();
-    const prMatch = text.match(/https:\/\/github\.com\/[^\s)]+\/pull\/\d+/);
+    const prMatches = text.match(/https:\/\/github\.com\/[^\s)]+\/pull\/\d+/g) ?? [];
+    const prUrls = [...new Set(prMatches)].map((url) => ({ label: 'Pull request', url }));
     const label = context.issue?.identifier ?? context.sessionId;
     return {
       summary: text || `Dirgha finished ${label}.`,
-      ...(prMatch ? { prUrl: prMatch[0] } : {}),
+      ...(prUrls[0] ? { prUrl: prUrls[0].url } : {}),
+      ...(prUrls.length > 0 ? { externalUrls: prUrls } : {}),
     };
   };
 }
