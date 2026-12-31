@@ -541,6 +541,12 @@
   `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
   `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
   rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
+- **Desktop Send is disabled with a reason when no provider is usable.**
+  The composer gate in `desktop/src/App.tsx` now requires a usable provider
+  (`hasUsableProvider`) once the connection list has loaded, so the Send
+  button is disabled and the hint reads "Connect a model to send." instead of
+  sending a Turn that fails server-side on first run. While the connection
+  list is still loading the previous behaviour is kept.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
