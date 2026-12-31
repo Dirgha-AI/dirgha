@@ -8,11 +8,12 @@ cloud resources.
 ## 1. One command, four targets
 
 ```bash
-dirgha deploy --target aws --render                 # Terraform root for EKS
-dirgha deploy --target aws --render --terraform-plan  # ...and run terraform plan
-dirgha deploy --target gcp                          # plan only (module is roadmap)
-dirgha deploy --target azure                        # plan only (module is roadmap)
-dirgha deploy --target cerebrium                    # plan only (adapter spec)
+dirgha deploy --target aws --render                  # Terraform root for EKS
+MASTER_KEY=$(openssl rand -hex 32) dirgha deploy --target aws \
+  --image-digest sha256:<digest> --master-key-env MASTER_KEY --terraform-plan
+dirgha deploy --target gcp                           # plan only (module is roadmap)
+dirgha deploy --target azure                         # plan only (module is roadmap)
+dirgha deploy --target cerebrium                     # plan only (adapter spec)
 dirgha deploy --list-targets --json
 ```
 
@@ -22,12 +23,15 @@ dirgha deploy --list-targets --json
 | `--cluster-name <n>` | `dirgha` | cluster and release prefix (lowercase, 3–33 chars) |
 | `--region <r>` | per target | `us-east-1`, `us-central1`, `eastus`, `global` |
 | `--namespace <ns>` | `dirgha` | Kubernetes namespace |
-| `--image-digest <d>` | none | `sha256:<64 hex>` pin; printed by `scripts/cloud-smoke.sh` |
+| `--image-digest <d>` | none | `sha256:<64 hex>` pin; printed by `scripts/cloud-smoke.sh`; required for `--terraform-plan` |
+| `--master-key-env <VAR>` | none | name of an env var holding `DIRGHA_MASTER_KEY`; written to `terraform.tfvars` with mode 0600 and never echoed |
+| `--master-key-secret <s>` | none | name of a pre-existing master-key Secret in `--namespace`; skips Secret creation |
+| `--profile <p>` | `enterprise` | `enterprise` enables the fail-closed org policy lock; `default` leaves it off |
 | `--out <dir>` | `dirgha-deploy/<target>` | where `--render` writes the Terraform root |
 | `--ref <git-ref>` | `main` | git ref used when the module is fetched from GitHub |
 | `--render` | off | write `main.tf`, `variables.tf`, `terraform.tfvars` (`aws` only); refuses to overwrite existing files |
 | `--force` | off | allow `--render` to overwrite files in `--out` |
-| `--terraform-plan` | off | render, then run `terraform init` + `terraform plan` in the out dir |
+| `--terraform-plan` | off | render, then run `terraform init` + `terraform plan` in the out dir; requires `--image-digest` and one master-key flag |
 | `--list-targets` | off | print the target table |
 | `--json` | off | one `{ok,data}` / `{ok,error}` envelope |
 
@@ -40,15 +44,18 @@ With `--json` the CLI prints exactly one `{ok,data}` / `{ok,error}` line on
 stdout. `--terraform-plan` forwards terraform's own output to stderr in that
 mode so the envelope stays clean.
 
-The rendered `main.tf` sources the module from a relative path
-(`../deploy/terraform/aws-eks` from the default `dirgha-deploy/aws`) when the
-CLI runs inside a checkout, and from
-`git::https://github.com/Dirgha-AI/dirgha.git//deploy/terraform/aws-eks?ref=<ref>`
-otherwise. `--ref` accepts letters, digits, `.`, `_`, `/` and `-` only.
+The rendered `main.tf` wires two modules: `deploy/terraform/aws-eks` (the
+cluster) and `deploy/terraform/dirgha-release` (the Helm release). Each source
+is a relative path from `--out` (`../../deploy/terraform/aws-eks` from the
+default `dirgha-deploy/aws`) when the CLI runs inside a checkout, and
+`git::https://github.com/Dirgha-AI/dirgha.git//<module>?ref=<ref>` otherwise.
+`--ref` accepts letters, digits, `.`, `_`, `/` and `-` only.
 
-The module refuses to install the release without a master key: set
-`master_key` or `existing_master_key_secret` in `terraform.tfvars` before
-apply. `--render` leaves `master_key = null` and warns.
+The release refuses to install without a master key and a pinned image digest
+(plan-time preconditions). `--render` leaves `master_key = null` and warns
+when either is missing; set them in `terraform.tfvars`, or pass
+`--master-key-env` / `--master-key-secret` and `--image-digest` so the render
+already carries them. `--terraform-plan` refuses to start without both.
 
 ### What the CLI will not do
 
@@ -71,13 +78,15 @@ the control plane and the Lokahi policy gate in the same pod:
 - the probes on `/api/health`, NetworkPolicy, non-root security context and
   the `/data` PersistentVolumeClaim.
 
-A target module therefore supplies only four things:
+Two modules carry that:
 
-1. a Kubernetes cluster;
-2. a StorageClass for the `/data` claim;
-3. the master-key Secret (name passed to the chart, or created when the
-   operator supplies the value);
-4. the chart path plus the few overrides in the table below.
+- **cluster module** (`deploy/terraform/aws-eks`): the cluster, the EBS CSI
+  driver and a `storage_provisioner` string;
+- **release module** (`deploy/terraform/dirgha-release`): the namespace, the
+  `/data` StorageClass, the master-key Secret and the Helm release. It
+  declares no provider blocks — the root configures `kubernetes` and `helm`
+  from the cluster module's outputs — so every cloud target reuses it with
+  only a different provisioner and parameters.
 
 ```yaml
 # the values a cloud module overrides; everything else is the chart default
@@ -99,32 +108,37 @@ orgPolicyLock:
 networkPolicy: { enabled: true }
 ```
 
-## 3. AWS — `deploy/terraform/aws-eks` (shipped)
+## 3. AWS — `aws-eks` + `dirgha-release` (shipped)
 
 ```bash
 dirgha deploy --target aws --cluster-name dirgha-prod --region eu-west-1 \
-  --image-digest sha256:<digest> --render
+  --image-digest sha256:<digest> --master-key-secret dirgha-master-key --render
 cd dirgha-deploy/aws
 terraform init -input=false && terraform plan -input=false && terraform apply
 ```
 
-| Piece | Resource |
-|---|---|
-| Network | `terraform-aws-modules/vpc/aws` 5.13.0 — 3 AZs, private node subnets, single NAT by default |
-| Cluster | `terraform-aws-modules/eks/aws` ~> 20.24 — private API endpoint by default (public requires explicit CIDRs), one managed node group (AL2023, `m6i.large` ×2) |
-| Storage | `aws-ebs-csi-driver` add-on with its own IRSA role, `<cluster>-gp3` StorageClass (encrypted, `WaitForFirstConsumer`, `Retain`) |
-| Secret | `dirgha-master-key` created only when `master_key` is set; prefer `existing_master_key_secret` |
-| Release | `helm_release.dirgha` from `${path.module}/../../helm/dirgha`, `atomic`, `wait`, one replica |
+| Piece | Where | Resource |
+|---|---|---|
+| Network | `aws-eks` | `terraform-aws-modules/vpc/aws` 5.13.0 — 3 AZs, private node subnets, single NAT by default |
+| Cluster | `aws-eks` | `terraform-aws-modules/eks/aws` ~> 20.24 — private API endpoint by default (public requires explicit CIDRs, never `0.0.0.0/0`), one managed node group (AL2023, `m6i.large` ×2) |
+| Storage driver | `aws-eks` | `aws-ebs-csi-driver` add-on with its own IRSA role |
+| StorageClass | `dirgha-release` | `<cluster>-gp3` (encrypted, `WaitForFirstConsumer`, `Retain`) |
+| Secret | `dirgha-release` | `dirgha-master-key` created only when `master_key` is set; prefer `existing_master_key_secret` |
+| Release | `dirgha-release` | `helm_release.dirgha` from `deploy/helm/dirgha`, `atomic`, `wait`, one replica, org policy lock for `profile = enterprise` |
 
-Outputs: `plan` (a map naming cluster, release, chart, digest, StorageClass
-and the port-forward command), `cluster_name`, `cluster_endpoint`,
-`namespace`, `release_name`, `update_kubeconfig`.
+The generated root configures `provider "kubernetes"` and `provider "helm"`
+from `module.cluster.cluster_endpoint`, `cluster_certificate_authority_data`
+and `data.aws_eks_cluster_auth.dirgha` — the standard root-level pattern, so
+the release module itself stays provider-free and reusable. Root outputs:
+`dirgha` (cluster, region, endpoint, release, namespace, storage, chart,
+image, profile) and `control_plane` (the port-forward command).
 
-Full inputs and notes: [`deploy/terraform/aws-eks/README.md`](../../deploy/terraform/aws-eks/README.md).
+Full inputs and notes: [`deploy/terraform/aws-eks/README.md`](../../deploy/terraform/aws-eks/README.md)
+and [`deploy/terraform/dirgha-release/README.md`](../../deploy/terraform/dirgha-release/README.md).
 
 ## 4. GCP and Azure — roadmap
 
-Both reuse `deploy/helm/dirgha` unchanged. The work is the module, not the chart.
+Both reuse `dirgha-release` (the same `deploy/helm/dirgha` chart) unchanged; the work is the cluster module and its `storage_provisioner`.
 
 | Need | GCP (`gcp-gke`) | Azure (`azure-aks`) |
 |---|---|---|
@@ -144,12 +158,18 @@ start, isolation, H100 / A100 / RTX scaling and pay-per-second accounting.
 
 ## 6. Verification done for this change
 
-- `terraform fmt -check` and `terraform validate` on `deploy/terraform/aws-eks`
-  with Terraform 1.9.8 (`aws` 5.100.0, `kubernetes`, `helm` providers
-  initialised with `-backend=false`). No cloud credentials were used.
-- `helm template` on `deploy/helm/dirgha` with the values the module renders:
-  the deployment resolves to `repository@sha256:<digest>`, the org policy lock
-  ConfigMap renders, and the StorageClass and master-key references appear.
-- `dirgha deploy` unit tests: target validation, plan shape for all four
-  targets, `--render` output for `aws`, refusal of `--apply`, refusal of
-  `--render` on a roadmap target, and `--list-targets --json`.
+- `terraform fmt -check` and `terraform validate` on `deploy/terraform/aws-eks`,
+  `deploy/terraform/dirgha-release`, and a root rendered by
+  `renderAwsTerraformRoot` (Terraform 1.9.8, providers initialised with
+  `-backend=false`). No cloud credentials were used; a real `terraform plan`
+  needs AWS credentials and is the operator's first step.
+- `helm template` on `deploy/helm/dirgha` with the values `dirgha-release`
+  renders: the deployment resolves to `repository@sha256:<digest>`, the org
+  policy lock ConfigMap renders, and the StorageClass and master-key
+  references appear.
+- `dirgha deploy` unit tests (24 cases): target validation, plan shape for all
+  four targets, `--render` output for `aws`, local and GitHub module sources,
+  overwrite refusal and `--force`, master key via env (0600, never echoed) and
+  via Secret name, refusal of `--apply`, refusal of `--render` on a roadmap
+  target, `--terraform-plan` prerequisites and its single JSON envelope, and
+  `--list-targets --json`.

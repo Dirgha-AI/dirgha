@@ -16,20 +16,24 @@
 ### Added
 - **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
   The CLI plans a self-hosted deployment, validates the request (target,
-  cluster name, namespace, image digest) and, for `aws`, renders a Terraform
-  root around `deploy/terraform/aws-eks`, which provisions a VPC, an EKS
-  cluster, the EBS CSI driver with IRSA, a gp3 StorageClass and a Helm release
-  of `deploy/helm/dirgha` (control plane + policy gate, org policy lock on by
-  default). It never applies: `--apply` is refused, `--render` writes only
-  files (refusing to overwrite an existing render directory unless `--force`
-  is passed), and `--terraform-plan` runs the operator's own `terraform plan`.
-  The module sets its AWS provider to `region`, requires a master key
-  (`master_key` or `existing_master_key_secret`) before installing the
-  release, and refuses a public EKS endpoint without explicit CIDRs.
-  `gcp` and `azure` are roadmap targets on the same Helm chart;
-  `cerebrium` is a written adapter design (cold start, isolation, H100 / A100 /
-  RTX scaling, pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`.
-  Spec: `docs/deploy/multi-cloud.md`. Tests:
+  cluster name, namespace, image digest, master-key source) and, for `aws`,
+  renders a Terraform root wiring `deploy/terraform/aws-eks` (VPC, EKS, EBS CSI
+  with IRSA) to `deploy/terraform/dirgha-release` (the `deploy/helm/dirgha`
+  release: control plane + fail-closed policy gate, org policy lock for
+  `profile = enterprise`). The root configures its `kubernetes`/`helm`
+  providers from the cluster module's outputs. It never applies: `--apply` is
+  refused, `--render` writes only files (refusing to overwrite an existing
+  render directory unless `--force` is passed), and `--terraform-plan` runs
+  the operator's own `terraform plan` after requiring `--image-digest` and a
+  master key. `--master-key-env <VAR>` writes the key to `terraform.tfvars`
+  with mode 0600 and never echoes it; `--master-key-secret <name>` points at
+  an existing Secret. The release refuses to install without a master key and
+  a pinned digest (plan-time preconditions), and the cluster module refuses a
+  public EKS endpoint without explicit non-`0.0.0.0/0` CIDRs. `gcp` and
+  `azure` are roadmap targets on the same release module; `cerebrium` is a
+  written adapter design (cold start, isolation, H100 / A100 / RTX scaling,
+  pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`. Spec:
+  `docs/deploy/multi-cloud.md`. Tests:
   `src/cli/subcommands/__tests__/deploy.test.ts`.
 - **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
   `dirgha pr review --import=<sarif|json>` merges external findings with tool
