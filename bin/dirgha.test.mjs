@@ -99,6 +99,14 @@ test("db migrate routes to TypeScript when the native host is absent", () => {
   assert.match(raw, /Usage: dirgha db migrate sqlite→postgres/);
 });
 
+test("swarm routes to TypeScript when the native host is absent", () => {
+  const raw = execFileSync(process.execPath, [cliPath, "swarm", "--help"], {
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.match(raw, /Usage: dirgha swarm <validate\|plan\|run\|status\|verify>/);
+});
+
 test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names --port", () => {
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
