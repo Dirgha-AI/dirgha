@@ -122,6 +122,19 @@ describe('merge gate observe mode', () => {
     expect(observed.observe?.rules).toHaveLength(4);
   });
 
+  it('refuses observe-mode approval when the artifact is not bound to the current diff', () => {
+    for (const override of [
+      { reviewArtifact: artifact({ diffSha256: '0'.repeat(64) }) },
+      { diffText: undefined },
+    ]) {
+      const observed = evaluateMergeGate({ ...input, ...override, observe: true });
+      expect(observed.verdict).toBe('refuse');
+      expect(observed.gates.find((gate) => gate.id === 'no_open_high_findings')?.status).toBe('fail');
+      expect(observed.observe?.wouldAutoApprove).toBe(false);
+      expect(observed.observe?.rules.find((rule) => rule.id === 'no_open_high_findings')?.pass).toBe(false);
+    }
+  });
+
   it('reports would_auto_approve false when a blocking finding is open and respects triage', () => {
     const blocking = artifact({
       findings: [

@@ -337,7 +337,9 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
       findings: input.reviewArtifact?.findings ?? [],
       checks: input.checks,
       files: input.files,
-      hasReviewArtifact: Boolean(input.reviewArtifact),
+      hasReviewArtifact:
+        typeof input.diffText === 'string' &&
+        input.reviewArtifact?.diffSha256 === createHash('sha256').update(input.diffText).digest('hex'),
     });
   }
   return evaluation;
