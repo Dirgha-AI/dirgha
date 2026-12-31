@@ -378,4 +378,122 @@ describe('dirgha work — native Linear-like CLI', () => {
     expect(providers[0]!.capabilities).toContain('cycles');
     expect(providers[0]!.capabilities).toContain('tui');
   });
+
+  it('discovers and consumes tracker-owned Linear custom views without local persistence', async () => {
+    const items: WorkItem[] = [
+      {
+        source: 'linear',
+        id: 'linear:ENG-3',
+        externalId: 'ENG-3',
+        title: 'Later issue',
+        description: '',
+        status: 'done',
+        priority: 4,
+        labels: [],
+        acceptance: [],
+        updatedAt: '2026-12-31T00:00:03.000Z',
+      },
+      {
+        source: 'linear',
+        id: 'linear:ENG-1',
+        externalId: 'ENG-1',
+        title: 'A first matching issue',
+        description: '',
+        status: 'done',
+        priority: 1,
+        labels: [],
+        acceptance: [],
+        updatedAt: '2026-12-31T00:00:01.000Z',
+      },
+      {
+        source: 'linear',
+        id: 'linear:ENG-2',
+        externalId: 'ENG-2',
+        title: 'Not completed',
+        description: '',
+        status: 'in_progress',
+        priority: 0,
+        labels: [],
+        acceptance: [],
+        updatedAt: '2026-12-31T00:00:04.000Z',
+      },
+    ];
+    const runView = vi.fn(async () => items);
+    const fake: WorkItemProvider = {
+      source: 'linear',
+      list: async () => items,
+      get: async () => items[0]!,
+      create: async () => items[0]!,
+      update: async () => items[0]!,
+      comment: async () => {},
+      runView,
+      listViewReferences: async () => [
+        {
+          source: 'linear',
+          id: 'view-uuid',
+          slugId: 'agent-ready',
+          name: 'Agent-ready',
+          modelName: 'Issue',
+          shared: true,
+          filterData: { state: { type: { eq: 'completed' } } },
+          preferences: { layout: 'list', grouping: 'project' },
+        },
+      ],
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => fake });
+
+    const views = await runJson(cmd, ['views', '--provider', 'linear', '--json'], directory);
+    expect(views.code).toBe(0);
+    expect(views.json).toMatchObject({
+      provider: 'linear',
+      system_of_record: 'linear',
+      views: [
+        {
+          id: 'view-uuid',
+          slugId: 'agent-ready',
+          filterData: { state: { type: { eq: 'completed' } } },
+          preferences: { layout: 'list', grouping: 'project' },
+        },
+      ],
+    });
+
+    const listed = await runJson(
+      cmd,
+      ['list', '--provider', 'linear', '--view', 'agent-ready', '--status', 'done', '--sort', 'title', '--limit', '1', '--json'],
+      directory,
+    );
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({
+      provider: 'linear',
+      view: 'agent-ready',
+      items: [{ id: 'linear:ENG-1', title: 'A first matching issue' }],
+    });
+    expect(runView).toHaveBeenCalledWith('agent-ready');
+
+    runView.mockResolvedValue([
+      { id: 'linear:ENG-2', title: 'Later alphabetically' },
+      { id: 'linear:ENG-1', title: 'Earlier alphabetically' },
+    ] as never);
+    const serverOrder = await runJson(
+      cmd,
+      ['list', '--provider', 'linear', '--view', 'agent-ready', '--limit', '1', '--json'],
+      directory,
+    );
+    expect(serverOrder.code).toBe(0);
+    expect(serverOrder.json.items).toEqual([{ id: 'linear:ENG-2', title: 'Later alphabetically' }]);
+  });
+
+  it('keeps singular view commands local and rejects remote-view discovery for local', async () => {
+    const cmd = createWorkSubcommand();
+    const saved = await runJson(cmd, ['view', 'save', 'ready', '--status', 'backlog', '--json'], directory);
+    expect(saved.code).toBe(0);
+
+    const result = await runJson(cmd, ['views', '--provider', 'local', '--json'], directory);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('local saved views use work view');
+    const savedViews = JSON.parse(await readFile(join(directory, '.dirgha/work/views.json'), 'utf8')) as {
+      views: unknown[];
+    };
+    expect(savedViews.views).toHaveLength(1);
+  });
 });
