@@ -23,6 +23,22 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual([]);
   });
 
+  it("treats --verbose as a boolean switch wherever it sits", () => {
+    for (const argv of [
+      ["--verbose", "fleet", "launch"],
+      ["fleet", "--verbose", "launch"],
+      ["fleet", "launch", "--verbose"],
+      ["--verbose", "--verbose", "fleet", "launch"],
+    ]) {
+      const parsed = parseFlags(argv);
+      expect(parsed.flags.verbose).toBe(true);
+      expect(parsed.unknownFlags).toEqual([]);
+      expect(parsed.positionals).not.toContain("--verbose");
+    }
+    expect(parseFlags(["--verbose", "hello"]).positionals).toEqual(["hello"]);
+    expect(parseFlags(["--verbose=true"]).flags.verbose).toBe("true");
+  });
+
   it("--flag=value works for known and unknown flags alike", () => {
     const parsed = parseFlags(["--model=x", "--bogus=y", "hello"]);
     expect(parsed.flags.model).toBe("x");
