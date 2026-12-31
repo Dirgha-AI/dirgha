@@ -177,6 +177,11 @@ const VALUE_FLAGS = new Set<string>([
   "note",
   "repo",
   "url",
+  // Linear Agent Signals (C11).
+  "signal",
+  "options",
+  "parameter",
+  "result",
   "burst-window-ms",
   "proposal",
   "rules-file",
