@@ -40,6 +40,16 @@ const AUTO_RESTART_MAX_DELAY: Duration = Duration::from_secs(15);
 /// How long a sidecar must stay ready before the crash-restart counter resets,
 /// so an immediate crash loop still exhausts `AUTO_RESTART_MAX_ATTEMPTS`.
 const AUTO_RESTART_HEALTHY_UPTIME: Duration = Duration::from_secs(60);
+/// Windows `CREATE_NO_WINDOW` process-creation flag (0x0800_0000). The release
+/// desktop host is a windowed process (`windows_subsystem = "windows"` in
+/// main.rs) with no console of its own, so a console-mode App Server launched
+/// with the default creation flags gets a fresh console: the black window
+/// Windows users saw beside the app. CREATE_NO_WINDOW, not DETACHED_PROCESS,
+/// for the reason the vendored CLI service records
+/// (app_server/_upstream/cli/service_cli.py): the hidden console is shared by
+/// every console program the sidecar starts later (shells, the node launcher,
+/// MCP stdio servers) instead of each opening a window of its own.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 type PendingResult = Result<Value, BridgeError>;
 
@@ -174,6 +184,7 @@ impl RpcBridge {
             }
         };
         let mut command = Command::new(&launch.program);
+        hide_console_window(&mut command);
         scrub_launcher_env(&mut command);
         command
             .args(&launch.args)
@@ -921,6 +932,34 @@ fn database_args() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Creation flags the App Server is launched with: CREATE_NO_WINDOW on
+/// Windows, none on any other host.
+fn sidecar_creation_flags() -> u32 {
+    if cfg!(windows) {
+        CREATE_NO_WINDOW
+    } else {
+        0
+    }
+}
+
+/// Launch the App Server without a visible console window (D-09): the
+/// release host is a GUI process, so the default creation flags would
+/// attach a fresh console to the sidecar. Off Windows this must stay a
+/// no-op, which the debug assert keeps honest if the flags ever grow.
+fn hide_console_window(command: &mut Command) {
+    let flags = sidecar_creation_flags();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(flags);
+    }
+    #[cfg(not(windows))]
+    {
+        debug_assert_eq!(flags, 0, "no sidecar creation flags exist off Windows");
+        let _ = command;
+    }
+}
+
 #[cfg(windows)]
 const PATH_LIST_SEPARATOR: &str = ";";
 #[cfg(not(windows))]
@@ -1107,6 +1146,35 @@ mod tests {
         assert!(!is_safe_retry(None, "project/list", &json!({})));
         let no_policy = json!({"capabilities": {}});
         assert!(!is_safe_retry(Some(&no_policy), "project/list", &json!({})));
+    }
+
+    #[test]
+    fn sidecar_console_flag_matches_win32_create_no_window() {
+        // The same value subprocess.CREATE_NO_WINDOW gives the vendored CLI
+        // service (app_server/_upstream/cli/service_cli.py) and the Win32
+        // header define: pin it so a typo cannot silently change the launch.
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+    }
+
+    #[test]
+    fn sidecar_console_flags_are_set_only_on_windows() {
+        let flags = sidecar_creation_flags();
+        if cfg!(windows) {
+            assert_eq!(flags, CREATE_NO_WINDOW);
+        } else {
+            assert_eq!(flags, 0);
+        }
+    }
+
+    #[test]
+    fn sidecar_console_hiding_preserves_program_and_args() {
+        // Runs the real helper on every platform: hiding the console may
+        // only ever add creation flags, never disturb the launch itself.
+        let mut command = Command::new("/bin/true");
+        command.arg("--probe");
+        hide_console_window(&mut command);
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("/bin/true"));
+        assert_eq!(command.get_args().count(), 1);
     }
 
     fn command_env(command: &Command, key: &str) -> Option<Option<String>> {
