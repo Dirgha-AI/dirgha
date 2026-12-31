@@ -15,6 +15,7 @@ by hand.
 | Availability SLI | Successful observations divided by all observations for the service in the measurement window |
 | Latency SLI | Nearest-rank p95 of `latency_ms` over the observations that carry a latency, in the same window |
 | Measurement window | Trailing window ending at the evaluation instant; default 30 days (`--window-days`) |
+| Coverage | Distinct UTC days with at least one observation divided by the window days; below 80% the service is `unknown` (`insufficient_coverage`) rather than reported as healthy |
 | Error budget | `1 - availability target` (0.001 for the 0.999 target), expressed as the percentage of that budget still remaining |
 | Targets | Availability `>= 0.999`, p95 latency `<= 1000 ms` — the same defaults as `src/observability/slo.json` and `ops/synthetic-checks.json`; override with `--availability-target` and `--latency-p95-ms` |
 
@@ -25,8 +26,13 @@ latency target meet the objective.
 
 A receipt counts as an observation when all of the following hold:
 
-- `schema` is `dirgha.receipt/v1` and `payload` is a JSON object;
-- `issued_at` parses as ISO-8601 and falls inside the measurement window;
+- the envelope carries all nine canonical fields (`schema`, `kind`, `key_id`,
+  `algorithm`, `payload`, `payload_sha256`, `issued_at`, `nonce`, `signature`)
+  with `schema` equal to `dirgha.receipt/v1`, `algorithm` equal to `Ed25519`,
+  a 64-hex `payload_sha256`, non-empty `kind`, `key_id`, `nonce` and
+  `signature`, and a JSON object `payload`;
+- `issued_at` is a strict ISO-8601 timestamp and falls inside the measurement
+  window;
 - the payload carries an outcome:
   - `ok` (boolean), else
   - `success` (boolean), else
@@ -61,13 +67,16 @@ node scripts/status-page.mjs --input status-input.json --out status-site
   `scripts/status-page.mjs` renders as the status dashboard
   ([STATUS-PAGE.md](STATUS-PAGE.md)).
 - Exit code `0` means every measured service is healthy; `1` means a target
-  was breached or no in-window observations were found; `2` is a usage or
-  input error.
+  was breached, a service is unknown, or no in-window observations were
+  found; `2` is a usage or input error.
 
 ## Honesty rules
 
 - No in-window observations is `unknown`, never availability 1.0 and never
   zero latency.
+- Coverage is the share of UTC days in the window with at least one
+  observation. Below 80% coverage the service state is `unknown`
+  (`insufficient_coverage`), so a single sample cannot report healthy.
 - A missing latency sample leaves p95 `null`; the service state is `unknown`
   until both an availability and a latency observation exist.
 - A service below the availability target or above the p95 latency target is

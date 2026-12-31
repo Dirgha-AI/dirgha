@@ -45,6 +45,18 @@ export const DEFAULT_WINDOW_DAYS = 30;
 export const DEFAULT_AVAILABILITY_TARGET = 0.999;
 export const DEFAULT_LATENCY_P95_MS = 1000;
 export const DEFAULT_SERVICE = "Dirgha control plane";
+export const CANONICAL_RECEIPT_FIELDS = [
+  "schema",
+  "kind",
+  "key_id",
+  "algorithm",
+  "payload",
+  "payload_sha256",
+  "issued_at",
+  "nonce",
+  "signature",
+];
+const HEX_64 = /^[0-9a-f]{64}$/i;
 
 export class SloReceiptsError extends Error {
   constructor(message) {
@@ -63,9 +75,11 @@ function round(value, digits = 4) {
   return Math.round(value * factor) / factor;
 }
 
+const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
 function parseIsoMs(value) {
-  if (typeof value !== "string") return null;
-  const ms = Date.parse(value);
+  if (typeof value !== "string" || !ISO_8601.test(value.trim())) return null;
+  const ms = Date.parse(value.trim());
   return Number.isFinite(ms) ? ms : null;
 }
 
@@ -101,15 +115,15 @@ export function collectReceiptLines(paths) {
         // fall through to line mode so a malformed array is counted per line
       }
     }
-    if (trimmed.startsWith("{") && trimmed.endsWith("}\n".trimEnd())) {
+    if (trimmed.startsWith("{")) {
       try {
         const parsed = JSON.parse(trimmed);
-        if (isRecord(parsed) && parsed.schema === RECEIPT_SCHEMA && !trimmed.includes("\n")) {
-          lines.push(trimmed);
+        if (isRecord(parsed)) {
+          lines.push(trimmed.replace(/\s+/g, " "));
           return;
         }
       } catch {
-        // fall through
+        // fall through to line mode so a malformed object is counted per line
       }
     }
     for (const line of trimmed.split(/\r?\n/)) {
@@ -171,7 +185,25 @@ export function extractObservations(lines, { nowMs, windowDays = DEFAULT_WINDOW_
       skip("malformed_json");
       continue;
     }
-    if (!isRecord(receipt) || receipt.schema !== RECEIPT_SCHEMA || !isRecord(receipt.payload)) {
+    if (!isRecord(receipt) || receipt.schema !== RECEIPT_SCHEMA) {
+      skip("not_canonical_receipt");
+      continue;
+    }
+    const completeEnvelope =
+      CANONICAL_RECEIPT_FIELDS.every((field) => field in receipt) &&
+      typeof receipt.kind === "string" &&
+      receipt.kind.length > 0 &&
+      typeof receipt.key_id === "string" &&
+      receipt.key_id.length > 0 &&
+      receipt.algorithm === "Ed25519" &&
+      isRecord(receipt.payload) &&
+      typeof receipt.payload_sha256 === "string" &&
+      HEX_64.test(receipt.payload_sha256) &&
+      typeof receipt.nonce === "string" &&
+      receipt.nonce.length > 0 &&
+      typeof receipt.signature === "string" &&
+      receipt.signature.length > 0;
+    if (!completeEnvelope) {
       skip("not_canonical_receipt");
       continue;
     }
@@ -202,7 +234,9 @@ export function extractObservations(lines, { nowMs, windowDays = DEFAULT_WINDOW_
   return { observations, skipped, windowStart };
 }
 
-function summarize(observations, { windowDays, availabilityTarget, latencyP95Ms, nowMs, earliestMs }) {
+export const MIN_COVERAGE_PCT = 80;
+
+function summarize(observations, { windowDays, availabilityTarget, latencyP95Ms, nowMs }) {
   const total = observations.length;
   const failures = observations.filter((entry) => !entry.ok).length;
   const successes = total - failures;
@@ -213,17 +247,32 @@ function summarize(observations, { windowDays, availabilityTarget, latencyP95Ms,
   const errorBudget = 1 - availabilityTarget;
   const availability = total === 0 ? null : successes / total;
   const errorBudgetRemainingPct =
-    availability === null ? null : round(Math.max(0, Math.min(100, ((availability - availabilityTarget) / errorBudget) * 100)), 2);
-  const burnRate = availability === null ? null : round((failures / total) / errorBudget, 4);
-  const coveragePct =
-    earliestMs === null ? 0 : round(Math.min(100, ((nowMs - earliestMs) / (windowDays * 86_400_000)) * 100), 1);
+    availability === null
+      ? null
+      : errorBudget <= 0
+        ? availability >= availabilityTarget
+          ? 100
+          : 0
+        : round(Math.max(0, Math.min(100, ((availability - availabilityTarget) / errorBudget) * 100)), 2);
+  const burnRate = availability === null || errorBudget <= 0 ? null : round((failures / total) / errorBudget, 4);
+  const daysWithData = new Set(observations.map((entry) => Math.floor(entry.issuedMs / 86_400_000))).size;
+  const coveragePct = round(Math.min(100, (daysWithData / windowDays) * 100), 1);
   const p95 = percentile(latencies, 0.95);
   const breachedAvailability = availability !== null && availability < availabilityTarget;
   const breachedLatency = p95 !== null && p95 > latencyP95Ms;
-  const state = total === 0 ? "unknown" : breachedAvailability || breachedLatency ? "degraded" : availability === null || p95 === null ? "unknown" : "healthy";
+  const insufficientCoverage = total > 0 && coveragePct < MIN_COVERAGE_PCT;
+  const state =
+    total === 0
+      ? "unknown"
+      : breachedAvailability || breachedLatency
+        ? "degraded"
+        : availability === null || p95 === null || insufficientCoverage
+          ? "unknown"
+          : "healthy";
   const reasons = [];
   if (total === 0) reasons.push("no_in_window_receipts");
   if (total > 0 && latencies.length === 0) reasons.push("no_latency_samples");
+  if (insufficientCoverage) reasons.push("insufficient_coverage");
   if (breachedAvailability) reasons.push("availability_below_target");
   if (breachedLatency) reasons.push("p95_above_target");
   return {
@@ -263,13 +312,7 @@ export function computeSloReport(lines, options = {}) {
   }
   const services = [...byService.keys()].sort().map((id) => {
     const entries = byService.get(id).sort((a, b) => a.issuedMs - b.issuedMs);
-    const summary = summarize(entries, {
-      windowDays,
-      availabilityTarget,
-      latencyP95Ms,
-      nowMs,
-      earliestMs: entries[0]?.issuedMs ?? null,
-    });
+    const summary = summarize(entries, { windowDays, availabilityTarget, latencyP95Ms, nowMs });
     return {
       id,
       name: id,
@@ -279,13 +322,7 @@ export function computeSloReport(lines, options = {}) {
     };
   });
 
-  const overall = summarize(observations, {
-    windowDays,
-    availabilityTarget,
-    latencyP95Ms,
-    nowMs,
-    earliestMs: observations.length ? Math.min(...observations.map((entry) => entry.issuedMs)) : null,
-  });
+  const overall = summarize(observations, { windowDays, availabilityTarget, latencyP95Ms, nowMs });
 
   return {
     schema: REPORT_SCHEMA,
@@ -306,25 +343,33 @@ export function statusInputFromReport(report) {
   if (!isRecord(report) || report.schema !== REPORT_SCHEMA) {
     throw new SloReceiptsError(`report schema must be "${REPORT_SCHEMA}"`);
   }
-  const components = report.services.map((service) => ({
-    id: service.id.replace(/[^a-zA-Z0-9._-]+/g, "-").toLowerCase() || "dirgha",
-    name: service.name,
-    status: service.status,
-    description: service.description,
-    availability: {
-      observed: service.availability,
-      target: service.target.availability,
-      windowDays: report.windowDays,
-      errorBudgetRemainingPct: service.errorBudgetRemainingPct,
-      samples: service.samples,
-      coveragePct: service.coveragePct,
-    },
-    latency: {
-      p95Ms: service.latency.p95Ms,
-      targetMs: service.target.latencyP95Ms,
-    },
-    lastSampleAt: service.lastSampleAt,
-  }));
+  const usedIds = new Set();
+  const components = report.services.map((service) => {
+    const base = service.id.replace(/[^a-zA-Z0-9._-]+/g, "-").toLowerCase() || "dirgha";
+    let id = base;
+    let suffix = 2;
+    while (usedIds.has(id)) id = `${base}-${suffix++}`;
+    usedIds.add(id);
+    return {
+      id,
+      name: service.name,
+      status: service.status,
+      description: service.description,
+      availability: {
+        observed: service.availability,
+        target: service.target.availability,
+        windowDays: report.windowDays,
+        errorBudgetRemainingPct: service.errorBudgetRemainingPct,
+        samples: service.samples,
+        coveragePct: service.coveragePct,
+      },
+      latency: {
+        p95Ms: service.latency.p95Ms,
+        targetMs: service.target.latencyP95Ms,
+      },
+      lastSampleAt: service.lastSampleAt,
+    };
+  });
   if (components.length === 0) {
     components.push({
       id: "receipts",
@@ -468,11 +513,16 @@ export function main(argv = process.argv.slice(2)) {
     process.stderr.write(`slo-from-receipts: ${error.message}\n`);
     return 2;
   }
-  if (opts.out) writeJson(opts.out, report);
-  if (opts.statusOut) writeJson(opts.statusOut, statusInputFromReport(report));
+  try {
+    if (opts.out) writeJson(opts.out, report);
+    if (opts.statusOut) writeJson(opts.statusOut, statusInputFromReport(report));
+  } catch (error) {
+    process.stderr.write(`slo-from-receipts: cannot write output: ${error.message}\n`);
+    return 2;
+  }
   if (opts.json || (!opts.out && !opts.statusOut)) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  const state = report.overall.state;
-  if (state === "degraded" || state === "unknown") return 1;
+  const anyServiceUnhealthy = report.services.some((service) => service.state !== "healthy");
+  if (report.overall.state !== "healthy" || anyServiceUnhealthy) return 1;
   return 0;
 }
 
