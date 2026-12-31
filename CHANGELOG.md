@@ -726,6 +726,11 @@
   (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
   refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
   with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
+- **Desktop keeps the open Session visible while the local service restarts.**
+  The startup skeleton now shows only on first connect (no Session on screen yet);
+  a restart leaves the Session body in place instead of replacing it with the grey
+  skeleton until the App Server fails. Test: `desktop/src/App.test.tsx`.
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
