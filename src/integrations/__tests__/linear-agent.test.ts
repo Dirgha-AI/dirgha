@@ -1,3 +1,4 @@
+import { Agent, request as httpRequest } from 'node:http';
 import { createConnection } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -877,6 +878,80 @@ describe('createLinearAgentServer', () => {
       expect(onSession).not.toHaveBeenCalled();
     } finally {
       socket.destroy();
+      await server.close();
+    }
+  });
+
+  it('does not reuse a trailing body packet as the next keep-alive request arrival', async () => {
+    const recorder = recordingClient();
+    const client: LinearAgentClient = {
+      ...recorder,
+      async createActivity(input) {
+        recorder.activities.push(input);
+        if (recorder.activities.length % 2 !== 1) return;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 25);
+          input.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(input.signal?.reason);
+          }, { once: true });
+        });
+      },
+    };
+    let now = NOW;
+    const results: HandleAgentSessionEventResult[] = [];
+    const errors: unknown[] = [];
+    const server = createLinearAgentServer({
+      secret: SECRET,
+      client,
+      onSession: () => ({ summary: 'Done.' }),
+      onResult: (result) => results.push(result),
+      onError: (error) => errors.push(error),
+      now: () => now,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const address = await server.listen();
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets: unknown[] = [];
+    try {
+      for (let requestNumber = 0; requestNumber < 2; requestNumber++) {
+        if (requestNumber === 1) now += 10_000;
+        const body = JSON.stringify(sessionEvent());
+        const response = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+          const outgoing = httpRequest({
+            agent,
+            host: '127.0.0.1',
+            port: address.port,
+            method: 'POST',
+            path: '/webhook',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+              'Linear-Signature': signLinearWebhook(body, SECRET),
+            },
+          }, (incoming) => {
+            let responseBody = '';
+            incoming.setEncoding('utf8');
+            incoming.on('data', (chunk: string) => { responseBody += chunk; });
+            incoming.on('end', () => resolve({ status: incoming.statusCode, body: responseBody }));
+          });
+          outgoing.on('socket', (socket) => sockets.push(socket));
+          outgoing.once('error', reject);
+          outgoing.setTimeout(2_000, () => outgoing.destroy(new Error('Keep-alive response timed out.')));
+          outgoing.write(body.slice(0, 1));
+          setTimeout(() => outgoing.end(body.slice(1)), 10);
+        });
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual('{"ok":true,"accepted":true}');
+      }
+      expect(sockets).toHaveLength(2);
+      expect(sockets[0]).toBe(sockets[1]);
+      await vi.waitFor(() => expect(results).toHaveLength(2));
+      expect(results.every((result) => result.handled && !result.error)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      agent.destroy();
       await server.close();
     }
   });

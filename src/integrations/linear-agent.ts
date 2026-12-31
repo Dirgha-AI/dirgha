@@ -601,8 +601,12 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
       connectionsCheckingInterval: Math.min(ackTimeoutMs, 250),
     },
     (request: IncomingMessage, response: ServerResponse) => {
-      const receivedAt = firstByteReceivedAt.get(request.socket) ?? clock();
-      firstByteReceivedAt.delete(request.socket);
+      const socket = request.socket;
+      // Trailing body packets belong to this request, not the next keep-alive request.
+      const clearArrival = () => firstByteReceivedAt.delete(socket);
+      response.once('finish', clearArrival);
+      response.once('close', clearArrival);
+      const receivedAt = firstByteReceivedAt.get(socket) ?? clock();
       const remainingAckMs = Math.max(1, ackTimeoutMs - Math.max(0, clock() - receivedAt));
       void (async () => {
         try {
