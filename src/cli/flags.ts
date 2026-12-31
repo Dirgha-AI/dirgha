@@ -132,6 +132,7 @@ const VALUE_FLAGS = new Set<string>([
   "author",
   "owners",
   "rules",
+  "max-prs",
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",

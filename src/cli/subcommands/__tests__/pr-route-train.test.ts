@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prSubcommand } from "../pr.js";
 
+import { trainPr } from '../../../pr/__tests__/train-fixture.js';
+
 async function cwd(): Promise<string> {
   return mkdtemp(join(tmpdir(), "dirgha-pr-route-"));
 }
@@ -49,16 +51,14 @@ describe("dirgha pr route / train", () => {
     await writeFile(
       planPath,
       JSON.stringify({
-        prs: [
-          { number: 1, checks: "green", approved: true },
-          { number: 2, checks: "green", approved: true, stackedOn: 1 },
-          { number: 3, checks: "failed", approved: true },
-        ],
+        prs: [trainPr(1), trainPr(2, { stackedOn: 1 }), trainPr(3, { gate: { checks: [{ name: 'ci', status: 'completed', conclusion: 'failure' }] } })],
       }),
     );
     const out = captureStdout();
-    expect(await prSubcommand.run(["train", "--plan", planPath, "--json"], { cwd: dir })).toBe(0);
-    const parsed = JSON.parse(out.join("")) as { ordered: number[]; blocked: number[] };
+    expect(await prSubcommand.run(["train", "--plan", planPath, "--json"], { cwd: dir })).toBe(1);
+    const parsed = JSON.parse(out.join("")) as { ordered: number[]; blocked: number[]; mode: string; plan: Array<{ gate: { verdict: string } }> };
+    expect(parsed.mode).toBe("plan");
+    expect(parsed.plan.map((entry) => entry.gate.verdict)).toEqual(["allow", "allow", "refuse"]);
     expect(parsed.ordered).toEqual([1, 2]);
     expect(parsed.blocked).toEqual([3]);
   });

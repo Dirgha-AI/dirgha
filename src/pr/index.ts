@@ -17,3 +17,5 @@ export * from './receipt.js';
 export * from './risk.js';
 export * from './triage.js';
 export * from './import-findings.js';
+export * from './routing.js';
+export * from './merge-train.js';

@@ -8,15 +8,17 @@
  * unioned in priority/id order, and files no rule or owner matches are
  * reported in `unmatchedFiles` instead of being silently dropped.
  *
- * `planMergeTrain` orders open PRs respecting `stackedOn` dependencies and
- * marks each one merge / skip / block from conflicts, checks and approval
- * state. It produces an ordered plan only — no merge is ever executed here.
+ * `planMergeTrain` has moved to `merge-train.ts`; its re-export preserves the
+ * original import path while using the real merge gate from `merge check`.
+ * It produces a plan only and never executes a merge; CLI queue entries use
+ * full merge-gate evidence instead of the old coarse check/approval summary.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
 export const PR_ROUTING_SCHEMA = "dirgha.pr-routing.v1" as const;
-export const PR_MERGE_TRAIN_SCHEMA = "dirgha.pr-merge-train.v1" as const;
+export { PR_MERGE_TRAIN_SCHEMA, planMergeTrain } from './merge-train.js';
+export type { MergeTrainPr, MergeTrainInput, MergeTrainEntry, MergeTrainPlan } from './merge-train.js';
 
 export interface RoutingRule {
   id: string;
@@ -50,40 +52,6 @@ export interface RoutePullRequestResult {
   unmatchedFiles: string[];
   rationale: string[];
   unresolved: boolean;
-}
-
-export interface MergeTrainPr {
-  number: number;
-  head?: string;
-  base?: string;
-  stackedOn?: number;
-  files?: string[];
-  checks: "green" | "pending" | "failed" | "missing";
-  conflicts?: boolean;
-  approved?: boolean;
-  requiresApproval?: boolean;
-}
-
-export interface MergeTrainInput {
-  prs: MergeTrainPr[];
-  /** Maximum PRs in the plan (default 20). */
-  maxPrs?: number;
-}
-
-export interface MergeTrainEntry {
-  number: number;
-  position: number | null;
-  action: "merge" | "skip" | "block";
-  reason: string;
-  dependsOn: number[];
-}
-
-export interface MergeTrainPlan {
-  schema: typeof PR_MERGE_TRAIN_SCHEMA;
-  ordered: number[];
-  blocked: number[];
-  skipped: number[];
-  plan: MergeTrainEntry[];
 }
 
 export const DEFAULT_ROUTING_RULES: readonly RoutingRule[] = [
@@ -236,106 +204,4 @@ export function dedupeDeliveries(
 ): { duplicate: boolean; deliveries: string[] } {
   if (existing.includes(deliveryId)) return { duplicate: true, deliveries: [...existing] };
   return { duplicate: false, deliveries: [...existing, deliveryId] };
-}
-
-/**
- * Build an ordered, non-executing merge-train plan. PRs with a `stackedOn`
- * dependency appear after their parent; a dependency on a missing or blocked
- * PR blocks the child. `merge` entries satisfy every check; `skip` entries
- * are already merged/closed or superseded (none in this input shape); a PR
- * with failing/missing/pending checks, conflicts, missing approval or a
- * dependency cycle is `block`.
- */
-export function planMergeTrain(input: MergeTrainInput): MergeTrainPlan {
-  const maxPrs = Math.max(1, input.maxPrs ?? 20);
-  const byNumber = new Map<number, MergeTrainPr>();
-  for (const pr of input.prs) byNumber.set(pr.number, pr);
-  const entries = new Map<number, MergeTrainEntry>();
-  const visiting = new Set<number>();
-
-  const evaluate = (pr: MergeTrainPr): MergeTrainEntry => {
-    const existing = entries.get(pr.number);
-    if (existing) return existing;
-    const dependsOn = pr.stackedOn !== undefined ? [pr.stackedOn] : [];
-    const blocked = (reason: string): MergeTrainEntry => ({
-      number: pr.number,
-      position: null,
-      action: "block",
-      reason,
-      dependsOn,
-    });
-    if (visiting.has(pr.number)) return blocked("dependency cycle in stackedOn");
-    visiting.add(pr.number);
-    let entry: MergeTrainEntry;
-    if (pr.conflicts === true) {
-      entry = blocked("merge conflict");
-    } else if (pr.checks === "failed") {
-      entry = blocked("required checks failed");
-    } else if (pr.checks === "missing") {
-      entry = blocked("required checks missing");
-    } else if (pr.checks === "pending") {
-      entry = blocked("required checks pending");
-    } else if ((pr.requiresApproval ?? true) && pr.approved !== true) {
-      entry = blocked("approval required");
-    } else if (pr.stackedOn !== undefined) {
-      const parent = byNumber.get(pr.stackedOn);
-      if (!parent) {
-        entry = blocked(`stacked on missing PR #${pr.stackedOn}`);
-      } else {
-        const parentEntry = evaluate(parent);
-        if (parentEntry.action !== "merge") {
-          entry = blocked(`stacked on blocked PR #${pr.stackedOn}`);
-        } else {
-          entry = {
-            number: pr.number,
-            position: null,
-            action: "merge",
-            reason: `ready (after #${pr.stackedOn})`,
-            dependsOn,
-          };
-        }
-      }
-    } else {
-      entry = { number: pr.number, position: null, action: "merge", reason: "ready", dependsOn };
-    }
-    visiting.delete(pr.number);
-    entries.set(pr.number, entry);
-    return entry;
-  };
-
-  for (const pr of input.prs) evaluate(pr);
-
-  // Topological order by number among ready PRs; blocked PRs keep number order.
-  const ready = [...entries.values()].filter((e) => e.action === "merge");
-  const orderedReady: number[] = [];
-  const remaining = new Set(ready.map((e) => e.number));
-  const readyMap = new Map(ready.map((e) => [e.number, e]));
-  while (remaining.size > 0) {
-    const next = [...remaining]
-      .filter((n) => (readyMap.get(n)!.dependsOn).every((d) => !remaining.has(d)))
-      .sort((a, b) => a - b)[0];
-    if (next === undefined) break;
-    orderedReady.push(next);
-    remaining.delete(next);
-  }
-  for (const n of [...remaining].sort((a, b) => a - b)) orderedReady.push(n);
-
-  const limited = orderedReady.slice(0, maxPrs);
-  const blocked = [...entries.values()]
-    .filter((e) => e.action === "block")
-    .map((e) => e.number)
-    .sort((a, b) => a - b);
-  const plan: MergeTrainEntry[] = [];
-  limited.forEach((number, index) => {
-    const entry = readyMap.get(number)!;
-    plan.push({ ...entry, position: index + 1 });
-  });
-  for (const number of blocked) plan.push(entries.get(number)!);
-  return {
-    schema: PR_MERGE_TRAIN_SCHEMA,
-    ordered: limited,
-    blocked,
-    skipped: [],
-    plan,
-  };
 }

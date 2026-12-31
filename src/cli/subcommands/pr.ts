@@ -34,11 +34,10 @@ import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
 import {
   DEFAULT_ROUTING_RULES,
-  planMergeTrain,
   routePullRequest,
-  type MergeTrainInput,
   type RoutingRule,
 } from '../../pr/routing.js';
+import { parseMergeTrainQueue, planMergeTrain } from '../../pr/merge-train.js';
 import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
@@ -107,9 +106,11 @@ Commands:
   route --files=<a,b> [--author=<who>] [--owners=<json>] [--json]
       Deterministically route changed files to reviewers and required
       approvers (author excluded; unmatched files reported; no forge call).
-  train --plan=<file.json> [--json]
-      Print a non-executing ordered merge-train plan (conflicts, checks and
-      approval gaps block or order entries; nothing is merged).
+  train --plan=<file.json> [--max-prs=<n>] [--json]
+      Non-executing plan with the real merge-gate verdict for every PR.
+      The JSON queue supplies PR number, optional stackedOn, and the same
+      gate evidence accepted by merge check. Refused/missing parents block
+      dependent PRs. Nothing is fetched, rebased, signed or merged.
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
@@ -965,40 +966,47 @@ async function runRoute(
   return 0;
 }
 
+function readTrainLimit(flags: Record<string, string | boolean>): number | undefined | Error {
+  if (flags['max-prs'] === undefined) return undefined;
+  if (typeof flags['max-prs'] !== 'string' || !/^[1-9]\d*$/.test(flags['max-prs'])) {
+    return new Error('--max-prs must be a positive integer');
+  }
+  const value = Number(flags['max-prs']);
+  return Number.isSafeInteger(value) ? value : new Error('--max-prs must be a positive integer');
+}
+
 async function runTrain(
   flags: Record<string, string | boolean>,
   cwd: string,
 ): Promise<number> {
+  if (flags.plan === true || flags.from === true) { stderr.write('--plan requires a JSON queue file.\n'); return 1; }
   const planPath =
     typeof flags.plan === 'string' ? flags.plan : typeof flags.from === 'string' ? flags.from : undefined;
   if (!planPath) {
     stderr.write('Usage: dirgha pr train --plan=<file.json> [--json]\n');
     return 1;
   }
-  let input: MergeTrainInput;
+  const maxPrs = readTrainLimit(flags);
+  if (maxPrs instanceof Error) { stderr.write(maxPrs.message + '\n'); return 1; }
+  if (flags.apply !== undefined) { stderr.write('dirgha pr train is plan-only and does not execute merges.\n'); return 1; }
   try {
     const raw = await readFile(planPath.startsWith('/') ? planPath : `${cwd}/${planPath}`, 'utf8');
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { prs?: unknown }).prs)) {
-      throw new Error('plan must be a JSON object with a prs array');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('plan must be a JSON object with a prs array');
+    const plan = planMergeTrain(parseMergeTrainQueue({ ...parsed, ...(maxPrs === undefined ? {} : { maxPrs }) }));
+    if (flags.json === true) {
+      stdout.write(JSON.stringify(plan, null, 2) + '\n');
+    } else {
+      stdout.write(`Merge train (plan only, nothing merged): ${plan.ordered.length} ready, ${plan.blocked.length} blocked, ${plan.skipped.length} over limit\n`);
+      for (const entry of plan.plan) {
+        stdout.write(`  ${entry.position !== null ? `#${entry.position} ` : '    '}#${entry.number} ${entry.action} [gate ${entry.gate.verdict}] — ${entry.reason}\n`);
+      }
     }
-    input = parsed as MergeTrainInput;
+    return plan.blocked.length === 0 && plan.ordered.length > 0 ? 0 : 1;
   } catch (error) {
     stderr.write(`Could not read merge-train plan: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
-  const plan = planMergeTrain(input);
-  if (flags.json === true) {
-    stdout.write(JSON.stringify(plan, null, 2) + '\n');
-  } else {
-    stdout.write(`Merge train: ${plan.ordered.length} ready, ${plan.blocked.length} blocked\n`);
-    for (const entry of plan.plan) {
-      stdout.write(
-        `  ${entry.position !== null ? `#${entry.position} ` : '    '}#${entry.number} ${entry.action} — ${entry.reason}\n`,
-      );
-    }
-  }
-  return 0;
 }
 
 export const prSubcommand: Subcommand = {

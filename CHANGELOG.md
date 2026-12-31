@@ -29,6 +29,20 @@
   both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
   `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
   `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
+- **Gate-aware `dirgha pr train` (B6/G5).** `dirgha pr train --plan=<queue.json>`
+  now evaluates the same deterministic merge gate as `merge check` for each PR
+  and emits an ordered (`dirgha.pr-merge-train.v1`), non-executing plan
+  (`mode: "plan"`, `executed: false`); `stackedOn` children follow parents and
+  a refused or missing parent blocks descendants. `gate` evidence is validated
+  and bound to the queue PR number; legacy coarse queue JSON without full gate
+  evidence is rejected. Queued conflict, clean and stack order cases have
+  local JSON tests. `--max-prs` bounds the ready sequence and
+  separates skipped entries from blocked entries, all of which are returned
+  with their own gate result and refusal reasons. CLI exits 1 on a blocked
+  queue or malformed input. Library: `src/pr/merge-train.ts`; the existing
+  `src/pr/routing.ts` train exports now use it. Tests:
+  `src/pr/__tests__/merge-train.test.ts`,
+  `src/cli/subcommands/__tests__/pr-train.test.ts`.
 - **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
   `dirgha pr review --import=<sarif|json>` merges external findings with tool
   attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff

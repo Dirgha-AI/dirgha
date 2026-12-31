@@ -92,58 +92,48 @@ describe("PR path routing", () => {
   });
 });
 
+import { trainPr } from './train-fixture.js';
+
 describe("merge-train plan", () => {
-  it("orders stacked PRs and blocks failing, conflicting, pending or unapproved PRs", () => {
+  it("uses the real merge gate, blocks conflicts and orders a parent before its child", () => {
     const plan = planMergeTrain({
       prs: [
-        { number: 1, checks: "green", approved: true },
-        { number: 2, checks: "green", approved: true, stackedOn: 1 },
-        { number: 3, checks: "failed", approved: true },
-        { number: 4, checks: "green", approved: true, conflicts: true },
-        { number: 5, checks: "pending", approved: true },
-        { number: 6, checks: "green", approved: false },
-        { number: 7, checks: "green", approved: true, stackedOn: 3 },
-        { number: 8, checks: "green", approved: true, stackedOn: 99 },
-        { number: 9, checks: "green", approved: true, requiresApproval: false },
+        trainPr(2, { stackedOn: 1 }),
+        trainPr(1),
+        trainPr(3, { gate: { mergeable: 'CONFLICTING' } }),
+        trainPr(4, { stackedOn: 3 }),
+        trainPr(5, { stackedOn: 999 }),
       ],
     });
     expect(plan.schema).toBe(PR_MERGE_TRAIN_SCHEMA);
-    expect(plan.ordered).toEqual([1, 2, 9]);
-    expect(plan.blocked).toEqual([3, 4, 5, 6, 7, 8]);
-    const byNumber = new Map(plan.plan.map((entry) => [entry.number, entry]));
-    expect(byNumber.get(1)).toMatchObject({ action: "merge", position: 1 });
-    expect(byNumber.get(2)).toMatchObject({ action: "merge", position: 2, dependsOn: [1] });
-    expect(byNumber.get(3)!.reason).toContain("checks failed");
-    expect(byNumber.get(4)!.reason).toContain("conflict");
-    expect(byNumber.get(5)!.reason).toContain("pending");
-    expect(byNumber.get(6)!.reason).toContain("approval required");
-    expect(byNumber.get(7)!.reason).toContain("stacked on blocked PR #3");
-    expect(byNumber.get(8)!.reason).toContain("missing PR #99");
-    expect(byNumber.get(9)).toMatchObject({ action: "merge", position: 3 });
+    expect(plan.mode).toBe('plan');
+    expect(plan.ordered).toEqual([1, 2]);
+    expect(plan.blocked).toEqual([3, 4, 5]);
+    expect(plan.plan.map((entry) => entry.number)).toEqual([1, 2, 3, 4, 5]);
+    expect(plan.plan.map((entry) => entry.gate.verdict)).toEqual(['allow', 'allow', 'refuse', 'allow', 'allow']);
+    expect(plan.plan[2]!.reason).toContain('mergeable: mergeable state is CONFLICTING');
+    expect(plan.plan[3]!.reason).toContain('parent PR #3 is blocked');
+    expect(plan.plan[4]!.reason).toContain('missing from the queue');
+    expect(plan.plan.every((entry) => entry.executed === false)).toBe(true);
+    expect(plan.plan[0]!.gate.gates.filter((gate) => gate.status === 'pass')).toHaveLength(10);
+    expect(plan.plan[1]!.gate.headSha).toBe(trainPr(2).gate.headSha);
   });
 
-  it("blocks dependency cycles and honors maxPrs", () => {
-    const cyclic = planMergeTrain({
-      prs: [
-        { number: 10, checks: "green", approved: true, stackedOn: 11 },
-        { number: 11, checks: "green", approved: true, stackedOn: 10 },
-      ],
-    });
+  it("fails closed on cycles and returns skipped ready PRs separately from blocked PRs", () => {
+    const cyclic = planMergeTrain({ prs: [trainPr(2, { stackedOn: 1 }), trainPr(1, { stackedOn: 2 })] });
     expect(cyclic.ordered).toEqual([]);
-    expect(cyclic.blocked).toEqual([10, 11]);
-    expect(cyclic.plan.every((entry) => entry.reason.includes("cycle") || entry.action === "block")).toBe(
-      true,
-    );
+    expect(cyclic.blocked).toEqual([1, 2]);
+    expect(cyclic.plan).toHaveLength(2);
+    expect(cyclic.plan.every((entry) => entry.action === 'block' && entry.reason.includes('cycle'))).toBe(true);
 
     const limited = planMergeTrain({
-      prs: [
-        { number: 1, checks: "green", approved: true },
-        { number: 2, checks: "green", approved: true },
-        { number: 3, checks: "green", approved: true },
-      ],
+      prs: [trainPr(3), trainPr(1), trainPr(2)],
       maxPrs: 2,
     });
     expect(limited.ordered).toEqual([1, 2]);
-    expect(limited.plan.filter((entry) => entry.action === "merge")).toHaveLength(2);
+    expect(limited.blocked).toEqual([]);
+    expect(limited.skipped).toEqual([3]);
+    expect(limited.plan.filter((entry) => entry.action === 'merge')).toHaveLength(2);
+    expect(limited.plan.find((entry) => entry.number === 3)).toMatchObject({ action: 'skip', position: null });
   });
 });

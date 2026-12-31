@@ -182,6 +182,154 @@ payload and signed receipt. Observe mode never changes the gate verdict.
 `--observe=true` is accepted like `--security=true`; any other `=` value
 exits 1.
 
+### Planning merges
+
+Plan a queue as an explicit descriptor array; the ordered merge train (`dirgha.pr-merge-train.v1`) carries `ordered`, `plan`, `blocked` and `skipped`. The command declares plan intent only. `dirgha merge exec` is explicitly not provided: merge execution stays with `gh`, guarded tools or GitHub’s merge queue. Never edit git internals.
+
+### Ordered merge-train plans with gate evidence
+
+```bash
+dirgha pr train --plan=queue.json --json
+dirgha pr train --plan=queue.json --max-prs=20
+```
+
+`pr train` evaluates the **same merge gate as `merge check`** for every queue
+entry and produces an ordered, non-executing merge plan. It does not call
+`gh`, fetch the feed, merge, rebase, push, or sign a merge receipt. `merge`
+is an action label in the plan, not a performed operation; `mode: "plan"`
+and `executed: false` make that explicit.
+
+### Queue schema
+
+The plan file is a JSON object. Each entry contains a unique positive PR
+number, optional `stackedOn` (the parent PR number), and the complete
+`gate` evidence object accepted by `evaluateMergeGate` / `merge check`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `prs` | array | At most 100 entries; every entry is gate-evaluated. |
+| `prs[].number` | positive integer | PR identity; must match `gate.pr` and be unique. |
+| `prs[].stackedOn` | positive integer, optional | Parent PR that must precede this one. |
+| `prs[].gate` | object | Complete merge-gate evidence (see below). |
+| `maxPrs` | positive integer, optional | Maximum ready entries, up to the 100-PR input limit; extras are `skip`, not `block`. Default 20. |
+
+The `gate` object carries the same fields as `MergeGateInput` in
+`src/merge/gate.ts`: `repo`, `pr`, `author`, `base`, `headSha` (40 hex
+characters), `mergeable` (`MERGEABLE`/`CONFLICTING`/`UNKNOWN`), `isDraft`,
+`checks`, `reviews`, `files`, `diffText`, `reviewArtifact`,
+`independentReviewer`, optional `riskTier`/`labels`, and optional
+`policyDecision` (`allow`/`refuse`/`escalate`). The gate applies its normal
+fail-closed rules: missing review artifact or diff, pending/failed checks,
+stale approvals, open high findings, and policy refusal all block.
+
+Example offline queue (fixture values only):
+
+```json
+{
+  "prs": [
+    {
+      "number": 42,
+      "gate": {
+        "repo": "example/repo",
+        "pr": 42,
+        "author": "alice",
+        "base": "main",
+        "headSha": "0000000000000000000000000000000000000001",
+        "mergeable": "MERGEABLE",
+        "isDraft": false,
+        "checks": [
+          {
+            "name": "ci",
+            "status": "completed",
+            "conclusion": "success",
+            "required": true
+          }
+        ],
+        "reviews": [
+          {
+            "author": "bob",
+            "state": "APPROVED",
+            "commitId": "0000000000000000000000000000000000000001",
+            "submittedAt": "2026-12-31T00:00:00Z"
+          }
+        ],
+        "files": [
+          {
+            "path": "CHANGELOG.md",
+            "additions": 1,
+            "deletions": 1
+          }
+        ],
+        "diffText": "diff --git a/CHANGELOG.md b/CHANGELOG.md\nindex 1234567..89abcde 100644\n--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n@@ -1 +1 @@\n-old\n+### Added\n",
+        "reviewArtifact": {
+          "version": 1,
+          "base": "main",
+          "head": "0000000000000000000000000000000000000001",
+          "diffSha256": "2d979bbe8d9185b11754f881cf16129fdb33f3d87faeb980635fd9aec00f0399",
+          "files": [
+            {
+              "path": "CHANGELOG.md",
+              "hunks": 1,
+              "additions": 1,
+              "deletions": 1
+            }
+          ],
+          "findings": [],
+          "steps": [
+            {
+              "index": 0,
+              "file": "CHANGELOG.md",
+              "hunk": 0,
+              "header": "@@ -1 +1 @@",
+              "newStart": 1,
+              "newLines": 1,
+              "additions": 1,
+              "deletions": 1,
+              "patch": "-old\n+### Added"
+            }
+          ],
+          "summary": {
+            "files": 1,
+            "hunks": 1,
+            "findings": 0,
+            "bySeverity": {},
+            "byCategory": {}
+          }
+        },
+        "independentReviewer": {
+          "name": "carol"
+        }
+      }
+    }
+  ]
+}
+```
+
+`src/pr/__tests__/train-fixture.ts` provides clean gate builders. Dirty, conflict and explicit stack-order fixtures live in the core and CLI train tests.
+
+### Ordering and failure semantics
+
+- Every entry in `plan` carries the real `gate` result (`verdict`, `gates`,
+  `reasons`, `risk`) — no queue-level boolean shortcut.
+- `ordered` is the ready sequence: parents before children, independent roots
+  in ascending PR order.
+- A parent with a refused/unknown gate blocks all descendants, even when the
+  child's own gate passes; the child's gate result is preserved for diagnosis.
+- Missing parents, cycles, duplicate PRs, and malformed gate input fail closed.
+- `--max-prs` caps the ready sequence (a positive integer up to 100); overflow appears in `skipped` with
+  `action: "skip"`, separate from genuinely `blocked` entries.
+- Exit code is `0` only when at least one entry is ready and none is blocked;
+  any blocked entry exits `1`. Use `--json` for the full plan.
+
+The gate verdict describes the supplied head evidence. A real merge executor
+must re-evaluate each PR after its parent merges (and after any restack
+creates a new head SHA), because a stacked PR's required checks and review
+artifact must match its final commit. This planner deliberately does not do
+that execution step. The legacy train exports from `src/pr/routing.ts` and
+the `scripts/merge-train.mjs` conflict-clone workflow remain available; the CLI
+train now uses the same deterministic gate rather than the old coarse
+checks/approval summary.
+
 ## Issue to PR
 
 ```bash
