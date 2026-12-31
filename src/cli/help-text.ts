@@ -106,6 +106,9 @@ Automation:
                                       Durable cron/event workflows for commands
                                       and headless agents (foreground scheduler)
 
+  shell [-c "<command>"] [--json]      Run an interactive shell or one command in
+                                      a PTY (alias: pty)
+
   codemap [--json] [--out <file>] [--dry-run]
                                       Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and

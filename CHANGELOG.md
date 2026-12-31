@@ -72,6 +72,12 @@
 - **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
   first run writes that model to `~/.dirgha/config.json` and launches
   straight into the prompt instead of waiting for a wizard choice.
+- **`dirgha shell` — PTY shell mode (`src/cli/pty.ts`, `src/cli/subcommands/shell.ts`).**
+  Runs an interactive shell, or one command with `-c`, inside a real
+  pseudo-terminal (`script` on POSIX; honest `pty: false` with a `reason` on
+  Windows or when no wrapper is on `PATH`). Alias `pty`, `--json` envelope,
+  child exit code propagated. Docs in `docs/CLI-SHELL.md`; tests in
+  `src/cli/__tests__/pty.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
