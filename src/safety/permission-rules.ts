@@ -24,7 +24,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { PermissionCheck } from "../tools/permission.js";
+import {
+  commandEscapesWorkspace,
+  isAbsoluteEscape,
+  type PermissionCheck,
+} from "../tools/permission.js";
 import { canonicalizePath } from "../utils/fs.js";
 import { isSecretTarget } from "./secret-paths.js";
 
@@ -48,6 +52,8 @@ export type RuleSource = (typeof RULE_SOURCES)[number];
 
 export interface PermissionConditions {
   outsideCwd?: boolean;
+  /** Target (or a command token) is an absolute path resolving outside cwd. */
+  absoluteOutsideCwd?: boolean;
   commandMatches?: string;
   startsWith?: string;
   secretTarget?: boolean;
@@ -165,6 +171,15 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     source: "builtin",
   },
   {
+    id: "exec-absolute-outside-workspace",
+    action: "exec",
+    resource: "**",
+    effect: "deny",
+    reason: "shell access to absolute paths outside the working directory is forbidden by default",
+    source: "builtin",
+    conditions: { absoluteOutsideCwd: true },
+  },
+  {
     id: "read-inside-cwd",
     action: "read",
     resource: "**",
@@ -179,6 +194,15 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     effect: "ask",
     reason: "reading outside the working directory requires approval",
     source: "builtin",
+  },
+  {
+    id: "read-absolute-outside-workspace",
+    action: "read",
+    resource: "**",
+    effect: "deny",
+    reason: "absolute paths outside the working directory are forbidden by default",
+    source: "builtin",
+    conditions: { absoluteOutsideCwd: true },
   },
   {
     id: "write-inside-cwd",
@@ -428,6 +452,12 @@ function validateConditions(
       throw new Error("conditions.outsideCwd must be a boolean");
     }
     out.outsideCwd = conditions.outsideCwd;
+  }
+  if (conditions.absoluteOutsideCwd !== undefined) {
+    if (typeof conditions.absoluteOutsideCwd !== "boolean") {
+      throw new Error("conditions.absoluteOutsideCwd must be a boolean");
+    }
+    out.absoluteOutsideCwd = conditions.absoluteOutsideCwd;
   }
   if (conditions.commandMatches !== undefined) {
     if (typeof conditions.commandMatches !== "string") {
@@ -720,6 +750,14 @@ function ruleMatches(
       const inside = isInsideCwd(cwd, req.target);
       if (cond.outsideCwd && inside) return false;
       if (!cond.outsideCwd && !inside) return false;
+    }
+    if (cond.absoluteOutsideCwd !== undefined) {
+      const escapes =
+        (req.action as string) === "exec"
+          ? commandEscapesWorkspace(cwd, req.target)
+          : isAbsoluteEscape(cwd, req.target);
+      if (cond.absoluteOutsideCwd && !escapes) return false;
+      if (!cond.absoluteOutsideCwd && escapes) return false;
     }
     if (cond.commandMatches !== undefined) {
       let rx: RegExp;

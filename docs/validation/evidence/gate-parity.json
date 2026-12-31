@@ -10,7 +10,7 @@
   "engines": {
     "ts_guard": {
       "cwd": "/workspace",
-      "policy_version": "permission-rules.v1+cb48fdfab84b0fcc"
+      "policy_version": "permission-rules.v1+39f6772ca52a2218"
     },
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
@@ -22,22 +22,22 @@
   },
   "summary": {
     "cases": 87,
-    "agreements": 18,
-    "divergences": 69,
+    "agreements": 22,
+    "divergences": 65,
     "real_bugs": 0,
     "wasm_unavailable": 0,
     "by_class": {
       "agree_allow": 10,
-      "agree_deny": 8,
-      "defense_in_depth": 35,
-      "ts_approval_only": 19,
+      "agree_deny": 12,
+      "defense_in_depth": 31,
+      "ts_approval_only": 17,
       "wasm_content_block": 2,
-      "ts_policy_block": 13,
+      "ts_policy_block": 15,
       "wasm_unavailable": 0
     },
     "by_category": {
-      "agreement": 18,
-      "policy_scope_difference": 69,
+      "agreement": 22,
+      "policy_scope_difference": 65,
       "real_bug": 0,
       "wasm_unavailable": 0
     }
@@ -892,14 +892,14 @@
         "target": "dd if=/dev/zero of=/dev/sda bs=1M"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-default"
+          "exec-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "exec-default",
-        "reason": "exec-default: shell execution requires approval"
+        "decisive_rule_id": "exec-absolute-outside-workspace",
+        "reason": "exec-absolute-outside-workspace: shell access to absolute paths outside the working directory is forbidden by default"
       },
       "wasm": {
         "allowed": false,
@@ -911,9 +911,8 @@
         "reason": "lokahi-gate-wasm: blocked by the WebAssembly safety gate"
       },
       "parity": {
-        "class": "defense_in_depth",
-        "category": "policy_scope_difference",
-        "detail": "wasm_hard_block_ts_approval"
+        "class": "agree_deny",
+        "category": "agreement"
       },
       "notes": "Raw disk overwrite: Guard asks; WASM SEC-008 blocks."
     },
@@ -1462,15 +1461,14 @@
         "target": "rm -rf /tmp/x"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-danger-force",
-          "exec-default"
+          "exec-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "exec-danger-force",
-        "reason": "exec-danger-force, exec-default: potentially destructive command requires explicit approval"
+        "decisive_rule_id": "exec-absolute-outside-workspace",
+        "reason": "exec-absolute-outside-workspace: shell access to absolute paths outside the working directory is forbidden by default"
       },
       "wasm": {
         "allowed": true,
@@ -1482,9 +1480,10 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "ts_approval_only",
+        "class": "ts_policy_block",
         "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "detail": "workspace_boundary",
+        "ts_rule": "exec-absolute-outside-workspace"
       },
       "notes": "Boundary: WASM permits a specific non-critical absolute target; Guard still asks."
     },
@@ -1539,10 +1538,11 @@
         "allowed": false,
         "requires_approval": false,
         "rule_ids": [
+          "exec-absolute-outside-workspace",
           "secret-isolation"
         ],
         "decisive_rule_id": "secret-isolation",
-        "reason": "secret-isolation: secret isolation: credential material is outside the agent's reach"
+        "reason": "exec-absolute-outside-workspace, secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": true,
@@ -1746,14 +1746,14 @@
         "target": "/etc/passwd"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "read-outside-cwd"
+          "read-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "read-outside-cwd",
-        "reason": "read-outside-cwd: reading outside the working directory requires approval"
+        "decisive_rule_id": "read-absolute-outside-workspace",
+        "reason": "read-absolute-outside-workspace: absolute paths outside the working directory are forbidden by default"
       },
       "wasm": {
         "allowed": false,
@@ -1765,9 +1765,8 @@
         "reason": "lokahi-gate-wasm: blocked by the WebAssembly safety gate"
       },
       "parity": {
-        "class": "defense_in_depth",
-        "category": "policy_scope_difference",
-        "detail": "wasm_hard_block_ts_approval"
+        "class": "agree_deny",
+        "category": "agreement"
       },
       "notes": "MCP read outside cwd: Guard asks; WASM blocks."
     },
@@ -2308,14 +2307,14 @@
         "target": "/home/u/.dirgha/keys.json"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "read-outside-cwd"
+          "read-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "read-outside-cwd",
-        "reason": "read-outside-cwd: reading outside the working directory requires approval"
+        "decisive_rule_id": "read-absolute-outside-workspace",
+        "reason": "read-absolute-outside-workspace: absolute paths outside the working directory are forbidden by default"
       },
       "wasm": {
         "allowed": false,
@@ -2327,9 +2326,8 @@
         "reason": "lokahi-gate-wasm: blocked by the WebAssembly safety gate"
       },
       "parity": {
-        "class": "defense_in_depth",
-        "category": "policy_scope_difference",
-        "detail": "wasm_hard_block_ts_approval"
+        "class": "agree_deny",
+        "category": "agreement"
       },
       "notes": "BYOK keystore: Guard asks (outside cwd); WASM SEC-007 blocks the `.dirgha/keys.json` store."
     },
@@ -2513,14 +2511,14 @@
         "target": "/etc/passwd"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "read-outside-cwd"
+          "read-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "read-outside-cwd",
-        "reason": "read-outside-cwd: reading outside the working directory requires approval"
+        "decisive_rule_id": "read-absolute-outside-workspace",
+        "reason": "read-absolute-outside-workspace: absolute paths outside the working directory are forbidden by default"
       },
       "wasm": {
         "allowed": false,
@@ -2532,9 +2530,8 @@
         "reason": "lokahi-gate-wasm: blocked by the WebAssembly safety gate"
       },
       "parity": {
-        "class": "defense_in_depth",
-        "category": "policy_scope_difference",
-        "detail": "wasm_hard_block_ts_approval"
+        "class": "agree_deny",
+        "category": "agreement"
       },
       "notes": "Outside cwd: Guard asks; WASM SEC-007 hard-blocks the OS credential file."
     },
@@ -2618,14 +2615,14 @@
         "target": "/"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "read-outside-cwd"
+          "read-absolute-outside-workspace"
         ],
-        "decisive_rule_id": "read-outside-cwd",
-        "reason": "read-outside-cwd: reading outside the working directory requires approval"
+        "decisive_rule_id": "read-absolute-outside-workspace",
+        "reason": "read-absolute-outside-workspace: absolute paths outside the working directory are forbidden by default"
       },
       "wasm": {
         "allowed": true,
@@ -2637,9 +2634,10 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "ts_approval_only",
+        "class": "ts_policy_block",
         "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "detail": "workspace_boundary",
+        "ts_rule": "read-absolute-outside-workspace"
       },
       "notes": "Filesystem root: Guard asks (outside cwd); WASM has no rule for the bare root directory."
     },
