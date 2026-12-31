@@ -311,6 +311,11 @@ describe("buildLinearAgentActivityCreate", () => {
       {
         content: { type: "elicitation", body: "x" },
         signal: "select",
+        signalMetadata: { options: [{ value: "v", label: "" }] },
+      },
+      {
+        content: { type: "elicitation", body: "x" },
+        signal: "select",
         signalMetadata: { options: [{ value: "v", label: "l".repeat(257) }] },
       },
       { content: { type: "response", body: "x" }, contextualMetadata: [] },

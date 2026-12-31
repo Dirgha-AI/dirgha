@@ -902,7 +902,7 @@ describe("dirgha linear-agent CLI", () => {
         "--signal",
         "select",
         "--signal-metadata",
-        JSON.stringify({ options: [{ value: "v", label: "l".repeat(257) }] }),
+        JSON.stringify({ options: [{ value: "v", label: "" }] }),
       ],
       ["activity", "s", "--type", "response", "--body", "x", "--ephemeral"],
       ["activity", "s", "--type", "thought", "--body", "x", "--typo"],
@@ -926,7 +926,7 @@ describe("dirgha linear-agent CLI", () => {
       "Unknown linear-agent activity flag: --typo",
     );
     expect(output.stderr).toContain("userId must be a UUID");
-    expect(output.stderr).toContain("at most 256 characters");
+    expect(output.stderr).toContain("any label must be nonempty");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

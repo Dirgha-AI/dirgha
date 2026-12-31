@@ -169,9 +169,9 @@ The optional `ephemeral` switch is valid only on thoughts and actions. A
 `continue` signal is valid only on responses; `auth` and `select` are valid only
 on elicitations and require `signalMetadata`. `auth` metadata must contain a
 nonempty HTTP(S) `url`, plus optional `providerName` and a UUID `userId`.
-`select` metadata requires 1-100 `options`, each with a nonempty `value` and an
-optional `label`; values and labels are limited to 256 characters. Other
-metadata must be JSON objects. An optional `activityId` must be a
+`select` metadata requires 1-100 `options`, each with a nonempty `value` and
+an optional nonempty `label`; values and labels are limited to 256 characters.
+Other metadata must be JSON objects. An optional `activityId` must be a
 caller-supplied UUID v4; `contextualMetadata` is also supported.
 See the [Agent Interaction
 reference](https://linear.app/developers/agent-interaction#send-an-activity-to-the-user)

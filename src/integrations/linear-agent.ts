@@ -312,11 +312,13 @@ function validateSignalMetadata(
         option.value.length > 0 &&
         option.value.length <= 256 &&
         (option.label === undefined ||
-          (typeof option.label === "string" && option.label.length <= 256)),
+          (typeof option.label === "string" &&
+            option.label.length > 0 &&
+            option.label.length <= 256)),
     )
   ) {
     throw new Error(
-      "The select signal requires 1-100 options with nonempty values and optional labels of at most 256 characters.",
+      "The select signal requires 1-100 options; each needs a nonempty value of at most 256 characters and any label must be nonempty and at most 256 characters.",
     );
   }
 }
