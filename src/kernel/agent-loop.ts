@@ -1533,7 +1533,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       } finally {
         // Clean up per-turn stream timeout resources. The timer and race
         // signal must be disposed every turn regardless of success/failure
-        // to prevent timer leaks across long autonomous sprints.
+        // to prevent timer leaks across long autonomous sprints. The catch
+        // path owns thrown-abort turn completion; normal provider completion
+        // is checked below so each turn emits exactly one terminal event.
         if (streamTimer) clearTimeout(streamTimer);
         if (ttfbTimer) clearTimeout(ttfbTimer);
         cancelStreamRace();
@@ -2014,6 +2016,19 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      const aborted = cfg.signal?.aborted === true || toolResults.some((r) =>
+        r.result.isError === true &&
+        (r.result.metadata?.fatal_to_loop === true || r.result.error?.fatal_to_loop === true));
+      if (aborted) {
+        stopReason = "aborted";
+        events.emit({ type: "turn_end", turnId, stopReason });
+        try {
+          await cfg.hooks?.afterTurn?.(turnIndex, totals);
+        } catch {}
+        void flushAuditEntries(cfg.sessionId);
+        break;
+      }
+
       events.emit({ type: "turn_end", turnId, stopReason: "tool_use" });
       // The model still wants tools but there is no turn budget left: the
       // run was cut off, so report it as a max-turns stop rather than ok.
@@ -2403,6 +2418,32 @@ async function executeToolCalls(
     } finally {
       clearTimeout(toolTimer);
       cancelToolRace();
+    }
+
+    // Both deadlines join one AbortSignal for the tool, but only run-signal
+    // cancellation is fatal. Convert the loop's own deadline back to a
+    // recoverable tool error after the executor has settled cooperative
+    // cancellation. An external run abort always takes precedence.
+    if (
+      toolTimeoutCtrl.signal.aborted &&
+      cfg.signal?.aborted !== true &&
+      result.isError &&
+      (result.metadata?.aborted === true || result.error?.kind === "aborted")
+    ) {
+      const message = `[TIMEOUT] Tool exceeded ${toolTimeoutLabel}`;
+      result = {
+        ...result,
+        content: message,
+        error: {
+          ...result.error,
+          kind: "timeout",
+          message,
+          retryable: false,
+          fatal_to_loop: false,
+        },
+        metadata: { ...result.metadata, aborted: false, fatal_to_loop: false },
+      };
+      toolTimedOut = true;
     }
 
     // Tool timeout is final — never auto-retry.

@@ -299,6 +299,7 @@ const VALUE_FLAGS = new Set<string>([
   "profile",
   "provider",
   "provider-timeout-ms",
+  "max-wall-clock-ms",
   "pubkey",
   "reason",
   "release-version",

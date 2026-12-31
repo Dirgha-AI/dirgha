@@ -26,6 +26,9 @@
  */
 export interface SubcommandCtx {
   cwd: string;
+  /** Offline/integration injectable model factory; production dispatch uses
+   * the normal ProviderRegistry when this is omitted. */
+  providerFactory?: (model: string) => import("../../kernel/types.js").Provider;
 }
 
 export interface Subcommand {

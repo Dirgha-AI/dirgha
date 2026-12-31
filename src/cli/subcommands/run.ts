@@ -29,6 +29,7 @@ import {
   parseLoopGuardFlags,
   parseProviderTimeoutFlag,
 } from "../headless-options.js";
+import { hasDuplicateRunMaxWallClock, parseRunMaxWallClockMs } from "../run-stop.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -46,6 +47,7 @@ export const RUN_USAGE = [
   "  --max-turns-without-progress <n>         Loop guard: unchanged assistant output turns (default 3)",
   "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
+  "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
   "  --no-mcp                                 Do not load configured MCP servers",
   "",
   "Environment:",
@@ -78,6 +80,10 @@ export const runSubcommand: Subcommand = {
   description:
     "Headless one-shot agent with schema-validated JSON / stream-json output",
   async run(argv, ctx): Promise<number> {
+    if (hasDuplicateRunMaxWallClock(argv)) {
+      stderr.write("dirgha run: --max-wall-clock-ms may only be specified once\n");
+      return RUN_EXIT_USAGE;
+    }
     const { flags, positionals, unknownFlags } = parseFlags(argv);
     if (flags.help === true || flags.h === true) {
       stdout.write(`${RUN_USAGE}\n`);
@@ -111,9 +117,9 @@ export const runSubcommand: Subcommand = {
     if (flags["max-turns"] !== undefined) {
       const parsed =
         typeof flags["max-turns"] === "string"
-          ? Number.parseInt(flags["max-turns"], 10)
+          ? Number(flags["max-turns"])
           : Number.NaN;
-      if (!Number.isFinite(parsed) || parsed < 1) {
+      if (!Number.isSafeInteger(parsed) || parsed < 1) {
         stderr.write("dirgha run: --max-turns must be a positive integer\n");
         return RUN_EXIT_USAGE;
       }
@@ -142,6 +148,13 @@ export const runSubcommand: Subcommand = {
       stderr.write(
         `dirgha run: ${optionErrors.join("; ")}\n${RUN_USAGE}\n`,
       );
+      return RUN_EXIT_USAGE;
+    }
+    let maxWallClockMs: number | undefined;
+    try {
+      maxWallClockMs = parseRunMaxWallClockMs(flags["max-wall-clock-ms"]);
+    } catch (error) {
+      stderr.write(`dirgha run: ${error instanceof Error ? error.message : String(error)}\n`);
       return RUN_EXIT_USAGE;
     }
     const mcpEnabled = flags["no-mcp"] !== true;
@@ -194,22 +207,36 @@ export const runSubcommand: Subcommand = {
           ? flags.s
           : undefined;
 
-    return runHeadless({
-      prompt,
-      cwd,
-      config,
-      model,
-      mode,
-      ...(system !== undefined ? { system } : {}),
-      ...(maxTurns !== undefined ? { maxTurns } : {}),
-      outputFormat: format,
-      ...(Object.keys(loopGuardFlagResult.loopGuard).length > 0
-        ? { loopGuard: loopGuardFlagResult.loopGuard }
-        : {}),
-      ...(timeoutFlagResult.timeoutMs !== undefined
-        ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
-        : {}),
-      ...(mcpEnabled ? {} : { mcp: false }),
-    });
+    const stop = new AbortController();
+    const onInterrupt = (): void => stop.abort();
+    // Signal events, not stdin TTY state, own cancellation. This also works
+    // when run is a child process or input is piped in a CI/supervisor.
+    process.once("SIGINT", onInterrupt);
+    process.once("SIGTERM", onInterrupt);
+    try {
+      return await runHeadless({
+        prompt,
+        cwd,
+        config,
+        model,
+        mode,
+        ...(ctx.providerFactory ? { providerFactory: ctx.providerFactory } : {}),
+        signal: stop.signal,
+        ...(system !== undefined ? { system } : {}),
+        ...(maxTurns !== undefined ? { maxTurns } : {}),
+        outputFormat: format,
+        ...(Object.keys(loopGuardFlagResult.loopGuard).length > 0
+          ? { loopGuard: loopGuardFlagResult.loopGuard }
+          : {}),
+        ...(timeoutFlagResult.timeoutMs !== undefined
+          ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
+          : {}),
+        ...(maxWallClockMs !== undefined ? { maxWallClockMs } : {}),
+        ...(mcpEnabled ? {} : { mcp: false }),
+      });
+    } finally {
+      process.removeListener("SIGINT", onInterrupt);
+      process.removeListener("SIGTERM", onInterrupt);
+    }
   },
 };

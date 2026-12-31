@@ -48,6 +48,7 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
   const closers: Array<() => Promise<void>> = [];
 
   for (const [name, spec] of Object.entries(servers)) {
+    let client: DefaultMcpClient | undefined;
     try {
       let transport: Transport;
       if ('url' in spec) {
@@ -66,14 +67,17 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
           ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
         });
       }
-      const client = new DefaultMcpClient(transport, {
+      client = new DefaultMcpClient(transport, {
         requestTimeoutMs: resolveRequestTimeoutMs(spec),
       });
       await client.initialize();
       const bridged = await bridgeMcpTools(client, { serverName: name });
       allTools.push(...bridged);
-      closers.push(() => client.close());
+      closers.push(() => client?.close() ?? Promise.resolve());
     } catch (err) {
+      // Initialization may fail after the stdio child has spawned. Do not
+      // strand it just because no tool made it into the returned registry.
+      await client?.close().catch(() => {});
       const msg = err instanceof Error ? err.message : String(err);
       opts.onWarn?.(`mcp[${name}] failed to start: ${msg}`);
     }

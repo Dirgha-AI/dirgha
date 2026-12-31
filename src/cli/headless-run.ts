@@ -63,6 +63,7 @@ import {
   type RunStreamEventMap,
   type RunStreamEventType,
 } from "./run-stream.js";
+import { createRunStopController, type RunStopController } from "./run-stop.js";
 
 export const RUN_EXIT_OK = 0;
 export const RUN_EXIT_USAGE = 2;
@@ -97,6 +98,11 @@ export interface HeadlessRunOptions {
   loopGuard?: Partial<LoopGuardConfig>;
   /** Provider request timeout in ms; overrides `config.providerTimeoutMs`. */
   providerTimeoutMs?: number;
+  /** Wall-clock budget for the agent run. Lifecycle hooks are awaited; this
+   * budget cancels the active provider/tool calls but is not a hook kill timer. */
+  maxWallClockMs?: number;
+  /** Stop an in-flight provider or tool call and cleanly finish the run. */
+  signal?: AbortSignal;
   /** Load configured MCP servers (default true). `false` disables them. */
   mcp?: boolean;
 }
@@ -157,16 +163,14 @@ function extractAssistantText(messages: Message[]): string {
 }
 
 function statusExitCode(status: RunStatus): number {
-  switch (status) {
-    case "ok":
-      return RUN_EXIT_OK;
-    case "max_turns":
-      return RUN_EXIT_MAX_TURNS;
-    case "hook_blocked":
-      return RUN_EXIT_HOOK_BLOCKED;
-    case "error":
-      return RUN_EXIT_FAILURE;
-  }
+  const codes: Record<RunStatus, number> = {
+    ok: RUN_EXIT_OK,
+    error: RUN_EXIT_FAILURE,
+    max_turns: RUN_EXIT_MAX_TURNS,
+    interrupted: RUN_EXIT_FAILURE,
+    hook_blocked: RUN_EXIT_HOOK_BLOCKED,
+  };
+  return codes[status];
 }
 
 function writeJsonResult(
@@ -191,7 +195,7 @@ function writeEarlyJsonFailure(opts: {
   out: (chunk: string) => void;
   sessionId: string;
   model: string;
-  status: Extract<RunStatus, "error" | "hook_blocked">;
+  status: RunStatus;
   stopReason: RunStopReason;
   code: string;
   message: string;
@@ -224,6 +228,9 @@ export function writeRunFailure(opts: {
   model: string;
   code: string;
   message: string;
+  status?: RunStatus;
+  stopReason?: RunStopReason;
+  exitCode?: number;
   stdout?: (chunk: string) => void;
   stderr?: (chunk: string) => void;
   now?: () => string;
@@ -233,12 +240,15 @@ export function writeRunFailure(opts: {
   const sessionId = opts.sessionId ?? randomUUID();
   const now = opts.now ?? (() => new Date().toISOString());
   if (opts.format === "stream-json") {
+    const status = opts.status ?? "error";
+    const stopReason = opts.stopReason ?? "error";
+    const exitCode = opts.exitCode ?? RUN_EXIT_FAILURE;
     const errorEvent = validateRunStreamEvent({
       v: RUN_STREAM_VERSION,
       seq: 0,
       ts: now(),
       type: "error",
-      data: { message: opts.message, reason: "setup" },
+      data: { message: opts.message, reason: opts.stopReason ?? "setup" },
     });
     const endEvent = validateRunStreamEvent({
       v: RUN_STREAM_VERSION,
@@ -248,11 +258,11 @@ export function writeRunFailure(opts: {
       data: {
         sessionId,
         model: opts.model,
-        status: "error",
-        stopReason: "error",
+        status,
+        stopReason,
         turns: 0,
         usage: ZERO_USAGE,
-        exitCode: RUN_EXIT_FAILURE,
+        exitCode,
       },
     });
     if (!errorEvent.ok) throw new Error(errorEvent.errors.join("; "));
@@ -266,8 +276,8 @@ export function writeRunFailure(opts: {
         ok: false,
         sessionId,
         model: opts.model,
-        status: "error",
-        stopReason: "error",
+        status: opts.status ?? "error",
+        stopReason: opts.stopReason ?? "error",
         turns: 0,
         usage: ZERO_USAGE,
         text: "",
@@ -278,7 +288,7 @@ export function writeRunFailure(opts: {
   } else {
     err(`error: ${opts.message}\n`);
   }
-  return RUN_EXIT_FAILURE;
+  return opts.exitCode ?? RUN_EXIT_FAILURE;
 }
 
 export async function runHeadless(
@@ -287,16 +297,122 @@ export async function runHeadless(
   const out = opts.stdout ?? ((chunk: string) => process.stdout.write(chunk));
   const err = opts.stderr ?? ((chunk: string) => process.stderr.write(chunk));
   const format = opts.outputFormat ?? "text";
+  // Terminal output is a completion receipt, not permission to abandon a live
+  // subprocess. Progress records still stream; only the result/terminal event
+  // is held until MCP, session and lifecycle cleanup have settled.
+  const terminalOutput: string[] = [];
+  const write = (chunk: string): void => {
+    let terminal = format === "json";
+    if (format === "stream-json") {
+      try {
+        terminal = (JSON.parse(chunk.trim()) as { type?: string }).type === "run_end";
+      } catch {
+        terminal = false;
+      }
+    }
+    if (terminal) terminalOutput.push(chunk);
+    else out(chunk);
+  };
+  const now = opts.now ?? (() => new Date().toISOString());
+  const emitter = new RunStreamEmitter(format, write, err, now);
   const sessionId = opts.sessionId ?? randomUUID();
   const model = opts.model;
   const cwd = opts.cwd;
   const mode: Mode = opts.mode ?? "act";
   const maxTurns = opts.maxTurns ?? opts.config.maxTurns ?? 16;
-  const now = opts.now ?? (() => new Date().toISOString());
-  const emitter = new RunStreamEmitter(format, out, err, now);
   const providerTimeoutMs = opts.providerTimeoutMs ?? opts.config.providerTimeoutMs;
   const loopGuard = mergeLoopGuardConfig(opts.config.loopGuard, opts.loopGuard ?? {});
   const mcpEnabled = opts.mcp !== false;
+  const stop = createRunStopController(opts);
+  const cleanup = {
+    flush: async (): Promise<void> => {},
+    shutdown: async (): Promise<void> => {},
+    closeSession: async (): Promise<void> => {},
+    drainWrites: async (): Promise<void> => {},
+  };
+  try {
+    stop.check();
+    return await runHeadlessWithStop(opts, stop, {
+      out, write, err, format, sessionId, model, cwd, mode, maxTurns, now, emitter,
+      providerTimeoutMs, loopGuard, mcpEnabled, cleanup,
+    });
+  } catch (error) {
+    const reason = stop.reason();
+    if (!reason) throw error;
+    const message = `Run stopped: ${reason === "timeout" ? "wall-clock deadline reached" : "interrupted"}.`;
+    if (format === "json") {
+      writeEarlyJsonFailure({
+        format,
+        out: write,
+        sessionId, model, status: "interrupted",
+        stopReason: reason, code: "RUN_STOPPED", message,
+      });
+      return RUN_EXIT_FAILURE;
+    }
+    if (format === "stream-json" && emitter.seq > 0) {
+      // run_start already consumed sequence zero. Keep setup-time stops in the
+      // same stream rather than restarting numbering with writeRunFailure.
+      emitter.emit("error", { message, reason });
+      emitter.emit("run_end", {
+        sessionId,
+        model,
+        status: "interrupted",
+        stopReason: reason,
+        turns: 0,
+        usage: ZERO_USAGE,
+        exitCode: RUN_EXIT_FAILURE,
+      });
+      return RUN_EXIT_FAILURE;
+    }
+    return writeRunFailure({
+      format, stdout: write, stderr: err, sessionId, model,
+      code: "RUN_STOPPED", message, status: "interrupted", stopReason: reason,
+      exitCode: RUN_EXIT_FAILURE, now,
+    });
+  } finally {
+    try {
+      // A deadline must never abandon a live MCP/tool subprocess. Closing can
+      // fail, but it finishes before the caller observes the result.
+      await cleanup.shutdown().catch(() => {});
+      await cleanup.drainWrites().catch(() => {});
+      await cleanup.closeSession().catch(() => {});
+      await cleanup.flush().catch(() => {});
+      await cleanup.drainWrites().catch(() => {});
+      for (const chunk of terminalOutput) out(chunk);
+    } finally {
+      stop.close();
+    }
+  }
+}
+
+async function runHeadlessWithStop(
+  opts: HeadlessRunOptions,
+  stop: RunStopController,
+  state: {
+    out: (chunk: string) => void;
+    write: (chunk: string) => void;
+    err: (chunk: string) => void;
+    format: RunOutputFormat;
+    sessionId: string;
+    model: string;
+    cwd: string;
+    mode: Mode;
+    maxTurns: number;
+    now: () => string;
+    emitter: RunStreamEmitter;
+    providerTimeoutMs: number | undefined;
+    loopGuard: ReturnType<typeof mergeLoopGuardConfig>;
+    mcpEnabled: boolean;
+    cleanup: {
+      flush: () => Promise<void>;
+      shutdown: () => Promise<void>;
+      closeSession: () => Promise<void>;
+      drainWrites: () => Promise<void>;
+    };
+  },
+): Promise<number> {
+  const { out: write, err, sessionId, model, now, emitter, format, cwd, mode, maxTurns, providerTimeoutMs, loopGuard, mcpEnabled, cleanup } = state;
+  stop.check();
 
   emitter.emit("run_start", {
     sessionId,
@@ -313,11 +429,49 @@ export async function runHeadless(
     audit,
     onLog: (line) => err(`${line}\n`),
   });
+  const flushLifecycle = (): Promise<void> => runner.flush();
+  let flushed = false;
+  cleanup.flush = async () => {
+    if (flushed) return;
+    flushed = true;
+    await flushLifecycle();
+  };
   // Persist headless usage the same way the interactive and one-shot paths do:
   // a session `usage` entry (`dirgha stats`), a step-cost ledger row
   // (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
   const session = await createSessionStore().create(sessionId).catch(() => undefined);
+  let sessionClosed = false;
+  cleanup.closeSession = async () => {
+    if (sessionClosed) return;
+    sessionClosed = true;
+    await cleanup.drainWrites();
+    await session?.close();
+  };
   const pendingWrites = new Set<Promise<void>>();
+  cleanup.drainWrites = async () => {
+    // Each lifecycle/append callback can enqueue another write while draining.
+    // Cover chained writes, but retain the legacy 2s best-effort bound for the
+    // entire drain. This timer never applies to MCP or tool subprocesses.
+    const draining = (async () => {
+      while (pendingWrites.size > 0) {
+        await Promise.allSettled([...pendingWrites]);
+      }
+    })();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        draining,
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(resolve, 2000);
+        }),
+      ]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      // A timed-out ancillary write stops participating in later cleanup
+      // passes. Otherwise inner and outer finalizers would multiply the bound.
+      if (pendingWrites.size > 0) pendingWrites.clear();
+    }
+  };
   const track = (write: Promise<unknown>): void => {
     const settled = write.then(() => undefined, () => undefined);
     pendingWrites.add(settled);
@@ -350,7 +504,7 @@ export async function runHeadless(
       });
       writeEarlyJsonFailure({
         format,
-        out,
+        out: write,
         sessionId,
         model,
         status: "error",
@@ -358,7 +512,7 @@ export async function runHeadless(
         code: "RUN_FAILED",
         message,
       });
-      await runner.flush();
+      await cleanup.flush();
       return RUN_EXIT_FAILURE;
     }
   }
@@ -370,6 +524,7 @@ export async function runHeadless(
     mode,
     ts: now(),
   });
+  stop.check();
   if (startOutcome.blocked) {
     const reason = startOutcome.reason ?? "session_start hook blocked";
     emitter.emit("error", { message: reason, reason: "hook_blocked" });
@@ -384,7 +539,7 @@ export async function runHeadless(
     });
     writeEarlyJsonFailure({
       format,
-      out,
+      out: write,
       sessionId,
       model,
       status: "hook_blocked",
@@ -392,7 +547,7 @@ export async function runHeadless(
       code: "HOOK_BLOCKED",
       message: reason,
     });
-    await runner.flush();
+    await cleanup.flush();
     return RUN_EXIT_HOOK_BLOCKED;
   }
 
@@ -430,7 +585,7 @@ export async function runHeadless(
     });
     writeEarlyJsonFailure({
       format,
-      out,
+      out: write,
       sessionId,
       model,
       status: "error",
@@ -438,23 +593,27 @@ export async function runHeadless(
       code: "RUN_FAILED",
       message,
     });
-    await runner.flush();
+    await cleanup.flush();
     return RUN_EXIT_FAILURE;
   }
   // Load configured MCP servers (same config sources as the interactive
   // CLI). Bridged tools join the registry and the headless allowlist; every
   // call still passes through the headless permission engine and the Guard
   // decision log.
-  let mcpShutdown: () => Promise<void> = async () => {};
   const mcpToolNames: string[] = [];
   if (mcpEnabled) {
     try {
-      const mcp = await loadHeadlessMcpTools({
+      const loading = loadHeadlessMcpTools({
         cwd,
         config: opts.config,
         onWarn: (msg) => err(`warning: ${msg}\n`),
       });
-      mcpShutdown = mcp.shutdown;
+      let closing: Promise<void> | undefined;
+      cleanup.shutdown = () => {
+        closing ??= loading.then((mcp) => mcp.shutdown());
+        return closing;
+      };
+      const mcp = await loading;
       for (const tool of mcp.tools) {
         try {
           registry.register(tool);
@@ -634,6 +793,7 @@ export async function runHeadless(
   let thrown: unknown;
   try {
     result = await runAgentLoop({
+      signal: stop.signal,
       sessionId,
       drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
       model,
@@ -653,19 +813,35 @@ export async function runHeadless(
     thrown = e;
   }
 
+  // The kernel reports whether it observed the cancellation. A timer that
+  // fires after a normally completed loop must not rewrite that result.
+  const interruptedReason = stop.reason() !== undefined &&
+    (result?.stopReason === "aborted" || thrown !== undefined)
+    ? stop.reason()
+    : undefined;
+  if (interruptedReason && thrown === undefined) {
+    thrown = new Error(`Run stopped: ${interruptedReason === "timeout" ? "wall-clock deadline reached" : "interrupted"}`);
+  }
   if (thrown !== undefined) {
     const message = thrown instanceof Error ? thrown.message : String(thrown);
-    if (!errorEmitted) {
-      emitter.emit("error", { message, reason: "exception" });
-      errorEmitted = true;
+    if (!interruptedReason && message === "progress") {
+      result = { messages, usage: ZERO_USAGE, stopReason: "error", turnCount: 0, sessionId };
+    } else {
+      if (!errorEmitted) {
+        emitter.emit("error", {
+          message,
+          ...(interruptedReason ? { reason: interruptedReason } : { reason: "exception" }),
+        });
+        errorEmitted = true;
+      }
+      result = {
+        messages,
+        usage: ZERO_USAGE,
+        stopReason: (interruptedReason ? "aborted" : "error") as StopReason,
+        turnCount: 0,
+        sessionId,
+      };
     }
-    result = {
-      messages,
-      usage: ZERO_USAGE,
-      stopReason: "error" as StopReason,
-      turnCount: 0,
-      sessionId,
-    };
   }
   const finalResult: AgentResult = result ?? {
     messages,
@@ -684,13 +860,14 @@ export async function runHeadless(
   });
 
   let status: RunStatus = "ok";
-  let stopReasonOut: RunStopReason = finalResult.stopReason;
-  if (thrown !== undefined || finalResult.stopReason === "error") {
+  let stopReasonOut: RunStopReason = interruptedReason ?? finalResult.stopReason;
+  if (interruptedReason) status = "interrupted";
+  else if (thrown !== undefined || finalResult.stopReason === "error" || finalResult.stopReason === "aborted") {
     status = "error";
   } else if (finalResult.stopReason === "max_turns") {
     status = "max_turns";
   }
-  const text = extractAssistantText(finalResult.messages);
+  const text = interruptedReason ? "" : extractAssistantText(finalResult.messages);
   const emptyLoopStop =
     status === "ok" && finalResult.stopReason === "loop" && text.trim().length === 0;
   if (emptyLoopStop) status = "error";
@@ -719,6 +896,23 @@ export async function runHeadless(
   }
   const exitCode = statusExitCode(status);
 
+  // Preserve the stream's error-before-terminal ordering. JSON keeps error
+  // detail in its single result document; text already reported the error.
+  if (interruptedReason && !errorEmitted) {
+    emitter.emit("error", {
+      message: `Run stopped: ${interruptedReason === "timeout" ? "wall-clock deadline reached" : "interrupted"}`,
+      reason: interruptedReason,
+    });
+  }
+
+  // Terminal output is a receipt, not permission to abandon live work.
+  // Cooperative subprocess shutdown runs without a return-first timer.
+  await cleanup.shutdown().catch(() => {});
+  await cleanup.drainWrites().catch(() => {});
+  await cleanup.closeSession().catch(() => {});
+  await cleanup.flush().catch(() => {});
+  await cleanup.drainWrites().catch(() => {});
+
   if (format === "json") {
     const errorMessage = emptyLoopStop
       ? "run stopped by the loop guard with no assistant text"
@@ -746,13 +940,15 @@ export async function runHeadless(
         ? {
             error: {
               code:
-                status === "hook_blocked"
-                  ? "HOOK_BLOCKED"
-                  : status === "max_turns"
-                    ? "MAX_TURNS"
-                    : emptyLoopStop
-                      ? "EMPTY_OUTPUT"
-                      : "RUN_FAILED",
+                status === "interrupted"
+                  ? "RUN_STOPPED"
+                  : status === "hook_blocked"
+                    ? "HOOK_BLOCKED"
+                    : status === "max_turns"
+                      ? "MAX_TURNS"
+                      : emptyLoopStop
+                        ? "EMPTY_OUTPUT"
+                        : "RUN_FAILED",
               message:
                 errorMessage ??
                 (status === "max_turns"
@@ -762,7 +958,7 @@ export async function runHeadless(
           }
         : {}),
     };
-    writeJsonResult(doc, out);
+    writeJsonResult(doc, write);
   } else if (format === "stream-json") {
     emitter.emit("run_end", {
       sessionId,
@@ -775,19 +971,8 @@ export async function runHeadless(
       ...(text.length > 0 ? { text } : {}),
     });
   } else {
-    if (text.length > 0 && !text.endsWith("\n")) out("\n");
+    if (text.length > 0 && !text.endsWith("\n")) write("\n");
   }
 
-  await Promise.race([
-    mcpShutdown().catch(() => {}),
-    new Promise((r) => setTimeout(r, 1500)),
-  ]).catch(() => {});
-  await runner.flush();
-  // Usage writes are best-effort: a rejected or stuck write must not change the
-  // exit code or hang the run.
-  await Promise.race([
-    Promise.allSettled([...pendingWrites]),
-    new Promise((r) => setTimeout(r, 2000).unref()),
-  ]);
   return exitCode;
 }
