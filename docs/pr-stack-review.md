@@ -136,6 +136,47 @@ count) followed by each external warning, and the Markdown review goes to
 stdout. `--security` and `--security-external` are switches: `--security=true`
 is accepted, any other `=` value exits 1.
 
+## Risk score, triage states and external findings
+
+```bash
+dirgha pr review --diff=change.diff --import=findings.sarif --json
+dirgha pr review --diff=change.diff --import=findings.json \
+  --triage F1=dismissed,F3=acknowledged --out=review.json
+dirgha merge check --pr 42 --review review.json --observe --json
+```
+
+The review risk score is deterministic: `scorePrRisk` (`src/pr/risk.ts`)
+classifies every changed path with an explicit table — auth, payments,
+secrets, PII, migrations, infra and the safety gate are high risk; API
+contracts and config are medium; tests, docs and plain code are low — adds
+weight for labels (`risk:high`, `risk:critical`, `security`, `breaking`, …)
+and for large diffs (≥ 400 lines adds 10, ≥ 800 adds 20, capped at 100), and
+returns `{ tier, score, reasons }`. The merge gate records the score in the
+`pr.merge.decision` receipt and in `merge check --json` output.
+
+`--triage <F1=state,...>` moves findings between `open`, `resolved`,
+`dismissed` and `acknowledged` (`src/pr/triage.ts`). Only open high/critical
+findings fail the `no_open_high_findings` merge gate and count toward
+`open_high` in the signed `pr.review` receipt; the artifact summary gains
+`byTriage` counts, and terminal states (`resolved`, `dismissed`) can only be
+reopened before being acknowledged or resolved again.
+
+`--import=<file>` merges external findings from a SARIF 2.1.0 log or a JSON
+finding list (`src/pr/import-findings.ts`). SARIF levels map to severities
+(`error` → high, `warning` → medium, `note` → low, `none` → info); every
+imported finding keeps `source: "sarif" | "json"` and the tool name, and
+findings on files the diff does not touch are dropped and counted in
+`skipped`. Malformed imports fail closed. With `--json` the output adds
+`imported: { format, tool, findings, skipped }`.
+
+`merge check --risk auto` (the default) derives the risk tier from the score
+above instead of the old fixed `medium`; `--risk low|medium|high|very_high`
+still overrides it. `--observe` runs the auto-approval rules
+(`src/merge/auto-approve.ts`: low risk, no open high/critical findings, green
+required checks, ≤ 10 files and ≤ 400 changed lines) and records
+`would_auto_approve` plus each rule result as `observe` in the merge decision
+payload and signed receipt. Observe mode never changes the gate verdict.
+
 ## Issue to PR
 
 ```bash

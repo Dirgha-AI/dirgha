@@ -3,8 +3,8 @@
  *
  * Subcommands:
  *   dirgha merge check --pr <number> [--repo <owner/name>] [--review <artifact.json>]
- *                      [--reviewer <name>] [--model <name>] [--risk low|medium|high|very_high]
- *                      [--policy allow|refuse|escalate] [--policy-reason <text>]
+ *                      [--reviewer <name>] [--model <name>] [--risk auto|low|medium|high|very_high]
+ *                      [--observe] [--policy allow|refuse|escalate] [--policy-reason <text>]
  *                      [--required-approvals <n>] [--changelog <path>] [--diff <file>]
  *                      [--key <private.pem> --key-id <id>] [--out <receipt.json>]
  *                      [--apply] [--json]
@@ -24,7 +24,9 @@ import { parseFlags } from '../flags.js';
 import { execCommandRunner, type CommandRunner } from '../../git/runner.js';
 import {
   buildPrMergeDecisionPayload,
+  formatRiskSummary,
   reviewArtifactSha256,
+  scorePrRisk,
   signPrMergeDecision,
   type ReviewArtifact,
 } from '../../pr/index.js';
@@ -50,7 +52,10 @@ Options:
   --review <file>          Review artifact JSON (from \`dirgha pr review\`).
   --reviewer <name>        Independent reviewer name (must differ from the PR author).
   --model <name>           Reviewer model, recorded in the receipt.
-  --risk <tier>            low | medium | high | very_high (default medium).
+  --risk <tier>            auto | low | medium | high | very_high. Default auto:
+                           deterministic score from changed paths and labels.
+  --observe                Run the auto-approval rules and record what they
+                           would decide in the receipt; the verdict is unchanged.
   --policy <verdict>       allow | refuse | escalate (Dirgha Guard decision).
   --policy-reason <text>   Reason recorded with the policy decision.
   --required-approvals <n> Override the risk-tier default (low 0, medium 1, high 2).
@@ -80,6 +85,13 @@ interface GhPrView {
   statusCheckRollup?: Array<Record<string, unknown>>;
   reviews?: Array<Record<string, unknown>>;
   files?: Array<Record<string, unknown>>;
+  labels?: Array<Record<string, unknown> | string>;
+}
+
+function parseLabels(raw: GhPrView['labels']): string[] {
+  return (raw ?? [])
+    .map((entry) => (typeof entry === 'string' ? entry : typeof entry.name === 'string' ? entry.name : ''))
+    .filter(Boolean);
 }
 
 function parseChecks(raw: GhPrView['statusCheckRollup']): PrCheck[] {
@@ -171,7 +183,7 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
         String(pr),
         ...repoArgs,
         '--json',
-        'number,title,author,baseRefName,headRefOid,mergeable,isDraft,statusCheckRollup,reviews,files',
+        'number,title,author,baseRefName,headRefOid,mergeable,isDraft,statusCheckRollup,reviews,files,labels',
       ],
       cwd,
     );
@@ -200,8 +212,14 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
       reviewArtifact = parsed;
     }
 
-    const riskTier = typeof flags.risk === 'string' ? (flags.risk as RiskTier) : 'medium';
-    if (!RISK_TIERS.includes(riskTier)) throw new Error(`--risk must be one of ${RISK_TIERS.join(', ')}.`);
+    const files = parseFiles(view.files);
+    const labels = parseLabels(view.labels);
+    const riskFlag = typeof flags.risk === 'string' ? flags.risk : 'auto';
+    if (riskFlag !== 'auto' && !RISK_TIERS.includes(riskFlag as RiskTier)) {
+      throw new Error(`--risk must be one of auto, ${RISK_TIERS.join(', ')}.`);
+    }
+    const riskTier = (riskFlag === 'auto' ? scorePrRisk({ files, labels }).tier : riskFlag) as RiskTier;
+
     const requiredApprovals =
       typeof flags['required-approvals'] === 'string' ? Number(flags['required-approvals']) : undefined;
     if (requiredApprovals !== undefined && (!Number.isInteger(requiredApprovals) || requiredApprovals < 0)) {
@@ -229,7 +247,8 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
       isDraft: view.isDraft === true,
       checks: parseChecks(view.statusCheckRollup),
       reviews: parseReviews(view.reviews),
-      files: parseFiles(view.files),
+      files,
+      labels,
       diffText,
       reviewArtifact,
       changelogPath: typeof flags.changelog === 'string' ? flags.changelog : undefined,
@@ -239,6 +258,7 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
         : undefined,
       riskTier,
       requiredApprovals,
+      observe: flags.observe === true,
     };
     const evaluation = evaluateMergeGate(input);
     const payload = buildPrMergeDecisionPayload({
@@ -251,6 +271,15 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
       reasons: evaluation.reasons,
       ...(reviewArtifact ? { reviewArtifactSha256: reviewArtifactSha256(reviewArtifact) } : {}),
       approver: reviewerName ?? 'dirgha',
+      risk: evaluation.risk,
+      ...(evaluation.observe
+        ? {
+            observe: {
+              would_auto_approve: evaluation.observe.wouldAutoApprove,
+              rules: evaluation.observe.rules,
+            },
+          }
+        : {}),
     });
 
     let receipt: unknown;
@@ -283,6 +312,8 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
       head_sha: evaluation.headSha,
       verdict: evaluation.verdict,
       required_approvals: evaluation.requiredApprovals,
+      risk: evaluation.risk,
+      ...(evaluation.observe ? { observe: evaluation.observe } : {}),
       gates: evaluation.gates,
       reasons: evaluation.reasons,
       merged,
@@ -291,8 +322,17 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
     if (flags.json) stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     else {
       stdout.write(`${evaluation.verdict.toUpperCase()} PR #${pr} @ ${evaluation.headSha}\n`);
+      stdout.write(`  risk: ${formatRiskSummary(evaluation.risk)}\n`);
       for (const gate of evaluation.gates) {
         stdout.write(`  [${gate.status}] ${gate.id}: ${gate.detail}\n`);
+      }
+      if (evaluation.observe) {
+        stdout.write(
+          `  observe: would ${evaluation.observe.wouldAutoApprove ? 'auto-approve' : 'not auto-approve'}\n`,
+        );
+        for (const rule of evaluation.observe.rules) {
+          stdout.write(`    [${rule.pass ? 'pass' : 'fail'}] ${rule.id}: ${rule.detail}\n`);
+        }
       }
       if (merged) stdout.write(`Merged PR #${pr} with --match-head-commit ${evaluation.headSha}\n`);
       else if (evaluation.verdict === 'allow' && flags.apply !== true) stdout.write('Dry run; pass --apply to merge.\n');

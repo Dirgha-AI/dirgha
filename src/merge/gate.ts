@@ -14,8 +14,11 @@
 
 import { createHash } from 'node:crypto';
 import type { ReviewArtifact } from '../pr/types.js';
+import { scorePrRisk, type PrRiskScore, type RiskTier } from '../pr/risk.js';
+import { isBlockingFinding } from '../pr/triage.js';
+import { evaluateAutoApproval, type AutoApprovalEvaluation } from './auto-approve.js';
 
-export type RiskTier = 'low' | 'medium' | 'high' | 'very_high';
+export type { RiskTier };
 
 export interface PrCheck {
   name: string;
@@ -68,6 +71,10 @@ export interface MergeGateInput {
   independentReviewer?: IndependentReviewer;
   riskTier?: RiskTier;
   requiredApprovals?: number;
+  /** PR labels used by the deterministic risk score. */
+  labels?: string[];
+  /** Observe mode: record what the auto-approval rules would have decided. */
+  observe?: boolean;
 }
 
 export interface MergeGateResult {
@@ -82,6 +89,10 @@ export interface MergeGateEvaluation {
   reasons: string[];
   headSha: string;
   requiredApprovals: number;
+  /** Deterministic risk score from the changed paths and labels. */
+  risk: PrRiskScore;
+  /** Present only when observe mode was requested. */
+  observe?: AutoApprovalEvaluation;
 }
 
 const SECRET_PATTERNS: Array<{ name: string; pattern: RegExp }> = [
@@ -175,11 +186,19 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
         `review artifact diff digest does not match the PR diff (artifact ${input.reviewArtifact.diffSha256.slice(0, 12)}, diff ${diffDigest.slice(0, 12)})`,
       );
     } else {
-      const high = input.reviewArtifact.findings.filter(
-        (finding) => finding.severity === 'high' || finding.severity === 'critical',
+      const high = input.reviewArtifact.findings.filter((finding) => isBlockingFinding(finding));
+      const triaged = input.reviewArtifact.findings.filter(
+        (finding) =>
+          (finding.severity === 'high' || finding.severity === 'critical') &&
+          finding.triage !== undefined &&
+          finding.triage !== 'open',
       );
       if (high.length === 0) {
-        push('no_open_high_findings', 'pass', `${input.reviewArtifact.findings.length} finding(s), none high or critical`);
+        push(
+          'no_open_high_findings',
+          'pass',
+          `${input.reviewArtifact.findings.length} finding(s), none open high or critical${triaged.length > 0 ? ` (${triaged.length} triaged)` : ''}`,
+        );
       } else {
         push(
           'no_open_high_findings',
@@ -264,11 +283,24 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
 
   const failed = gates.filter((gate) => gate.status === 'fail');
   const verdict: MergeGateEvaluation['verdict'] = failed.length === 0 ? 'allow' : 'refuse';
-  return {
+  const scored = scorePrRisk({ files: input.files, ...(input.labels ? { labels: input.labels } : {}) });
+  const risk = input.riskTier ? { ...scored, tier: input.riskTier } : scored;
+  const evaluation: MergeGateEvaluation = {
     verdict,
     gates,
     reasons: failed.map((gate) => `${gate.id}: ${gate.detail}`),
     headSha: input.headSha,
     requiredApprovals,
+    risk,
   };
+  if (input.observe === true) {
+    evaluation.observe = evaluateAutoApproval({
+      risk,
+      findings: input.reviewArtifact?.findings ?? [],
+      checks: input.checks,
+      files: input.files,
+      hasReviewArtifact: Boolean(input.reviewArtifact),
+    });
+  }
+  return evaluation;
 }

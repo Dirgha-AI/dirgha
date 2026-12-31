@@ -71,6 +71,11 @@ import {
   postPullRequestComment,
   renderReviewMarkdown,
   renderShipResult,
+  importExternalFindings,
+  parseTriageSpec,
+  applyFindingTriage,
+  type ImportedFindings,
+  type FindingTriageTransition,
   renderStackStatus,
   resolvePullRequestNumber,
   restackStacks,
@@ -110,8 +115,13 @@ Commands:
          [--post] [--pr=<n>] [--dry-run]
          [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
          [--security] [--security-external]
+         [--import=<sarif|json>] [--triage=<F1=dismissed,F2=acknowledged>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
-      JSON + Markdown review artifact. --post posts the Markdown as a PR
+      JSON + Markdown review artifact. --import merges external findings from
+      a SARIF 2.1.0 log or JSON list (attributed to the tool, filtered to
+      files the diff touches). --triage moves findings between open, resolved,
+      dismissed and acknowledged; only open high/critical findings block a
+      merge. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
       command instead of posting. --model runs the model review adapter
       (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
@@ -298,6 +308,23 @@ export async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    let imported: ImportedFindings | undefined;
+    if (typeof flags.import === 'string') {
+      const touched = new Set<string>();
+      for (const file of parseUnifiedDiff(diffText)) {
+        for (const candidate of [file.path, file.oldPath, file.newPath]) {
+          if (candidate) touched.add(candidate.replace(/^\.\//, ''));
+        }
+      }
+      imported = importExternalFindings(await readFile(flags.import, 'utf8'), touched);
+      annotations.push(...imported.findings);
+      if (flags.json !== true) {
+        stderr.write(
+          `Imported ${imported.findings.length} ${imported.format.toUpperCase()} finding(s)${imported.tool ? ` from ${imported.tool}` : ''}${imported.skipped > 0 ? `, ${imported.skipped} skipped (outside the diff)` : ''}\n`,
+        );
+      }
+    }
+    if (typeof flags.triage === 'string') parseTriageSpec(flags.triage);
     if (typeof flags.security === 'string' && flags.security !== 'true') {
       throw new Error('--security is a switch and takes no value.');
     }
@@ -484,6 +511,10 @@ export async function runReview(
       artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
     }
+    if (typeof flags.triage === 'string') {
+      const transitions: FindingTriageTransition[] = parseTriageSpec(flags.triage);
+      artifact = applyFindingTriage(artifact, transitions);
+    }
     if (securityFlag || securityExternal) {
       for (const step of artifact.steps) {
         step.patch = step.patch
@@ -551,13 +582,14 @@ export async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      if (postResult || modelReview || securityReview) {
+      if (postResult || modelReview || securityReview || imported) {
         stdout.write(
           `${JSON.stringify(
             {
               artifact,
               ...(securityReview ? { securityReview } : {}),
               ...(modelReview ? { modelReview } : {}),
+              ...(imported ? { imported: { format: imported.format, tool: imported.tool ?? null, findings: imported.findings.length, skipped: imported.skipped } } : {}),
               ...(postResult ? { post: postResult } : {}),
             },
             null,
