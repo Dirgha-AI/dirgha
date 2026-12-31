@@ -97,7 +97,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "verify",
+  "ephemeral",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -105,6 +107,17 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 const VALUE_FLAGS = new Set<string>([
   // dirgha db migrate sqlite→postgres: source store and target connection.
+  // dirgha linear-agent activity: validated Agent API output activities.
+  "content",
+  "body",
+  "action",
+  "parameter",
+  "result",
+  "activity-id",
+  "signal",
+  "signal-metadata",
+  "contextual-metadata",
+
   "sqlite",
   "postgres-url",
   // dirgha swarm: DAG control-plane state, run options and verify target.
