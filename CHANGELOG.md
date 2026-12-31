@@ -28,7 +28,7 @@
   resource group/network, explicit public API CIDRs (/8 or longer, never
   `0.0.0.0/0`), `vnet_cidr` prefix ≤ /24, and a master key when the module
   creates the secret. `terraform fmt -check` and `terraform validate` pass on
-  Terraform 1.9.8 with `hashicorp/azurerm` 4.81.0 and `hashicorp/time` 0.13.x.
+  Terraform 1.9.8 with `hashicorp/azurerm` 4.81.0 and `hashicorp/time` 0.14.x.
   Docs: `deploy/terraform/azure-aks/README.md`, `deploy/terraform/README.md`.
 - **Deploy acceptance test: render each cloud target, terraform fmt/validate, per-cloud Helm dry-run (`scripts/acceptance-deploy.mjs`, `.github/workflows/deploy-acceptance.yml`).**
   Renders every module target with the built CLI (`dist/cli/main.js`), checks

@@ -56,7 +56,7 @@ variable "vnet_cidr" {
   default     = "10.42.0.0/16"
 
   validation {
-    condition     = can(cidrnetmask(var.vnet_cidr)) && tonumber(split("/", var.vnet_cidr)[1]) <= 24
+    condition     = can(cidrnetmask(var.vnet_cidr)) && try(tonumber(split("/", var.vnet_cidr)[1]), 0) <= 24
     error_message = "vnet_cidr must be an IPv4 CIDR with a prefix of /24 or shorter; the AKS subnet is carved from it with 4 additional bits."
   }
 }
@@ -73,7 +73,7 @@ variable "cluster_endpoint_public_access_cidrs" {
   default     = []
 
   validation {
-    condition     = alltrue([for c in var.cluster_endpoint_public_access_cidrs : can(cidrnetmask(c)) && tonumber(split("/", c)[1]) >= 8])
+    condition     = alltrue([for c in var.cluster_endpoint_public_access_cidrs : can(cidrnetmask(c)) && try(tonumber(split("/", c)[1]), 0) >= 8])
     error_message = "cluster_endpoint_public_access_cidrs must be IPv4 CIDRs with a prefix of /8 or longer; list the operator CIDRs explicitly."
   }
 }

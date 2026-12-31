@@ -10,9 +10,7 @@ The module declares no provider: resources use the caller's `azurerm` provider
 credentials and subscription. Set `subscription_id` on the caller's `azurerm`
 provider block or through `ARM_SUBSCRIPTION_ID`; the module takes no
 subscription variable, and its `subscription_id` output reports the
-subscription it actually ran against. The `dirgha deploy --target azure
---render` CLI render generates a two-stage root around this module and the
-release module.
+subscription it actually ran against.
 
 ## What it creates
 
@@ -87,14 +85,10 @@ module "cluster" {
 }
 ```
 
-`dirgha deploy --target azure --render` writes a two-stage root around this
-module: `cluster/` calls it with `provider "azurerm"`, and `release/` reads the
-applied cluster and the Key Vault secret and calls `dirgha-release`.
-
 ## Notes
 
 - Requires Terraform 1.6 or newer. `terraform validate` passes on Terraform
-  1.9.8 with `hashicorp/azurerm` 4.81.0 and `hashicorp/time` 0.13.x.
+  1.9.8 with `hashicorp/azurerm` 4.81.0 and `hashicorp/time` 0.14.x.
 - Bring-your-own-network: set `create_network = false` and `subnet_id`. The
   subnet must not overlap AKS's default service CIDR `10.0.0.0/16`, needs
   outbound access for image pulls and Azure APIs, and when it lives outside
