@@ -300,6 +300,29 @@ describe('createLinearAgentClient', () => {
           query: payload.query,
           variables: payload.variables,
         });
+        const input = payload.variables.input as { externalUrls?: unknown } | undefined;
+        function validExternalUrl(value: unknown): boolean {
+          if (typeof value !== 'string') return false;
+          try {
+            return ['http:', 'https:'].includes(new URL(value).protocol);
+          } catch {
+            return false;
+          }
+        }
+        const malformedUrl =
+          input?.externalUrls !== undefined &&
+          (!Array.isArray(input.externalUrls) ||
+            input.externalUrls.some(
+              (entry) =>
+                !entry ||
+                !validExternalUrl(entry.url) ||
+                (entry.label !== undefined && typeof entry.label !== 'string'),
+            ));
+        if (malformedUrl) {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ errors: [{ message: 'Invalid externalUrls input.' }] }));
+          return;
+        }
         const operation = payload.query.includes('agentSessionCreateOnIssue(input: $input)')
           ? 'agentSessionCreateOnIssue'
           : 'agentSessionCreateOnComment';
@@ -322,7 +345,7 @@ describe('createLinearAgentClient', () => {
 
     try {
       const client = createLinearAgentClient({
-        accessToken: 'loopback-oauth-token',
+        accessToken: 'fake-loopback-token',
         endpoint: `http://127.0.0.1:${address.port}/graphql`,
       });
       await expect(
@@ -331,17 +354,22 @@ describe('createLinearAgentClient', () => {
         }),
       ).resolves.toEqual({ sessionId: 'session-issue-http' });
       await expect(client.createSessionOnComment('comment-uuid')).resolves.toEqual({ sessionId: 'session-comment-http' });
+      await expect(
+        client.createSessionOnIssue('issue-bad-url', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
+      ).rejects.toThrow('Invalid externalUrls input.');
+      await expect(
+        client.createSessionOnComment('comment-bad-url', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
+      ).rejects.toThrow('Invalid externalUrls input.');
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
     }
 
-    expect(requests).toHaveLength(2);
-    expect(requests.map((entry) => entry.authorization)).toEqual([
-      'Bearer loopback-oauth-token',
-      'Bearer loopback-oauth-token',
-    ]);
+    expect(requests).toHaveLength(4);
+    expect(requests.map((entry) => entry.authorization)).toEqual(
+      Array.from({ length: 4 }, () => 'Bearer fake-loopback-token'),
+    );
     expect(requests[0].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
     expect(requests[0].variables).toEqual({
       input: {
@@ -351,6 +379,22 @@ describe('createLinearAgentClient', () => {
     });
     expect(requests[1].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
     expect(requests[1].variables).toEqual({ input: { commentId: 'comment-uuid' } });
+    for (const request of requests.slice(2)) {
+      expect(request.variables).toMatchObject({
+        input: { externalUrls: [{ label: 'Link', url: 'not-an-absolute-url' }] },
+      });
+    }
+  });
+
+  it('normalizes surrounding whitespace in a returned session id', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: ' session-1 ' } } } }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(client.createSessionOnIssue('issue-1')).resolves.toEqual({ sessionId: 'session-1' });
   });
 
   it('rejects a whitespace-only session id returned by Linear', async () => {

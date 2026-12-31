@@ -204,7 +204,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error(`Linear ${request.operation} did not return an agent session id.`);
     }
-    return { sessionId };
+    return { sessionId: sessionId.trim() };
   }
 
   return {

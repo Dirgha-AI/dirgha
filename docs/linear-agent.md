@@ -124,10 +124,11 @@ returns one); raw tokens are never printed.
   with variables `{ input: { commentId } }`.
 
 Both accept optional `externalUrls` in the input
-(`createSessionOnIssue(issueId, { externalUrls })`), validate that the id is
-non-empty and every URL entry has a string URL and label, trim surrounding
-whitespace (a blank label becomes `Link`), surface GraphQL errors, and return
-`{ sessionId }` only after Linear returns a non-blank ID. An empty URL list is
+(`createSessionOnIssue(issueId, { externalUrls })`). Target IDs must be
+non-empty; each URL entry must have a non-empty string URL and, when provided,
+a string label. Targets, URLs and labels are trimmed (a blank label becomes
+`Link`). GraphQL errors are surfaced. `{ sessionId }` is returned with a
+trimmed ID only after Linear returns a non-blank ID. An empty URL list is
 omitted. From the CLI:
 
 ```bash
