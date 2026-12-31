@@ -184,6 +184,13 @@
   in zh-CN too (`composer.dictation.handsFree`).
 - **`swarm.yaml` v0 — declarative team file for the DAG plane (`packages/orchestrator/src/dag_ctl/swarm_yaml.py`, `schemas/swarm-yaml-v0.schema.json`).**
   One YAML file names the agents (role, model, prompt, per-agent budget, who they may message, what paths they may write), the swarm budget (tokens, cost, wall minutes, in-flight), shared named prompts and write/send policies. `load_swarm_yaml` / `parse_swarm_yaml` validate it and default the unset fields; tests in `tests/dag/test_swarm_yaml.py` (D-20).
+- **`dirgha acp` — Agent Client Protocol verb (2027-01-01, D-21).**
+  `src/cli/subcommands/acp.ts` wires the `acp` subcommand to the existing
+  `src/acp/server.ts`: any ACP-speaking agent or IDE spawns `dirgha acp` and
+  drives `initialize`, `session/new`, `session/prompt`, `session/cancel` and
+  `shutdown` over newline-delimited JSON-RPC 2.0 on stdio. Listed in the CLI
+  help and `docs/CLI-REFERENCE.md`; tests in
+  `src/cli/subcommands/__tests__/acp.test.ts`.
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
