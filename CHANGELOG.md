@@ -541,6 +541,10 @@
   `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
   `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
   rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
+- **Desktop model chip no longer claims a model is configured when none is.**
+  `ModelPicker` shows "Checking model…" while the connection catalog is
+  still unknown and "No model selected" when a usable provider exists but no
+  model is chosen, instead of the "Configured model" fallback.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and

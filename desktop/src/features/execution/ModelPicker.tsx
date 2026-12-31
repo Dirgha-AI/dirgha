@@ -118,7 +118,10 @@ export function ModelPicker({
   // reader hears exactly what a sighted user reads (WCAG 2.5.3).
   const triggerModel = noUsableProvider
     ? t("composer.model.none", "No model connected")
-    : effectiveModel || t("composer.model.configured", "Configured model");
+    : effectiveModel ||
+      (connectionCatalog === null
+        ? t("composer.model.checking", "Checking model…")
+        : t("composer.model.notSelected", "No model selected"));
   const triggerEffort = effortLabel(effectiveEffort, t);
   const effectiveContextWindow = thread?.contextWindow ?? null;
   const contextOptions = useMemo(
