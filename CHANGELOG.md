@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **GCP GKE cluster Terraform module (`deploy/terraform/gcp-gke/`).**
+  Creates the VPC, node subnet with `pods`/`services` secondary ranges, Cloud
+  Router + NAT, a private GKE Standard cluster (release channel, workload
+  identity, PD CSI driver, shielded nodes, autoscaling node pool), a node
+  service account with logging/monitoring/Artifact Registry roles, and the
+  master key in Secret Manager (`<cluster>-dirgha-master-key`) with
+  `roles/secretmanager.secretAccessor` for the node account. Plan-time guards
+  mirror `aws-eks`: bring-your-own network, explicit public-endpoint CIDRs
+  (never `0.0.0.0/0`), and a master key when the module creates the secret.
+  `terraform fmt -check` and `terraform validate` pass on Terraform 1.9.8 with
+  `hashicorp/google` 6.50.0; docs: `deploy/terraform/gcp-gke/README.md`.
 - **Control-plane image publishing: GHCR release workflow, keyless cosign signature, SBOM and provenance attestations, version-vector tags (`deploy/Dockerfile`, `.github/workflows/container-publish.yml`, `scripts/publish-image.mjs`).**
   `deploy/Dockerfile` keeps the repository layout under `/app` and copies the
   control plane's real import closure (`packages/integrations/src`,

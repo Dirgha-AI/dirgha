@@ -7,7 +7,7 @@ The plan is in [`docs/deploy/multi-cloud.md`](../../docs/deploy/multi-cloud.md).
 |---|---|---|
 | [`aws-eks/`](aws-eks/README.md) | VPC + EKS cluster + EBS CSI driver (AWS provider only) | written |
 | [`dirgha-release/`](dirgha-release/README.md) | the `deploy/helm/dirgha` release + namespace + `/data` StorageClass + master-key Secret; inherits `kubernetes`/`helm` providers from the root | written |
-| `gcp-gke/` | GKE cluster module; pairs with `dirgha-release` | roadmap |
+| [`gcp-gke/`](gcp-gke/README.md) | VPC + private GKE Standard cluster + PD CSI driver + Secret Manager master key (Google provider only); pairs with `dirgha-release` | written |
 | `azure-aks/` | AKS cluster module; pairs with `dirgha-release` | roadmap |
 | Cerebrium | serverless GPU adapter, not Terraform | design: [`docs/deploy/cerebrium-adapter.md`](../../docs/deploy/cerebrium-adapter.md) |
 
