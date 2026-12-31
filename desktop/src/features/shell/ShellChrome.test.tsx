@@ -517,3 +517,45 @@ describe("StatusBar", () => {
     expect(bar.textContent).toContain("Not trusted");
   });
 });
+
+describe("TabStrip keyboard", () => {
+  it("moves between tabs with Arrow/Home/End and keeps a single tab stop", () => {
+    const onSelect = vi.fn();
+    render(
+      <TabStrip
+        threads={[idle, failed, waiting, running, archived]}
+        selectedThreadId={running.id}
+        busy={false}
+        onSelectThread={onSelect}
+      />,
+    );
+    const tabs = screen.getAllByRole("tab") as HTMLButtonElement[];
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+
+    tabs[0]!.focus();
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" });
+    expect(onSelect).toHaveBeenLastCalledWith(waiting.id);
+    expect(document.activeElement).toBe(tabs[1]);
+
+    fireEvent.keyDown(tabs[1]!, { key: "End" });
+    expect(onSelect).toHaveBeenLastCalledWith(idle.id);
+    expect(document.activeElement).toBe(tabs[3]);
+
+    fireEvent.keyDown(tabs[3]!, { key: "ArrowRight" });
+    expect(onSelect).toHaveBeenLastCalledWith(running.id);
+    expect(document.activeElement).toBe(tabs[0]);
+
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+    expect(onSelect).toHaveBeenLastCalledWith(idle.id);
+    expect(document.activeElement).toBe(tabs[3]);
+
+    fireEvent.keyDown(tabs[3]!, { key: "Home" });
+    expect(onSelect).toHaveBeenLastCalledWith(running.id);
+    expect(document.activeElement).toBe(tabs[0]);
+
+    // Non-tablist keys leave the selection alone.
+    onSelect.mockClear();
+    fireEvent.keyDown(tabs[0]!, { key: "a" });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});

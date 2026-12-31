@@ -1293,6 +1293,50 @@ describe("avatars surface — control-plane connected mode", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
     expect(await screen.findByTestId("workspace-avatar-roster")).toBeTruthy();
   });
+
+  it("moves between view tabs with Arrow/Home/End and roves the tab stop", async () => {
+    connect();
+    const engineer = avatarDto();
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    cp.listAvatarTeams.mockResolvedValue({ teams: [], count: 0 });
+    const transport = new FakeTransport();
+    transport.tasksBySession.set("cli", [
+      task({ id: "task-1", fromSession: "cli", toSession: "ses_a" }),
+    ]);
+    transport.tasksBySession.set("ses_a", [
+      task({ id: "task-1", fromSession: "cli", toSession: "ses_a" }),
+    ]);
+    render(<AvatarsPage transport={transport} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+
+    const tabs = screen.getAllByRole("tab") as HTMLButtonElement[];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Roster", "Teams", "Hub", "Local sessions"]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+
+    tabs[0]!.focus();
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Teams" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Teams" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(screen.getByRole("tab", { name: "Local sessions" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Local sessions" }));
+    await screen.findByTestId("avatar-roster");
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Roster" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Roster" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(screen.getByRole("tab", { name: "Local sessions" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Local sessions" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(screen.getByRole("tab", { name: "Roster" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Roster" }));
+  });
 });
 
 describe("avatars surface — disconnected and local fallback", () => {

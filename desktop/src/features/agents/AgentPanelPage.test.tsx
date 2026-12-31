@@ -514,3 +514,33 @@ describe("agent panel auto-refresh", () => {
     expect(screen.queryByText("The CLI did not answer as expected")).toBeNull();
   });
 });
+
+describe("agent panel view tabs keyboard", () => {
+  it("moves between view tabs with Arrow/Home/End and roves the tab stop", async () => {
+    const transport = new FakeTransport();
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    const tabs = screen.getAllByRole("tab") as HTMLButtonElement[];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Inbox", "Board", "Avatars"]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+
+    tabs[0]!.focus();
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Board" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Board" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(screen.getByRole("tab", { name: "Avatars" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Avatars" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Inbox" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Inbox" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(screen.getByRole("tab", { name: "Inbox" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Inbox" }));
+  });
+});
