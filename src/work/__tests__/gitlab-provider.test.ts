@@ -85,7 +85,9 @@ describe('GitLab status mapping', () => {
       'status::in_review',
     ]);
     expect(nextGitLabLabels(['bug', 'status:done'], 'backlog', undefined)).toEqual(['bug', 'status::backlog']);
-    expect(formatGitLabLabels(['bug', 'ui, ux', 'say "hi"'])).toBe('bug,"ui, ux","say \\"hi\\""');
+    expect(formatGitLabLabels(['bug', 'docs'])).toBe('bug,docs');
+    expect(() => formatGitLabLabels(['ui, ux'])).toThrow(/comma or double quote/);
+    expect(() => formatGitLabLabels(['say "hi"'])).toThrow(/comma or double quote/);
     expect(nextGitLabLabels(['bug', 'status::planned'], undefined, ['docs'])).toEqual(['docs']);
     expect(nextGitLabLabels(['bug'], 'done', ['docs', 'docs'])).toEqual(['docs', 'status::done']);
     expect(nextGitLabLabels([' bug ', ''], undefined, undefined)).toEqual(['bug']);
@@ -146,6 +148,8 @@ describe('GitLab provider', () => {
     expect(calls[0]!.url).toBe('https://gitlab.com/api/v4/projects/group%2Fproject/issues');
     expect(calls[0]!.body).toEqual({ title: 'New doc', description: 'Body', labels: 'docs,status::planned' });
     await expect(provider.create({ title: '  ' })).rejects.toThrow(/title is required/);
+    await expect(provider.create({ title: 'x', labels: ['ui, ux'] })).rejects.toThrow(/comma or double quote/);
+    expect(calls).toHaveLength(1);
 
     const readOnly = createGitLabProvider({ project: 'group/project', fetchImpl: impl });
     await expect(readOnly.create({ title: 'x' })).rejects.toThrow(/requires a token/);
@@ -193,6 +197,12 @@ describe('GitLab provider', () => {
     const unchanged = await provider.update('gitlab:group/project#12', { labels: ['docs'] });
     expect(unchanged.labels).toEqual(['docs']);
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ labels: 'docs' });
+
+    calls.length = 0;
+    await expect(
+      provider.update('gitlab:group/project#12', { status: 'in_review', labels: ['docs', 'ui, ux'], comment: 'note' }),
+    ).rejects.toThrow(/comma or double quote/);
+    expect(calls.some((call) => call.method === 'POST' || call.method === 'PUT')).toBe(false);
 
     calls.length = 0;
     await provider.comment('gitlab:group/project#12', 'hello');

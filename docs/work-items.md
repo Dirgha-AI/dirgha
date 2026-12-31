@@ -235,8 +235,10 @@ providers are configured.
   `status::<status>` plus the opened/closed state (`closed` → `done` unless a
   canceled status label is present), so statuses round-trip. Only the
   provider's own status values are swapped on update — a project's
-  `status::blocked` or `status::icebox` labels are left in place — and labels
-  containing commas are quoted. `create`, `update`, `comment` and `close`
+  `status::blocked` or `status::icebox` labels are left in place. GitLab's API
+  splits the `labels` parameter on every comma and cannot carry a comma or
+  double quote inside a label, so such labels are rejected before any write.
+  `create`, `update`, `comment` and `close`
   need a token and fail closed without one; reads work without a token for
   public projects. The provider is built on the MIT-licensed GitLab API
   shape; no GitLab code was copied.

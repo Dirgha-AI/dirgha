@@ -128,11 +128,20 @@ export function statusFromGitLabIssue(issue: Pick<GitLabIssue, 'state' | 'labels
   return 'planned';
 }
 
-/** Join labels for GitLab, quoting labels that contain a comma or quote. */
+/**
+ * Join labels for GitLab's comma-separated `labels` parameter. GitLab splits
+ * the value on every comma with no quoting support, so a label containing a
+ * comma or double quote cannot round-trip; reject it before any write.
+ */
 export function formatGitLabLabels(labels: readonly string[]): string {
-  return labels
-    .map((label) => (/[,"]/.test(label) ? `"${label.replace(/"/g, '\\"')}"` : label))
-    .join(',');
+  for (const label of labels) {
+    if (/[,"]/.test(label)) {
+      throw new WorkItemError(
+        `GitLab label '${label}' contains a comma or double quote, which the GitLab API cannot carry.`,
+      );
+    }
+  }
+  return labels.join(',');
 }
 
 function projectPath(project: string): string {
@@ -265,15 +274,17 @@ export function createGitLabProvider(options: GitLabProviderOptions): WorkItemPr
     async update(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
       requireToken('issue update');
       const current = await getIssue(id);
+      const labels =
+        input.status !== undefined || input.labels !== undefined
+          ? formatGitLabLabels(nextGitLabLabels(current.labels ?? [], input.status, input.labels))
+          : undefined;
       if (input.comment) {
         await request<unknown>('POST', `${issuesPath}/${current.iid}/notes`, { body: input.comment });
       }
       const body: Record<string, unknown> = {};
       if (input.title !== undefined) body.title = input.title;
       if (input.description !== undefined) body.description = input.description;
-      if (input.status !== undefined || input.labels !== undefined) {
-        body.labels = formatGitLabLabels(nextGitLabLabels(current.labels ?? [], input.status, input.labels));
-      }
+      if (labels !== undefined) body.labels = labels;
       if (input.status !== undefined) {
         const state = (current.state ?? 'opened').toLowerCase();
         if (input.status === 'done' || input.status === 'canceled') {
