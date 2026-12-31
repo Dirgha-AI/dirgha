@@ -81,6 +81,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   // PR review security pass switches.
   "security",
   "security-external",
+  // Merge gate observe mode (G3).
+  "observe",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -131,6 +133,9 @@ const VALUE_FLAGS = new Set<string>([
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",
+  // dirgha pr review: finding triage transitions and external findings import (G3).
+  "triage",
+  "import",
   // dirgha work metrics: reporting window start (ISO date).
   "since",
   // dirgha work sync: issue sync direction and PR base-branch status rules.
