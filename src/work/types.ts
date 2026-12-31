@@ -13,7 +13,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-export type WorkItemSource = 'local' | 'linear' | 'github';
+export type WorkItemSource = 'local' | 'linear' | 'github' | 'gitlab';
 
 export type WorkItemStatus =
   | 'triage'
@@ -251,10 +251,10 @@ export class WorkItemError extends Error {
   }
 }
 
-/** Parse `linear:ENG-123`, `github:owner/repo#42`, `local:local-1`, or a bare id. */
+/** Parse `linear:ENG-123`, `github:owner/repo#42`, `gitlab:group/project#42`, `local:local-1`, or a bare id. */
 export function parseWorkItemRef(ref: string): { source?: WorkItemSource; id: string } {
   const trimmed = ref.trim();
-  const prefixed = /^(local|linear|github):(.+)$/i.exec(trimmed);
+  const prefixed = /^(local|linear|github|gitlab):(.+)$/i.exec(trimmed);
   if (prefixed) {
     return { source: prefixed[1]!.toLowerCase() as WorkItemSource, id: prefixed[2]!.trim() };
   }

@@ -11,6 +11,7 @@
 
 import type { CommandRunner } from '../git/runner.js';
 import { createGitHubProvider } from './github-provider.js';
+import { createGitLabProvider } from './gitlab-provider.js';
 import { createLinearProvider } from './linear-provider.js';
 import { createLocalProvider } from './local-provider.js';
 import {
@@ -25,6 +26,7 @@ export * from './query.js';
 export * from './local-provider.js';
 export * from './linear-provider.js';
 export * from './github-provider.js';
+export * from './gitlab-provider.js';
 export * from './decisions.js';
 export * from './board.js';
 export * from './tui.js';
@@ -50,6 +52,12 @@ export interface CreateWorkProviderOptions {
   };
   /** Injectable runner for the github provider. */
   runner?: CommandRunner;
+  /** GitLab credentials/endpoint/fetch overrides. */
+  gitlab?: {
+    token?: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+  };
 }
 
 export function createWorkItemProvider(options: CreateWorkProviderOptions): WorkItemProvider {
@@ -73,6 +81,22 @@ export function createWorkItemProvider(options: CreateWorkProviderOptions): Work
         throw new WorkItemError('GitHub provider requires --repo owner/name (or DIRGHA_WORK_REPO).');
       }
       return createGitHubProvider({ repo, runner: options.runner, cwd: options.cwd });
+    }
+    case 'gitlab': {
+      const project = options.repo ?? process.env.DIRGHA_WORK_REPO ?? process.env.GITLAB_PROJECT;
+      if (!project) {
+        throw new WorkItemError('GitLab provider requires --repo group/project (or GITLAB_PROJECT).');
+      }
+      return createGitLabProvider({
+        project,
+        token:
+          options.gitlab?.token ??
+          process.env.DIRGHA_GITLAB_TOKEN ??
+          process.env.GITLAB_TOKEN ??
+          process.env.GITLAB_PRIVATE_TOKEN,
+        baseUrl: options.gitlab?.baseUrl ?? process.env.DIRGHA_GITLAB_URL ?? process.env.GITLAB_URL,
+        fetchImpl: options.gitlab?.fetchImpl,
+      });
     }
     default:
       throw new WorkItemError(`Unknown work provider '${String(options.source)}'.`);

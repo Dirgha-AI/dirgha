@@ -214,6 +214,29 @@ $ dirgha work metrics --since 2026-12-01 --json
 }
 ```
 
+## Providers
+
+`--provider local|linear|github|gitlab` selects the tracker (a prefixed id
+such as `gitlab:group/project#12` infers it); `work providers` lists which
+providers are configured.
+
+- **local** — `.dirgha/work/items.json`, the default.
+- **linear** — GraphQL (`LINEAR_API_KEY` or `DIRGHA_LINEAR_API_KEY`).
+- **github** — the `gh` CLI (`--repo owner/name` or `DIRGHA_WORK_REPO`).
+- **gitlab** — GitLab REST API v4 (`src/work/gitlab-provider.ts`) against a
+  self-managed GitLab CE instance or gitlab.com. `--repo group/project` (or
+  `GITLAB_PROJECT`) accepts a numeric project id or a `group/project` path;
+  `GITLAB_TOKEN`, `DIRGHA_GITLAB_TOKEN` or `GITLAB_PRIVATE_TOKEN` is sent as
+  `PRIVATE-TOKEN`; `GITLAB_URL` / `DIRGHA_GITLAB_URL` overrides
+  `https://gitlab.com`. Issues map to work items with id
+  `gitlab:<project>#<iid>`, assignee name, labels and acceptance criteria;
+  status maps to GitLab scoped labels `status::<status>` plus the
+  opened/closed state (`closed` → `done` unless a canceled status label is
+  present), so statuses round-trip. `create`, `update`, `comment` and `close`
+  need a token and fail closed without one; reads work without a token for
+  public projects. The provider is built on the MIT-licensed GitLab API
+  shape; no GitLab code was copied.
+
 ## Agent loop and the Linear Agent bridge
 
 `work agent` picks the next ready item (or uses the id given), writes the

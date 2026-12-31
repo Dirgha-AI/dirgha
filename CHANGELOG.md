@@ -14,6 +14,20 @@
 ## [Unreleased]
 
 ### Added
+- **GitLab work-item provider (`dirgha work --provider gitlab`, D4).**
+  `createGitLabProvider` (`src/work/gitlab-provider.ts`) implements
+  `WorkItemProvider` over the GitLab REST API v4 (`/api/v4/projects/:id/issues`
+  and issue notes) with a personal, project or group token (`PRIVATE-TOKEN`;
+  `GITLAB_TOKEN` / `DIRGHA_GITLAB_TOKEN` / `GITLAB_PRIVATE_TOKEN`),
+  `--repo group/project` (or `GITLAB_PROJECT`) and `GITLAB_URL` /
+  `DIRGHA_GITLAB_URL` for self-managed instances. Issues map to work items
+  with id `gitlab:<project>#<iid>`; status maps to scoped labels
+  `status::<status>` plus the opened/closed state, and `create`, `update`,
+  `comment` and `close` require a token. `--provider gitlab`, `gitlab:` refs
+  and `work providers` are wired; `fetchImpl` is injectable so tests run
+  offline. Docs: `docs/work-items.md`; tests:
+  `src/work/__tests__/gitlab-provider.test.ts`,
+  `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

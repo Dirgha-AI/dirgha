@@ -111,11 +111,12 @@ const HELP = `Usage: dirgha work <command> [options]
 Native, local-first work items for the issue -> PR loop. The local provider
 stores everything under .dirgha/work/ (items, cycles, projects, views,
 activity) with no external service. Optional providers: linear (GraphQL;
-LINEAR_API_KEY), github (gh CLI; --repo owner/name).
+LINEAR_API_KEY), github (gh CLI; --repo owner/name), gitlab (REST API v4;
+--repo group/project, GITLAB_TOKEN, GITLAB_URL).
 
 Commands:
   list [filters] [--sort <field>] [--order asc|desc] [--limit N] [--view <name>]
-       [--provider local|linear|github] [--repo owner/name] [--json]
+       [--provider local|linear|github|gitlab] [--repo owner/name] [--json]
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
                --parent <id>
@@ -208,9 +209,10 @@ Commands:
   providers [--json]
 
 Options:
-  --provider <source>   local | linear | github (default: inferred from the id
-                        prefix, else local)
-  --repo <owner/name>   GitHub repository (github provider)
+  --provider <source>   local | linear | github | gitlab (default: inferred
+                        from the id prefix, else local)
+  --repo <owner/name>   GitHub repository (github provider) or group/project
+                        (gitlab provider)
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
@@ -222,13 +224,13 @@ Options:
   --help, -h            Show this help.
 `;
 
-const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github'];
+const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github', 'gitlab'];
 const RELATION_TYPES: readonly WorkRelationType[] = ['blocks', 'blocked_by', 'related', 'duplicate'];
 
 function asSource(value: string | boolean | undefined): WorkItemSource | undefined {
   if (typeof value !== 'string') return undefined;
   if (!SOURCES.includes(value as WorkItemSource)) {
-    throw new Error(`Unknown provider '${value}'. Use local, linear or github.`);
+    throw new Error(`Unknown provider '${value}'. Use local, linear, github or gitlab.`);
   }
   return value as WorkItemSource;
 }
@@ -624,7 +626,12 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       ...(existingPr ? { existingPr } : {}),
       ...(typeof flags.session === 'string' ? { sessionId: flags.session } : {}),
       provider: provider.source,
-      hasToken: provider.source === 'linear' ? Boolean(process.env.LINEAR_API_KEY) : true,
+      hasToken:
+        provider.source === 'linear'
+          ? Boolean(process.env.LINEAR_API_KEY)
+          : provider.source === 'gitlab'
+            ? Boolean(process.env.GITLAB_TOKEN ?? process.env.DIRGHA_GITLAB_TOKEN ?? process.env.GITLAB_PRIVATE_TOKEN)
+            : true,
     });
     const apply = flags.apply === true;
     if (!apply) {
@@ -1431,6 +1438,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         source: 'github',
         configured: Boolean(process.env.DIRGHA_WORK_REPO ?? process.env.GITHUB_REPO),
         detail: '--repo owner/name or DIRGHA_WORK_REPO',
+      },
+      {
+        source: 'gitlab',
+        configured: Boolean(
+          (process.env.DIRGHA_WORK_REPO ?? process.env.GITLAB_PROJECT) &&
+            (process.env.GITLAB_TOKEN ?? process.env.DIRGHA_GITLAB_TOKEN ?? process.env.GITLAB_PRIVATE_TOKEN),
+        ),
+        detail: '--repo group/project (or GITLAB_PROJECT) and GITLAB_TOKEN (or DIRGHA_GITLAB_TOKEN)',
       },
     ];
     if (flags.json) stdout.write(`${JSON.stringify({ providers }, null, 2)}\n`);
