@@ -1,0 +1,185 @@
+# Signed standalone installers — certificate drop-in pipeline.
+#
+# Builds the single-file `dirgha` executable per platform and runs the
+# platform signing pipeline (`scripts/sign-installer.mjs`):
+#   macOS   codesign Developer ID + notarytool submit/staple
+#   Windows signtool OV/EV Authenticode + verify
+#   Linux   gpg detached signature + verify
+#
+# Modes:
+#   signed    (cli-v* tags) every certificate credential is required; a run
+#             without them fails closed with a named reason and never labels an
+#             artefact signed. Drop the secrets in and the same pipeline signs.
+#   dry-run   emits the exact command plan and a signed receipt when the
+#             certificates are present; no signing command is executed.
+#   unsigned  manual-only fallback: no certificate needed, the artefact is
+#             explicitly labelled unsigned (`signed: false`).
+#
+# Secrets (drop-in when certificates land):
+#   APPLE_SIGNING_IDENTITY, APPLE_CERTIFICATE (base64 p12),
+#   APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#   WINDOWS_CERTIFICATE (base64 pfx), WINDOWS_CERTIFICATE_PASSWORD
+#   LINUX_GPG_PRIVATE_KEY (ASCII-armored private key), LINUX_GPG_KEY_ID
+
+name: Signed installers
+
+on:
+  push:
+    tags: ["cli-v*"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Signing mode: dry-run, signed (needs certificates) or unsigned"
+        required: false
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - signed
+          - unsigned
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Signing pipeline plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Unit tests (signing pipeline stubs and unsigned fallback)
+        run: node --test scripts/__tests__/sign-installer.test.mjs
+      - name: Report which certificate credentials are configured
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+        run: |
+          for name in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+            WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD LINUX_GPG_PRIVATE_KEY LINUX_GPG_KEY_ID; do
+            if [ -n "${!name:-}" ]; then echo "$name: present"; else echo "$name: absent"; fi
+          done
+
+  sign:
+    name: Signed installer (${{ matrix.platform }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-latest
+            binary_ext: ""
+          - platform: windows
+            os: windows-latest
+            binary_ext: ".exe"
+          - platform: linux
+            os: ubuntu-latest
+            binary_ext: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Build standalone executable
+        run: node scripts/build-standalone.mjs --output-dir release-artifacts
+      - name: Resolve artifact path and mode
+        id: artifact
+        shell: bash
+        env:
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          PLATFORM="${{ matrix.platform }}-x64"
+          if [ "${{ matrix.platform }}" = "macos" ]; then PLATFORM="darwin-x64"; fi
+          if [ "${{ matrix.platform }}" = "windows" ]; then PLATFORM="win32-x64"; fi
+          ARTIFACT="release-artifacts/dirgha-${VERSION}-${PLATFORM}${{ matrix.binary_ext }}"
+          if [ ! -f "$ARTIFACT" ]; then
+            ARTIFACT="$(find release-artifacts -maxdepth 1 -type f -name "dirgha-*${{ matrix.binary_ext }}" | head -n 1)"
+          fi
+          if [ -z "$ARTIFACT" ] || [ ! -f "$ARTIFACT" ]; then
+            echo "::error::standalone artifact not found under release-artifacts"
+            exit 1
+          fi
+          MODE="${REQUESTED_MODE:-dry-run}"
+          if [ "${{ github.event_name }}" = "push" ]; then MODE="signed"; fi
+          echo "path=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+      - name: Prepare certificate files (drop-in, never printed)
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/certs"
+          if [ "${{ matrix.platform }}" = "macos" ] && [ -n "${APPLE_CERTIFICATE:-}" ]; then
+            printf '%s' "$APPLE_CERTIFICATE" | base64 -d > "$RUNNER_TEMP/certs/apple.p12"
+            echo "APPLE_CERTIFICATE=$RUNNER_TEMP/certs/apple.p12" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ matrix.platform }}" = "windows" ] && [ -n "${WINDOWS_CERTIFICATE:-}" ]; then
+            printf '%s' "$WINDOWS_CERTIFICATE" | base64 -d > "$RUNNER_TEMP/certs/codesign.pfx"
+            echo "WINDOWS_CERTIFICATE=$RUNNER_TEMP/certs/codesign.pfx" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ matrix.platform }}" = "linux" ] && [ -n "${LINUX_GPG_PRIVATE_KEY:-}" ]; then
+            printf '%s' "$LINUX_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/certs/linux-gpg.key"
+            chmod 600 "$RUNNER_TEMP/certs/linux-gpg.key"
+            echo "LINUX_GPG_PRIVATE_KEY=$RUNNER_TEMP/certs/linux-gpg.key" >> "$GITHUB_ENV"
+          fi
+      - name: Archive macOS artifact for notarization
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent "${{ steps.artifact.outputs.path }}" "${{ steps.artifact.outputs.path }}.zip"
+      - name: Run signing pipeline
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          SIGNING_MODE: ${{ steps.artifact.outputs.mode }}
+        run: |
+          set -euo pipefail
+          node scripts/sign-installer.mjs \
+            --platform "${{ matrix.platform }}" \
+            --artifact "${{ steps.artifact.outputs.path }}" \
+            --mode "$SIGNING_MODE" \
+            --plan-out "release-artifacts/signing-plan-${{ matrix.platform }}.json" \
+            --receipt-out "release-artifacts/signing-receipt-${{ matrix.platform }}.json" \
+            --json
+      - name: Upload signed artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-installer-${{ matrix.platform }}
+          path: |
+            release-artifacts/dirgha-*
+            release-artifacts/signing-plan-${{ matrix.platform }}.json
+            release-artifacts/signing-receipt-${{ matrix.platform }}.json
+          if-no-files-found: error
