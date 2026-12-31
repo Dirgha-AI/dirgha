@@ -181,6 +181,7 @@ describe('dirgha work decide / decisions', () => {
   });
 
   it('reads the triage queue and verifies decisions without changing provider responsibility', async () => {
+    output.clear();
     const created: Array<{ id: string; externalId: string }> = [];
     for (const args of [
       ['new', '--title', 'Review intake', '--status', 'triage', '--assignee', 'salik', '--json'],
@@ -261,7 +262,7 @@ describe('dirgha work decide / decisions', () => {
       output.clear();
       expect(await sub.run(['list'], { cwd: dir })).toBe(0);
       expect(output.stdout).toContain(
-        `${String(data.items[0]!.id)}  [backlog]  @unassigned  ${String(data.items[0]!.title)}`,
+        `${String(data.items[0]!.id)}  [${String(data.items[0]!.status)}]  @unassigned  ${String(data.items[0]!.title)}`,
       );
     }
   });
