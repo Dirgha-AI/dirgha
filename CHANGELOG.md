@@ -556,6 +556,12 @@
   small edge margin and taskbar allowance, then centres, so a 1440x900 default
   no longer opens clipped on a 1366x768 screen. Rust test
   `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
+- **Approvals: cache the parsed queue so `get` / `list` stop replaying the whole history (audit row 125).**
+  `LocalApprovalStore` keeps a parsed-event projection keyed by the queue
+  file size and mtime, and updates it incrementally on append. `get` and
+  `list` no longer re-read or re-parse the full log per call; `verify()`
+  still reads and walks the chain from scratch. Test
+  `src/approvals/__tests__/store-read-cache.test.ts`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

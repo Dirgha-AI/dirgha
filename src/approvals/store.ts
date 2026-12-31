@@ -11,7 +11,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { appendAuditStrict } from "../audit/writer.js";
@@ -141,6 +141,12 @@ export class LocalApprovalStore {
   private readonly stepUpPolicy: ApprovalStepUpPolicy;
   private readonly stepUpTtlSeconds: number;
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * Parsed-event cache keyed by file size + mtime. A read-only lookup (get,
+   * list) reuses it instead of re-reading and re-parsing the whole log;
+   * `verify()` still walks the file from scratch.
+   */
+  private eventCache: { size: number; mtimeMs: number; events: StoreEvent[] } | null = null;
 
   constructor(opts: ApprovalStoreOptions = {}) {
     this.dir = opts.dir ?? defaultApprovalsDir();
@@ -168,15 +174,27 @@ export class LocalApprovalStore {
   }
 
   private async readEvents(): Promise<StoreEvent[]> {
-    const text = await readFile(this.logPath, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return "";
+    let info;
+    try {
+      info = await stat(this.logPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        this.eventCache = null;
+        return [];
+      }
       throw error;
-    });
+    }
+    const cached = this.eventCache;
+    if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+      return cached.events;
+    }
+    const text = await readFile(this.logPath, "utf8");
     const events: StoreEvent[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       events.push(JSON.parse(line) as StoreEvent);
     }
+    this.eventCache = { size: info.size, mtimeMs: info.mtimeMs, events };
     return events;
   }
 
@@ -254,7 +272,18 @@ export class LocalApprovalStore {
       prevHash,
     };
     const event: StoreEvent = { ...base, hash: eventHash(prevHash, base) };
-    await appendFile(this.logPath, `${JSON.stringify(event)}\n`, "utf8");
+    const line = `${JSON.stringify(event)}\n`;
+    await appendFile(this.logPath, line, "utf8");
+    if (this.eventCache) {
+      // Keep the projection current without re-reading the appended file.
+      this.eventCache.events.push(event);
+      this.eventCache.size += Buffer.byteLength(line, "utf8");
+      try {
+        this.eventCache.mtimeMs = (await stat(this.logPath)).mtimeMs;
+      } catch {
+        this.eventCache = null;
+      }
+    }
     return event;
   }
 
