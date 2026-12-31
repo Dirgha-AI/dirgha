@@ -139,7 +139,8 @@ variable with `--client-secret-env`; the variable name must start with
 `LINEAR_` or `DIRGHA_LINEAR_`):
 
 ```bash
-dirgha linear-agent auth --client-id <id> --code <code> --json
+dirgha linear-agent auth --client-id <id> --code <code> \
+  --state <callback-state> --expected-state <saved-state> --json
 ```
 
 Pass `--state <callback-state> --expected-state <saved-state>` to verify the

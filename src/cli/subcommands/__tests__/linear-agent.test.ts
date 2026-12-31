@@ -250,6 +250,16 @@ describe('dirgha linear-agent CLI', () => {
     expect(output.stdout).toContain('"Issue"');
   });
 
+  it('rejects an invalid manifest and non-integer callback timeout', async () => {
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_CLIENT_ID: 'demo' } });
+    const code = await sub.run(
+      ['auth', '--webhook-change-batching-secs', '1.5', '--json'],
+      {},
+    );
+    expect(code).toBe(1);
+    expect(output.stderr).toContain('--webhook-change-batching-secs must be a positive integer');
+  });
+
   it('rejects missing client id, bad scopes and a missing client secret', async () => {
     const noClient = createLinearAgentSubcommand({ env: {} });
     expect(await noClient.run(['auth', '--json'], {})).toBe(1);
@@ -264,6 +274,21 @@ describe('dirgha linear-agent CLI', () => {
       'auth', '--code', 'code-1', '--state', 'state-1', '--expected-state', 'state-1',
     ], {})).toBe(1);
     expect(output.stderr).toContain('Missing Linear client secret: set LINEAR_CLIENT_SECRET');
+  });
+
+  it('fails closed when an exchanged authorization code has missing or mismatched state', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_CLIENT_ID: 'demo', LINEAR_CLIENT_SECRET: 'secret' },
+      fetchImpl,
+    });
+    expect(await sub.run(['auth', '--code', 'code-1'], {})).toBe(1);
+    expect(output.stderr).toContain('--code requires --expected-state');
+    expect(await sub.run([
+      'auth', '--code', 'code-1', '--state', 'returned', '--expected-state', 'saved',
+    ], {})).toBe(1);
+    expect(output.stderr).toContain('OAuth state mismatch');
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('exchanges --code via the injected fetch and redacts tokens', async () => {

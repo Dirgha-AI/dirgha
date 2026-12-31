@@ -245,7 +245,15 @@ function redactLinearOAuthSecrets(message: string, params: Record<string, string
   let redacted = message;
   for (const key of ['client_secret', 'code', 'refresh_token']) {
     const secret = params[key];
-    if (secret) redacted = redacted.split(secret).join('<redacted>');
+    if (!secret) continue;
+    const representations = new Set([
+      secret,
+      encodeURIComponent(secret),
+      new URLSearchParams({ secret }).toString().slice('secret='.length),
+    ]);
+    for (const representation of [...representations].sort((a, b) => b.length - a.length)) {
+      redacted = redacted.split(representation).join('<redacted>');
+    }
   }
   return redacted.slice(0, 256);
 }

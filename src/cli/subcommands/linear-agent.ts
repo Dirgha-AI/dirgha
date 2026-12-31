@@ -464,8 +464,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     }
     const batchingSecsFlag = flagString(flags, 'webhook-change-batching-secs');
     const batchingSecs = batchingSecsFlag === undefined ? undefined : Number(batchingSecsFlag);
-    if (batchingSecs !== undefined && (!Number.isFinite(batchingSecs) || batchingSecs <= 0)) {
-      throw new Error('--webhook-change-batching-secs must be a positive number.');
+    if (batchingSecs !== undefined && (!Number.isInteger(batchingSecs) || batchingSecs <= 0)) {
+      throw new Error('--webhook-change-batching-secs must be a positive integer.');
     }
     const webhookEventsFlag = flagString(flags, 'webhook-events');
     const webhookEvents =

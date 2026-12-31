@@ -353,6 +353,30 @@ describe('refreshLinearToken', () => {
     });
   });
 
+  it('redacts raw and form-encoded credentials from failed exchanges', async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      throw new Error(`request body was ${String(init?.body)}`);
+    }) as unknown as typeof fetch;
+    const code = 'c o/d+e&=';
+    const clientSecret = 's e/c+r&=';
+    for (const error of [
+      await exchangeLinearCode({
+        code, clientId: 'client-1', clientSecret, redirectUri: 'http://127.0.0.1:8787/callback', fetch: fetchImpl,
+      }).catch((reason) => reason as Error),
+      await refreshLinearToken({
+        refreshToken: code, clientId: 'client-1', clientSecret, fetch: fetchImpl,
+      }).catch((reason) => reason as Error),
+    ]) {
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toContain('<redacted>');
+      for (const credential of [code, clientSecret]) {
+        expect(error.message).not.toContain(credential);
+        expect(error.message).not.toContain(encodeURIComponent(credential));
+        expect(error.message).not.toContain(new URLSearchParams({ credential }).toString().slice('credential='.length));
+      }
+    }
+  });
+
   it('rejects an empty refresh token and non-200 responses', async () => {
     const { fetchImpl } = recordingFetch(() => jsonResponse({ error: 'invalid_grant' }, 401));
     await expect(
