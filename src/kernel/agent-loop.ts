@@ -96,6 +96,8 @@ import {
   type TurnObservation,
 } from "../context/progress-ledger.js";
 
+export const SESSION_WRITE_DRAIN_MS = 2000;
+
 export interface AgentLoopConfig {
   sessionId: string;
   model: string;
@@ -578,7 +580,17 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   };
   const flushSessionWrites = async (): Promise<void> => {
     if (pendingSessionWrites.size === 0) return;
-    await Promise.allSettled([...pendingSessionWrites]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled([...pendingSessionWrites]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SESSION_WRITE_DRAIN_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
   const totals: UsageTotal = {
     inputTokens: 0,

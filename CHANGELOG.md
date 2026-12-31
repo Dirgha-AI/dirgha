@@ -447,6 +447,14 @@
   (`npm install playwright && npx playwright install chromium`, then restart
   Dirgha). The browser tool's own error message carries the same fix.
 
+- **Headless run no longer hangs on a never-settling session write (regression from #634).**
+  The user-prompt append is tracked instead of awaited, and the agent loop's
+  final session-write flush is bounded (`SESSION_WRITE_DRAIN_MS`, 2 s) so a
+  stalled append falls through to the headless two-second drain instead of
+  holding the run open forever. `src/cli/__tests__/run-wall-clock-cleanup.test.ts`
+  ("keeps a never-settling ancillary write within the two-second drain") now
+  passes; the run-wall-clock, kernel and cli suites pass (474 tests).
+
 - **REPL prompt after close no longer throws an unhandled rejection.**
   `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
   which skips `rl.prompt()` when the readline interface closed between the end
