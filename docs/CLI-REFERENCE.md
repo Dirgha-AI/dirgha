@@ -62,7 +62,7 @@ Work:
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>
                                       Open GPU Cloud Market & provider onboarding
-  kiln <recipe|licence|offer|run|receipt>
+  kiln <recipe|licence|offer|data|eval|policy|run|serve|receipt>
                                       First-party fine-tuning adapter (TRL SFT)
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
@@ -78,6 +78,9 @@ Work:
   computer [--json]                   Opt-in computer-use bridge (needs native host)
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  db migrate sqlite→postgres          SQLite store to PostgreSQL: dry-run diff, verification, receipt
+  swarm <validate|plan|run|status|verify>
+                                      SwarmSpec v1 validate/plan, run, status and receipt-bundle verify
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
@@ -95,6 +98,11 @@ Control:
                                       verify the queue (--json supported)
   guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
                                       explain trace and decision-log verify
+  call <METHOD> <path> [--fresh|--copy] [--json]
+                                      Call the control-plane API; --fresh uses a
+                                      throwaway database, --copy a SQLite snapshot
+  review <patch-file> [--json]        Review a patch (git apply --check, areas,
+                                      required gates) without modifying the tree
 
 Automation:
   automations <list|add|remove|pause|resume|run|tick>
@@ -110,6 +118,10 @@ Automation:
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
                                       root-cause grouping, approval-gated fixes
+  deploy --target <aws|gcp|azure|cerebrium>
+                                      Deployment planner: AWS EKS Terraform
+                                      module + Helm release, Cerebrium spec;
+                                      renders only, never applies
   redteam <catalog|self-audit|campaign|verify|archive>
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
@@ -139,7 +151,8 @@ Connect:
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
-  linear-agent <serve|verify>         Linear Agent platform webhook receiver
+  linear-agent <serve|verify|auth|session>
+                                      Linear Agent receiver, OAuth and sessions
 
 Evidence:
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]

@@ -3,6 +3,15 @@
 One image, three templates. The image is identical everywhere; only the way the
 platform supplies a secret and a volume differs.
 
+**Planner CLI:** `dirgha deploy --target aws|gcp|azure|cerebrium` plans a
+self-hosted deployment and renders two Terraform stages:
+[`terraform/aws-eks/`](terraform/aws-eks/README.md) (cluster) in `cluster/`,
+then [`terraform/dirgha-release/`](terraform/dirgha-release/README.md) (the
+Helm chart) in `release/`; it never applies. Spec:
+[`docs/deploy/multi-cloud.md`](../docs/deploy/multi-cloud.md); Cerebrium
+serverless GPU adapter design:
+[`docs/deploy/cerebrium-adapter.md`](../docs/deploy/cerebrium-adapter.md).
+
 ## The public site (dirgha.ai)
 
 The public site is a Cloudflare Pages project (`dirgha-ai`, direct upload); the

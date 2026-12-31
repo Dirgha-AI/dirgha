@@ -577,6 +577,8 @@ describe("dirgha run headless error and usage reporting", () => {
       mcp: false,
       outputFormat: "json",
       provider: new MockProvider([
+        // A timeout is retried once by the classifier; the second error ends the run.
+        { type: "error", message: "provider timed out after 90000ms" },
         { type: "error", message: "provider timed out after 90000ms" },
       ]),
       stdout: (chunk) => out.push(chunk),

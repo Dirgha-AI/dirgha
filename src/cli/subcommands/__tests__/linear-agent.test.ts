@@ -111,6 +111,9 @@ describe('dirgha linear-agent CLI', () => {
     const sub = createLinearAgentSubcommand({ env: {} });
     expect(await sub.run(['--help'], {})).toBe(0);
     expect(output.stdout).toContain('dirgha linear-agent');
+    expect(output.stdout).toContain('auth');
+    expect(output.stdout).toContain('--expected-state');
+    expect(output.stdout).toContain('session create');
     expect(await sub.run(['nope'], {})).toBe(1);
     expect(output.stderr).toContain("Unknown linear-agent command 'nope'");
   });
@@ -127,6 +130,354 @@ describe('dirgha linear-agent CLI', () => {
     const badPort = createLinearAgentSubcommand({ env: { LINEAR_WEBHOOK_SECRET: SECRET } });
     expect(await badPort.run(['serve', '--dry-run', '--port', '99999'], {})).toBe(1);
     expect(output.stderr).toContain('--port must be an integer');
+  });
+
+  it('prints the OAuth authorize URL and app manifest without network', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network should not be called');
+    });
+    const sub = createLinearAgentSubcommand({ env: {}, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const code = await sub.run(
+      [
+        'auth',
+        '--client-id',
+        'demo',
+        '--redirect-uri',
+        'http://127.0.0.1:8787/callback',
+        '--state',
+        'state-123',
+        '--json',
+      ],
+      {},
+    );
+    expect(code).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const out = JSON.parse(output.stdout) as {
+      dry_run: boolean;
+      actor: string;
+      client_id: string;
+      redirect_uri: string;
+      scopes: string[];
+      state: string;
+      authorize_url: string;
+      manifest: Record<string, unknown>;
+    };
+    expect(out).toMatchObject({
+      dry_run: true,
+      actor: 'app',
+      client_id: 'demo',
+      redirect_uri: 'http://127.0.0.1:8787/callback',
+      scopes: ['read', 'write', 'app:assignable', 'app:mentionable'],
+      state: 'state-123',
+    });
+    const url = new URL(out.authorize_url);
+    expect(`${url.origin}${url.pathname}`).toBe('https://linear.app/oauth/authorize');
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.searchParams.get('client_id')).toBe('demo');
+    expect(url.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:8787/callback');
+    expect(url.searchParams.get('scope')).toBe('read,write,app:assignable,app:mentionable');
+    expect(url.searchParams.get('state')).toBe('state-123');
+    expect(url.searchParams.get('actor')).toBe('app');
+    expect(out.manifest).toEqual({
+      name: 'Dirgha Agent',
+      description: 'Dirgha Agent - Dirgha agent application for Linear.',
+      developer: 'Dirgha',
+      scopes: ['read', 'write', 'app:assignable', 'app:mentionable'],
+      redirectUris: ['http://127.0.0.1:8787/callback'],
+      actor: 'app',
+      webhookEvents: ['AgentSessionEvent'],
+    });
+  });
+
+  it('supports custom scopes, name and description in the manifest', async () => {
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_CLIENT_ID: 'env-client' } });
+    const code = await sub.run(
+      [
+        'auth',
+        '--scopes',
+        'read,app:mentionable',
+        '--name',
+        'Dirgha Linear',
+        '--description',
+        'Picks up issues',
+        '--redirect-uri',
+        'https://agents.example.test/cb',
+        '--state',
+        's1',
+      ],
+      {},
+    );
+    expect(code).toBe(0);
+    expect(output.stdout).toContain('Authorize URL: https://linear.app/oauth/authorize?');
+    expect(output.stdout).toContain('Scopes: read, app:mentionable');
+    expect(output.stdout).toContain('State: s1');
+    expect(output.stdout).toContain('"name": "Dirgha Linear"');
+    expect(output.stdout).toContain('"description": "Picks up issues"');
+  });
+
+  it('rejects missing client id, bad scopes and a missing client secret', async () => {
+    const noClient = createLinearAgentSubcommand({ env: {} });
+    expect(await noClient.run(['auth', '--json'], {})).toBe(1);
+    expect(output.stderr).toContain('requires --client-id');
+
+    const badScopes = createLinearAgentSubcommand({ env: {} });
+    expect(await badScopes.run(['auth', '--client-id', 'demo', '--scopes', 'read,bogus'], {})).toBe(1);
+    expect(output.stderr).toContain('Unknown Linear OAuth scope');
+
+    const noSecret = createLinearAgentSubcommand({ env: { LINEAR_CLIENT_ID: 'demo' } });
+    expect(await noSecret.run(['auth', '--code', 'code-1'], {})).toBe(1);
+    expect(output.stderr).toContain('Missing Linear client secret: set LINEAR_CLIENT_SECRET');
+  });
+
+  it('exchanges --code via the injected fetch and redacts tokens', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          access_token: 'raw-access-token',
+          token_type: 'Bearer',
+          expires_in: 31570559,
+          scope: 'read write',
+          refresh_token: 'raw-refresh-token',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_CLIENT_ID: 'client-1', LINEAR_CLIENT_SECRET: 'client-secret-1' },
+      fetchImpl,
+    });
+    const code = await sub.run(
+      ['auth', '--code', 'auth-code-1', '--redirect-uri', 'http://127.0.0.1:8787/callback', '--json'],
+      {},
+    );
+    expect(code).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://api.linear.app/oauth/token');
+    const params = new URLSearchParams(String(calls[0].init.body));
+    expect(Object.fromEntries(params)).toEqual({
+      grant_type: 'authorization_code',
+      code: 'auth-code-1',
+      client_id: 'client-1',
+      client_secret: 'client-secret-1',
+      redirect_uri: 'http://127.0.0.1:8787/callback',
+    });
+    expect(JSON.parse(output.stdout)).toEqual({
+      dry_run: false,
+      token_type: 'Bearer',
+      expires_in: 31570559,
+      scope: 'read write',
+      access_token: '<redacted>',
+      refresh_token: '<redacted>',
+    });
+    expect(output.stdout).not.toContain('raw-access-token');
+    expect(output.stdout).not.toContain('raw-refresh-token');
+    expect(output.stdout).not.toContain('client-secret-1');
+    expect(output.stderr).not.toContain('client-secret-1');
+  });
+
+  it('reads the client secret from --client-secret-env and reports exchange failures', async () => {
+    const failingFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'code expired' }), {
+        status: 400,
+      }),
+    ) as unknown as typeof fetch;
+    const failing = createLinearAgentSubcommand({
+      env: { LINEAR_CLIENT_ID: 'client-1', DIRGHA_LINEAR_SECRET: 'secret-from-custom-env' },
+      fetchImpl: failingFetch,
+    });
+    const failed = await failing.run(
+      ['auth', '--code', 'code-1', '--client-secret-env', 'DIRGHA_LINEAR_SECRET', '--json'],
+      {},
+    );
+    expect(failed).toBe(1);
+    expect(output.stderr).toContain('HTTP 400');
+    expect(output.stderr).not.toContain('secret-from-custom-env');
+
+    const okFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ access_token: 'tok-secret', token_type: 'Bearer', expires_in: 3600, scope: 'read' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+    const okSub = createLinearAgentSubcommand({
+      env: { LINEAR_CLIENT_ID: 'client-1', DIRGHA_LINEAR_SECRET: 'secret-from-custom-env' },
+      fetchImpl: okFetch,
+    });
+    const ok = await okSub.run(
+      [
+        'auth',
+        '--code',
+        'code-1',
+        '--client-secret-env',
+        'DIRGHA_LINEAR_SECRET',
+        '--redirect-uri',
+        'http://127.0.0.1:8787/callback',
+      ],
+      {},
+    );
+    expect(ok).toBe(0);
+    expect(output.stdout).toContain('token_type: Bearer');
+    expect(output.stdout).toContain('expires_in: 3600');
+    expect(output.stdout).toContain('scope: read');
+    expect(output.stdout).toContain('access_token: <redacted>');
+    expect(output.stdout).not.toContain('tok-secret');
+    expect(output.stdout).not.toContain('secret-from-custom-env');
+  });
+
+  it('refuses --client-secret-env names outside LINEAR_ or DIRGHA_LINEAR_', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network should not be called');
+    });
+    const sub = createLinearAgentSubcommand({
+      env: { LINEAR_CLIENT_ID: 'client-1', MY_LINEAR_SECRET: 'secret-from-custom-env' },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const code = await sub.run(
+      ['auth', '--code', 'code-1', '--client-secret-env', 'MY_LINEAR_SECRET', '--json'],
+      {},
+    );
+    expect(code).toBe(1);
+    expect(output.stderr).toContain('must name an environment variable starting with LINEAR_ or DIRGHA_LINEAR_');
+    expect(output.stderr).not.toContain('secret-from-custom-env');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('verifies --expected-state before exchanging --code', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ access_token: 'raw-token', token_type: 'Bearer', expires_in: 3600, scope: 'read' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+    const env = { LINEAR_CLIENT_ID: 'client-1', LINEAR_CLIENT_SECRET: 'client-secret-1' };
+
+    const matching = createLinearAgentSubcommand({ env, fetchImpl });
+    const ok = await matching.run(
+      ['auth', '--code', 'code-1', '--state', 'state-abc', '--expected-state', 'state-abc', '--json'],
+      {},
+    );
+    expect(ok).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(output.stdout)).toMatchObject({ dry_run: false, access_token: '<redacted>' });
+
+    const mismatchFetch = vi.fn(async () => {
+      throw new Error('network should not be called');
+    });
+    const mismatch = createLinearAgentSubcommand({
+      env,
+      fetchImpl: mismatchFetch as unknown as typeof fetch,
+    });
+    const bad = await mismatch.run(
+      ['auth', '--code', 'code-1', '--state', 'state-wrong', '--expected-state', 'state-abc', '--json'],
+      {},
+    );
+    expect(bad).toBe(1);
+    expect(output.stderr).toContain('OAuth state mismatch');
+    expect(mismatchFetch).not.toHaveBeenCalled();
+
+    const missingState = createLinearAgentSubcommand({
+      env,
+      fetchImpl: mismatchFetch as unknown as typeof fetch,
+    });
+    const missing = await missingState.run(
+      ['auth', '--code', 'code-1', '--expected-state', 'state-abc', '--json'],
+      {},
+    );
+    expect(missing).toBe(1);
+    expect(output.stderr).toContain('OAuth state mismatch');
+    expect(mismatchFetch).not.toHaveBeenCalled();
+
+    const noCode = createLinearAgentSubcommand({ env });
+    const dryRun = await noCode.run(['auth', '--expected-state', 'state-abc'], {});
+    expect(dryRun).toBe(1);
+    expect(output.stderr).toContain('--expected-state requires --code');
+  });
+
+  it('prints the session mutation and variables without calling Linear', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network should not be called');
+    });
+    const sub = createLinearAgentSubcommand({ env: {}, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const code = await sub.run(['session', 'create', '--issue', 'issue-1', '--json'], {});
+    expect(code).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const out = JSON.parse(output.stdout) as {
+      dry_run: boolean;
+      operation: string;
+      mutation: string;
+      variables: { input: Record<string, unknown> };
+    };
+    expect(out.dry_run).toBe(true);
+    expect(out.operation).toBe('agentSessionCreateOnIssue');
+    expect(out.variables).toEqual({ input: { issueId: 'issue-1' } });
+    expect(out.mutation).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(out.mutation).toContain('agentSessionCreateOnIssue(input: $input)');
+  });
+
+  it('prints a human dry run for comment sessions and validates the target', async () => {
+    const sub = createLinearAgentSubcommand({ env: {} });
+    expect(await sub.run(['session', 'create', '--comment', 'comment-1'], {})).toBe(0);
+    expect(output.stdout).toContain('[dry-run] agentSessionCreateOnComment');
+    expect(output.stdout).toContain('{"input":{"commentId":"comment-1"}}');
+    expect(output.stdout).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+
+    const none = createLinearAgentSubcommand({ env: {} });
+    expect(await none.run(['session', 'create'], {})).toBe(1);
+    expect(output.stderr).toContain('issueId or commentId is required');
+
+    const both = createLinearAgentSubcommand({ env: {} });
+    expect(await both.run(['session', 'create', '--issue', 'i', '--comment', 'c'], {})).toBe(1);
+    expect(output.stderr).toContain('not both');
+
+    const badSession = createLinearAgentSubcommand({ env: {} });
+    expect(await badSession.run(['session', 'nope'], {})).toBe(1);
+    expect(output.stderr).toContain('Unknown linear-agent session command');
+  });
+
+  it('applies session creation with --apply and requires credentials', async () => {
+    const noCreds = createLinearAgentSubcommand({ env: {} });
+    expect(await noCreds.run(['session', 'create', '--issue', 'issue-1', '--apply'], {})).toBe(1);
+    expect(output.stderr).toContain('Missing Linear credentials');
+
+    const calls: Array<{ init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: 'session-9' } } },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'token-1' }, fetchImpl });
+    const code = await sub.run(['session', 'create', '--issue', 'issue-1', '--apply', '--json'], {});
+    expect(code).toBe(0);
+    expect(calls).toHaveLength(1);
+    const payload = JSON.parse(String(calls[0].init.body)) as {
+      query: string;
+      variables: { input: Record<string, unknown> };
+    };
+    expect(payload.query).toContain('agentSessionCreateOnIssue(input: $input)');
+    expect(payload.variables).toEqual({ input: { issueId: 'issue-1' } });
+    expect(JSON.parse(output.stdout)).toEqual({
+      dry_run: false,
+      applied: true,
+      operation: 'agentSessionCreateOnIssue',
+      session_id: 'session-9',
+      variables: { input: { issueId: 'issue-1' } },
+    });
+  });
+
+  it('surfaces GraphQL errors from session --apply', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ errors: [{ message: 'Comment not found' }] }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_API_KEY: 'key-1' }, fetchImpl });
+    const code = await sub.run(['session', 'create', '--comment', 'comment-x', '--apply'], {});
+    expect(code).toBe(1);
+    expect(output.stderr).toContain('Comment not found');
   });
 });
 
@@ -148,13 +499,14 @@ describe('createShellSessionHandler', () => {
 
   it('strips Linear credentials and the webhook secret from the child environment', async () => {
     const handler = createShellSessionHandler(
-      'printf "%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
+      'printf "%s|%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${LINEAR_CLIENT_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
       {
         env: {
           PATH: process.env.PATH ?? '',
           LINEAR_API_KEY: 'secret-key',
           LINEAR_ACCESS_TOKEN: 'secret-token',
           LINEAR_WEBHOOK_SECRET: 'secret-webhook',
+          LINEAR_CLIENT_SECRET: 'secret-client',
         },
       },
     );
@@ -164,7 +516,7 @@ describe('createShellSessionHandler', () => {
       issue: { identifier: 'ENG-9' },
       prompt: '',
     });
-    expect(outcome.summary).toBe('none|none|ENG-9');
+    expect(outcome.summary).toBe('none|none|none|ENG-9');
   });
 
   it('falls back to a default summary when the command prints nothing', async () => {

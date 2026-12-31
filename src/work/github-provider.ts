@@ -27,7 +27,7 @@ export interface GitHubProviderOptions {
   cwd?: string;
 }
 
-interface GhIssue {
+export interface GhIssue {
   number: number;
   title: string;
   body?: string | null;
@@ -40,24 +40,29 @@ interface GhIssue {
 
 const GH_FIELDS = 'number,title,body,state,url,labels,assignees,updatedAt';
 
-function labelNames(labels: GhIssue['labels']): string[] {
+export function labelNames(labels: GhIssue['labels']): string[] {
   return (labels ?? [])
     .map((label) => (typeof label === 'string' ? label : label.name ?? ''))
     .filter(Boolean);
 }
 
-function assigneeName(assignees: GhIssue['assignees']): string | undefined {
+export function assigneeName(assignees: GhIssue['assignees']): string | undefined {
   const first = (assignees ?? [])[0];
   if (!first) return undefined;
   return typeof first === 'string' ? first : first.login ?? undefined;
 }
 
-function statusFromIssue(issue: GhIssue): WorkItemStatus {
+export function statusFromIssue(issue: GhIssue): WorkItemStatus {
   const labels = labelNames(issue.labels).map((label) => label.toLowerCase());
-  if (labels.some((label) => label === 'status:in-review' || label === 'in review')) return 'in_review';
-  if (labels.some((label) => label === 'status:in-progress' || label === 'in progress')) return 'in_progress';
-  if (labels.some((label) => label === 'triage')) return 'triage';
+  const has = (...names: string[]) => names.some((name) => labels.includes(name));
+  if (has('status:canceled', 'status:cancelled', 'canceled', 'cancelled')) return 'canceled';
   if ((issue.state ?? '').toLowerCase() === 'closed') return 'done';
+  if (has('status:in-review', 'in review')) return 'in_review';
+  if (has('status:in-progress', 'in progress')) return 'in_progress';
+  if (has('status:triage', 'triage')) return 'triage';
+  if (has('status:backlog', 'backlog')) return 'backlog';
+  if (has('status:planned', 'planned')) return 'planned';
+  if (has('status:done', 'done')) return 'done';
   return 'planned';
 }
 

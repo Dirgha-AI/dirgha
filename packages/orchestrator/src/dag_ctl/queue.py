@@ -1,5 +1,5 @@
 import json, uuid
-from . import intents, leases
+from . import intents, leases, sandbox
 from .db import fail, now_ms, write_tx
 from .models import node_from_row
 QUEUE_NAMES = ("maker", "checker", "fixture")
@@ -89,10 +89,12 @@ def release_claim(conn, lease_id, *, fence_token, node_state="review", actor="sy
         if row["status"] != "active" or row["fence_token"] != fence_token: fail("stale_fence", f"lease {lease_id} is not active under fence token {fence_token}", lease_id=lease_id, fence_token=fence_token, status=row["status"])
         now = now_ms(conn)
         conn.execute("UPDATE leases SET status='released', released_at_ms=? WHERE lease_id=? AND status='active' AND fence_token=?", (now, lease_id, fence_token))
+        conn.execute("UPDATE gpu_leases SET status='released', released_at_ms=? WHERE lease_id=? AND status='active'", (now, lease_id))
+        destroyed = sandbox.destroy_lease_sandbox(conn, lease_id, actor, now, "lease_released")
         entry = conn.execute("SELECT * FROM queue_entries WHERE claimed_lease_id=?", (lease_id,)).fetchone()
         if entry is not None:
             conn.execute("UPDATE queue_entries SET status='complete' WHERE claimed_lease_id=? AND status='inflight'", (lease_id,))
             conn.execute("UPDATE task_roots SET token_reserved = MAX(0, token_reserved - ?) WHERE root_dag_id=?", (entry["budget_reserve"], entry["root_dag_id"]))
         conn.execute("UPDATE nodes SET state=?, updated_at_ms=? WHERE id=? AND state='leased'", (node_state, now, row["node_id"]))
         conn.execute("INSERT INTO node_events(node_id,event_type,actor,from_state,to_state,fence_token,detail_json,created_at_ms) VALUES (?,?,?,?,?,?,?,?)", (row["node_id"], "lease_released", actor, "leased", node_state, fence_token, json.dumps({"lease_id": lease_id}), now))
-        return {"lease_id": lease_id, "node_id": row["node_id"], "node_state": node_state, "released_at_ms": now}
+        return {"lease_id": lease_id, "node_id": row["node_id"], "node_state": node_state, "released_at_ms": now, "sandbox_destroyed": destroyed}
