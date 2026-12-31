@@ -88,7 +88,7 @@ mcp_servers:
 
 `hermes mcp test savvy` probes the server.
 
-### Codex
+### codex
 
 Merge into `~/.codex/config.toml`:
 
