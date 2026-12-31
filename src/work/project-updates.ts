@@ -54,7 +54,10 @@ export interface ProjectUpdateReport {
 
 export interface ProjectUpdateOptions {
   cadence?: ProjectUpdatePeriod;
-  /** Inclusive ISO date or timestamp. Defaults to the current UTC day/week. */
+  /**
+   * Inclusive ISO date or timestamp. Defaults to the current UTC day/week;
+   * an exact period boundary selects the preceding complete period.
+   */
   since?: string;
   /** Exclusive ISO date or timestamp; defaults to referenceDate or now. */
   until?: string;
@@ -123,11 +126,11 @@ function resolveRange(options: ProjectUpdateOptions): { since: number; until: nu
   }
   const until = parseProjectUpdateTimestamp(options.until ?? options.referenceDate ?? new Date().toISOString(), '--until');
   const end = Date.parse(until);
+  const defaultStart = cadence === 'weekly' ? utcWeekStart(end) : utcDay(end) * DAY_MS;
   const since = options.since
     ? Date.parse(parseProjectUpdateTimestamp(options.since))
-    : cadence === 'weekly'
-      ? utcWeekStart(end)
-      : utcDay(end) * DAY_MS;
+    // At an exact period boundary, report the preceding complete period.
+    : defaultStart - (defaultStart === end ? (cadence === 'weekly' ? WEEK_MS : DAY_MS) : 0);
   if (since >= end) throw new WorkItemError('--since must be before --until.');
   return { cadence, since, until: end };
 }
@@ -247,7 +250,7 @@ export async function createProjectUpdate(
   options: ProjectUpdateOptions = {},
 ): Promise<ProjectUpdateReport> {
   if (!idOrName.trim()) throw new WorkItemError('Usage: dirgha work project updates <id|name>.');
-  if (!provider.getProject || !provider.listActivity || !provider.listProjects) {
+  if (!provider.getProject || !provider.listActivity) {
     throw new WorkItemError(
       `Provider '${provider.source}' does not expose project activity. ` +
         'Project updates currently read the local project/activity snapshot; Linear remains the source of truth for its Pulse feed.',

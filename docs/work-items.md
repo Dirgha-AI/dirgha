@@ -149,8 +149,10 @@ project reports its activity history.
 Bucket `start`/`end` are full UTC period boundaries and can extend beyond a
 partial `--since`/`--until` range. The complete activity log is read without
 silent truncation. With no `--since`, the range starts at the current UTC day
-or week; a date-only `--until` needs an explicit earlier `--since`. Events
-within a bucket are chronological, with provider order used to break ties.
+or week. If `--until` is exactly the start of that period, the range instead
+covers the preceding complete day or week, returning an empty report when
+there is no activity. Events within a bucket are chronological, with provider
+order used to break ties.
 
 These are read-only companion summaries from local `projects.json`, `items.json`
 and `activity.jsonl`. They do not add a second notification feed or scheduler.

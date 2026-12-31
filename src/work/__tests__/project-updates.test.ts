@@ -61,6 +61,25 @@ describe('A13 project updates', () => {
     expect(weekly.periods).toEqual([]);
   });
 
+  it('returns an empty preceding period at exact default range boundaries', () => {
+    const daily = buildProjectUpdateReport({
+      project,
+      items: [],
+      activity: [],
+      options: { referenceDate: '2026-01-07T00:00:00.000Z' },
+    });
+    const weekly = buildProjectUpdateReport({
+      project,
+      items: [],
+      activity: [],
+      options: { cadence: 'weekly', referenceDate: '2026-01-05T00:00:00.000Z' },
+    });
+    expect(daily.range).toEqual({ since: '2026-01-06T00:00:00.000Z', until: '2026-01-07T00:00:00.000Z' });
+    expect(weekly.range).toEqual({ since: '2025-12-29T00:00:00.000Z', until: '2026-01-05T00:00:00.000Z' });
+    expect(renderProjectUpdateDigest(daily)).toContain('No project activity was recorded in this range.');
+    expect(weekly.periods).toEqual([]);
+  });
+
   it('handles the ISO week across a year boundary and POSIX epoch', () => {
     expect(isoWeekStart('2026-01-01T23:00:00.000Z')).toBe('2025-12-29T00:00:00.000Z');
     expect(isoWeekStart(0)).toBe('1969-12-29T00:00:00.000Z');
@@ -158,7 +177,6 @@ describe('A13 project updates', () => {
       source: 'local',
       list: vi.fn().mockResolvedValue([item('local-1')]),
       getProject: vi.fn().mockResolvedValue(project),
-      listProjects: vi.fn(),
       listActivity: vi.fn().mockResolvedValue([]),
     } as const;
     const report = await createProjectUpdate(
