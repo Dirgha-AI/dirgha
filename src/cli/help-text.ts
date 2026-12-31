@@ -144,8 +144,8 @@ Connect:
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
-  linear-agent <serve|verify|auth|session>
-                                      Linear Agent receiver, OAuth and sessions
+  linear-agent <serve|verify|auth|session|activity>
+                                      Linear Agent receiver, OAuth, sessions and activities
 
 Evidence:
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
