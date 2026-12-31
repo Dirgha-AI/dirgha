@@ -9,7 +9,6 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { stderr, stdout } from 'node:process';
 import type { Subcommand } from './index.js';
-import { parseFlags } from '../flags.js';
 import {
   LINEAR_CODE_MODES, LinearCodeCommandError, LinearCodeError, LINEAR_CODE_MAX_TIMEOUT_MS,
   allocateLinearCodeSession, listLinearCodeEnvironments,
@@ -21,7 +20,7 @@ import {
   type LinearCodeRunOptions,
 } from '../../integrations/linear-code.js';
 
-import { normalizeLinearCodeArgv, repeatedLinearCodeOption } from './linear-code-options.js';
+import { normalizeLinearCodeArgv, parseLinearCodeFlags, repeatedLinearCodeOption } from './linear-code-options.js';
 
 export { normalizeLinearCodeArgv } from './linear-code-options.js';
 
@@ -157,7 +156,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
       const out = deps.stdout ?? ((text: string) => stdout.write(text));
       const err = deps.stderr ?? ((text: string) => stderr.write(text));
       const normalized = normalizeLinearCodeArgv(argv);
-      const { flags, positionals } = parseFlags(normalized);
+      const { flags, positionals } = parseLinearCodeFlags(normalized);
       const fail = (message: string, usage: boolean): number => {
         err(`${message}\n`);
         if (usage) err(`${LINEAR_CODE_USAGE}\n`);
@@ -232,9 +231,15 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
           runCommand: runLinearCodeArgv,
           agent: deps.agent ?? createInternalLinearCodeAgent(model, maxTurns, enabled(flags.mcp)),
         };
+        // An explicitly named reprepare must retain its missing-session error
+        // even when an absent state cannot select among several repositories.
+        // This read-only preflight also avoids creating a lock root on failure.
+        if (reprepare && !(await loadLinearCodeSessionState(config, input, options))) {
+          return fail(`--reprepare requires an existing session (${input.sessionId}); none was created.`, true);
+        }
         // Always return the callback result: a validation return must still
         // pass through the lock's finally and release it for subsequent runs.
-        return await withLinearCodeSessionLock(input, options, async (): Promise<number> => {
+        return await withLinearCodeSessionLock(config, input, options, async (): Promise<number> => {
           if (reprepare && !(await loadLinearCodeSessionState(config, input, options))) {
             return fail(`--reprepare requires an existing session (${input.sessionId}); none was created.`, true);
           }

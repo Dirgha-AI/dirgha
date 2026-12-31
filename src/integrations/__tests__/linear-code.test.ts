@@ -293,6 +293,34 @@ describe('Linear Code session allocation and execution', () => {
     const config = configuration(nested);
     await expect(allocateLinearCodeSession(config, input(), { worktreeRoot: await temporary('dirgha-linear-code-outside-') })).rejects.toThrow(/must name the repository root/);
   });
+
+  it.each(['inside', '..inside'])('rejects in-repository session root %s before locking or allocation creates it', async (name) => {
+    const root = await repository();
+    const worktreeRoot = path.join(root, name);
+    const config = configuration(root);
+    const operation = vi.fn(async () => undefined);
+    await expect(withLinearCodeSessionLock(config, input(), { worktreeRoot }, operation))
+      .rejects.toThrow(/must resolve outside the repository/);
+    expect(operation).not.toHaveBeenCalled();
+    await expect(allocateLinearCodeSession(config, input(), { worktreeRoot }))
+      .rejects.toThrow(/must resolve outside the repository/);
+    expect(existsSync(worktreeRoot)).toBe(false);
+    expect(existsSync(path.join(worktreeRoot, 'session-1'))).toBe(false);
+    expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('');
+  });
+
+  it('loads absent state without creating its root, then allocates a missing external root', async () => {
+    const root = await repository();
+    const parent = await temporary('dirgha-linear-code-missing-root-');
+    const worktreeRoot = path.join(parent, 'missing', 'worktrees');
+    const config = configuration(root);
+    await expect(loadLinearCodeSessionState(config, input(), { worktreeRoot })).resolves.toBeUndefined();
+    expect(existsSync(worktreeRoot)).toBe(false);
+    const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot });
+    expect(allocation.workspace).toBe(path.join(worktreeRoot, 'session-1'));
+    expect(await realpath(worktreeRoot)).toBe(worktreeRoot);
+    expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('');
+  });
   it('uses the configured repository despite inherited Git and GIT_* selectors', async () => {
     const root = await repository();
     const otherRoot = await repository();
@@ -425,20 +453,22 @@ describe('Linear Code session allocation and execution', () => {
     expect(allocation.steps.find(step => step.phase === 'test')?.stdoutTail).toContain('tests pass');
   }, 15_000);
   it('serializes a session and releases its own lock', async () => {
+    const root = await temporary('dirgha-linear-code-lock-repository-');
+    const config = configuration(root);
     const worktreeRoot = await temporary('dirgha-linear-code-lock-');
     let release!: () => void;
     let started!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
     const begin = new Promise<void>(resolve => { started = resolve; });
-    const first = withLinearCodeSessionLock(input(), { worktreeRoot }, async () => {
+    const first = withLinearCodeSessionLock(config, input(), { worktreeRoot }, async () => {
       started();
       await waiting;
       return 'done';
     });
     await begin;
-    await expect(withLinearCodeSessionLock(input(), { worktreeRoot }, async () => 'unexpected')).rejects.toThrow(/Cannot lock/);
+    await expect(withLinearCodeSessionLock(config, input(), { worktreeRoot }, async () => 'unexpected')).rejects.toThrow(/Cannot lock/);
     release();
     await expect(first).resolves.toBe('done');
-    await expect(withLinearCodeSessionLock(input(), { worktreeRoot }, async () => 'next')).resolves.toBe('next');
+    await expect(withLinearCodeSessionLock(config, input(), { worktreeRoot }, async () => 'next')).resolves.toBe('next');
   });
 });

@@ -86,6 +86,8 @@ describe("linear-code list startup", () => {
     ["--json", "--config", "/missing.json", "list"],
     ["--config=/missing.json", "list", "--json"],
     ["--timeout-ms=bad", "--json", "list", "--config", "/missing.json"],
+    ["--environment", "checkout", "--json", "list"],
+    ["--session-id=session", "--mcp", "--reprepare", "list"],
   ])("recognizes and forwards option-first list argv inertly: %s", async (...tail) => {
     await readOnlyList(tail);
   });
@@ -93,6 +95,9 @@ describe("linear-code list startup", () => {
   it.each([
     ["--config", "/explicit.json"],
     ["--config=/explicit.json"],
+    ["-e", "checkout"],
+    ["-i", "ENG-42"],
+    ["-s", "session"],
   ])("forwards an explicit pre-verb config without losing it or starting unrelated services: %s", async (...preVerb) => {
     await readOnlyList(["list", "--json"], preVerb);
   });

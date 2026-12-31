@@ -36,7 +36,7 @@ import {
   loadSubcommand,
   suggestCommand,
 } from "./subcommands/index.js";
-import { extractLinearCodeCliTail, isLinearCodeListTail } from "./subcommands/linear-code-options.js";
+import { extractLinearCodeCliTail, isLinearCodeListTail, LINEAR_CODE_PARSE_OPTIONS } from "./subcommands/linear-code-options.js";
 
 // Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
 // extensions) is lazy-loaded inside main() — see the staged imports there.
@@ -99,7 +99,12 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2));
+  const linearCodeTail = extractLinearCodeCliTail(rawArgs);
+  const parseOptions = linearCodeTail === undefined ? undefined : LINEAR_CODE_PARSE_OPTIONS;
+  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(
+    argv.slice(2),
+    parseOptions,
+  );
 
   // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
   // start`) is a help request for that verb, not a request to run it with
@@ -109,7 +114,7 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2)));
+    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
   }
 
   let extraWorkspaceRoots: string[] = [];
@@ -125,7 +130,6 @@ async function main(): Promise<void> {
     extraWorkspaceRoots = addDirResult.roots;
     toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
   }
-
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
@@ -524,7 +528,6 @@ if (flags.otel === true) {
     const manifestEntry = verb ? findSubcommandManifest(verb) : undefined;
     if (verb && manifestEntry) {
       const verbIdx = rawArgs.indexOf(verb);
-      const linearCodeTail = verb === "linear-code" ? extractLinearCodeCliTail(rawArgs) : undefined;
       let tail =
         linearCodeTail ?? (verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1));
       const helpScoped = isHelpTail(tail);

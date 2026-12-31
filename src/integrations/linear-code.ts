@@ -20,7 +20,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative as pathRelative, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative as pathRelative, resolve, sep, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { stderr } from 'node:process';
 import { safeEnvironment } from '../utils/env.js';
@@ -458,14 +458,40 @@ function samePath(left: string, right: string): boolean {
     : resolve(left) === resolve(right);
 }
 
+/** Resolve a path through existing ancestors without creating missing directories. */
+async function canonicalPathWithoutCreation(path: string): Promise<string> {
+  const missing: string[] = [];
+  let candidate = resolve(path);
+  for (;;) {
+    try {
+      const existing = await realpath(candidate);
+      return join(existing, ...missing.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = dirname(candidate);
+      if (parent === candidate) throw error;
+      missing.push(basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
 /** Resolve the root once so a symlink alias has one persistent session address. */
 async function canonicalSessionOptions(options: LinearCodeRunOptions): Promise<LinearCodeRunOptions> {
   const root = sessionRoot(options);
   try {
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    return { ...options, worktreeRoot: await realpath(root) };
+    return { ...options, worktreeRoot: await canonicalPathWithoutCreation(root) };
   } catch (error) {
     throw new LinearCodeError(`Cannot access Linear Code worktree root ${root}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function assertSessionParentOutsideRepository(repository: string, parent: string): void {
+  const relative = pathRelative(repository, parent);
+  // A ..-prefixed entry such as ..cache is still inside the repository. Only
+  // the complete parent path segment denotes an ancestor, never that prefix.
+  if (relative === '' || (!isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${sep}`))) {
+    throw new LinearCodeError('Session worktree parent must resolve outside the repository.');
   }
 }
 
@@ -594,27 +620,32 @@ export async function allocateLinearCodeSession(
   // Validate at the allocation API boundary too: invalid timers must not
   // create a session directory or resolve Git state before a command runs.
   validateLinearCodeTimeout(options.timeoutMs ?? 30 * 60 * 1000);
-  const scoped = await canonicalSessionOptions(options);
   const sessionId = validateLinearCodeSessionId(input.sessionId);
+  const scoped = await canonicalSessionOptions(options);
   const workspace = join(sessionRoot(scoped), sessionId);
   const resumed = await loadLinearCodeSessionState(config, input, scoped);
-  if (resumed) return resumed;
-  const selected = selectLinearCodeEnvironment(config, input.issue, options.environmentId);
+  const selected = resumed
+    ? selectLinearCodeEnvironment(config, undefined, resumed.environmentId)
+    : selectLinearCodeEnvironment(config, input.issue, options.environmentId);
   let environment = selected;
   try { environment = { ...selected, repository: await realpath(selected.repository) }; }
   catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${selected.id}: ${error instanceof Error ? error.message : String(error)}`); }
+  // Canonicalize missing paths through their existing ancestors before making
+  // a directory: a rejected in-repository root must not be created, and an
+  // entry named '..cache' is not the parent-directory path segment.
+  const realParent = sessionRoot(scoped);
+  assertSessionParentOutsideRepository(environment.repository, realParent);
+  if (resumed) return resumed;
   const ref = environment.ref ?? 'HEAD';
   if (ref.startsWith('-') || /[\0\s]/.test(ref)) throw new LinearCodeError(`Environment ${environment.id} has an invalid ref.`);
   let baseCommit: string;
   try { baseCommit = await git(environment.repository, ['rev-parse', '--verify', `${ref}^{commit}`]); }
   catch { throw new LinearCodeError(`Environment ${environment.id} ref ${JSON.stringify(ref)} cannot be resolved.`); }
   if (!COMMIT_OID.test(baseCommit)) throw new LinearCodeError(`Environment ${environment.id} resolved an invalid commit.`);
-  await mkdir(dirname(workspace), { recursive: true, mode: 0o700 });
-  const realParent = await realpath(dirname(workspace));
-  const relative = pathRelative(environment.repository, realParent);
-  if (relative === '' || (!relative.startsWith('..') && !isAbsolute(relative))) {
-    throw new LinearCodeError('Session worktree parent must resolve outside the repository.');
-  }
+  await mkdir(realParent, { recursive: true, mode: 0o700 });
+  // Re-resolve after creation to catch a path changed concurrently by the
+  // local operator before Git is allowed to create the session worktree.
+  assertSessionParentOutsideRepository(environment.repository, await realpath(realParent));
   if (await access(workspace).then(() => true, () => false)) {
     throw new LinearCodeError(`Session ${sessionId} workspace already exists without resumable state; refusing to overwrite it.`);
   }
@@ -705,13 +736,24 @@ export async function runLinearCodeSession(
   }
 }
 
-/** Serialize allocation and execution per session without changing the worktree on release. */
+/** Resolve the configured source, then lock without creating an in-repository root. */
 export async function withLinearCodeSessionLock<T>(
+  config: LinearCodeConfiguration,
   input: LinearCodeInput,
   options: LinearCodeRunOptions,
   operation: () => Promise<T>,
 ): Promise<T> {
   const scoped = await canonicalSessionOptions(options);
+  // Loading is read-only. It lets an issue-less resume select its saved
+  // repository without guessing among otherwise ambiguous environments.
+  const resumed = await loadLinearCodeSessionState(config, input, scoped);
+  const selected = resumed
+    ? selectLinearCodeEnvironment(config, undefined, resumed.environmentId)
+    : selectLinearCodeEnvironment(config, input.issue, options.environmentId);
+  let repository: string;
+  try { repository = await realpath(selected.repository); }
+  catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${selected.id}: ${error instanceof Error ? error.message : String(error)}`); }
+  assertSessionParentOutsideRepository(repository, sessionRoot(scoped));
   const filename = sessionStateFile(input, scoped);
   await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
   let handle: Awaited<ReturnType<typeof open>>;
