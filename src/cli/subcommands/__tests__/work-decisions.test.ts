@@ -181,30 +181,36 @@ describe('dirgha work decide / decisions', () => {
   });
 
   it('reads the triage queue and verifies decisions without changing provider responsibility', async () => {
+    const created: Array<{ id: string; externalId: string }> = [];
     for (const args of [
       ['new', '--title', 'Review intake', '--status', 'triage', '--assignee', 'salik', '--json'],
       ['new', '--title', 'Ready work', '--status', 'planned', '--assignee', 'salik', '--json'],
       ['new', '--title', 'Second intake', '--status', 'triage', '--assignee', 'alex', '--json'],
+      ['new', '--title', 'Unassigned intake', '--status', 'triage', '--json'],
     ]) {
       expect(await sub.run(args, { cwd: dir })).toBe(0);
+      created.push(lastJson(output.stdout) as { id: string; externalId: string });
       output.clear();
     }
+    const intake = created[0]!;
+    const second = created[2]!;
 
     expect(await sub.run(['list', '--status', 'triage', '--assignee', 'salik'], { cwd: dir })).toBe(0);
-    expect(output.stdout).toContain('local:local-2  [triage]  @salik  Review intake');
+    expect(output.stdout).toContain(`${intake.id}  [triage]  @salik  Review intake`);
     expect(output.stdout).not.toContain('Ready work');
     expect(output.stdout).not.toContain('Second intake');
     output.clear();
 
     expect(await sub.run(['list', '--status', 'triage'], { cwd: dir })).toBe(0);
-    expect(output.stdout).toContain('local:local-4  [triage]  @alex  Second intake');
+    expect(output.stdout).toContain(`${second.id}  [triage]  @alex  Second intake`);
+    expect(output.stdout).toContain('[triage]  @unassigned  Unassigned intake');
     output.clear();
 
     expect(
       await sub.run(
         [
           'decide',
-          'local:local-2',
+          intake.id,
           '--decision',
           'escalate',
           '--reason-code',
@@ -214,7 +220,7 @@ describe('dirgha work decide / decisions', () => {
           '--actor',
           'reviewer@example.test',
           '--action-id',
-          'triage-local-2',
+          `triage-${intake.externalId}`,
           '--key',
           privateKeyPath,
           '--key-id',
@@ -230,20 +236,34 @@ describe('dirgha work decide / decisions', () => {
     expect(recorded.receipt).toMatchObject({
       schema: 'dirgha.decision-receipt/1',
       decision: 'ESCALATE',
-      policy: { workItemId: 'local:local-2', actor: 'reviewer@example.test' },
+      policy: { workItemId: intake.id, actor: 'reviewer@example.test' },
     });
     output.clear();
 
     expect(
-      await sub.run(['decisions', '--verify', '--item', 'local-2', '--public-key', publicKeyPath, '--json'], { cwd: dir }),
+      await sub.run(['decisions', '--verify', '--item', intake.externalId, '--public-key', publicKeyPath, '--json'], { cwd: dir }),
     ).toBe(0);
     const verified = lastJson(output.stdout) as { verification: { ok: boolean; verified: number; failures: unknown[] } };
     expect(verified.verification).toEqual({ ok: true, verified: 1, failures: [] });
     output.clear();
 
-    expect(await sub.run(['show', 'local-2', '--json'], { cwd: dir })).toBe(0);
+    expect(await sub.run(['show', intake.externalId, '--json'], { cwd: dir })).toBe(0);
     const item = lastJson(output.stdout) as { status: string; assignee: string };
     expect(item).toMatchObject({ status: 'triage', assignee: 'salik' });
+  });
+
+  it('renders blank provider-supplied assignees as unassigned', async () => {
+    const path = join(dir, '.dirgha', 'work', 'items.json');
+    for (const assignee of ['', '   ']) {
+      const data = JSON.parse(await readFile(path, 'utf8')) as { items: Array<Record<string, unknown>> };
+      data.items[0]!.assignee = assignee;
+      await writeFile(path, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+      output.clear();
+      expect(await sub.run(['list'], { cwd: dir })).toBe(0);
+      expect(output.stdout).toContain(
+        `${String(data.items[0]!.id)}  [backlog]  @unassigned  ${String(data.items[0]!.title)}`,
+      );
+    }
   });
 
   it('rejects invalid decisions and missing reason codes', async () => {
