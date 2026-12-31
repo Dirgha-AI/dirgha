@@ -31,6 +31,9 @@ export const AUTOMATION_DEFAULT_TIMEZONE = "UTC";
 export const AUTOMATION_DEFAULT_MAX_RETRIES = 1;
 export const AUTOMATION_EVENT_HISTORY_LIMIT = 128;
 export const AUTOMATION_OUTPUT_TAIL_LIMIT = 4000;
+/** Live owners renew event claims; a crash leaves a bounded retry deadline. */
+export const AUTOMATION_EVENT_CLAIM_TTL_MS = 60_000;
+export const AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS = 10_000;
 
 export type AutomationTrigger = "schedule" | "event";
 export type AutomationRunSource = AutomationTrigger | "manual";
@@ -47,6 +50,13 @@ export interface AutomationEvent {
   type: string;
   id: string;
   payload: Record<string, unknown>;
+}
+
+export interface AutomationEventClaim {
+  eventId: string;
+  owner: string;
+  claimedAt: number;
+  expiresAt: number;
 }
 
 export interface AutomationRecord {
@@ -77,6 +87,8 @@ export interface AutomationRecord {
   lastOutputTail?: string;
   lastEventId?: string;
   recentEventIds?: string[];
+  /** Active event deliveries, committed before any workflow side effects. */
+  pendingEventClaims?: AutomationEventClaim[];
   pausedAt?: string;
   idempotencyKey?: string;
 }
@@ -116,6 +128,8 @@ export type AutomationRunner = (input: {
   scheduledFor: string;
   source: AutomationRunSource;
   event?: AutomationEvent;
+  /** Aborted if event ownership is lost; command execution honours this. */
+  signal?: AbortSignal;
 }) => void | AutomationRunnerResult | Promise<void | AutomationRunnerResult>;
 
 export interface AutomationServiceOptions {
@@ -263,7 +277,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function validateRecord(value: unknown): AutomationRecord {
+function validateRecord(value: unknown, legacySchema: boolean): AutomationRecord {
   if (
     !isRecord(value) ||
     typeof value.id !== "string" ||
@@ -272,35 +286,79 @@ function validateRecord(value: unknown): AutomationRecord {
     (value.overlap !== "skip" && value.overlap !== "queue") ||
     (value.missedRun !== "skip" && value.missedRun !== "run-once") ||
     typeof value.maxRetries !== "number" ||
+    !Number.isInteger(value.maxRetries) || value.maxRetries < 0 || value.maxRetries > 10 ||
     typeof value.createdAt !== "string" ||
     typeof value.updatedAt !== "string"
   ) {
     throw new AutomationError("automations store contains a malformed record");
   }
+  if (value.trigger === undefined && !legacySchema) {
+    throw new AutomationError("automations store v2 record has no explicit trigger");
+  }
   const trigger = value.trigger ?? "schedule";
+  const hasSchedule = value.schedule !== undefined;
+  const hasEvent = value.event !== undefined;
+  if (hasSchedule === hasEvent) {
+    throw new AutomationError("automations store record needs exactly one schedule or event trigger");
+  }
   const hasCommand = typeof value.command === "string" && value.command.trim().length > 0;
   const hasPrompt = typeof value.prompt === "string" && value.prompt.trim().length > 0;
-  if (hasCommand === hasPrompt) {
+  if (
+    (value.command !== undefined && !hasCommand) ||
+    (value.prompt !== undefined && !hasPrompt) ||
+    hasCommand === hasPrompt
+  ) {
     throw new AutomationError("automations store record needs exactly one command or prompt");
   }
   if (
-    (value.model !== undefined && typeof value.model !== "string") ||
-    (value.cwd !== undefined && typeof value.cwd !== "string") ||
+    (value.model !== undefined &&
+      (typeof value.model !== "string" || value.model.trim().length === 0)) ||
+    (value.cwd !== undefined &&
+      (typeof value.cwd !== "string" || value.cwd.trim().length === 0)) ||
     (value.recentEventIds !== undefined &&
       (!Array.isArray(value.recentEventIds) ||
-        value.recentEventIds.some((id) => typeof id !== "string")))
+        value.recentEventIds.some((id) => typeof id !== "string"))) ||
+    (value.pendingEventClaims !== undefined &&
+      (!Array.isArray(value.pendingEventClaims) ||
+        value.pendingEventClaims.some((claim) =>
+          !isRecord(claim) ||
+          typeof claim.eventId !== "string" ||
+          typeof claim.owner !== "string" ||
+          typeof claim.claimedAt !== "number" ||
+          !Number.isFinite(claim.claimedAt) ||
+          typeof claim.expiresAt !== "number" ||
+          !Number.isFinite(claim.expiresAt)
+        )))
   ) {
     throw new AutomationError("automations store contains invalid workflow metadata");
   }
   if (trigger === "schedule") {
     if (
+      !hasSchedule ||
+      hasEvent ||
       typeof value.schedule !== "string" ||
       typeof value.timezone !== "string" ||
       typeof value.nextRunAt !== "string"
     ) {
-      throw new AutomationError("scheduled automation has incomplete cron metadata");
+      throw new AutomationError("scheduled automation has incomplete or conflicting cron metadata");
     }
+    if (!isValidTimezone(value.timezone)) {
+      throw new AutomationError("scheduled automation has an invalid timezone");
+    }
+    try {
+      parseCron(value.schedule);
+    } catch (error) {
+      throw new AutomationError(`scheduled automation has invalid cron: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!Number.isFinite(Date.parse(value.nextRunAt))) {
+      throw new AutomationError("scheduled automation has an invalid nextRunAt");
+    }
+    // A past nextRunAt is required for due and missed-run handling; it is not
+    // itself corruption and must remain loadable for both v1 and v2 stores.
   } else if (trigger === "event") {
+    if (!hasEvent || hasSchedule || value.timezone !== undefined || value.nextRunAt !== undefined) {
+      throw new AutomationError("event automation has invalid or conflicting event metadata");
+    }
     try {
       normalizeEventType(value.event);
     } catch {
@@ -334,7 +392,7 @@ function validateState(value: unknown): AutomationsState {
   return {
     schema: AUTOMATIONS_SCHEMA,
     seq: value.seq,
-    automations: value.automations.map(validateRecord),
+    automations: value.automations.map((record) => validateRecord(record, value.schema === AUTOMATIONS_LEGACY_SCHEMA)),
   };
 }
 
@@ -383,12 +441,16 @@ function cloneAutomation(record: AutomationRecord): AutomationRecord {
   return {
     ...record,
     ...(record.recentEventIds ? { recentEventIds: [...record.recentEventIds] } : {}),
+    ...(record.pendingEventClaims
+      ? { pendingEventClaims: record.pendingEventClaims.map((claim) => ({ ...claim })) }
+      : {}),
   };
 }
 
 interface ExecutionContext {
   source: AutomationRunSource;
   event?: AutomationEvent;
+  claimOwner?: string;
 }
 
 export interface AddAutomationInput {
@@ -408,8 +470,8 @@ export interface AddAutomationInput {
 }
 
 export interface EmitAutomationInput {
-  /** Stable producer event id used for at-most-once dispatch and run ids. */
-  id?: string;
+  /** Required stable producer event id used for idempotent dispatch and run ids. */
+  id: string;
   payload?: Record<string, unknown>;
 }
 
@@ -495,6 +557,44 @@ export class AutomationService {
   private nextRun(schedule: string, timezone: string, fromMs: number): string {
     const spec = parseCron(schedule);
     return new Date(nextCronTimeInZone(spec, fromMs, timezone)).toISOString();
+  }
+
+  /** Commit a delivery claim before any workflow side effect, under the process lock. */
+  private claimEvent(record: AutomationRecord, eventId: string): string | undefined {
+    const nowMs = this.now();
+    return this.storeLock.withJobLock("automations-store", () => {
+      const state = this.load();
+      this.state = state;
+      const latest = state.automations.find((automation) => automation.id === record.id);
+      if (!latest) throw new AutomationError(`automation not found: ${record.id}`);
+      if ((latest.recentEventIds ?? []).includes(eventId)) return undefined;
+      const active = (latest.pendingEventClaims ?? []).filter((claim) => claim.expiresAt > nowMs);
+      if (active.some((claim) => claim.eventId === eventId)) return undefined;
+      if (latest.pendingEventClaims && active.length !== latest.pendingEventClaims.length) {
+        // Reap abandoned IDs before deciding whether this is a duplicate or retry.
+        latest.pendingEventClaims = active;
+        if (active.length === 0) delete latest.pendingEventClaims;
+      }
+      const owner = randomUUID();
+      latest.pendingEventClaims = [
+        ...(latest.pendingEventClaims ?? []),
+        { eventId, owner, claimedAt: nowMs, expiresAt: nowMs + AUTOMATION_EVENT_CLAIM_TTL_MS },
+      ];
+      this.persist();
+      return owner;
+    });
+  }
+
+  private renewEventClaim(record: AutomationRecord, eventId: string, owner: string): void {
+    this.storeLock.withJobLock("automations-store", () => {
+      const state = this.load();
+      this.state = state;
+      const latest = state.automations.find((automation) => automation.id === record.id);
+      const claim = latest?.pendingEventClaims?.find((item) => item.eventId === eventId && item.owner === owner);
+      if (!latest || !claim) throw new AutomationError(`event claim lost during renewal: ${eventId}`);
+      claim.expiresAt = this.now() + AUTOMATION_EVENT_CLAIM_TTL_MS;
+      this.persist();
+    });
   }
 
   list(): AutomationRecord[] {
@@ -649,39 +749,77 @@ export class AutomationService {
     if (!this.runner) throw new AutomationError("automation runner is not configured");
     const startedMs = this.now();
     const { runId, sessionId } = executionIdentity(record.id, scheduledFor, context.event);
+    const claimController = new AbortController();
+    let claimFailure: AutomationError | undefined;
+    const claimHeartbeat = context.claimOwner && context.event
+      ? setInterval(() => {
+          try {
+            this.renewEventClaim(record, context.event!.id, context.claimOwner!);
+          } catch (error) {
+            claimFailure ??= error instanceof AutomationError
+              ? error
+              : new AutomationError(`event claim renewal failed: ${error instanceof Error ? error.message : String(error)}`);
+            // Cancellable commands stop here; the awaited boundary below also
+            // rejects non-cancellable prompt workflows instead of committing.
+            claimController.abort(claimFailure);
+          }
+        }, AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS)
+      : undefined;
+    claimHeartbeat?.unref();
     const attemptsAllowed = record.maxRetries + 1;
     let attempts = 0;
     let error: string | undefined;
     let outputTail: string | undefined;
     let status: AutomationRunStatus = "ok";
-    while (attempts < attemptsAllowed) {
-      attempts += 1;
-      try {
-        const output = await this.runner({
-          automation: cloneAutomation(record),
-          runId,
-          sessionId,
-          scheduledFor,
-          source: context.source,
-          ...(context.event ? { event: context.event } : {}),
-        });
-        if (output?.output !== undefined) {
-          outputTail = output.output.slice(-AUTOMATION_OUTPUT_TAIL_LIMIT);
+    try {
+      while (attempts < attemptsAllowed) {
+        if (claimFailure) throw claimFailure;
+        attempts += 1;
+        try {
+          const output = await this.runner({
+            automation: cloneAutomation(record),
+            runId,
+            sessionId,
+            scheduledFor,
+            source: context.source,
+            ...(context.event ? { event: context.event } : {}),
+            ...(context.claimOwner ? { signal: claimController.signal } : {}),
+          });
+          // Successful completion cannot commit after lease failure. Stopping
+          // retries avoids marking ambiguous side effects as completed work.
+          if (claimFailure) throw claimFailure;
+          if (output?.output !== undefined) {
+            outputTail = output.output.slice(-AUTOMATION_OUTPUT_TAIL_LIMIT);
+          }
+          error = undefined;
+          status = "ok";
+          break;
+        } catch (err) {
+          if (claimFailure) throw claimFailure;
+          error = err instanceof Error ? err.message : String(err);
+          status = "error";
         }
-        error = undefined;
-        status = "ok";
-        break;
-      } catch (err) {
-        error = err instanceof Error ? err.message : String(err);
-        status = "error";
       }
+    } finally {
+      if (claimHeartbeat) clearInterval(claimHeartbeat);
     }
     const finishedAt = new Date(this.now()).toISOString();
-    // Read the latest state inside the completion lock. Another CLI may have
+    // A crashed owner's terminal result was not persisted; redelivery is valid
+    // once the claim expires. The completion must still belong to this owner.
     // completed a different event, or changed this record, while we ran.
     this.mutate(() => {
       const latest = this.state.automations.find((automation) => automation.id === record.id);
       if (!latest) throw new AutomationError(`automation not found: ${record.id}`);
+      if (context.event &&
+        (!context.claimOwner || !latest.pendingEventClaims?.some(
+          (claim) => claim.eventId === context.event!.id && claim.owner === context.claimOwner,
+        ))
+      ) {
+        throw new AutomationError(`event claim lost before completion: ${context.event.id}`);
+      }
+      const pendingEventClaims = latest.pendingEventClaims?.filter(
+        (claim) => !(context.event && claim.eventId === context.event.id && claim.owner === context.claimOwner),
+      );
       const recentEventIds = context.event
         ? [...(latest.recentEventIds ?? []).filter((id) => id !== context.event!.id), context.event.id].slice(
             -AUTOMATION_EVENT_HISTORY_LIMIT,
@@ -696,7 +834,9 @@ export class AutomationService {
         ...(error !== undefined ? { lastError: error } : {}),
         ...(outputTail !== undefined ? { lastOutputTail: outputTail } : {}),
         ...(context.event ? { lastEventId: context.event.id, recentEventIds } : {}),
+        ...(pendingEventClaims !== undefined ? { pendingEventClaims } : {}),
       };
+      if (pendingEventClaims !== undefined && pendingEventClaims.length === 0) delete updated.pendingEventClaims;
       if (error === undefined) delete updated.lastError;
       if (outputTail === undefined) delete updated.lastOutputTail;
       this.state = {
@@ -798,7 +938,9 @@ export class AutomationService {
       this.reload();
       current = this.get(current.id) ?? current;
     }
-    const promise = this.execute(current, scheduledFor, nowMs, context);
+    const promise = context.event
+      ? this.claimAndExecute(current, scheduledFor, nowMs, context)
+      : this.execute(current, scheduledFor, nowMs, context);
     this.inFlight.set(current.id, promise);
     try {
       return await promise;
@@ -808,12 +950,24 @@ export class AutomationService {
   }
 
   /** Dispatch an event to every enabled automation with the same event name. */
+  private async claimAndExecute(
+    record: AutomationRecord,
+    scheduledFor: string,
+    nowMs: number,
+    context: ExecutionContext,
+  ): Promise<AutomationRunResult> {
+    const owner = this.claimEvent(record, context.event!.id);
+    if (!owner) return this.duplicateResult(record, scheduledFor, context.event!);
+    return this.execute(record, scheduledFor, nowMs, { ...context, claimOwner: owner });
+  }
+
+  /** Dispatch an event to every enabled automation with the same event name. */
   async emit(
     eventType: string,
-    input: EmitAutomationInput = {},
+    input: EmitAutomationInput,
   ): Promise<AutomationRunResult[]> {
     const type = normalizeEventType(eventType);
-    const id = normalizeEventId(input.id ?? `evt_${randomUUID()}`);
+    const id = normalizeEventId(input.id);
     let serialized: string;
     try {
       serialized = JSON.stringify(input.payload ?? {});
@@ -884,10 +1038,12 @@ export class AutomationService {
    * Run every enabled scheduled automation whose nextRunAt is due at `nowMs`.
    * Event automations are dispatched by `emit`, never by the clock.
    */
-  async tick(nowMs: number = this.now()): Promise<AutomationRunResult[]> {
+  async tick(nowMs: number = this.now(), signal?: AbortSignal): Promise<AutomationRunResult[]> {
     this.reload();
     const results: AutomationRunResult[] = [];
+    if (signal?.aborted) return results;
     for (const snapshot of this.list()) {
+      if (signal?.aborted) break;
       if (!snapshot.enabled || snapshot.trigger !== "schedule" || !snapshot.nextRunAt) continue;
       const claimed = this.claimScheduled(snapshot.id, nowMs);
       if (!claimed) continue;

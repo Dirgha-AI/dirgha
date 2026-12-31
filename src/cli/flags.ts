@@ -122,6 +122,9 @@ const VALUE_FLAGS = new Set<string>([
   "overlap",
   "missed",
   "max-retries",
+  "prompt",
+  "command-file",
+  "payload-file",
 
   // dirgha pr route/train: changed files, author, owner map, rules and plan.
   "files",
@@ -444,7 +447,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
         }
         if (VALUE_FLAGS.has(key)) {
           const next = argv[i + 1];
-          if (next !== undefined && !next.startsWith("-")) {
+          if (next !== undefined && (!next.startsWith("-") || next === "-")) {
             flags[key] = next;
             i++;
           } else {

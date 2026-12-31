@@ -34,7 +34,7 @@ Exactly one of --schedule or --event is required with one of --command or --prom
 Commands:
   list [--json]                                  List automations and last status
   add --name <n> (--schedule "<cron>" | --event <name>)
-      (--command <cmd> | --prompt <text>)
+      (--command <cmd> | --prompt <text|-> | --command-file <file>)
       [--timezone UTC] [--model <model>] [--cwd <dir>]
       [--overlap skip|queue] [--missed skip|run-once]
       [--max-retries <n>] [--idempotency-key <key>] [--json]
@@ -43,15 +43,18 @@ Commands:
   pause <id|name> [--json]                       Pause an automation
   resume <id|name> [--json]                      Resume; schedules restart after now
   run <id|name> [--dry-run] [--json]             Run now (dry-run prints ids only)
-  emit <event> --id <stable-id> [--payload <json|->] [--json]
+  emit <event> --id <stable-id> [--payload <json|@file|-> | --payload-file [file|-]] [--json]
                                                  Dispatch matching event workflows
   tick [--json]                                  Run every due scheduled workflow once
   serve [--interval-ms 30000] [--json]           Poll until SIGINT/SIGTERM (foreground)
 
 Event payloads are JSON objects, at most 64 KiB. Use --payload - to read JSON
-from stdin. A stable producer event id enables duplicate suppression on retries.
+from stdin, --payload @file or --payload-file file. A stable producer event id enables duplicate
+suppression on retries; concurrent in-flight duplicates share one claim. --payload-file without
+a path also reads stdin.
 Scheduled runs use five-field cron in an IANA timezone (default UTC). Prompt
 workflows use the normal headless-agent provider, tools, permissions and hooks.
+Use --prompt - to read a prompt (at most 1 MiB) from stdin.
 `;
 
 function stringFlag(flags: Record<string, string | boolean>, name: string): string | undefined {
@@ -64,24 +67,71 @@ function printResult(value: unknown, asJson: boolean, text: string): void {
   else stdout.write(`${text}\n`);
 }
 
-async function readPayload(raw: string | undefined): Promise<Record<string, unknown>> {
-  let text = raw ?? "{}";
-  if (raw === "-") {
+async function readBoundedStdin(limit: number): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
-    for await (const chunk of process.stdin) {
-      const buffer = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk);
-      bytes += buffer.length;
-      if (bytes > 65_536) {
-        // Drain stdin so a piped producer does not receive a premature EPIPE;
-        // emit will still reject this oversized payload.
-        continue;
+    let done = false;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      process.stdin.off("readable", onReadable);
+      process.stdin.off("end", onEnd);
+      process.stdin.off("error", onError);
+      fn();
+    };
+    const onReadable = () => {
+      let chunk: Buffer | string | null;
+      while ((chunk = process.stdin.read()) !== null) {
+        const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        bytes += buffer.length;
+        if (bytes > limit) {
+          finish(() => reject(new AutomationError(`automation input exceeds ${limit} bytes`)));
+          return;
+        }
+        chunks.push(buffer);
       }
-      chunks.push(buffer);
+    };
+    const onEnd = () => finish(() => resolve(Buffer.concat(chunks, bytes).toString("utf8")));
+    const onError = (error: Error) => finish(() => reject(error));
+    process.stdin.on("readable", onReadable);
+    process.stdin.on("end", onEnd);
+    process.stdin.on("error", onError);
+    onReadable();
+  });
+}
+
+async function readBoundedFile(path: string, limit: number): Promise<string> {
+  if (path.length === 0) throw new AutomationError("@file input needs a nonempty path");
+  const { open, stat } = await import("node:fs/promises");
+  if (!(await stat(path)).isFile()) throw new AutomationError("automation input must be a regular file");
+  const fd = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(limit + 1);
+    let bytes = 0;
+    while (bytes < buffer.length) {
+      const { bytesRead } = await fd.read(buffer, bytes, buffer.length - bytes, bytes);
+      if (bytesRead === 0) break;
+      bytes += bytesRead;
     }
-    if (bytes > 65_536) throw new AutomationError("event payload JSON exceeds 64 KiB");
-    text = Buffer.concat(chunks).toString("utf8");
+    if (bytes > limit) throw new AutomationError(`automation input exceeds ${limit} bytes`);
+    return buffer.subarray(0, bytes).toString("utf8");
+  } finally {
+    await fd.close();
   }
+}
+
+async function readTextInput(raw: string | undefined, limit: number): Promise<string> {
+  if (raw === "-") return readBoundedStdin(limit);
+  if (raw?.startsWith("@")) return readBoundedFile(raw.slice(1), limit);
+  if (raw !== undefined && Buffer.byteLength(raw) > limit) {
+    throw new AutomationError(`automation input exceeds ${limit} bytes`);
+  }
+  return raw ?? "";
+}
+
+async function readPayload(raw: string | undefined): Promise<Record<string, unknown>> {
+  const text = raw === undefined ? "{}" : await readTextInput(raw, 65_536);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -137,9 +187,18 @@ export const automationsSubcommand: Subcommand = {
         const name = stringFlag(flags, "name");
         const schedule = stringFlag(flags, "schedule");
         const event = stringFlag(flags, "event");
-        const command = stringFlag(flags, "command");
-        const prompt = stringFlag(flags, "prompt");
+        const commandFlag = stringFlag(flags, "command");
+        const promptFlag = stringFlag(flags, "prompt");
+        const commandFile = stringFlag(flags, "command-file");
         const model = stringFlag(flags, "model");
+        const prompt = promptFlag === "-" ? await readTextInput(promptFlag, 1024 * 1024) : promptFlag;
+        let command = commandFlag;
+        if (commandFile !== undefined) {
+          if (command !== undefined || prompt !== undefined) {
+            return failOut("--command-file cannot be combined with --command or --prompt", 2);
+          }
+          command = await readTextInput(`@${commandFile}`, 1024 * 1024);
+        }
         if (!name || (schedule === undefined && event === undefined) || (command === undefined && prompt === undefined)) {
           return failOut("Usage: dirgha automations add --name <n> (--schedule \"<cron>\" | --event <name>) (--command <cmd> | --prompt <text>)", 2);
         }
@@ -217,7 +276,14 @@ export const automationsSubcommand: Subcommand = {
         const event = positionals[1];
         const id = stringFlag(flags, "id");
         if (!event || !id) return failOut("Usage: dirgha automations emit <event> --id <stable-id> [--payload <json|->]", 2);
-        const payload = await readPayload(stringFlag(flags, "payload"));
+        if (flags.payload !== undefined && flags["payload-file"] !== undefined) {
+          return failOut("--payload cannot be combined with --payload-file", 2);
+        }
+        const payloadFile = flags["payload-file"] === true ? "-" : stringFlag(flags, "payload-file");
+        const payloadRaw = stringFlag(flags, "payload") ?? (payloadFile !== undefined
+          ? payloadFile === "-" ? "-" : `@${payloadFile}`
+          : undefined);
+        const payload = await readPayload(payloadRaw);
         // The real adapter loads the heavy provider graph only for prompt
         // workflows; a no-match event never initializes a provider.
         const { createAutomationRunner } = await import("../../automations/runner.js");

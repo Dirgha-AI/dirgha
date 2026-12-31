@@ -54,6 +54,14 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual(["bogus"]);
   });
 
+  it("permits stdin values without changing ordinary positional handling", () => {
+    const parsed = parseFlags(["--prompt", "-", "--payload-file", "input.json", "-"]);
+    expect(parsed.flags.prompt).toBe("-");
+    expect(parsed.flags["payload-file"]).toBe("input.json");
+    expect(parsed.positionals).toEqual(["-"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
   it("subcommand value flags found by the 2026-12-16 audit consume values", () => {
     // agent inbox --wait <seconds>, verify --cwd <dir>, eval --preset/--gate/
     // --budget-usd/--trajectories, verify -a <accept>.

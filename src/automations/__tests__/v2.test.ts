@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FileBackgroundJobStore } from "../../agents/durable.js";
 import {
+  AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS,
+  AUTOMATION_EVENT_CLAIM_TTL_MS,
   AUTOMATION_EVENT_HISTORY_LIMIT,
   AUTOMATION_OUTPUT_TAIL_LIMIT,
   AutomationError,
@@ -11,6 +14,11 @@ import {
 } from "../service.js";
 
 const T0 = Date.parse("2026-12-30T00:00:00.000Z");
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 async function storeFile(): Promise<string> {
   return join(await mkdtemp(join(tmpdir(), "dirgha-automations-v2-")), "automations.json");
@@ -60,7 +68,8 @@ describe("event and prompt automations", () => {
     expect(() => service.add({ name: "bad", event: "x", command: "x", prompt: "y" })).toThrow("exactly one workflow");
     expect(() => service.add({ name: "bad", event: "../x", command: "x" })).toThrow("event name");
     expect(() => service.add({ name: "bad", event: "x", command: "x", timezone: "UTC" })).toThrow("only valid");
-    await expect(service.emit("../x")).rejects.toThrow(AutomationError);
+    await expect(service.emit("../x", { id: "one" })).rejects.toThrow(AutomationError);
+    await expect(service.emit("valid.event", {} as { id: string })).rejects.toThrow("event id is required");
     await expect(service.emit("valid.event", { id: "bad id" })).rejects.toThrow("event id");
     await expect(service.emit("valid.event", { id: "one", payload: { big: "x".repeat(70_000) } })).rejects.toThrow("64 KiB");
     const circular: Record<string, unknown> = {};
@@ -229,5 +238,160 @@ describe("automation scheduler store coordination", () => {
     const stored = JSON.parse(await readFile(filePath, "utf8")).automations[0];
     expect(stored.recentEventIds).toEqual(["event-b", "event-a"]);
     expect(stored.enabled).toBe(false);
+  });
+
+  it("claims an in-flight duplicate across service instances before execution", async () => {
+    const filePath = await storeFile();
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let runs = 0;
+    const first = new AutomationService({
+      filePath,
+      runner: async () => {
+        runs += 1;
+        entered();
+        await pending;
+      },
+    });
+    const record = first.add({ name: "duplicate", event: "issue.updated", command: "handle" });
+    const second = new AutomationService({ filePath, runner: () => { runs += 1; } });
+    const original = first.emit("issue.updated", { id: "same-event" });
+    await started;
+    expect(first.get(record.id)?.pendingEventClaims).toHaveLength(1);
+    expect(second.get(record.id)?.recentEventIds).toBeUndefined();
+    const duplicate = await second.emit("issue.updated", { id: "same-event" });
+    expect(duplicate[0]?.status).toBe("skipped-duplicate");
+    expect(duplicate[0]?.runId).not.toBe("");
+    expect(runs).toBe(1);
+    release();
+    await expect(original).resolves.toEqual([expect.objectContaining({ status: "ok" })]);
+    expect(first.get(record.id)?.pendingEventClaims).toBeUndefined();
+    const completed = await second.emit("issue.updated", { id: "same-event" });
+    expect(completed[0]?.status).toBe("skipped-duplicate");
+    expect(runs).toBe(1);
+  });
+
+  it("recovers an expired event claim without allowing the old owner to complete it", async () => {
+    const filePath = await storeFile();
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const first = new AutomationService({ filePath, runner: async () => { entered(); await pending; } });
+    const record = first.add({ name: "expired", event: "issue.updated", command: "handle" });
+    const second = new AutomationService({ filePath, runner: () => undefined });
+    const interrupted = first.emit("issue.updated", { id: "retry-after-crash" });
+    await started;
+    const state = JSON.parse(await readFile(filePath, "utf8"));
+    state.automations[0].pendingEventClaims[0].expiresAt = Date.now() - 1;
+    await writeFile(filePath, JSON.stringify(state));
+    expect(await second.emit("issue.updated", { id: "retry-after-crash" }))
+      .toEqual([expect.objectContaining({ status: "ok" })]);
+    release();
+    await expect(interrupted).rejects.toThrow("claim lost before completion");
+    expect(first.get(record.id)?.recentEventIds).toEqual(["retry-after-crash"]);
+    expect(first.get(record.id)?.pendingEventClaims).toBeUndefined();
+  });
+
+  it("bounds claim duration and forwards lease-loss cancellation to the runner", async () => {
+    expect(AUTOMATION_EVENT_CLAIM_TTL_MS).toBe(60_000);
+    expect(AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS).toBe(10_000);
+    vi.useFakeTimers();
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const filePath = await storeFile();
+    const service = new AutomationService({
+      filePath,
+      runner: ({ signal }) => {
+        entered();
+        signal?.addEventListener("abort", () => { release(); }, { once: true });
+        return pending;
+      },
+    });
+    const record = service.add({ name: "renewal-timeout", event: "sample", command: "handle" });
+    const original = FileBackgroundJobStore.prototype.withJobLock;
+    let failRenewal = false;
+    vi.spyOn(FileBackgroundJobStore.prototype, "withJobLock").mockImplementation(
+      function <T>(this: FileBackgroundJobStore, id: string, fn: () => T): T {
+        if (failRenewal) throw new Error("timed out waiting for background job lock automations-store");
+        return original.call(this, id, fn);
+      },
+    );
+    const running = service.emit("sample", { id: "renewal-timeout" });
+    await started;
+    expect((await readFile(filePath, "utf8"))).toContain("pendingEventClaims");
+    failRenewal = true;
+    const failed = expect(running).rejects.toThrow("event claim renewal failed: timed out waiting for background job lock");
+    await vi.advanceTimersByTimeAsync(AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS);
+    await failed;
+    failRenewal = false;
+    service.reload();
+    expect(service.get(record.id)?.recentEventIds).toBeUndefined();
+    expect(service.get(record.id)?.pendingEventClaims).toHaveLength(1);
+  });
+
+  it("propagates a failed renewal write through the awaited delivery", async () => {
+    vi.useFakeTimers();
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const service = new AutomationService({
+      filePath: await storeFile(),
+      runner: async () => { entered(); await pending; },
+    });
+    service.add({ name: "renewal-write", event: "sample", command: "handle" });
+    const running = service.emit("sample", { id: "renewal-write" });
+    await started;
+    vi.spyOn(service as unknown as { persist: () => void }, "persist").mockImplementation(() => {
+      throw new Error("renewal write failed");
+    });
+    const failed = expect(running).rejects.toThrow("event claim renewal failed: renewal write failed");
+    await vi.advanceTimersByTimeAsync(AUTOMATION_EVENT_CLAIM_HEARTBEAT_MS);
+    release();
+    await failed;
+  });
+
+  it("rejects decorated or missing fields in v2 records", async () => {
+    const filePath = await storeFile();
+    const base = {
+      id: "auto_001", name: "validate", trigger: "event", event: "sample",
+      prompt: "Review", enabled: true, overlap: "skip", missedRun: "skip",
+      maxRetries: 0, createdAt: new Date(T0).toISOString(), updatedAt: new Date(T0).toISOString(),
+    };
+    for (const changes of [
+      { schedule: "* * * * *", timezone: "UTC", nextRunAt: new Date(T0).toISOString() },
+      { trigger: undefined },
+      { command: "unexpected" },
+      { prompt: undefined },
+      { pendingEventClaims: [{ eventId: "incomplete" }] },
+      { maxRetries: -1 },
+      { maxRetries: 0.5 },
+      { maxRetries: 11 },
+      { trigger: "schedule", schedule: "not-a-cron", timezone: "UTC", nextRunAt: new Date(T0).toISOString() },
+      { trigger: "schedule", schedule: "0 9 * * *", timezone: "Not/A_Timezone", nextRunAt: new Date(T0).toISOString() },
+      { trigger: "schedule", schedule: "0 9 * * *", timezone: "UTC", nextRunAt: "not-a-timestamp" },
+      { model: " " },
+      { cwd: " " },
+    ]) {
+      const persisted = { ...base, ...changes };
+      if (changes.trigger === undefined && "trigger" in changes) delete (persisted as Record<string, unknown>).trigger;
+      if (changes.prompt === undefined && "prompt" in changes) delete (persisted as Record<string, unknown>).prompt;
+      if (changes.trigger === "schedule") delete (persisted as Record<string, unknown>).event;
+      await writeFile(filePath, JSON.stringify({
+        schema: "dirgha.automations.v2", seq: 1, automations: [persisted],
+      }));
+      expect(() => new AutomationService({ filePath })).toThrow(AutomationError);
+      await expect((async () => {
+        const service = new AutomationService({ filePath, runner: () => {
+          throw new Error("malformed record must not execute");
+        } });
+        await service.emit("sample", { id: "reject-before-claim" });
+      })()).rejects.toThrow(AutomationError);
+    }
   });
 });

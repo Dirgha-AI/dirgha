@@ -18,11 +18,14 @@ dirgha automations add \
   --model openai/gpt-5 \
   --prompt 'Review the latest merged changes for regressions and summarize your findings.'
 
+# --prompt - also reads a prompt from stdin; --command-file reads trusted
+# command configuration without parsing the file through a shell here.
+
 # Start a foreground scheduler under your service manager or terminal supervisor.
 dirgha automations serve --interval-ms 30000
 ```
 
-The scheduler executes due work immediately, then polls at the requested interval (minimum 1,000 ms). `SIGINT` and `SIGTERM` stop polling after the current workflow finishes. Use `systemd`, a container supervisor, or a terminal multiplexer to keep this foreground process alive across restarts; Dirgha does not install a background service for you.
+The scheduler executes due work immediately, then polls at the requested interval (minimum 1,000 ms). `SIGINT` and `SIGTERM` stop polling, finish the current workflow, and do not start the rest of that tick's due batch. Use `systemd`, a container supervisor, or a terminal multiplexer to keep this foreground process alive across restarts; Dirgha does not install a background service for you.
 
 `automations tick` performs one polling pass, which is useful for an external timer. Each due slot is claimed before execution so two schedulers cannot start the same slot. The next slot advances past the current time. An interrupted run is not replayed automatically; inspect the durable status and use `run` when needed.
 
@@ -42,9 +45,11 @@ dirgha automations emit issue.updated \
   --payload '{"issueId":"ENG-123","priority":1,"status":"In Review"}'
 ```
 
-An event dispatches every enabled definition with the exact event name. Disabled or unmatched definitions do not run. The producer should supply a stable `--id`; an event completed once is suppressed as `skipped-duplicate` when redelivered, including after a process restart. Each definition retains the last 128 event ids. In-flight duplicate delivery follows the normal `skip`/`queue` overlap policy; a queued duplicate is rechecked before execution.
+An event dispatches every enabled definition with the exact event name. Disabled or unmatched definitions do not run. The producer must supply a stable `--id`. A durable, renewable lease claimed before execution lets two `emit` processes serialize a duplicate even while it is running. The lease is renewed every 10 seconds and released when its owner finishes; a crashed owner's lease expires after 60 seconds, permitting redelivery instead of losing the event forever. Terminal results are accepted only from that delivery's owner. If renewal fails, commands receive an abort signal and the awaited delivery fails without committing a success or retrying; headless agent runs cannot currently be interrupted, but cannot commit a successful result after renewal failure.
 
-Event names and ids may contain letters, digits, `.`, `_`, `:` and `-`, up to 128 characters, and must begin with a letter or digit. Payloads are JSON objects no larger than 64 KiB. Read a payload from stdin with `--payload -`:
+An event completed once is suppressed as `skipped-duplicate` when redelivered, including after a process restart; each definition retains the last 128 event ids. A queued duplicate rechecks durable history before execution. Claims and the last event id are internal bookkeeping, not replacement history. Removing and recreating a definition discards its state, so producers must keep ids stable across that operation.
+
+Event names and ids may contain letters, digits, `.`, `_`, `:` and `-`, up to 128 characters, and must begin with a letter or digit. Payloads are JSON objects no larger than 64 KiB, measured in UTF-8 bytes. Direct strings, stdin (`--payload -`) and regular files (`--payload @file` or `--payload-file file`) all use this bound. A bare `--payload-file` reads stdin. Read a payload from stdin with `--payload -`:
 
 ```bash
 producer-command | dirgha automations emit issue.updated --id issue-123-v4 --payload -
@@ -79,4 +84,4 @@ Agent output and errors are bounded before being stored. The automation file is 
 
 ## Test coverage
 
-Offline tests cover cron/DST behavior, v1 migration, event validation and dispatch, duplicate suppression across restart, retries, overlap and queue behavior, due-slot claims across service instances, preservation of concurrent metadata writes, command failures, real headless-agent execution with the repo's mock provider, bounded output, scheduler timing and signals, and CLI JSON contracts.
+Offline tests cover cron/DST behavior, v1 migration, event validation and dispatch, simultaneous cross-process duplicate dispatch, lease expiry and ownership, duplicate suppression across restart, retries, overlap and queue behavior, due-slot claims across service instances, preservation of concurrent metadata writes, command failures, real headless-agent execution with the repo's mock provider, bounded input/output, scheduler timing and signals, and CLI JSON contracts.

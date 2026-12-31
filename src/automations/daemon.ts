@@ -53,7 +53,7 @@ export async function serveAutomations(
   const result: AutomationDaemonResult = { ticks: 0, results: 0, failures: 0 };
   try {
     while (!controller.signal.aborted) {
-      const results = await service.tick();
+      const results = await service.tick(undefined, controller.signal);
       result.ticks += 1;
       result.results += results.length;
       result.failures += results.filter((run) => run.status === "error").length;

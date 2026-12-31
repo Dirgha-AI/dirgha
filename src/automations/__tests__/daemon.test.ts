@@ -106,6 +106,33 @@ describe("foreground automation scheduler", () => {
     expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 
+  it("stops before the next queued cron workflow after an abort", async () => {
+    const filePath = join(await mkdtemp(join(tmpdir(), "dirgha-automations-abort-")), "automations.json");
+    const now = Date.parse("2026-12-30T00:00:00.000Z");
+    let clock = now;
+    const controller = new AbortController();
+    let executions = 0;
+    const service = new AutomationService({
+      filePath,
+      now: () => clock,
+      runner: () => {
+        executions += 1;
+        controller.abort();
+      },
+    });
+    const first = service.add({ name: "first", schedule: "* * * * *", command: "first" });
+    const second = service.add({ name: "second", schedule: "* * * * *", command: "second" });
+    clock += 60_000;
+    await expect(serveAutomations(service, {
+      intervalMs: 1000,
+      signal: controller.signal,
+      installSignalHandlers: false,
+    })).resolves.toEqual({ ticks: 1, results: 1, failures: 0 });
+    expect(executions).toBe(1);
+    expect(service.get(first.id)?.lastStatus).toBe("ok");
+    expect(service.get(second.id)?.lastStatus).toBeUndefined();
+  });
+
   it("rejects invalid polling periods before starting", async () => {
     const service = await emptyService();
     await expect(serveAutomations(service, { intervalMs: 999 })).rejects.toThrow(">= 1000 ms");

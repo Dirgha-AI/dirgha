@@ -27,6 +27,8 @@ export interface CommandExecutionOptions {
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
   maxBufferBytes: number;
+  /** Stops command execution when its event-delivery claim is lost. */
+  signal?: AbortSignal;
 }
 
 export interface CommandExecutionResult {
@@ -81,6 +83,10 @@ async function defaultCommandExecutor(
   command: string,
   options: CommandExecutionOptions,
 ): Promise<CommandExecutionResult> {
+  // T-74 (automation): shell: true is intentional for a trusted operator's
+  // configured command, including pipes and redirects. Event payloads are
+  // supplied through the environment, never interpolated into the command.
+  // The operator already has equivalent shell access in the saved cwd.
   const result = await execFileAsync(command, {
     cwd: options.cwd,
     env: options.env,
@@ -88,6 +94,7 @@ async function defaultCommandExecutor(
     timeout: options.timeoutMs,
     maxBuffer: options.maxBufferBytes,
     windowsHide: true,
+    ...(options.signal ? { signal: options.signal } : {}),
     encoding: "utf8",
   });
   return { stdout: String(result.stdout), stderr: String(result.stderr) };
@@ -96,7 +103,7 @@ async function defaultCommandExecutor(
 /** Create the runner used by `run`, `tick`, `emit`, and the scheduler daemon. */
 export function createAutomationRunner(options: AutomationRuntimeOptions): AutomationRunner {
   const executeCommand = options.executeCommand ?? defaultCommandExecutor;
-  return async ({ automation, runId, sessionId, scheduledFor, source, event }) => {
+  return async ({ automation, runId, sessionId, scheduledFor, source, event, signal }) => {
     const cwd = automation.cwd ?? options.cwd;
     if (automation.prompt !== undefined) {
       const loadConfig = options.loadConfig ?? (await import("../cli/config.js")).loadConfig;
@@ -152,6 +159,7 @@ export function createAutomationRunner(options: AutomationRuntimeOptions): Autom
         env,
         timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBufferBytes: MAX_BUFFER_BYTES,
+        ...(signal ? { signal } : {}),
       });
       return { output: `${result.stdout}${result.stderr}`.slice(-CAPTURE_TAIL_BYTES) };
     } catch (error) {
