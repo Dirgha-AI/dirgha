@@ -68,6 +68,10 @@
   manifest-only barrel, but no subcommand implementation module; the barrel stays
   free of static imports, and `help-text.ts` stays dependency-free. Reintroducing an
   eager subcommand import fails the suite.
+- **Desktop: "Set a Goal" explains why it is disabled (`desktop/src/features/goal/GoalRail.tsx`).**
+  The empty Goal row now uses the composer's `disabledReason` (for example "Trust this folder
+  before agent execution.") or the busy message as its tooltip, so a greyed row tells the user
+  how to enable it.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`

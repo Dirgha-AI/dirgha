@@ -583,6 +583,7 @@ export function Composer({
         turns={goalTurns}
         enabled={canExecute}
         busy={busy}
+        disabledReason={canExecute ? null : disabledReason}
         skills={skillCatalog.activeSkills}
         onSet={onSetGoal}
         onPause={onPauseGoal}
