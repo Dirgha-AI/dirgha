@@ -6,7 +6,7 @@
  *   - `Linear-Signature` is the hex HMAC-SHA256 of the raw request body with
  *     the webhook signing secret; `webhookTimestamp` (the signed body field,
  *     UNIX milliseconds) must be within 60 seconds of now.
- *   - `agentActivityCreate` emits `thought`, `action`, `elicitation`,
+ *   - `agentActivityCreateId` emits `thought`, `action`, `elicitation`,
  *     `response` and `error` activities on an AgentSession.
  *   - `agentSessionUpdate` sets `externalUrls` (for example the pull request
  *     URL) so Linear can render review artifacts in Workbench.

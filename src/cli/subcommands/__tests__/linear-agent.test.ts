@@ -488,16 +488,17 @@ describe('dirgha linear-agent CLI', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('rejects every conflicting, ephemeral and credential argument on an otherwise valid activity', async () => {
+  it('rejects each conflicting, ephemeral and credential argument for its specific reason', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const env = { LINEAR_ACCESS_TOKEN: 'test-only-token' };
     const sub = createLinearAgentSubcommand({ env, fetchImpl });
     const thought = join(dir, 'invalid-thought.json');
     await writeFile(thought, JSON.stringify({ type: 'thought', body: 'Working.' }), 'utf8');
     for (const [extra, reason] of [
-      [['--api-key', 'test-only-flag-key'], 'never command-line values'],
-      [['--api-key=inline-token'], 'never command-line values'],
-      [['--api-key='], 'never command-line values'],
+      [['--type', 'thought', '--api-key', 'test-only-flag-key'], 'never command-line values'],
+      [['--type', 'thought', '--api-key=inline-token'], 'never command-line values'],
+      [['--type', 'thought', '--api-key='], 'never command-line values'],
+      [['--type', 'thought', '--webhook-secret', 'test-only-flag-secret'], 'never command-line values'],
       [['--type', 'elicitation'], 'either --type or content.type'],
       [['--type', 'response', '--ephemeral'], 'Only thought and action'],
       [['--type', 'thought', '--ephemeral=false'], '--ephemeral does not take a value'],

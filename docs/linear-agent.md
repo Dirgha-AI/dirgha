@@ -43,8 +43,9 @@ promise. JSON inputs bypassing TypeScript callers are validated at the transport
 callers. The body file must be a JSON object and either provides `type` or is paired with
 `--type`; supplying both is refused. Use exactly one JSON activity per invocation. JSON is the
 only source of activity content, so credentials cannot double as `--body`, `--action`,
-`--parameter` or `--result` values. Credentials are read from the `LINEAR_*` variables above, and
-unknown `--api-key` flags are refused by the common parser.
+`--parameter` or `--result` values. Credentials are read from the `LINEAR_*` variables above;
+the activity command rejects `--api-key` and `--webhook-secret` before reading input, even when
+the shared parser recognizes those flags for other commands.
 
 Without `--apply`, the command performs no network request and prints the mutation and variables
 for inspection (`dry_run: true` in JSON). `--apply` requires a real token or API key and prints
