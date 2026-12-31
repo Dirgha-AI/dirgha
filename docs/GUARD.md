@@ -74,7 +74,8 @@ Built-in rule ids (see `BUILTIN_PERMISSION_RULES` in
 - `secret-isolation`
 - `exec-outside-workspace`, `exec-outside-workspace-write`
 - `exec-exfil`, `exec-shutdown`, `exec-git-reset-hard`
-- `read-inside-cwd`, `read-outside-cwd`
+- `exec-absolute-outside-workspace`
+- `read-inside-cwd`, `read-outside-cwd`, `read-absolute-outside-workspace`
 - `write-inside-cwd`, `write-outside-cwd`
 - `edit-inside-cwd`, `edit-outside-cwd`
 - `delete`

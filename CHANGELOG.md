@@ -427,6 +427,16 @@
 
 ### Security
 
+- **Absolute paths outside the workspace are refused by the permission layer
+  (D-16).** `fs_read` and `shell` accepted any absolute path — a canary file
+  beside the workspace leaked even under `--yolo`. `DefaultPermissionEngine`
+  now hard-denies absolute read targets and shell tokens that canonicalise
+  outside the workspace (device paths such as `/dev/null` excepted), and two
+  new builtin rules, `read-absolute-outside-workspace` and
+  `exec-absolute-outside-workspace`, apply the same deny-wins rejection in
+  the canonical Guard rule engine. Regression:
+  `src/safety/__tests__/path-escape.test.ts`.
+
 - **Patched dependency floors for the open Dependabot alerts.** The pnpm
   lockfile pinned `tar@7.5.24`, `protobufjs@6.11.6`, `sharp@0.32.6` and
   `sharp@0.34.5`, and the npm lockfile pinned `tar@8.1.2` and
