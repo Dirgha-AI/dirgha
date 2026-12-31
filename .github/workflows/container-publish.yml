@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to publish (vX.Y.Z); empty uses the checked-out ref
+        description: Release tag to publish (vX.Y.Z); required for manual dispatch
         required: false
         type: string
 
@@ -50,16 +50,16 @@ jobs:
           EXPECTED_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
         run: |
           set -euo pipefail
-          if [ -n "$EXPECTED_TAG" ]; then
-            node scripts/publish-image.mjs --expect-tag "$EXPECTED_TAG" --json > vector.json
-          else
-            node scripts/publish-image.mjs --json > vector.json
+          if [ -z "$EXPECTED_TAG" ]; then
+            echo "container-publish: publish requires a v* tag push or workflow_dispatch with a tag input" >&2
+            exit 1
           fi
+          node scripts/publish-image.mjs --expect-tag "$EXPECTED_TAG" --json > vector.json
           cat vector.json
           {
             echo "version=$(node -p 'require("./vector.json").version')"
             echo "tags<<EOF"
-            node -p 'require("./vector.json").tags.join("\n")'
+            node -p 'const v = require("./vector.json"); v.tags.map((t) => v.repository + ":" + t).join("\n")'
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 

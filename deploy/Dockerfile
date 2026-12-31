@@ -44,7 +44,7 @@ COPY src/evidence/canonical.ts ./src/evidence/canonical.ts
 # Fail the build, not the first request: load the whole module graph with the
 # same flags the runtime uses.
 RUN node --experimental-sqlite --experimental-strip-types \
-      -e "import('./packages/control-plane/src/routes.ts').then(() => console.log('module graph loads'))"
+      -e "import('./packages/control-plane/src/server.ts').then(() => console.log('module graph loads'))"
 
 # /data is staged here so the final COPY can carry its ownership. A named volume
 # created from this image inherits the 65532:65532 owner, which is what makes a

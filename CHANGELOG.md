@@ -31,8 +31,10 @@
   digest pinning. `scripts/publish-image.mjs` runs the same vector check
   locally (`--dry-run`, `--print-tags`, `--expect-tag`, `--push`). Version
   references in the chart and the three cloud templates move to `2.2.10` (chart
-  `0.1.1`). Tests: `scripts/__tests__/publish-image.test.mjs`; smoke:
-  `scripts/cloud-smoke.sh`.
+  `0.1.1`), and the air-gap source bundle carries the same import closure so it
+  still builds the image offline. Tests:
+  `scripts/__tests__/publish-image.test.mjs`,
+  `scripts/__tests__/airgap-bundle.test.mjs`; smoke: `scripts/cloud-smoke.sh`.
 - **`dirgha fleet launch --gpu` CLI, resume flag and acceptance script.**
   `--gpu TYPE[:COUNT]`, `--checkpoint every=N`, `--gpu-cmd <cmd>`, `--steps`
   and `--resume <run-id>` wire the GPU launch into `dirgha fleet launch` with

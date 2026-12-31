@@ -166,3 +166,8 @@ No cloud is claimed supported without `scripts/cloud-smoke.sh` passing locally
 on the same image. Publishing happens only through the `container-publish.yml`
 release workflow (a manual `--push` needs registry credentials); the CLI never
 creates a cloud account or applies a template.
+
+The image carries the control-plane module graph, not the CLI build: ACP
+requests that load `dist/safety/*.js` from `DIRGHA_CLI_ROOT` report
+`AcpEngineUnavailable` unless a CLI build is mounted and `DIRGHA_CLI_ROOT`
+points at it.

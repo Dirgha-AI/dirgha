@@ -221,8 +221,12 @@ function main() {
     return 0;
   }
 
+  if (opts.sbom && !fs.existsSync(opts.sbom)) {
+    process.stderr.write(`publish-image: SBOM file not found: ${opts.sbom}\n`);
+    return 1;
+  }
   const meta = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "dirgha-image-")), "metadata.json");
-  const buildArgs = ["buildx", "build", "--push", "--file", "deploy/Dockerfile", "--metadata-file", meta];
+  const buildArgs = ["buildx", "build", "--push", "--file", path.join(opts.root, "deploy/Dockerfile"), "--metadata-file", meta];
   for (const t of tags) buildArgs.push("--tag", `${opts.repository}:${t}`);
   buildArgs.push(opts.root);
   const build = spawnSync("docker", buildArgs, { stdio: "inherit" });

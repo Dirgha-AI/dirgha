@@ -76,6 +76,15 @@ test("a stale version source fails closed with the file and its version", () => 
   }
 });
 
+test("the release workflow publishes fully qualified image references and requires a tag", () => {
+  const workflow = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/container-publish.yml"), "utf8");
+  assert.match(workflow, /v\.repository \+ ":" \+ t/);
+  assert.match(workflow, /publish requires a v\* tag push or workflow_dispatch with a tag input/);
+  assert.match(workflow, /cosign sign --yes/);
+  assert.match(workflow, /cosign verify-attestation --type cyclonedx/);
+  assert.match(workflow, /gh attestation verify/);
+});
+
 test("the CLI prints tags and refuses a tag that disagrees with the vector", () => {
   const ok = spawnSync(process.execPath, [SCRIPT, "--json"], { encoding: "utf8" });
   assert.equal(ok.status, 0, ok.stderr);
