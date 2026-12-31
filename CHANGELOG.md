@@ -556,6 +556,12 @@
   small edge margin and taskbar allowance, then centres, so a 1440x900 default
   no longer opens clipped on a 1366x768 screen. Rust test
   `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
+- **Desktop sidebar keeps one shape across views (audit row 212, S2).**
+  The New Session button and Session search used to render only on the
+  Sessions destination, so the sidebar changed shape when switching views.
+  Both now stay fixed at the top on every destination. Test
+  `desktop/src/features/navigation/DesktopSidebar.test.tsx`: "keeps New Session
+  and the session search on every destination".
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

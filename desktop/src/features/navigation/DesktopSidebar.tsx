@@ -379,43 +379,39 @@ export function DesktopSidebar({
         ) : null}
       </div>
 
-      {destination === "threads" ? (
-        <>
-          <button
-            className={styles.newThread}
-            type="button"
-            onClick={onCreateThread}
-            disabled={busy || !canCreateThread}
-            aria-keyshortcuts={newThreadShortcut}
-          >
-            <Plus size={16} strokeWidth={1.9} />
-            {t("sidebar.newThread", "New Session")}
-            <kbd>{modKey()}N</kbd>
-          </button>
+      <button
+        className={styles.newThread}
+        type="button"
+        onClick={onCreateThread}
+        disabled={busy || !canCreateThread}
+        aria-keyshortcuts={newThreadShortcut}
+      >
+        <Plus size={16} strokeWidth={1.9} />
+        {t("sidebar.newThread", "New Session")}
+        <kbd>{modKey()}N</kbd>
+      </button>
 
-          <label className={styles.search}>
-            <Search size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span className={styles.srOnly}>{t("sidebar.searchSessions", "Search Sessions")}</span>
-            <input
-              ref={searchRef}
-              value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  // Clear and leave the field without also dismissing an
-                  // outer layer (Settings, a drawer, a dialog).
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onQueryChange("");
-                  event.currentTarget.blur();
-                }
-              }}
-              placeholder={t("sidebar.searchSessions", "Search Sessions")}
-              spellCheck={false}
-            />
-          </label>
-        </>
-      ) : null}
+      <label className={styles.search}>
+        <Search size={16} strokeWidth={1.8} aria-hidden="true" />
+        <span className={styles.srOnly}>{t("sidebar.searchSessions", "Search Sessions")}</span>
+        <input
+          ref={searchRef}
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              // Clear and leave the field without also dismissing an
+              // outer layer (Settings, a drawer, a dialog).
+              event.preventDefault();
+              event.stopPropagation();
+              onQueryChange("");
+              event.currentTarget.blur();
+            }
+          }}
+          placeholder={t("sidebar.searchSessions", "Search Sessions")}
+          spellCheck={false}
+        />
+      </label>
 
       <ScopeSelector
         projects={projects}

@@ -329,3 +329,11 @@ describe("DesktopSidebar keyboard routing", () => {
     expect(document.activeElement).not.toBe(search);
   });
 });
+
+describe("DesktopSidebar shape", () => {
+  it("keeps New Session and the session search on every destination", () => {
+    renderSidebar({ destination: "evidence" });
+    expect(screen.getByRole("button", { name: /New Session/ })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Search Sessions" })).toBeTruthy();
+  });
+});
