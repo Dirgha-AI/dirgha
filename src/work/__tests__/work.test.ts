@@ -207,6 +207,58 @@ describe('linear work provider', () => {
     expect(commentCall?.variables.input).toEqual({ issueId: 'ENG-123', body: 'PR #7 opened' });
   });
 
+  it('reads native Linear cycles, progress and scope history', async () => {
+    const queries: Array<{ query: string; variables: Record<string, unknown> }> = [];
+    const cycle = {
+      id: 'cycle-42',
+      number: 42,
+      name: 'Sprint 42',
+      startsAt: '2020-01-01T00:00:00.000Z',
+      endsAt: '2099-01-01T00:00:00.000Z',
+      progress: 2 / 3,
+      scopeHistory: [0, 6],
+      completedScopeHistory: [0, 3],
+      issueCountHistory: [0, 3],
+      completedIssueCountHistory: [0, 1],
+    };
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
+      queries.push(body);
+      if (body.query.includes('query WorkCycles')) {
+        return new Response(JSON.stringify({ data: { cycles: { nodes: [cycle] } } }));
+      }
+      if (body.query.includes('query WorkCycle')) {
+        return new Response(JSON.stringify({ data: { cycle: { ...cycle, issues: { nodes: [
+          { ...LINEAR_ISSUE, identifier: 'ENG-1', title: 'Done', estimate: 3, state: { name: 'Done', type: 'completed' } },
+          { ...LINEAR_ISSUE, identifier: 'ENG-2', title: 'Open', estimate: 3, state: { name: 'Started', type: 'started' } },
+          { ...LINEAR_ISSUE, identifier: 'ENG-3', title: 'Unestimated', state: { name: 'Todo', type: 'unstarted' } },
+        ] } } } }));
+      }
+      throw new Error(`Unexpected query: ${body.query}`);
+    }) as typeof fetch;
+    const provider = createLinearProvider({ apiKey: 'test-key', fetchImpl });
+    expect(await provider.listCycles!()).toEqual([{
+      id: 'cycle-42', number: 42, name: 'Sprint 42', startDate: cycle.startsAt,
+      endDate: cycle.endsAt, status: 'active', createdAt: cycle.startsAt,
+    }]);
+    expect((await provider.getCycle!('Sprint 42')).id).toBe('cycle-42');
+    const report = await provider.getCycleReport!('42');
+    expect(report.cycle.status).toBe('active');
+    expect(report.progress).toEqual({ total: 3, completed: 1, scope: 6, completedScope: 3, percent: 33.33, scopePercent: 50 });
+    expect(report.items.map((item) => item.id)).toEqual(['linear:ENG-1', 'linear:ENG-2', 'linear:ENG-3']);
+    expect(report.items[0]).toMatchObject({ cycle: 'cycle-42', estimate: 3, status: 'done' });
+    expect(report.history).toEqual({ scope: [0, 6], completedScope: [0, 3], issueCount: [0, 3], completedIssueCount: [0, 1] });
+    expect(report.scopeChanges).toBeUndefined();
+    expect(provider.rolloverCycle).toBeUndefined();
+    expect(provider.createCycle).toBeUndefined();
+    const detail = queries.filter((entry) => entry.query.includes('query WorkCycle('));
+    expect(detail).toHaveLength(1);
+    expect(detail[0]?.variables).toEqual({ id: 'cycle-42' });
+    expect(detail[0]?.query).toContain('scopeHistory');
+    expect(detail[0]?.query).toContain('estimate');
+    await expect(provider.getCycle!('missing')).rejects.toThrow("Linear cycle 'missing' not found");
+  });
+
   it('surfaces GraphQL errors and missing credentials', async () => {
     expect(() => createLinearProvider({})).toThrow('Linear provider requires an API key');
     const fetchImpl = (async () =>

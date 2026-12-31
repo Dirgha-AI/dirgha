@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,6 +63,146 @@ describe('local work tracker — Linear-like native features', () => {
     expect(closed.status).toBe('completed');
     expect(closed.completedAt).toBeTruthy();
     await expect(provider.getCycle!('current')).rejects.toThrow('No active cycle');
+  });
+
+  it('reports cycle progress and scope history from real activity', async () => {
+    const time = clock();
+    const provider = createLocalProvider({ cwd: directory, now: time.now });
+    const source = await provider.createCycle!({ name: 'Sprint 1', startDate: '2026-12-20', endDate: '2027-01-02' });
+    const done = await provider.create({ title: 'Done', cycle: source.id, estimate: 2, status: 'in_progress' });
+    const open = await provider.create({ title: 'Open', cycle: source.id, estimate: 3 });
+    await provider.create({ title: 'Canceled', cycle: source.id, estimate: 1, status: 'canceled' });
+    await provider.create({ title: 'Unestimated', cycle: source.id });
+    time.advance(1000);
+    await provider.update(done.id, { status: 'done' });
+    await provider.update(open.id, { cycle: null });
+    await provider.update(open.id, { cycle: source.id });
+
+    const report = await provider.getCycleReport!(source.id);
+    expect(report.progress).toEqual({ total: 4, completed: 2, scope: 6, completedScope: 3, percent: 50, scopePercent: 50 });
+    expect(report.scopeChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ item: done.id, kind: 'completed' }),
+      expect.objectContaining({ item: open.id, kind: 'removed', fromCycle: source.id }),
+      expect.objectContaining({ item: open.id, kind: 'added', toCycle: source.id }),
+    ]));
+  });
+
+  it('plans and applies rollover without losing history or terminal items', async () => {
+    const time = clock();
+    const provider = createLocalProvider({ cwd: directory, now: time.now });
+    const source = await provider.createCycle!({ name: 'Sprint 1', startDate: '2026-12-20', endDate: '2027-01-02' });
+    const target = await provider.createCycle!({ name: 'Sprint 2', startDate: '2027-01-03', endDate: '2027-01-16' });
+    await provider.create({ title: 'Done', cycle: source.id, estimate: 2, status: 'done' });
+    const open = await provider.create({ title: 'Open', cycle: source.id, estimate: 3 });
+    const canceled = await provider.create({ title: 'Canceled', cycle: source.id, status: 'canceled' });
+    const cyclesBefore = await readFile(join(directory, '.dirgha', 'work', 'cycles.json'), 'utf8');
+    const itemsBefore = await readFile(join(directory, '.dirgha', 'work', 'items.json'), 'utf8');
+
+    const plan = await provider.rolloverCycle!(source.id, { into: target.name });
+    expect(plan).toMatchObject({ applied: false, closesSource: true });
+    expect(plan.carriedOver.map((item) => item.id)).toEqual([open.id]);
+    expect(plan.retained.map((item) => item.title)).toEqual(['Done', 'Canceled']);
+    expect(await readFile(join(directory, '.dirgha', 'work', 'cycles.json'), 'utf8')).toBe(cyclesBefore);
+    expect(await readFile(join(directory, '.dirgha', 'work', 'items.json'), 'utf8')).toBe(itemsBefore);
+
+    time.advance(1000);
+    const result = await provider.rolloverCycle!(source.id, { into: target.name, dryRun: false });
+    expect(result.applied).toBe(true);
+    expect(result.source.status).toBe('completed');
+    expect(result.target).toMatchObject({ id: target.id, name: target.name });
+    expect(result.carriedOver[0]).toMatchObject({ id: open.id, cycle: target.id });
+    expect((await provider.list({ cycle: source.id })).map((item) => item.title)).toEqual(['Done', 'Canceled']);
+    expect((await provider.list({ cycle: target.id })).map((item) => item.id)).toEqual([open.id]);
+    expect((await provider.get(open.id)).status).toBe('planned');
+    expect((await provider.get(canceled.id)).cycle).toBe(source.id);
+
+    const sourceReport = await provider.getCycleReport!(source.id);
+    expect((await provider.listActivity()).filter((event) => event.item === open.id && event.type === 'cycle_rolled_over')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ previousCycle: source.id, cycle: target.id }) }),
+    ]);
+    const destinationReport = await provider.getCycleReport!(target.id);
+    expect(sourceReport.progress).toMatchObject({ total: 2, completed: 2, percent: 100, scope: 2, completedScope: 2 });
+    expect(sourceReport.scopeChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ item: open.id, kind: 'rolled-over', fromCycle: source.id, toCycle: target.id, title: 'Open' }),
+    ]));
+    expect(sourceReport.scopeChanges?.filter((event) => event.item === open.id && event.kind === 'rolled-over')).toHaveLength(1);
+    expect(destinationReport.scopeChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ item: open.id, kind: 'added', fromCycle: source.id, toCycle: target.id }),
+    ]));
+    await expect(provider.rolloverCycle!(source.id, { into: target.id, dryRun: false })).rejects.toThrow('already explicitly closed');
+  });
+
+  it('rolls over date-elapsed cycles, validates dates and preserves historical item snapshots', async () => {
+    const time = clock('2027-01-15T10:00:00.000Z');
+    const provider = createLocalProvider({ cwd: directory, now: time.now });
+    const source = await provider.createCycle!({ name: 'Elapsed sprint', startDate: '2027-01-01', endDate: '2027-01-14' });
+    const target = await provider.createCycle!({ name: 'Following sprint', startDate: '2027-01-15', endDate: '2027-01-28' });
+    const item = await provider.create({ title: 'Original title', cycle: source.id, estimate: 3 });
+    expect((await provider.getCycle!(source.id)).status).toBe('completed');
+    await expect(provider.rolloverCycle!(source.id, { into: target.id, startDate: 'invalid' })).rejects.toThrow('--start must be an ISO date');
+    const result = await provider.rolloverCycle!(source.id, { into: target.id, dryRun: false });
+    expect(result.applied).toBe(true);
+    expect(result.source.completedAt).toBe(time.now().toISOString());
+    await provider.update(item.id, { title: 'Changed later', estimate: 99 });
+    expect((await provider.getCycleReport!(source.id)).scopeChanges?.filter((event) => event.kind === 'rolled-over')).toEqual([
+      expect.objectContaining({ title: 'Original title', estimate: 3 }),
+    ]);
+    const changes = (await provider.getCycleReport!(source.id)).scopeChanges;
+    const original = changes?.find((event) => event.kind === 'rolled-over');
+    expect(original?.id).toEqual(expect.any(String));
+    expect(changes?.indexOf(original!)).toBe(0);
+    expect((await provider.getCycleReport!(target.id)).scopeChanges).toEqual([
+      expect.objectContaining({ kind: 'added', title: 'Original title', estimate: 3 }),
+    ]);
+  });
+
+  it('serializes concurrent cycle creation and repeated rollover attempts', async () => {
+    const provider = createLocalProvider({ cwd: directory });
+    const source = await provider.createCycle!({ name: 'Source' });
+    const target = await provider.createCycle!({ name: 'Target' });
+    const item = await provider.create({ title: 'Unfinished', cycle: source.id });
+    const created = await Promise.all([provider.createCycle!({ name: 'Third' }), provider.createCycle!({ name: 'Fourth' })]);
+    expect(new Set(created.map((cycle) => cycle.id)).size).toBe(2);
+    const attempts = await Promise.allSettled([
+      provider.rolloverCycle!(source.id, { into: target.id, dryRun: false }),
+      provider.rolloverCycle!(source.id, { into: target.id, dryRun: false }),
+    ]);
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    const rejected = attempts.find((attempt) => attempt.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ message: expect.stringContaining('already explicitly closed') });
+    expect(await provider.list({ cycle: source.id })).toEqual([]);
+    expect((await provider.list({ cycle: target.id })).map((entry) => entry.id)).toEqual([item.id]);
+  });
+
+  it('reports current progress without inventing cycle attribution for legacy activity', async () => {
+    const provider = createLocalProvider({ cwd: directory });
+    const cycle = await provider.createCycle!({ name: 'Legacy sprint' });
+    await provider.create({ title: 'Already finished', cycle: cycle.id, status: 'done' });
+    await appendFile(join(directory, '.dirgha', 'work', 'activity.jsonl'), `${JSON.stringify({
+      at: new Date().toISOString(), item: 'local:local-1', type: 'status_changed', detail: 'in_progress -> done',
+    })}\nnot-json\n`, 'utf8');
+    const report = await provider.getCycleReport!(cycle.id);
+    expect(report.progress.total).toBe(1);
+    expect(report.progress.completed).toBe(1);
+    expect(report.scopeChanges?.some((event) => event.kind === 'completed')).toBe(false);
+    expect(report.scopeChanges?.some((event) => event.kind === 'added')).toBe(true);
+  });
+
+  it('does not move work or close the source when a rollover write fails', { skip: process.platform === 'win32' }, async () => {
+    const root = join(directory, '.dirgha', 'work');
+    const provider = createLocalProvider({ cwd: directory });
+    const source = await provider.createCycle!({ name: 'Write failure source' });
+    const target = await provider.createCycle!({ name: 'Existing target' });
+    const item = await provider.create({ title: 'Must not be lost', cycle: source.id });
+    await chmod(root, 0o500);
+    try {
+      await expect(provider.rolloverCycle!(source.id, { into: target.id, dryRun: false })).rejects.toThrow('Cycle rollover failed');
+      expect((await provider.get(item.id)).cycle).toBe(source.id);
+      expect((await provider.getCycle!(source.id)).completedAt).toBeUndefined();
+      expect((await provider.list({ cycle: target.id }))).toEqual([]);
+    } finally {
+      await chmod(root, 0o700);
+    }
   });
 
   it('manages projects with lead, status, target date and progress', async () => {

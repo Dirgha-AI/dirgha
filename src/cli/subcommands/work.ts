@@ -27,7 +27,7 @@
  *   dirgha work close <id> [--message <text>] [--json]
  *   dirgha work relate <id> <blocks|blocked_by|related|duplicate> <other>
  *                   [--remove] [--json]
- *   dirgha work cycle <create|list|current|show|close|add> ...
+ *   dirgha work cycle <create|list|current|show|report|close|add|rollover> ...
  *   dirgha work project <create|list|show|update> ...
  *   dirgha work view <save|list|show|run|delete> ...
  *   dirgha work board [filters] [--tui] [--json]
@@ -40,8 +40,8 @@
  *                   [--apply] [--keep-open] [--no-branch] [--json]
  *   dirgha work providers [--json]
  *
- * `start`, `link`, `agent` and `sync` are dry-run by default: they print what
- * they would do and touch nothing until `--apply` is passed.
+ * `start`, `link`, `agent`, `sync` and cycle rollover are dry-run by default:
+ * they print what they would do and touch nothing until `--apply` is passed.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -179,7 +179,14 @@ Commands:
   close <id> [--message <text>] [--provider ...] [--json]
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
-  cycle list|current|show <id|name>|close <id|name>|add <item> --cycle <id|name>
+  cycle list [--provider linear] [--json]
+  cycle current|show <id|name>|report <id|name> [--provider linear] [--json]
+  cycle close <id|name>|add <item> --cycle <id|name>
+  cycle rollover <id|name> [--into <id|name>] [--name <name>]
+         [--start <iso>] [--end <iso>] [--apply] [--json]
+      Report item- and estimate-weighted progress and scope history. Rollover
+      moves only unfinished items, closes the source and records the scope
+      change. Dry-run by default; Linear cycles are read-only.
   project create --name <name> [--description <d>] [--lead <who>]
           [--status planned|started|paused|completed|canceled]
           [--target-date <iso>] [--json]
@@ -953,14 +960,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runCycle(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const sub = positionals[0];
     const rest = positionals.slice(1);
-    const provider = makeProvider({ source: 'local', ...providerOptions(flags, cwd) });
-    requireLocal(provider, 'cycle');
-    if (!provider.listCycles || !provider.getCycle || !provider.createCycle || !provider.closeCycle) {
-      throw new Error('Local provider does not expose cycles.');
+    const provider = makeProvider({ source: asSource(flags.provider) ?? 'local', ...providerOptions(flags, cwd) });
+    if (sub === 'create' || sub === 'close' || sub === 'rollover' || sub === 'add') requireLocal(provider, 'cycle');
+    if (!provider.listCycles || !provider.getCycle) {
+      throw new Error(`Provider '${provider.source}' does not expose cycles.`);
     }
     switch (sub) {
       case 'create': {
         const name = typeof flags.name === 'string' ? flags.name : rest[0];
+        if (!provider.createCycle) throw new Error('Local provider does not support cycle creation.');
         const cycle = await provider.createCycle({
           name,
           startDate: typeof flags.start === 'string' ? flags.start : undefined,
@@ -991,9 +999,56 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         else printCycle(cycle);
         return 0;
       }
+      case 'report': {
+        const ref = rest[0];
+        if (!ref) throw new Error('work cycle report requires a cycle id or name.');
+        if (!provider.getCycleReport) throw new Error(`Provider '${provider.source}' does not support cycle reports.`);
+        const report = await provider.getCycleReport(ref);
+        if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        else {
+          printCycle(report.cycle);
+          stdout.write(
+            `Progress: ${report.progress.completed}/${report.progress.total} items (${report.progress.percent}%)\n` +
+            `Scope: ${report.progress.completedScope}/${report.progress.scope} points` +
+            (report.progress.scopePercent === null ? ' (no estimates)\n' : ` (${report.progress.scopePercent}%)\n`) +
+            `Unfinished: ${report.items.filter((item) => item.status !== 'done' && item.status !== 'canceled').length}\n`,
+          );
+          if (report.history) stdout.write(`History samples: ${report.history.issueCount.length}; latest scope: ${report.history.scope.at(-1) ?? 0}\n`);
+          for (const change of report.scopeChanges ?? []) {
+            stdout.write(`${change.at} ${change.kind.padEnd(11)} ${change.identifier}: ${change.title}\n`);
+          }
+        }
+        return 0;
+      }
+      case 'rollover': {
+        const ref = rest[0];
+        if (!ref) throw new Error('work cycle rollover requires a cycle id or name.');
+        if (flags.apply === true && flags['dry-run'] === true) throw new Error('Choose either --apply or --dry-run, not both.');
+        if (!provider.rolloverCycle) throw new Error(`Provider '${provider.source}' does not support cycle rollover; Linear cycles are read-only.`);
+        const into = typeof flags.into === 'string' ? flags.into : undefined;
+        if (into && (flags.name !== undefined || flags.start !== undefined || flags.end !== undefined)) {
+          throw new Error('--into cannot be combined with --name, --start or --end.');
+        }
+        const rollover = await provider.rolloverCycle(ref, {
+          into,
+          name: typeof flags.name === 'string' ? flags.name : undefined,
+          startDate: typeof flags.start === 'string' ? flags.start : undefined,
+          endDate: typeof flags.end === 'string' ? flags.end : undefined,
+          dryRun: flags.apply !== true,
+        });
+        if (flags.json) stdout.write(`${JSON.stringify(rollover, null, 2)}\n`);
+        else stdout.write(
+          `${rollover.applied ? 'Rolled over' : 'Would roll over'} ${rollover.carriedOver.length} unfinished item(s) ` +
+          `from ${rollover.source.id} to ${(rollover.target ?? rollover.proposedTarget)?.name}.\n` +
+          `Retained ${rollover.retained.length} completed/canceled item(s); ${rollover.applied ? 'closed' : 'would close'} ${rollover.source.id}.\n` +
+          `${rollover.applied ? 'Applied.' : 'Dry run; pass --apply to apply.'}\n`,
+        );
+        return 0;
+      }
       case 'close': {
         const ref = rest[0];
         if (!ref) throw new Error('work cycle close requires a cycle id or name.');
+        if (!provider.closeCycle) throw new Error('Local provider does not support closing cycles.');
         const cycle = await provider.closeCycle(ref);
         if (flags.json) stdout.write(`${JSON.stringify(cycle, null, 2)}\n`);
         else stdout.write(`Closed ${cycle.id}: ${cycle.name}\n`);
@@ -1011,7 +1066,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         return 0;
       }
       default:
-        throw new Error(`Unknown work cycle command '${sub ?? ''}'. Use create, list, current, show, close or add.`);
+        throw new Error(`Unknown work cycle command '${sub ?? ''}'. Use create, list, current, show, report, close, add or rollover.`);
     }
   }
 

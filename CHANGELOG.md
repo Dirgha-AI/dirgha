@@ -25,6 +25,14 @@
   verbs. Docs: `docs/DB-MIGRATION.md`, ADR 0007. Tests:
   `src/cli/subcommands/__tests__/db-migrate.test.ts` and the launcher routing
   test in `bin/dirgha.test.mjs`.
+- **Cycle progress, history and explicit sprint rollover (`src/work/`).**
+  `dirgha work cycle report` reads local or Linear cycles, item/estimate
+  progress and native Linear scope-history arrays. Local activity records
+  additions, removals and completion transitions; `cycle rollover` previews
+  by default, and `--apply` moves only unfinished local items to an existing
+  or newly created target, closes the source and retains the historical
+  scope. Tests cover GraphQL translations, activity history and the dry-run /
+  apply boundary.
 - **psql target and signed receipt for store migrations (`src/db/postgres-psql.ts`, `src/db/receipt.ts`).**
   `createPsqlTarget(url)` speaks to PostgreSQL through the `psql` CLI (no new
   dependency): it inspects `information_schema` columns/counts and

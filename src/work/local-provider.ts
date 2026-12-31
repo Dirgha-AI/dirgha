@@ -15,6 +15,7 @@
  */
 
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname, join, resolve } from 'node:path';
 import {
   WorkItemError,
@@ -22,6 +23,10 @@ import {
   type WorkActivityEntry,
   type WorkCycle,
   type WorkCycleCreateInput,
+  type WorkCycleReport,
+  type WorkCycleRollover,
+  type WorkCycleRolloverInput,
+  type WorkCycleScopeChange,
   type WorkItem,
   type WorkItemCreateInput,
   type WorkItemFilter,
@@ -38,6 +43,7 @@ import {
   type WorkView,
 } from './types.js';
 import { queryWorkItems } from './query.js';
+import { cycleProgress } from './board.js';
 
 export const LOCAL_WORK_FILE = '.dirgha/work/items.json';
 export const LOCAL_CYCLES_FILE = '.dirgha/work/cycles.json';
@@ -249,6 +255,24 @@ function wouldCreateParentCycle(items: WorkItem[], itemIndex: number, parentInde
   return false;
 }
 
+const localMutationQueues = new Map<string, Promise<void>>();
+const localMutationContext = new AsyncLocalStorage<string>();
+
+/** Serialize mutations for a local work file, including nested provider calls.
+ * Other processes sharing this directory must coordinate at the filesystem level.
+ */
+function serializeLocalMutation<T>(path: string, operation: () => Promise<T>): Promise<T> {
+  if (localMutationContext.getStore() === path) return operation();
+  const previous = localMutationQueues.get(path) ?? Promise.resolve();
+  const result = previous.then(() => localMutationContext.run(path, operation));
+  const settled = result.then(() => undefined, () => undefined);
+  localMutationQueues.set(path, settled);
+  void settled.then(() => {
+    if (localMutationQueues.get(path) === settled) localMutationQueues.delete(path);
+  });
+  return result;
+}
+
 export function createLocalProvider(options: LocalProviderOptions): WorkItemProvider {
   const path = localWorkFilePath(options.cwd, options.file);
   const cyclesPath = localFilePath(options.cwd, options.cyclesFile, LOCAL_CYCLES_FILE);
@@ -297,11 +321,19 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     return found ? found.name : trimmed;
   }
 
-  async function updateItem(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
+  async function updateItem(id: string, input: WorkItemUpdateInput, rolloverFrom?: string): Promise<WorkItem> {
     const data = await loadItems();
     const index = findItemIndex(data.items, id);
     if (index < 0) throw new WorkItemError(`Local work item '${id}' not found in ${path}.`);
     const current = data.items[index]!;
+    if (rolloverFrom !== undefined) {
+      if (current.cycle !== rolloverFrom) {
+        throw new WorkItemError(`Cycle rollover aborted: '${current.externalId}' no longer belongs to '${rolloverFrom}'.`);
+      }
+      if (current.status === 'done' || current.status === 'canceled') {
+        throw new WorkItemError(`Cycle rollover aborted: '${current.externalId}' is already ${current.status}.`);
+      }
+    }
     const timestamp = now().toISOString();
     const updated: WorkItem = { ...current, updatedAt: timestamp };
     const activity: Array<{ type: string; detail?: string; data?: Record<string, unknown> }> = [];
@@ -322,7 +354,11 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       assertStatus(input.status);
       if (input.status !== current.status) {
         updated.status = input.status;
-        activity.push({ type: 'status_changed', detail: `${current.status} -> ${input.status}` });
+        activity.push({
+          type: 'status_changed',
+          detail: `${current.status} -> ${input.status}`,
+          data: { previousStatus: current.status, status: input.status, cycle: current.cycle },
+        });
         if (input.status === 'done' || input.status === 'canceled') {
           assertDate('completed-at', input.completedAt);
           updated.completedAt = input.completedAt ?? timestamp;
@@ -408,15 +444,22 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       if (input.cycle === null || input.cycle.trim() === '') {
         if (current.cycle !== undefined) {
           delete updated.cycle;
-          activity.push({ type: 'cycle_changed', detail: 'none' });
+          if (current.cycle !== undefined) {
+            activity.push({ type: 'cycle_changed', detail: 'none', data: { previousCycle: current.cycle, cycle: null } });
+          }
         }
       } else {
         const cycleId = await resolveCycleId(input.cycle);
         if (cycleId !== current.cycle) {
           updated.cycle = cycleId;
-          activity.push({ type: 'cycle_changed', detail: cycleId });
+          const rolloverPreviousCycle = rolloverFrom !== undefined && current.cycle === rolloverFrom ? cycleId : undefined;
+          activity.push({ type: 'cycle_changed', detail: cycleId, data: { previousCycle: current.cycle, cycle: cycleId, ...(rolloverPreviousCycle !== undefined ? { rolloverPreviousCycle } : {}) } });
         }
       }
+    }
+    // Scope changes and completion may be committed together; attribute status to the final scope.
+    for (const entry of activity) {
+      if (entry.type === 'status_changed') entry.data = { ...entry.data, cycle: updated.cycle };
     }
     if (input.parent !== undefined) {
       if (input.parent === null || input.parent.trim() === '') {
@@ -497,6 +540,18 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     data.items[index] = updated;
     await writeFileAtomic(path, data);
     for (const entry of activity) {
+      if (entry.data && ['cycle_changed', 'status_changed'].includes(entry.type)) {
+        entry.data = { ...entry.data, cycle: updated.cycle };
+      }
+      if (rolloverFrom !== undefined && entry.type === 'cycle_changed') entry.type = 'cycle_rolled_over';
+      if (entry.type === 'cycle_rolled_over' || entry.type === 'status_changed') {
+        entry.data = {
+          ...(entry.data ?? {}),
+          identifier: current.externalId,
+          title: current.title,
+          ...(current.estimate !== undefined ? { estimate: current.estimate } : {}),
+        };
+      }
       await appendActivity({ item: updated.id, ...entry });
     }
     return updated;
@@ -579,7 +634,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       if (status === 'done' || status === 'canceled') item.completedAt = timestamp;
       data.items.push(item);
       await writeFileAtomic(path, data);
-      await appendActivity({ item: item.id, type: 'created', detail: item.title });
+      await appendActivity({ item: item.id, type: 'created', detail: item.title, ...(cycle ? { data: { cycle } } : {}) });
       return item;
     },
 
@@ -741,6 +796,108 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       return closed;
     },
 
+    async getCycleReport(idOrName: string): Promise<WorkCycleReport> {
+      const [cycle, data, activities] = await Promise.all([provider.getCycle!(idOrName), loadItems(), provider.listActivity!()]);
+      const items = data.items.filter((item) => item.cycle === cycle.id);
+      const changes: WorkCycleScopeChange[] = [];
+      for (const event of activities.filter((event) => ['created', 'cycle_changed', 'cycle_rolled_over', 'status_changed'].includes(event.type))) {
+        const item = data.items.find((entry) => entry.id === event.item);
+        if (!item) continue;
+        const base = {
+          id: `${event.at}:${item.id}:${event.type}:${event.detail ?? ''}`,
+        at: event.at,
+        item: item.id,
+        identifier: typeof event.data?.identifier === 'string' ? event.data.identifier : item.externalId,
+        title: typeof event.data?.title === 'string' ? event.data.title : item.title,
+        estimate: typeof event.data?.estimate === 'number' ? event.data.estimate : item.estimate,
+      };
+        if (event.type === 'created' && event.data?.cycle === cycle.id) {
+          changes.push({ ...base, kind: 'added', toCycle: cycle.id });
+        }
+        if (event.type === 'status_changed' && event.data?.cycle === cycle.id) {
+          const previousTerminal = event.data.previousStatus === 'done' || event.data.previousStatus === 'canceled';
+          const terminal = event.data.status === 'done' || event.data.status === 'canceled';
+          if (previousTerminal !== terminal) changes.push({ ...base, kind: terminal ? 'completed' : 'reopened' });
+        }
+        const fromCycle = typeof event.data?.previousCycle === 'string' ? event.data.previousCycle : undefined;
+        const toCycle = typeof event.data?.cycle === 'string' ? event.data.cycle : event.detail === 'none' ? undefined : event.detail;
+        const movement = { ...base, fromCycle, toCycle };
+        const rolledFrom = event.data?.rolloverPreviousCycle;
+        if (typeof rolledFrom === 'string') {
+          if (rolledFrom === cycle.id) changes.push({ ...movement, id: `${base.id}:rollover`, kind: 'rolled-over', fromCycle: rolledFrom });
+          continue;
+        }
+        if (event.type === 'cycle_rolled_over' && (fromCycle === cycle.id || toCycle === cycle.id)) {
+          changes.push({ ...movement, kind: fromCycle === cycle.id ? 'rolled-over' : 'added' });
+        } else if (event.type === 'cycle_changed') {
+          if (fromCycle === cycle.id) changes.push({ ...movement, kind: 'removed' });
+          if (toCycle === cycle.id) changes.push({ ...movement, kind: 'added' });
+        }
+      }
+      return { cycle, items, progress: cycleProgress(items), scopeChanges: changes.sort((a, b) => a.at.localeCompare(b.at)) };
+    },
+
+    async rolloverCycle(idOrName: string, input: WorkCycleRolloverInput = {}): Promise<WorkCycleRollover> {
+      const source = await provider.getCycle!(idOrName);
+      if (source.completedAt) throw new WorkItemError(`Cycle '${source.id}' is already explicitly closed.`);
+      const items = await provider.list({ cycle: source.id });
+      const carriedOver = items.filter((item) => item.status !== 'done' && item.status !== 'canceled');
+      const retained = items.filter((item) => item.status === 'done' || item.status === 'canceled');
+      const dryRun = input.dryRun !== false;
+      assertDate('source start', source.startDate);
+      assertDate('source end', source.endDate);
+      const duration = source.startDate && source.endDate
+        ? Math.max(Date.parse(source.endDate) - Date.parse(source.startDate), 0)
+        : 14 * 24 * 60 * 60 * 1000;
+      const startDate = input.startDate ?? source.endDate ?? now().toISOString();
+      assertDate('start', startDate);
+      const proposedTarget: WorkCycleCreateInput = {
+        name: input.name?.trim() || `${source.name} (next)`,
+        startDate,
+        endDate: input.endDate ?? new Date(Date.parse(startDate) + duration).toISOString(),
+      };
+      assertDate('start', proposedTarget.startDate);
+      assertDate('end', proposedTarget.endDate);
+      if (Date.parse(proposedTarget.endDate) < Date.parse(proposedTarget.startDate)) {
+        throw new WorkItemError('Cycle end date must not be before its start date.');
+      }
+      const target = input.into ? await provider.getCycle!(input.into) : undefined;
+      if (target?.id === source.id) throw new WorkItemError('Rollover target must differ from the source cycle.');
+      if (target?.completedAt) throw new WorkItemError(`Rollover target '${target.id}' is already explicitly closed.`);
+      if (dryRun) return { source, target, proposedTarget: target ? undefined : proposedTarget, carriedOver, retained, closesSource: true, applied: false };
+      const destination = target ?? await provider.createCycle!(proposedTarget);
+      const moved: WorkItem[] = [];
+      try {
+        for (const item of carriedOver) {
+          moved.push(await updateItem(item.externalId, { cycle: destination.id }, source.id));
+        }
+        const closed = await provider.closeCycle!(source.id);
+        return { source: closed, target: destination, carriedOver: moved, retained, closesSource: true, applied: true };
+      } catch (error) {
+        const failures: string[] = [];
+        for (const item of moved.reverse()) {
+          try {
+            const current = await provider.get(item.id);
+            if (current.cycle === destination.id && (current.status === 'done' || current.status === 'canceled')) {
+              failures.push(`${item.externalId}: item became ${current.status} during recovery`);
+            } else if (current.cycle === destination.id) {
+              await updateItem(item.externalId, { cycle: source.id });
+            }
+          } catch (rollbackError) {
+            failures.push(`${item.externalId}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+          }
+        }
+        if (failures.length === 0 && !target) {
+          const cycles = await loadCycles();
+          cycles.cycles = cycles.cycles.filter((entry) => entry.id !== destination.id);
+          await writeFileAtomic(cyclesPath, cycles);
+        }
+        const cause = error instanceof Error ? error.message : String(error);
+        const recovery = failures.length > 0 ? ` Some items still require recovery: ${failures.join('; ')}` : ' Moved items were restored; see activity for the reversal.';
+        throw new WorkItemError(`Cycle rollover failed: ${cause}.${recovery}`);
+      }
+    },
+
     async listProjects(): Promise<WorkProject[]> {
       const data = await loadProjects();
       return [...data.projects].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
@@ -873,7 +1030,19 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     },
   };
 
-  return provider;
+  const mutex = <T>(operation: () => Promise<T>) => serializeLocalMutation(path, operation);
+  return {
+    ...provider,
+    create: (input) => mutex(() => provider.create(input)),
+    update: (id, input) => mutex(() => provider.update(id, input)),
+    comment: (id, body) => mutex(() => provider.comment(id, body)),
+    relate: (id, type, other) => mutex(() => provider.relate!(id, type, other)),
+    unrelate: (id, type, other) => mutex(() => provider.unrelate!(id, type, other)),
+    close: (id, closeOptions) => mutex(() => provider.close!(id, closeOptions)),
+    createCycle: (input) => mutex(() => provider.createCycle!(input)),
+    closeCycle: (idOrName) => mutex(() => provider.closeCycle!(idOrName)),
+    rolloverCycle: (idOrName, input) => mutex(() => provider.rolloverCycle!(idOrName, input)),
+  };
 }
 
 /** Statuses accepted by the local provider (kept here so CLI help stays in sync). */

@@ -12,7 +12,7 @@ import {
   WORK_STATUS_ORDER,
   sortWorkItems,
 } from './query.js';
-import type { WorkItem, WorkItemSort, WorkItemStatus } from './types.js';
+import type { WorkCycleProgress, WorkItem, WorkItemSort, WorkItemStatus } from './types.js';
 
 export interface BoardColumn {
   status: WorkItemStatus;
@@ -130,6 +130,24 @@ export function boardToJson(columns: readonly BoardColumn[]): {
       count: column.items.length,
       items: column.items,
     })),
+  };
+}
+
+/** Item-count and estimate-weighted progress for a cycle. Canceled items are terminal, not pending work. */
+export function cycleProgress(items: readonly WorkItem[]): WorkCycleProgress {
+  const estimated = items.filter((item) => Number.isFinite(item.estimate) && (item.estimate ?? -1) >= 0);
+  const scope = estimated.reduce((sum, item) => sum + item.estimate!, 0);
+  const completedScope = estimated
+    .filter((item) => item.status === 'done' || item.status === 'canceled')
+    .reduce((sum, item) => sum + item.estimate!, 0);
+  const completed = items.filter((item) => item.status === 'done' || item.status === 'canceled').length;
+  return {
+    total: items.length,
+    completed,
+    scope,
+    completedScope,
+    percent: items.length > 0 ? Math.round((completed / items.length) * 10000) / 100 : 0,
+    scopePercent: scope > 0 ? Math.round((completedScope / scope) * 10000) / 100 : null,
   };
 }
 

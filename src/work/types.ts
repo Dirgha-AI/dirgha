@@ -174,6 +174,70 @@ export interface WorkCycleCreateInput {
   endDate?: string;
 }
 
+export type WorkCycleProgress = {
+  total: number;
+  completed: number;
+  /** Total estimated points; unestimated items have no weight. */
+  scope: number;
+  completedScope: number;
+  /** Done or canceled items as a percentage of total items. */
+  percent: number;
+  /** Null when the cycle contains no estimated items. */
+  scopePercent: number | null;
+};
+
+/** Stable event identity keeps rollover history distinct from later scope edits. */
+export interface WorkCycleScopeChange {
+  id: string;
+  at: string;
+  kind: 'added' | 'removed' | 'completed' | 'reopened' | 'rolled-over';
+  item: string;
+  identifier: string;
+  title: string;
+  estimate?: number;
+  fromCycle?: string;
+  toCycle?: string;
+}
+
+export type WorkCycleHistory = {
+  scope: number[];
+  completedScope: number[];
+  issueCount: number[];
+  completedIssueCount: number[];
+};
+
+export type WorkCycleReport = {
+  cycle: WorkCycle;
+  items: WorkItem[];
+  progress: WorkCycleProgress;
+  /** Item-level local audit events. Remote providers may expose aggregates instead. */
+  scopeChanges?: WorkCycleScopeChange[];
+  /** Native time series when the provider exposes them (Linear does). */
+  history?: WorkCycleHistory;
+};
+
+export type WorkCycleRolloverInput = {
+  /** Existing destination cycle id or name; otherwise plan a new cycle. */
+  into?: string;
+  name?: string;
+  startDate?: string;
+  endDate?: string;
+  /** Defaults to true; callers must explicitly apply mutating rollovers. */
+  dryRun?: boolean;
+};
+
+export type WorkCycleRollover = {
+  source: WorkCycle;
+  /** Actual target for an applied rollover or an existing target in a dry run. */
+  target?: WorkCycle;
+  proposedTarget?: { name: string; startDate?: string; endDate?: string };
+  carriedOver: WorkItem[];
+  /** Terminal items stay in the source cycle for its historical record. */
+  retained: WorkItem[];
+  closesSource: true;
+  applied: boolean;
+};
+
 export interface WorkProject {
   id: string;
   name: string;
@@ -233,6 +297,9 @@ export interface WorkItemProvider {
   getCycle?(idOrName: string): Promise<WorkCycle>;
   createCycle?(input: WorkCycleCreateInput): Promise<WorkCycle>;
   closeCycle?(idOrName: string): Promise<WorkCycle>;
+  getCycleReport?(idOrName: string): Promise<WorkCycleReport>;
+  /** Mutating; dry-run by default. The local provider implements this. */
+  rolloverCycle?(idOrName: string, input?: WorkCycleRolloverInput): Promise<WorkCycleRollover>;
   listProjects?(): Promise<WorkProject[]>;
   getProject?(idOrName: string): Promise<WorkProject>;
   createProject?(input: WorkProjectCreateInput): Promise<WorkProject>;

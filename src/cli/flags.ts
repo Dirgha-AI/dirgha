@@ -322,6 +322,7 @@ const VALUE_FLAGS = new Set<string>([
   "search",
   "assignee",
   "cycle",
+  "into",
   "parent",
   "estimate",
   "sort",

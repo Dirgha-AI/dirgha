@@ -9,9 +9,14 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { cycleProgress } from './board.js';
 import {
   WorkItemError,
   extractAcceptance,
+  type WorkCycle,
+  type WorkCycleHistory,
+  type WorkCycleProgress,
+  type WorkCycleReport,
   type WorkItem,
   type WorkItemCreateInput,
   type WorkItemListOptions,
@@ -40,6 +45,7 @@ interface LinearIssueNode {
   description?: string | null;
   url?: string | null;
   priority?: number | null;
+  estimate?: number | null;
   updatedAt?: string | null;
   state?: { name?: string | null; type?: string | null } | null;
   team?: { key?: string | null; name?: string | null } | null;
@@ -48,6 +54,51 @@ interface LinearIssueNode {
   labels?: { nodes?: Array<{ name?: string | null }> } | null;
 }
 
+interface LinearCycleNode {
+  id: string;
+  number: number;
+  name?: string | null;
+  createdAt?: string | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  completedAt?: string | null;
+  isActive?: boolean | null;
+  progress?: number | null;
+  scopeHistory?: number[] | null;
+  completedScopeHistory?: number[] | null;
+  issueCountHistory?: number[] | null;
+  completedIssueCountHistory?: number[] | null;
+  issues?: LinearPage<LinearIssueNode> | null;
+}
+
+interface LinearPage<T> {
+  nodes?: T[] | null;
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+}
+
+const CYCLE_FIELDS = `
+  id
+  number
+  name
+  createdAt
+  startsAt
+  endsAt
+  completedAt
+  isActive
+  progress
+  scopeHistory
+  completedScopeHistory
+  issueCountHistory
+  completedIssueCountHistory
+`;
+
+const CYCLES_QUERY = `query WorkCycles($first: Int!, $after: String) {
+  cycles(first: $first, after: $after) {
+    nodes { ${CYCLE_FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
 const ISSUE_FIELDS = `
   id
   identifier
@@ -55,6 +106,7 @@ const ISSUE_FIELDS = `
   description
   url
   priority
+  estimate
   updatedAt
   state { name type }
   team { key name }
@@ -62,6 +114,16 @@ const ISSUE_FIELDS = `
   assignee { name }
   labels { nodes { name } }
 `;
+
+const CYCLE_QUERY = `query WorkCycle($id: String!, $first: Int!, $after: String) {
+  cycle(id: $id) {
+    ${CYCLE_FIELDS}
+    issues(first: $first, after: $after) {
+      nodes { ${ISSUE_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 
 const LIST_QUERY = `query WorkItems($first: Int!) {
   issues(first: $first, orderBy: updatedAt) {
@@ -150,12 +212,70 @@ function toWorkItem(node: LinearIssueNode): WorkItem {
     url: node.url ?? undefined,
     status: mapLinearState(node.state?.type, node.state?.name),
     priority: node.priority ?? undefined,
+    estimate: node.estimate ?? undefined,
     team: node.team?.key ?? undefined,
     project: node.project?.name ?? undefined,
     assignee: node.assignee?.name ?? undefined,
     labels: (node.labels?.nodes ?? []).map((label) => label.name ?? '').filter(Boolean),
     acceptance: extractAcceptance(description),
     updatedAt: node.updatedAt ?? undefined,
+  };
+}
+
+function toWorkCycle(node: LinearCycleNode, at = new Date()): WorkCycle {
+  const startsAt = node.startsAt ? Date.parse(node.startsAt) : Number.NaN;
+  const endsAt = node.endsAt ? Date.parse(node.endsAt) : Number.NaN;
+  const time = at.getTime();
+  const status: WorkCycle['status'] = node.completedAt
+    ? 'completed'
+    : node.isActive === true
+      ? 'active'
+      : node.isActive === false
+        ? 'upcoming'
+        : Number.isFinite(endsAt) && endsAt < time
+          ? 'completed'
+          : Number.isFinite(startsAt) && startsAt > time
+            ? 'upcoming'
+            : 'active';
+  return {
+    id: node.id,
+    number: node.number,
+    name: node.name?.trim() || `Cycle ${node.number}`,
+    startDate: node.startsAt ?? undefined,
+    endDate: node.endsAt ?? undefined,
+    status,
+    createdAt: node.createdAt ?? '',
+    completedAt: node.completedAt ?? undefined,
+  };
+}
+
+function historyPoint(values: number[] | null | undefined, fallback: number): number {
+  const last = values?.at(-1);
+  return typeof last === 'number' && Number.isFinite(last) ? last : fallback;
+}
+
+function remoteCycleProgress(node: LinearCycleNode, items: WorkItem[]): { progress: WorkCycleProgress; history: WorkCycleHistory } {
+  const calculated = cycleProgress(items);
+  const history = {
+    scope: node.scopeHistory ?? [],
+    completedScope: node.completedScopeHistory ?? [],
+    issueCount: node.issueCountHistory ?? [],
+    completedIssueCount: node.completedIssueCountHistory ?? [],
+  };
+  const total = historyPoint(history.issueCount, calculated.total);
+  const completed = historyPoint(history.completedIssueCount, calculated.completed);
+  const scope = historyPoint(history.scope, calculated.scope);
+  const completedScope = historyPoint(history.completedScope, calculated.completedScope);
+  return {
+    history,
+    progress: {
+      total,
+      completed,
+      scope,
+      completedScope,
+      percent: total === 0 ? 0 : Math.round(completed / total * 10000) / 100,
+      scopePercent: scope === 0 ? null : Math.round(completedScope / scope * 10000) / 100,
+    },
   };
 }
 
@@ -250,6 +370,39 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     return toWorkItem(data.issue);
   }
 
+  async function readAllPages<T>(readPage: (after?: string) => Promise<LinearPage<T>>): Promise<T[]> {
+    const nodes: T[] = [];
+    const cursors = new Set<string>();
+    let after: string | undefined;
+    for (;;) {
+      const page = await readPage(after);
+      nodes.push(...(page.nodes ?? []));
+      if (!page.pageInfo?.hasNextPage) return nodes;
+      const cursor = page.pageInfo.endCursor ?? undefined;
+      if (!cursor || cursors.has(cursor)) throw new WorkItemError('Linear pagination did not advance to a new cursor.');
+      cursors.add(cursor);
+      after = cursor;
+    }
+  }
+
+  async function listCycles(): Promise<WorkCycle[]> {
+    const nodes = await readAllPages<LinearCycleNode>(async (after) => (await graphql<{ cycles: LinearPage<LinearCycleNode> }>(CYCLES_QUERY, { first: 100, after })).cycles);
+    return nodes.map((cycle) => toWorkCycle(cycle)).sort((a, b) => a.number - b.number);
+  }
+
+  async function resolveCycle(idOrName: string): Promise<WorkCycle> {
+    const wanted = idOrName.trim().toLowerCase();
+    const cycles = await listCycles();
+    if (wanted === 'current') {
+      const active = cycles.filter((entry) => entry.status === 'active').sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? '') || b.number - a.number);
+      if (active.length === 0) throw new WorkItemError('No active Linear cycle.');
+      return active[0]!;
+    }
+    const cycle = cycles.find((entry) => entry.id.toLowerCase() === wanted || entry.name.toLowerCase() === wanted || String(entry.number) === wanted);
+    if (!cycle) throw new WorkItemError(`Linear cycle '${idOrName}' not found.`);
+    return cycle;
+  }
+
   return {
     source: 'linear',
 
@@ -313,6 +466,26 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     async comment(id: string, body: string): Promise<void> {
       const issueId = id.replace(/^linear:/, '');
       await graphql(COMMENT_MUTATION, { input: { issueId, body } });
+    },
+
+    listCycles,
+
+    async getCycle(idOrName: string): Promise<WorkCycle> {
+      return resolveCycle(idOrName);
+    },
+
+    async getCycleReport(idOrName: string): Promise<WorkCycleReport> {
+      const resolved = await resolveCycle(idOrName);
+      let cycle: LinearCycleNode | undefined;
+      const nodes = await readAllPages<LinearIssueNode>(async (after) => {
+        const data = await graphql<{ cycle: LinearCycleNode | null }>(CYCLE_QUERY, { id: resolved.id, first: 100, after });
+        if (!data.cycle) throw new WorkItemError(`Linear cycle '${idOrName}' not found.`);
+        cycle = data.cycle;
+        return data.cycle.issues ?? {};
+      });
+      if (!cycle) throw new WorkItemError(`Linear cycle '${idOrName}' not found.`);
+      const items = nodes.map((node) => ({ ...toWorkItem(node), cycle: resolved.id }));
+      return { cycle: toWorkCycle(cycle), items, ...remoteCycleProgress(cycle, items) };
     },
   };
 }

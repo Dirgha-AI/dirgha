@@ -13,7 +13,7 @@ existing TypeScript stack.
 |---|---|---|
 | Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
 | Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
-| Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
+| Cycles / sprints | Missing | `work cycle create/list/current/show/report/close/add/rollover`, progress, estimate-weighted scope and scope activity; Linear cycle reads use native scope-history time series |
 | Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
 | Labels | String array | String array with add/remove/replace flags and label filters; no colour registry |
 | Priorities | 0–4 field | 0–4 with validation, sorting and filtering |
@@ -62,7 +62,48 @@ dirgha work agent --command "dirgha run ..." --apply
 dirgha work close local-1 --message "shipped"
 ```
 
-`start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
+`start`, `link`, `agent`, `sync` and cycle rollover are dry-run by default; pass `--apply` to write.
+
+## Cycle progress, history and rollover
+
+```bash
+# Item progress, estimate-weighted scope and item-level activity.
+dirgha work cycle report cycle-1
+dirgha work cycle report Sprint\ 42 --provider linear --json
+
+# Safe plan. Finished/cancelled items stay on the source; only open work moves.
+dirgha work cycle rollover cycle-1 --into cycle-2
+dirgha work cycle rollover cycle-1 --into cycle-2 --apply
+
+# Or create the following local cycle explicitly, with the source duration by default.
+dirgha work cycle rollover cycle-1 --name "Sprint 15" \
+  --start 2027-01-15 --end 2027-01-29 --apply
+```
+
+Reports keep item progress and estimated scope separate: unestimated work
+counts toward item progress but not points. Local reports include
+activity-backed additions, removals, completions, reopenings and rollovers;
+legacy activity without previous-cycle data cannot describe that removal.
+Linear reports expose the native `scopeHistory`, `completedScopeHistory`,
+`issueCountHistory` and `completedIssueCountHistory` arrays rather than inventing
+item-level events. Cycle and issue reads follow GraphQL cursors until exhausted;
+native history supplies totals independently of returned issue details.
+Cycle status uses `completedAt` and `isActive` when Linear provides them.
+Linear cycle listing, lookup and reports are read-only; create, close and
+rollover remain local-provider operations. Legacy local activity records still
+load, but entries without cycle/status metadata cannot be accurately attributed
+to a different cycle's history.
+
+Rollover is a dry run until `--apply` is passed. A date-elapsed source may roll
+over, but an explicitly closed source or target is rejected, as is targeting the
+source itself. Each unfinished item is checked again before it moves, and
+conflicting writes in this provider are serialized. Move failures are reversed
+where possible, with recovery information and the activity audit preserved.
+Completed/canceled items stay in the source's historical membership and moved
+items' prior scope stays in its audit log. A rollover writes one scope event per
+moved item; its item title/estimate snapshot stays unchanged by later edits.
+`--into` selects an existing local cycle and cannot be combined with target
+name/date overrides.
 
 ## Sync
 
