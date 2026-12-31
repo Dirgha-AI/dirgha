@@ -64,6 +64,17 @@
   imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
   `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
   `npm run test:ops`).
+- **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
+  Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
+  `dag claim --box-labels` places a GPU node only on a box whose labels match
+  the GPU type, meet VRAM and capability requirements and fit the whole
+  `gpu_count` gang — any mismatch fails closed (`gpu_label_missing`,
+  `gpu_label_mismatch`, `vram_insufficient`, `capability_missing`,
+  `gpu_gang_unavailable`, `gpu_lease_busy`). A box holds one active GPU lease
+  at a time (`gpu_leases`), released or expired with the lease. The fleet DAG
+  plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
+  Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
+  `src/fleet/__tests__/dag-plane.test.ts`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails
