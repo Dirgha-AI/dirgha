@@ -17,6 +17,19 @@ export class MemoryProjectFs implements ProjectFs {
       .sort();
   }
 
+  async listDirs(prefix: string): Promise<string[]> {
+    const clean = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
+    const dirs = new Set<string>();
+    for (const path of this.files.keys()) {
+      const parts = path.split("/").slice(0, -1);
+      for (let i = 1; i <= parts.length; i++) {
+        const dir = parts.slice(0, i).join("/");
+        if (!clean || dir === clean || dir.startsWith(`${clean}/`)) dirs.add(dir);
+      }
+    }
+    return [...dirs].sort();
+  }
+
   async readText(path: string): Promise<string | null> {
     return this.files.get(path) ?? null;
   }
