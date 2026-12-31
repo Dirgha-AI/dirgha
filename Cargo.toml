@@ -15,6 +15,7 @@ members = [
     "crates/dirgha-relay",
     "crates/dirgha-run",
     "crates/dirgha-dbplan",
+    "crates/native-ui",
 ]
 resolver = "2"
 

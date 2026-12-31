@@ -1,0 +1,13 @@
+[package]
+name = "dirgha-native-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Ratatui renderer for a recorded Dirgha run-stream event log (protocol, scene, frame scheduler)."
+
+[dependencies]
+ratatui = "0.30.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
