@@ -253,7 +253,7 @@ describe('linear work provider', () => {
     expect(provider.createCycle).toBeUndefined();
     const detail = queries.filter((entry) => entry.query.includes('query WorkCycle('));
     expect(detail).toHaveLength(1);
-    expect(detail[0]?.variables).toEqual({ id: 'cycle-42' });
+    expect(detail[0]?.variables).toEqual({ id: 'cycle-42', first: 100 });
     expect(detail[0]?.query).toContain('scopeHistory');
     expect(detail[0]?.query).toContain('estimate');
     await expect(provider.getCycle!('missing')).rejects.toThrow("Linear cycle 'missing' not found");

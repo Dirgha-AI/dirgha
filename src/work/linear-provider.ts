@@ -244,8 +244,9 @@ function toWorkCycle(node: LinearCycleNode, at = new Date()): WorkCycle {
     startDate: node.startsAt ?? undefined,
     endDate: node.endsAt ?? undefined,
     status,
-    createdAt: node.createdAt ?? '',
-    completedAt: node.completedAt ?? undefined,
+    // Preserve compatibility with older mocks/proxy responses that omit createdAt.
+    createdAt: node.createdAt ?? node.startsAt ?? '',
+    ...(node.completedAt !== undefined && node.completedAt !== null ? { completedAt: node.completedAt } : {}),
   };
 }
 
