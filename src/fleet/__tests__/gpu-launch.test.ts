@@ -375,7 +375,8 @@ describe("gpu launch lifecycle", () => {
       plane: plane as unknown as DagPlane,
     });
     expect(run.status).toBe("failed");
-    expect(run.receipt).toBeNull();
+    expect(run.receipt?.status).toBe("failed");
+    expect(run.chain.ok).toBe(true);
     expect(run.teardown.verified).toBe(true);
   });
 
