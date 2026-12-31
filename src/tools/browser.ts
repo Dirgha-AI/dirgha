@@ -82,6 +82,8 @@ interface PwBrowser {
 
 const MAX_CONTENT_CHARS = 50_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
+export const PLAYWRIGHT_REMEDIATION =
+  "Install it with `npm install playwright && npx playwright install chromium`, then restart Dirgha.";
 const SCREENSHOT_DIR = join(homedir(), ".dirgha", "screenshots");
 
 let browser: PwBrowser | undefined;
@@ -138,7 +140,7 @@ async function ensureBrowser(): Promise<PwPage> {
     chromium = await loadPlaywright();
   } catch (err) {
     throw new Error(
-      `playwright is not available. Install with: npm install -g playwright && playwright install chromium. Underlying: ${(err as Error).message}`,
+      `Playwright is not installed. ${PLAYWRIGHT_REMEDIATION} Underlying: ${(err as Error).message}`,
     );
   }
 
@@ -264,6 +266,13 @@ export async function closeBrowser(): Promise<void> {
 
 export const browserTool: Tool = {
   name: "browser",
+  dependencies: [
+    {
+      module: "playwright",
+      label: "Playwright",
+      remediation: PLAYWRIGHT_REMEDIATION,
+    },
+  ],
   description:
     "Control a headless Chromium browser. Actions: goto (url), click (selector or text), screenshot (path), content (returns page text), close. One page is kept alive across calls.",
   inputSchema: {
@@ -307,7 +316,7 @@ export const browserTool: Tool = {
       await loadPlaywright();
     } catch {
       return fail(
-        "Browser tool unavailable: Playwright is not installed. Run: npm install -g playwright && playwright install chromium",
+        `Browser tool unavailable: Playwright is not installed. ${PLAYWRIGHT_REMEDIATION}`,
       );
     }
 

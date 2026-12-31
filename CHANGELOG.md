@@ -440,6 +440,13 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **Browser tool preflight at startup instead of a call-time failure.**
+  `createToolRegistry` now checks each tool's declared runtime dependencies
+  (`browser` → `playwright`) and, when one is missing, skips registering the
+  tool and prints one stderr warning that names the tool and the remediation
+  (`npm install playwright && npx playwright install chromium`, then restart
+  Dirgha). The browser tool's own error message carries the same fix.
+
 - **REPL prompt after close no longer throws an unhandled rejection.**
   `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
   which skips `rl.prompt()` when the readline interface closed between the end

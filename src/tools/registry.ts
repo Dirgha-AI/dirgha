@@ -9,6 +9,7 @@
  *       entirely.
  */
 
+import { createRequire } from "node:module";
 import type {
   JsonSchema,
   ToolDefinition,
@@ -62,10 +63,21 @@ export interface ToolContext {
   onProgress?: (message: string) => void;
 }
 
+export interface ToolDependency {
+  /** Module that must resolve before the tool is exposed to the model. */
+  module: string;
+  /** Human-readable dependency name used in the startup warning. */
+  label: string;
+  /** Concrete installation and restart instructions. */
+  remediation: string;
+}
+
 export interface Tool {
   name: string;
   description: string;
   inputSchema: JsonSchema;
+  /** Runtime dependencies checked once when the registry is built. */
+  dependencies?: readonly ToolDependency[];
   /** Maximum milliseconds before the executor aborts this tool. 0 = no limit. */
   timeoutMs?: number;
   /**
@@ -142,8 +154,59 @@ export class ToolRegistry {
   }
 }
 
-export function createToolRegistry(tools: Tool[] = []): ToolRegistry {
+export interface CreateToolRegistryOptions {
+  /** Test/embedding seam; production resolves modules from this package. */
+  resolveDependency?: (moduleId: string) => unknown;
+  /** Warnings go to stderr by default, keeping structured stdout intact. */
+  onPreflightWarning?: (message: string) => void;
+}
+
+// Interactive startup, headless commands and subagents each build a registry
+// in the same process; warn per destination only on the first failure so the
+// user sees one remediation line per session, not one per registry.
+const reportedBySink = new WeakMap<
+  (message: string) => void,
+  Set<string>
+>();
+
+const warnToStderr = (message: string): void => {
+  process.stderr.write(`[dirgha] warning: ${message}\n`);
+};
+
+export function createToolRegistry(
+  tools: Tool[] = [],
+  options: CreateToolRegistryOptions = {},
+): ToolRegistry {
   const registry = new ToolRegistry();
-  for (const t of tools) registry.register(t);
+  const resolveDependency =
+    options.resolveDependency ?? createRequire(import.meta.url).resolve;
+  const warn = options.onPreflightWarning ?? warnToStderr;
+  let reported = reportedBySink.get(warn);
+  if (!reported) {
+    reported = new Set<string>();
+    reportedBySink.set(warn, reported);
+  }
+
+  for (const t of tools) {
+    const missing = t.dependencies?.find((dependency) => {
+      try {
+        resolveDependency(dependency.module);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    if (missing) {
+      if (!reported.has(t.name)) {
+        reported.add(t.name);
+        warn(
+          `The ${t.name} tool is unavailable: ${missing.label} is not installed. ` +
+            `${missing.remediation} It will not be registered for this session.`,
+        );
+      }
+      continue;
+    }
+    registry.register(t);
+  }
   return registry;
 }
