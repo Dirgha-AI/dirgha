@@ -85,7 +85,7 @@ describe('dirgha linear-agent CLI', () => {
   });
 
   it('reports stale sessions as unhandled during offline verification', async () => {
-    const body = JSON.stringify({ ...JSON.parse(payload()), type: 'AgentSessionEvent', action: 'created', agentSession: { id: 'session-1', status: 'stale' } });
+    const body = JSON.stringify({ ...JSON.parse(payload()), type: 'AgentSessionEvent', action: 'created', agentSession: { id: 'session-1', status: ' stale ' } });
     const bodyPath = join(dir, 'stale-session.json');
     await writeFile(bodyPath, body, 'utf8');
     const sub = createLinearAgentSubcommand({ env: { LINEAR_WEBHOOK_SECRET: SECRET } });
@@ -493,6 +493,20 @@ describe('dirgha linear-agent CLI', () => {
     });
   });
 
+  it('prints a status query without network access until --apply is explicit', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: {}, fetchImpl });
+    const code = await sub.run(['session', 'status', 'session-1', '--json'], {});
+    expect(code, output.stderr).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(JSON.parse(output.stdout)).toEqual({
+      dry_run: true,
+      operation: 'agentSession',
+      query: LINEAR_AGENT_SESSION_STATUS_QUERY,
+      variables: { id: 'session-1' },
+    });
+  });
+
   it('reads authoritative session lifecycle status without mutating it', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -503,13 +517,15 @@ describe('dirgha linear-agent CLI', () => {
       );
     }) as unknown as typeof fetch;
     const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'session-token' }, fetchImpl });
-    const code = await sub.run(['session', 'status', 'session-stale', '--json'], {});
+    const code = await sub.run(['session', 'status', 'session-stale', '--apply', '--json'], {});
     expect(code).toBe(0);
     const payload = JSON.parse(String(calls[0].init.body)) as { query: string; variables: { id: string } };
     expect(calls[0].url).toBe('https://api.linear.app/graphql');
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer session-token');
     expect(payload).toEqual({ query: LINEAR_AGENT_SESSION_STATUS_QUERY, variables: { id: 'session-stale' } });
     expect(JSON.parse(output.stdout)).toEqual({
+      dry_run: false,
+      applied: true,
       operation: 'agentSession',
       session_id: 'session-stale',
       status: 'stale',
@@ -526,15 +542,15 @@ describe('dirgha linear-agent CLI', () => {
       ),
     ) as unknown as typeof fetch;
     const sub = createLinearAgentSubcommand({ env: { LINEAR_API_KEY: 'status-key' }, fetchImpl });
-    expect(await sub.run(['session', 'status', 'session-1'], {})).toBe(0);
+    expect(await sub.run(['session', 'status', 'session-1', '--apply'], {})).toBe(0);
     expect(output.stdout).toContain('Linear agent session session-1: pending (observed).');
 
     const noCreds = createLinearAgentSubcommand({ env: {}, fetchImpl });
     expect(await noCreds.run(['session', 'status'], {})).toBe(1);
     expect(output.stderr).toContain('exactly one non-empty session id');
-    expect(await noCreds.run(['session', 'status', 'session-1'], {})).toBe(1);
+    expect(await noCreds.run(['session', 'status', 'session-1', '--apply'], {})).toBe(1);
     expect(output.stderr).toContain('session status query');
-    expect(await sub.run(['session', 'status', 'session-1', 'session-2'], {})).toBe(1);
+    expect(await sub.run(['session', 'status', 'session-1', 'session-2', '--apply'], {})).toBe(1);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

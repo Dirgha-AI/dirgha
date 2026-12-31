@@ -64,9 +64,6 @@ function recordingClient(): LinearAgentClient & {
     async updateSession(input) {
       sessions.push(input);
     },
-    async getSessionStatus(sessionId) {
-      return { id: sessionId, status: 'pending', statusSource: 'observed' };
-    },
     async createSessionOnIssue(issueId) {
       created.push({ target: 'issue', id: issueId });
       return { sessionId: `session-issue-${issueId}` };
@@ -495,7 +492,7 @@ describe('handleAgentSessionEvent', () => {
       const result = await handleAgentSessionEvent(
         sessionEvent({
           action,
-          agentSession: { id: 'session-1', status: 'stale' },
+          agentSession: { id: 'session-1', status: ' stale ' },
           agentActivity: { type: 'prompt', body: 'Late reply' },
         }),
         { client, onSession },

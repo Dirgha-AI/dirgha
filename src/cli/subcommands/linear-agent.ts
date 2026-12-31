@@ -16,7 +16,7 @@
  *                            [--name <name>] [--description <text>] [--json]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
- *   dirgha linear-agent session status <id> [--json]
+ *   dirgha linear-agent session status <id> [--apply] [--json]
  *
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
@@ -28,8 +28,8 @@
  * authorization code with `--code` and prints redacted token metadata.
  * `session create` prints the `agentSessionCreateOnIssue` or
  * `agentSessionCreateOnComment` mutation and variables (dry-run), and calls
- * Linear only with `--apply`. `session status` reads Linear-owned lifecycle
- * state; activities may project it but never set it directly.
+ * Linear only with `--apply`. `session status --apply` reads Linear-owned
+ * lifecycle state; activities may project it but never set it directly.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -41,6 +41,7 @@ import { promisify } from 'node:util';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
 import {
+  LINEAR_AGENT_SESSION_STATUS_QUERY,
   LINEAR_OAUTH_DEFAULT_MANIFEST_NAME,
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
@@ -49,6 +50,7 @@ import {
   createLinearAgentServer,
   createLinearOAuthState,
   exchangeLinearCode,
+  isLinearAgentSessionStale,
   verifyLinearOAuthState,
   verifyLinearSignature,
   verifyLinearTimestamp,
@@ -75,7 +77,8 @@ Commands:
                            manifest (dry-run), or exchange --code for tokens.
   session create           Print the agent-session mutation and variables
                            (dry-run), or call Linear with --apply.
-  session status <id>      Read the authoritative Linear lifecycle status.
+  session status <id>      Print the status query (dry-run), or call Linear
+                           with --apply to read authoritative lifecycle status.
 
 Options for serve:
   --port <n>               Port to listen on (default 8787; 0 picks a free port).
@@ -120,6 +123,7 @@ Options for session create:
   --json                   Machine-readable output.
 
 Options for session status:
+  --apply                  Read Linear status; without it, print the query.
   --json                   Machine-readable output.
 
 Environment:
@@ -350,7 +354,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     const handled =
       event.type === 'AgentSessionEvent' &&
       (event.action === 'created' || event.action === 'prompted') &&
-      event.agentSession?.status !== 'stale';
+      !isLinearAgentSessionStale(event.agentSession?.status);
     const summary = {
       valid: true,
       type: event.type ?? null,
@@ -477,6 +481,22 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       if (positionals.length !== 2 || positionals[1].trim().length === 0) {
         throw new Error('linear-agent session status requires exactly one non-empty session id.');
       }
+      if (flags.apply !== true) {
+        const result = {
+          dry_run: true,
+          operation: 'agentSession',
+          query: LINEAR_AGENT_SESSION_STATUS_QUERY,
+          variables: { id: positionals[1].trim() },
+        };
+        if (json) {
+          stdout.write(`${JSON.stringify(result)}\n`);
+        } else {
+          stdout.write('[dry-run] agentSession status\n');
+          stdout.write(`variables: ${JSON.stringify(result.variables)}\n`);
+          stdout.write(`query: ${LINEAR_AGENT_SESSION_STATUS_QUERY}`);
+        }
+        return 0;
+      }
       if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
         throw new Error(
           'Missing Linear credentials for a session status query: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY.',
@@ -489,6 +509,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       });
       const session = await client.getSessionStatus(positionals[1]);
       const result = {
+        dry_run: false,
+        applied: true,
         operation: 'agentSession',
         session_id: session.id,
         status: session.status,
@@ -503,7 +525,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     }
     if (positionals[0] !== 'create') {
       throw new Error(
-        "Unknown linear-agent session command. Use 'dirgha linear-agent session create (--issue <id> | --comment <id>) [--apply] [--json]' or 'dirgha linear-agent session status <id> [--json]'.",
+        "Unknown linear-agent session command. Use 'dirgha linear-agent session create (--issue <id> | --comment <id>) [--apply] [--json]' or 'dirgha linear-agent session status <id> [--apply] [--json]'.",
       );
     }
     const issueId = flagString(flags, 'issue');

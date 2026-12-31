@@ -18,8 +18,10 @@
   `pending`, `active`, `error`, `awaitingInput`, `complete`, and `stale`
   statuses. Webhook outcomes can elicit input without completing the session;
   activities project server-owned state without attempting to mutate it.
-  `LinearAgentClient.getSessionStatus()` and
-  `dirgha linear-agent session status <id>` read authoritative Linear status,
+  `LinearAgentStatusClient.getSessionStatus()` and
+  `dirgha linear-agent session status <id> --apply` read authoritative
+  Linear status; the read client extends the existing operation interface,
+  and omitting `--apply` previews the query without network access.
   and webhook context/results distinguish observed from projected state.
   Server-observed stale sessions are not run or revived locally. Delivery
   failures preserve the last successful activity projection and activity count.

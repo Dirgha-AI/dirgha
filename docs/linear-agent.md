@@ -17,9 +17,9 @@ sessions.
 | `dirgha linear-agent session create` | Prints the `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation and variables; `--apply` calls Linear. |
 | `dirgha linear-agent session status <id>` | Reads Linear's authoritative AgentSession `status`, including `pending` and `stale`. |
 
-Every command that can write to Linear is a dry run by default; only `--apply`
-on `session create` (and `--code` on `auth`) writes. `session status` is a
-read-only GraphQL query that requires credentials and makes a network call.
+Every command that contacts Linear requires `--apply`; session creation and
+status queries print their GraphQL request without it. `--code` on `auth`
+exchanges an authorization code instead.
 
 ## AgentSession lifecycle
 
@@ -39,8 +39,8 @@ successfully emitted Agent Activity:
 | `error` | `error` |
 
 A new session is observed through `session status`, normally starting at
-`pending`. Each accepted `created` or `prompted` webhook first emits a
-`thought`, making the session active. A `created` or `prompted` event already
+`pending`. Each accepted non-stale `created` or `prompted` webhook first emits
+a `thought`, making the session active. A `created` or `prompted` event already
 carrying the observed `stale` status is acknowledged without running the
 callback or emitting an activity, so Dirgha does not locally revive a session
 that Linear has retired. A normal outcome emits `response`;
@@ -61,7 +61,7 @@ The handler then emits an `elicitation` with that question and reports
 `awaitingInput`. The next `prompted` webhook carries the user's reply in its
 activity body, resumes work, and can finish with the usual
 `{ kind: 'complete', summary }` (or `{ summary }`, which defaults to
-`complete`). Existing callback signatures remain supported.
+`complete`). Existing callback signatures keep their default complete behavior.
 
 `HandleAgentSessionEventResult` exposes `status` plus `statusSource`:
 `observed` means Linear returned the state, `projected` means it follows from
@@ -78,10 +78,13 @@ count; it never reports work that failed to reach Linear as completed.
 ```bash
 dirgha linear-agent session status <agent-session-id>
 dirgha linear-agent session status <agent-session-id> --json
+dirgha linear-agent session status <agent-session-id> --apply
 ```
 
-The command uses `LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY` and posts exactly
-this read-only GraphQL query to `https://api.linear.app/graphql`:
+Without `--apply`, the command prints the query and variables without reading
+credentials or calling the network. With `--apply`, it uses
+`LINEAR_ACCESS_TOKEN` or `LINEAR_API_KEY` and posts exactly this read-only
+GraphQL query to `https://api.linear.app/graphql`:
 
 ```graphql
 query AgentSessionStatus($id: String!) {
@@ -92,10 +95,10 @@ query AgentSessionStatus($id: String!) {
 }
 ```
 
-The JSON result is `{ operation, session_id, status, status_source:
-"observed" }`. It preserves unexpected non-empty server values for forward
-compatibility, and rejects missing sessions and blank statuses rather than
-reporting a fabricated state.
+The applied JSON result is `{ dry_run: false, applied: true, operation,
+session_id, status, status_source: "observed" }`. It preserves unexpected
+non-empty server values for forward compatibility, and rejects missing
+sessions and blank statuses rather than reporting a fabricated state.
 
 ## OAuth 2.0 (`actor=app`)
 

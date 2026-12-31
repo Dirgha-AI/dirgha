@@ -99,7 +99,6 @@ export interface LinearAgentSessionLifecycle {
 export interface LinearAgentClient {
   createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
-  getSessionStatus(sessionId: string): Promise<LinearAgentSessionLifecycle>;
   createSessionOnIssue(
     issueId: string,
     options?: { externalUrls?: LinearExternalUrl[] },
@@ -108,6 +107,10 @@ export interface LinearAgentClient {
     commentId: string,
     options?: { externalUrls?: LinearExternalUrl[] },
   ): Promise<LinearCreatedAgentSession>;
+}
+
+export interface LinearAgentStatusClient extends LinearAgentClient {
+  getSessionStatus(sessionId: string): Promise<LinearAgentSessionLifecycle>;
 }
 
 export interface LinearAgentClientOptions {
@@ -156,7 +159,7 @@ async function queryLinearGraphQL<T>(
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: accessToken ? `Bearer ${accessToken}` : apiKey,
+      authorization: `${accessToken ? `Bearer ${accessToken}` : apiKey}`,
     },
     body: JSON.stringify({ query, variables }),
   });
@@ -242,7 +245,7 @@ export function buildLinearAgentSessionCreate(input: {
   };
 }
 
-export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentClient {
+export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentStatusClient {
   if (!options.accessToken && !options.apiKey) {
     throw new Error('Linear agent client requires an API key or OAuth access token.');
   }
@@ -431,6 +434,10 @@ function observedSessionStatus(status: string | null | undefined): LinearAgentSe
   return validateSessionStatus(status);
 }
 
+export function isLinearAgentSessionStale(status: string | null | undefined): boolean {
+  return observedSessionStatus(status) === 'stale';
+}
+
 /** Keep delivery failures tied to the work Linear actually accepted, not the work merely attempted. */
 class AgentSessionProcessingFailure extends Error {
   constructor(
@@ -457,7 +464,7 @@ export async function handleAgentSessionEvent(
   const action = typeof event.action === 'string' ? event.action : '';
   const observedStatus = observedSessionStatus(session.status);
   // Never revive a session that Linear has already marked stale.
-  if ((action !== 'created' && action !== 'prompted') || observedStatus === 'stale') {
+  if ((action !== 'created' && action !== 'prompted') || isLinearAgentSessionStale(session.status)) {
     return {
       sessionId: session.id,
       action,
