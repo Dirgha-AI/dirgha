@@ -20,6 +20,11 @@ import type {
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
 import { CLI_HELP } from "./help-text.js";
+import {
+  redactCliSecrets,
+  reportFatalError,
+  wantsJsonOutput,
+} from "./error-boundary.js";
 import type { Mode } from "../context/mode.js";
 import { createRequire } from "node:module";
 // Manifest-only subcommand barrel (T-395): importing it loads no subcommand
@@ -1540,38 +1545,23 @@ const _restoreRawModeOnCrash = (): void => {
 process.on("uncaughtException", (e: NodeJS.ErrnoException) => {
   if (e.code === "EPIPE" || e.code === "EIO") process.exit(0);
   _restoreRawModeOnCrash();
-  process.stderr.write(`\nuncaughtException: ${e.stack ?? e.message}\n`);
+  process.stderr.write(`\nuncaughtException: ${redactCliSecrets(e.stack ?? e.message)}\n`);
   process.exit(1);
 });
 process.on("unhandledRejection", (reason: unknown) => {
   _restoreRawModeOnCrash();
   const msg = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-  process.stderr.write(`\nunhandledRejection: ${msg}\n`);
+  process.stderr.write(`\nunhandledRejection: ${redactCliSecrets(msg)}\n`);
   process.exit(1);
 });
 
 rotateCrashLog();
 
 main().catch(async (err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  if (
-    err instanceof Error &&
-    err.name === "ProviderError" &&
-    message.includes("_API_KEY is required")
-  ) {
-    const { enrichProviderKeyError, authenticatedProviderEnvs } =
-      await import("./provider-defaults.js");
-    const enriched = enrichProviderKeyError(message);
-    if (authenticatedProviderEnvs().length > 0) {
-      stdout.write(`\nFatal: ${enriched}\n`);
-    } else {
-      const { firstRunHint } = await import("./first-run.js");
-      stdout.write(`\nFatal: ${enriched}\n${firstRunHint()}\n`);
-    }
-  } else {
-    stdout.write(`\nFatal: ${message}\n`);
-  }
-  exit(2);
+  const code = await reportFatalError(err, {
+    json: wantsJsonOutput(argv.slice(2)),
+  });
+  exit(code);
 });
 
 function rotateCrashLog(): void {
