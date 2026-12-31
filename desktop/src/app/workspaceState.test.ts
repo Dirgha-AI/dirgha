@@ -10,6 +10,7 @@ import type {
   Turn,
   WorkflowRun,
 } from "../generated/app-server";
+import type { SidecarStatus } from "../rpc/contracts";
 import {
   initialWorkspaceState,
   workspaceReducer,
@@ -572,5 +573,34 @@ describe("thread history", () => {
     expect(
       workspaceReducer(loaded, { type: "select-project", projectId: "other" }).historyLoaded,
     ).toBe(false);
+  });
+});
+
+describe("transport recovery", () => {
+  it("clears a stale pipe error once the sidecar is ready again", () => {
+    const crashed: SidecarStatus = {
+      phase: "crashed",
+      message: "the App Server pipe closed",
+      launchSource: "bundled",
+      serverInfo: null,
+    };
+    const failed = workspaceReducer(initialWorkspaceState, {
+      type: "error",
+      error: {
+        code: "SIDECAR_WRITE_FAILED",
+        message:
+          "could not write to the App Server: The pipe is being closed (os error 232)",
+        retryable: true,
+      },
+    });
+    const down = workspaceReducer(failed, { type: "runtime", status: crashed });
+    expect(down.error?.code).toBe("SIDECAR_WRITE_FAILED");
+
+    const recovered = workspaceReducer(down, {
+      type: "runtime",
+      status: { ...crashed, phase: "ready", message: null },
+    });
+    expect(recovered.runtime.phase).toBe("ready");
+    expect(recovered.error).toBeNull();
   });
 });
