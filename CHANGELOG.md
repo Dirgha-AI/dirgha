@@ -6,6 +6,13 @@
   stopped answering. Restart the service to reconnect.", leaving the technical
   detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
 
+- **Desktop: typed planning artifacts with version history and Markdown export.**
+  `desktop/src/features/plan/planningArtifacts.ts` models Spec / Ticket / Story /
+  Review documents with a status, optional parent nesting, provenance-labelled
+  versions (agent · several agents · your edit · external edit · restored),
+  restore-by-append and per-document / nested-bundle Markdown export. Tests:
+  `desktop/src/features/plan/planningArtifacts.test.ts`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,
