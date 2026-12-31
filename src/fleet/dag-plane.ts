@@ -60,6 +60,16 @@ export interface DagNodeDoc {
   state: "queued";
   execution: { image_sha256: string; argv: string[]; egress_allowlist: string[] };
   expected_outputs: string[];
+  /** GPU placement labels (gpu, gpu_count, vram_gb, capabilities); empty for CPU nodes. */
+  labels?: GpuPlacementLabels;
+}
+
+/** The GPU placement labels a node or a box carries; empty means CPU-only. */
+export interface GpuPlacementLabels {
+  gpu?: string;
+  gpu_count?: number;
+  vram_gb?: number;
+  capabilities?: string[];
 }
 
 export interface DagLease {
@@ -72,6 +82,7 @@ export interface DagLease {
   ttl_s: number;
   paths: Array<{ repo_id: string; path: string }>;
   sandbox?: { sandbox_id: string; box_id: string; sandbox_state: string };
+  gpu?: { gpu_type: string; gpu_count: number; vram_gb?: number };
 }
 
 export interface DagNodeSummary {
@@ -83,6 +94,7 @@ export interface DagNodeSummary {
   priority: string;
   wave: string;
   lease_scope_paths: Array<{ repo_id: string; path: string }>;
+  labels?: GpuPlacementLabels;
 }
 
 export const FLEET_IMAGE_SHA256 = createHash("sha256")
@@ -156,7 +168,7 @@ export class DagPlane {
     if (result.code !== 0 || payload.ok !== true) {
       throw new DagCommandError(
         payload.error?.code ?? "dag_command_failed",
-        payload.error?.message ?? `dag_ctl exited ${result.code}`,
+        payload.error?.message ?? `dag_ctl exited ${result.code}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`,
         payload.error?.details ?? {},
       );
     }
@@ -203,6 +215,8 @@ export class DagPlane {
     box: string;
     policyPath: string;
     ttlSeconds?: number;
+    /** GPU placement labels of the target box; a GPU node is refused without matching labels. */
+    boxLabels?: GpuPlacementLabels;
   }): Promise<DagLease> {
     const args = [
       "claim",
@@ -214,6 +228,9 @@ export class DagPlane {
       "--policy", input.policyPath,
     ];
     if (input.ttlSeconds !== undefined) args.push("--ttl-s", String(input.ttlSeconds));
+    if (input.boxLabels && Object.keys(input.boxLabels).length > 0) {
+      args.push("--box-labels", JSON.stringify(input.boxLabels));
+    }
     return this.call(args);
   }
 
@@ -321,7 +338,9 @@ export function buildFleetNodeDoc(input: {
   repoId: string;
   scopePath: string;
   box: string;
+  labels?: GpuPlacementLabels;
 }): DagNodeDoc {
+  const labels = input.labels && Object.keys(input.labels).length > 0 ? input.labels : undefined;
   return {
     id: input.nodeId,
     title: input.title.slice(0, 200) || input.nodeId,
@@ -340,6 +359,7 @@ export function buildFleetNodeDoc(input: {
       egress_allowlist: [],
     },
     expected_outputs: ["worker-evidence"],
+    ...(labels ? { labels } : {}),
   };
 }
 
