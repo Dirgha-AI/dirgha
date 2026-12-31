@@ -124,3 +124,19 @@ describe("parseFlags", () => {
     }
   });
 });
+
+describe("repeatable --add-dir", () => {
+  it("keeps every occurrence in argv order without eating the prompt", () => {
+    const parsed = parseFlags(["--add-dir", "docs", "--add-dir=packages", "hello"]);
+    expect(parsed.multi["add-dir"]).toEqual(["docs", "packages"]);
+    expect(parsed.positionals).toEqual(["hello"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
+  it("degrades to a boolean when no directory follows", () => {
+    const parsed = parseFlags(["--add-dir"]);
+    expect(parsed.flags["add-dir"]).toBe(true);
+    expect(parsed.multi["add-dir"]).toBeUndefined();
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+});

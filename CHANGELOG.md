@@ -158,6 +158,13 @@
   The empty Goal row now uses the composer's `disabledReason` (for example "Trust this folder
   before agent execution.") or the busy message as its tooltip, so a greyed row tells the user
   how to enable it.
+- **CLI: `--add-dir <dir>` multi-root workspace support (`src/cli/workspace-roots.ts`, `src/cli/flags.ts`, `src/cli/main.ts`).**
+  The repeatable `--add-dir` flag resolves and validates extra directories (missing paths and
+  files fail before tools run) and adds them to the filesystem-tool and permission roots: paths
+  inside an added root count as inside the workspace for write rules, while traversal outside
+  every root is still refused. Wired through one-shot and interactive executors.
+  Tests: `workspace-roots.test.ts`, `workspace-roots-containment.test.ts`, `flags.test.ts`,
+  `policy.test.ts`.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`

@@ -493,6 +493,8 @@ export function checkLokahiManifestToolPolicy(
 
 export interface RuntimePermissionEngineOptions {
   cwd: string;
+  /** Additional workspace roots (`--add-dir`). */
+  extraRoots?: string[];
   modules?: ModulesConfig;
   onAdvisory?: (message: string) => void;
   /** Injectable WASM loader for deterministic offline unit tests */
@@ -565,12 +567,13 @@ export function createRuntimePermissionEngine(
   const modules = opts.modules ?? DEFAULT_MODULES_CONFIG;
   const lokahiMode = modules.lokahi.mode;
   const executionMode = opts.executionMode;
-  const defaultEngine = new DefaultPermissionEngine(opts.cwd);
+  const defaultEngine = new DefaultPermissionEngine(opts.cwd, opts.extraRoots);
   const loadedRules =
     opts.loadedRules ??
     loadPermissionRules({ cwd: opts.cwd, extraRules: opts.rules });
   const policyEngine = createPolicyEngine({
     cwd: opts.cwd,
+    ...(opts.extraRoots !== undefined ? { extraRoots: opts.extraRoots } : {}),
     loadedRules,
   });
 

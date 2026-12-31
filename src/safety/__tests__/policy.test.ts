@@ -187,6 +187,31 @@ describe("Host policy replacing a builtin ask default", () => {
     }
   });
 
+  it("treats --add-dir roots as inside the workspace for write rules", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dirgha-policy-adddir-"));
+    const extra = mkdtempSync(join(tmpdir(), "dirgha-policy-extra-"));
+    try {
+      const engine = createPolicyEngine({ cwd, extraRoots: [extra] });
+      const inside = engine.evaluate({
+        tool: "fs_write",
+        action: "write",
+        target: join(extra, "note.txt"),
+      });
+      expect(inside.requiresApproval).toBe(true);
+      expect(inside.reason).not.toContain("write-outside-cwd");
+      const outside = engine.evaluate({
+        tool: "fs_write",
+        action: "write",
+        target: join(extra, "..", "escape.txt"),
+      });
+      expect(outside.allowed).toBe(false);
+      expect(outside.reason).toContain("write-outside-cwd");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(extra, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the builtin write-inside-cwd ask when the host does not omit it", () => {
     const cwd = mkdtempSync(join(tmpdir(), "dirgha-policy-default-"));
     try {

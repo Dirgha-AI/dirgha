@@ -133,6 +133,8 @@ export interface PolicyCondition {
 
 export interface PolicyEngineOptions {
   cwd: string;
+  /** Additional workspace roots (`--add-dir`); paths inside count as inside cwd. */
+  extraRoots?: string[];
   rules?: PolicyRule[];
   /** Canonical loaded rule set (builtins + user/project/session). */
   loadedRules?: LoadedPermissionRules;
@@ -331,6 +333,7 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
     const detailed = evaluatePermissionRulesDetailed(rules, req, {
       cwd,
       errors,
+      ...(opts.extraRoots !== undefined ? { extraRoots: opts.extraRoots } : {}),
     });
     const ruleDecision = detailed.decision;
     if (ruleDecision.reason === DEFAULT_DENY_REASON) {

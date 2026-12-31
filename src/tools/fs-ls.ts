@@ -48,7 +48,7 @@ export const fsLsTool: Tool = {
     ctx,
   ): Promise<ToolResult<{ entries: number }>> {
     const input = rawInput as Input;
-    const check = isValidCwdPath(ctx.cwd, input.path ?? ".", { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null) });
+    const check = isValidCwdPath(ctx.cwd, input.path ?? ".", { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null), extraRoots: ctx.writableRoots });
     if (!check.valid) return { content: check.error, isError: true };
     const target = check.resolved;
     if (!ctx.autoApprove && HUGE_ROOTS.has(target)) {

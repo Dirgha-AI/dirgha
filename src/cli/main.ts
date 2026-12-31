@@ -19,6 +19,7 @@ import type {
   ContextTransformResult,
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
+import { resolveAddDirs, workspaceRoots } from "./workspace-roots.js";
 import { CLI_HELP } from "./help-text.js";
 import {
   redactCliSecrets,
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  let { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
+  let { flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2));
 
   // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
   // start`) is a help request for that verb, not a request to run it with
@@ -108,8 +109,16 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags } = parseFlags(argv.slice(2)));
+    ({ flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2)));
   }
+
+  const addDirResult = resolveAddDirs(cwd(), multi["add-dir"] ?? []);
+  if (!addDirResult.ok) {
+    process.stderr.write(`${addDirResult.error}\n`);
+    exit(1);
+  }
+  const extraWorkspaceRoots = addDirResult.roots;
+  const toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
@@ -720,6 +729,7 @@ if (flags.otel === true) {
   const guardLog = createDefaultGuardDecisionLog();
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
+    extraRoots: extraWorkspaceRoots,
     modules: config.modules,
     guardLog,
     onAdvisory: (msg) => {
@@ -1033,6 +1043,8 @@ if (flags.otel === true) {
         systemPrompt: system,
         taskDelegatorRef,
         guardLog,
+        writableRoots: toolWritableRoots,
+        extraRoots: extraWorkspaceRoots,
       });
       await Promise.race([
         getLspManager().shutdown(),
@@ -1194,6 +1206,7 @@ if (flags.otel === true) {
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
+    writableRoots: toolWritableRoots,
     sessionId,
     permission: permissionEngine,
     guardLog,

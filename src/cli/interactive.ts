@@ -106,6 +106,10 @@ export interface InteractiveOptions {
   sessions: SessionStore;
   config: DirghaConfig;
   cwd: string;
+  /** Workspace roots from the primary cwd plus `--add-dir`. */
+  writableRoots?: string[];
+  /** Additional `--add-dir` roots for permission checks. */
+  extraRoots?: string[];
   systemPrompt?: string;
   initialMessages?: Message[];
   taskDelegatorRef?: { current: InstanceType<typeof SubagentDelegator> | null };
@@ -608,6 +612,7 @@ let activeSessionId: string = sessionId;
 
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
+        ...(opts.extraRoots !== undefined ? { extraRoots: opts.extraRoots } : {}),
         modules: opts.config.modules,
         executionMode: currentMode,
         guardLog,
@@ -618,6 +623,7 @@ let activeSessionId: string = sessionId;
       const executor = createToolExecutor({
         registry: opts.registry,
         cwd: opts.cwd,
+        writableRoots: opts.writableRoots,
         sessionId: activeSessionId,
         permission,
         guardLog,

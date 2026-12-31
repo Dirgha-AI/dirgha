@@ -51,7 +51,7 @@ export const searchGlobTool: Tool = {
     ctx,
   ): Promise<ToolResult<{ files: number; truncated: boolean }>> {
     const input = rawInput as Input;
-    const check = isValidCwdPath(ctx.cwd, input.path ?? ".");
+    const check = isValidCwdPath(ctx.cwd, input.path ?? ".", { extraRoots: ctx.writableRoots });
     if (!check.valid) return { content: check.error, isError: true };
     const root = check.resolved;
     const limit = input.resultLimit ?? DEFAULT_LIMIT;
