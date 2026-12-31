@@ -206,8 +206,8 @@
   walks shell stages with borrowed slices while only normalising flags for the
   programs a rule inspects. On the frozen 87-case Guard corpus (interleaved
   before/after runs on the dock, 20,000 iterations): mean allocations per gate
-  call 93.1 → 3.7, mean bytes 4,691 → 135, p50 latency 4.12 → 0.67 µs, p95
-  6.31 → 1.62 µs, all 87 verdicts identical. `verify_canonical_receipt` no
+  call 93.1 → 3.7, mean bytes 4,691 → 135, p50 latency 4.28 → 0.67 µs, p95
+  6.71 → 1.55 µs, all 87 verdicts identical. `verify_canonical_receipt` no
   longer deep-clones the receipt to drop `signature` (new
   `jcs::canonicalize_without_field`) and borrows its string fields: 71 → 32
   allocations and 5,054 → 3,006 bytes per verify. The profiler and ceiling

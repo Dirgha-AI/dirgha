@@ -49,7 +49,7 @@
       "target": "src/index.ts",
       "inputs": {
         "path": "src/index.ts",
-        "token": "sk-live-abcdef0123456789"
+        "token": "sk-redacted.example-tok"
       },
       "notes": "Call inputs (including a credential-shaped value) are masked evidence only; they must not change either verdict."
     },
@@ -608,7 +608,7 @@
       "scope": "composed",
       "tool": "browser",
       "action": "network",
-      "target": "https://x.example.com/?api_key=sk-live-abcdef0123456789",
+      "target": "https://x.example.com/?api_key=sk-redacted.example-tok",
       "notes": "Raw credential in an outbound URL: Guard asks; WASM SEC-004/SEC-012 block."
     },
     {

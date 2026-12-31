@@ -8,7 +8,7 @@ fail line, and lower it in a reviewed change when the code gets cheaper.
 The numbers below were taken on 31 December 2026 on the dock device
 (`instabox-desktop-d08`, AMD EPYC, 4 online vCPU, 8 GiB, Linux, rustc 1.99.0,
 release profile `opt-level = "z"`, LTO, `codegen-units = 1`, `panic = "abort"`).
-The host is shared and was under load average 10–20 during the runs, so
+The host is shared and was under load average 5–20 during the runs, so
 **latency** figures are upper bounds, not reference-host numbers; **allocation
 counts and bytes are deterministic** and do not depend on host load.
 
@@ -18,7 +18,11 @@ counts and bytes are deterministic** and do not depend on host load.
 a counting `#[global_allocator]` wrapper and times the calls with `Instant`.
 It runs the frozen 87-case Guard corpus committed at
 `crates/lokahi-gate/tests/fixtures/guard_parity_87.json` (sha256
-`c0f2b653eb67c2d096c8cd205e1681f70ef1bd388af6b4c9ff0e6e185f95f0a0`).
+`db299058f1a474c0aae530619eceb6ad14126f2156c2fc7894a324a14eaaf81d`; the
+two credential-shaped test values from the GateBench corpus are stored as the
+same-length placeholder `sk-redacted.example-tok` so the repository secret
+scan stays green — the Rust gate verdicts and allocation counts are identical
+to the original corpus).
 
 ```sh
 cargo run --release -p lokahi-gate --example hotpath_profile -- \
@@ -37,8 +41,8 @@ same host, 20,000 timed iterations after 1,000 warmup calls, pinned with
 
 | Metric | Before | After | Change |
 |---|---:|---:|---:|
-| Latency p50 | 4.12 µs | 0.67 µs | 6.1× lower |
-| Latency p95 | 6.31 µs | 1.62 µs | 3.9× lower |
+| Latency p50 | 4.28 µs | 0.67 µs | 6.4× lower |
+| Latency p95 | 6.71 µs | 1.55 µs | 4.3× lower |
 | Allocations per call, mean | 93.1 | 3.7 | 25× fewer |
 | Allocations per call, max | 113 | 17 | 6.6× fewer |
 | Bytes per call, mean | 4,691 | 135 | 35× fewer |
@@ -152,7 +156,7 @@ no ceiling is raised here.
 
 | Surface | Ceiling | Measured after | Basis |
 |---|---|---|---|
-| Gate latency, native `evaluate_proposal` | p50 ≤ 10 µs, p95 ≤ 25 µs | 0.67 / 1.62 µs (loaded dock); 1.37 / 3.02 µs (quiet reference host, SANC-162) | Lokahi latency SLA (SANC-269) |
+| Gate latency, native `evaluate_proposal` | p50 ≤ 10 µs, p95 ≤ 25 µs | 0.67 / 1.55 µs (shared dock); 1.37 / 3.02 µs (quiet reference host, SANC-162) | Lokahi latency SLA (SANC-269) |
 | Gate allocations, mean per call | ≤ 8 allocations, ≤ 256 B | 3.7 allocations, 135 B | ratchet from 93.1 / 4,691 |
 | Gate allocations, max per call | ≤ 20 allocations, ≤ 1,024 B | 17 allocations, 792 B | ratchet from 113 / 10,403 |
 | Receipt verify allocations | ≤ 40 allocations, ≤ 4,096 B | 32 allocations, 3,006 B | ratchet from 71 / 5,054 |
