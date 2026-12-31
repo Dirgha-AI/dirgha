@@ -14,6 +14,8 @@
  *                            [--client-secret-env LINEAR_CLIENT_SECRET]
  *                            [--code <code>] [--expected-state <s>]
  *                            [--name <name>] [--description <text>] [--json]
+ *   dirgha linear-agent activity --session <id> --type <type>
+ *                                [--signal auth|select] [--apply]
  *   dirgha linear-agent session create (--issue <id> | --comment <id>)
  *                                      [--apply] [--json]
  *
@@ -25,23 +27,25 @@
  * captured webhook payload offline. `auth` prints the `actor=app` authorize
  * URL, scopes, state and app manifest without network access, or exchanges an
  * authorization code with `--code` and prints redacted token metadata.
- * `session create` prints the `agentSessionCreateOnIssue` or
+ * `activity` previews documented activity content and auth/select signals;
+ * `--apply` sends that activity. `session create` prints the `agentSessionCreateOnIssue` or
  * `agentSessionCreateOnComment` mutation and variables (dry-run), and calls
  * Linear only with `--apply`.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { stdout, stderr } from 'node:process';
-import { promisify } from 'node:util';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
 import {
   LINEAR_OAUTH_DEFAULT_MANIFEST_NAME,
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
+  buildLinearSignal,
+  withLinearActivitySignal,
   buildLinearAuthorizeUrl,
   createLinearAgentClient,
   createLinearAgentServer,
@@ -52,14 +56,15 @@ import {
   verifyLinearTimestamp,
   type HandleAgentSessionEventResult,
   type LinearAgentClient,
+  type LinearActivityContent,
+  type LinearActivityCreateInput,
   type LinearAgentSessionContext,
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
 } from '../../integrations/linear-agent.js';
 
-const execFileAsync = promisify(execFile);
-
-const HELP = `Usage: dirgha linear-agent <serve|verify|auth|session> [options]
+const LINEAR_OUTPUT_MAX_BYTES = 1024 * 1024;
+const HELP = `Usage: dirgha linear-agent <serve|verify|auth|activity|session> [options]
 
 Linear Agent platform integration. Verifies Linear-Signature (HMAC-SHA256 of
 the raw body) and the 60-second timestamp window, emits Agent Activity,
@@ -71,6 +76,7 @@ Commands:
   verify                   Verify a captured webhook payload offline.
   auth                     Print the OAuth authorize URL, scopes, state and app
                            manifest (dry-run), or exchange --code for tokens.
+  activity                 Preview auth/select activity (dry-run), apply to send.
   session create           Print the agent-session mutation and variables
                            (dry-run), or call Linear with --apply.
 
@@ -109,6 +115,19 @@ Options for auth:
   --name <name>            Application name for the manifest (default "Dirgha Agent").
   --description <text>     Application description for the manifest.
   --json                   Machine-readable output. Tokens are always redacted.
+
+Options for activity:
+  --session <id>           Agent session receiving the activity.
+  --type <type>            thought, response, elicitation, action or error.
+  --message <text>         Response/thought/elicitation body, or error message.
+  --signal <auth|select>   Agent signal to emit; stop is received, not emitted.
+  --url <url>              HTTP(S) authorization URL for --signal auth.
+  --options <a,b>          Comma-separated values for --signal select.
+  --action <name>          Action name for --type action.
+  --parameter <text>       Action parameter (required with --action).
+  --result <text>          Action result (optional with --action).
+  --apply                  Call Linear; without it, print the dry-run JSON payload.
+  --json                   Machine-readable output (activity is always JSON).
 
 Options for session create:
   --issue <id>             Create an agent session on this Linear issue.
@@ -160,10 +179,105 @@ export function createShellSessionHandler(
       DIRGHA_LINEAR_ISSUE_TITLE: context.issue?.title ?? '',
       DIRGHA_LINEAR_PROMPT: context.prompt,
     };
-    const { stdout: out } = await execFileAsync('/bin/sh', ['-c', command], {
-      env,
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024,
+    if (context.signal?.aborted) throw new Error('Linear session stopped by the user.');
+    const { stdout: out } = await new Promise<{ stdout: string }>((resolve, reject) => {
+      const child = spawn('/bin/sh', ['-c', command], {
+        cwd: context.cwd,
+        env,
+        detached: process.platform !== 'win32',
+        stdio: 'pipe',
+      });
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      let settled = false;
+      let timedOut = false;
+      let outputExceeded = false;
+      let forceKillTimer: NodeJS.Timeout | undefined;
+      const signalCommand = (signal: NodeJS.Signals) => {
+        if (process.platform !== 'win32' && child.pid !== undefined) {
+          try {
+            // A dead shell can leave descendants in the process group.
+            process.kill(-child.pid, signal);
+            return;
+          } catch {
+            // The shell may have changed process group; still signal it directly.
+          }
+        }
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill(signal);
+          } catch {
+            // The child exited between the status check and this signal.
+          }
+        }
+      };
+      const kill = () => {
+        signalCommand('SIGTERM');
+        // A command may ignore SIGTERM. Grace cannot hold the agent session forever.
+        forceKillTimer ??= setTimeout(() => {
+          forceKillTimer = undefined;
+          signalCommand('SIGKILL');
+        }, 2_000);
+        forceKillTimer.unref();
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        kill();
+      }, timeoutMs);
+      const abort = () => kill();
+      const cleanup = () => {
+        clearTimeout(timer);
+        // A descendant with redirected stdio may still be alive after the
+        // shell closes. Deliberately leave the unref'd forced-kill timer armed.
+        context.signal?.removeEventListener('abort', abort);
+      };
+      const append = (target: 'stdout' | 'stderr', chunk: Buffer) => {
+        const current = target === 'stdout' ? stdoutBytes : stderrBytes;
+        const remaining = LINEAR_OUTPUT_MAX_BYTES - current;
+        const kept = chunk.subarray(0, Math.max(0, remaining));
+        // Copy the retained slice instead of pinning a potentially huge chunk.
+        if (kept.length > 0) {
+          (target === 'stdout' ? stdoutChunks : stderrChunks).push(Buffer.from(kept));
+        }
+        if (target === 'stdout') stdoutBytes += kept.length;
+        else stderrBytes += kept.length;
+        if (chunk.length > remaining) {
+          outputExceeded = true;
+          kill();
+        }
+      };
+      child.stdout.on('data', (chunk: Buffer) => append('stdout', chunk));
+      child.stderr.on('data', (chunk: Buffer) => append('stderr', chunk));
+      child.once('error', (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      });
+      child.once('close', (code, signal) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString('utf8');
+        const stderr = Buffer.concat(stderrChunks, stderrBytes).toString('utf8');
+        if (outputExceeded) {
+          reject(new Error('Linear shell output exceeded the 1 MiB limit.'));
+        } else if (timedOut)
+          reject(new Error(`Linear shell command timed out after ${timeoutMs}ms.`));
+        else if (context.signal?.aborted) reject(new Error('Linear session stopped by the user.'));
+        else if (code !== 0) {
+          const detail = stderr.trim();
+          reject(
+            new Error(
+              `Linear shell command failed (${signal ?? code}).${detail ? ` ${detail}` : ''}`,
+            ),
+          );
+        } else resolve({ stdout });
+      });
+      if (context.signal?.aborted) abort();
+      else context.signal?.addEventListener('abort', abort, { once: true });
     });
     const text = String(out).trim();
     const prMatch = text.match(/https:\/\/github\.com\/[^\s)]+\/pull\/\d+/);
@@ -175,7 +289,9 @@ export function createShellSessionHandler(
   };
 }
 
-function createDryRunClient(log: (event: Record<string, unknown>, line: string) => void): LinearAgentClient {
+function createDryRunClient(
+  log: (event: Record<string, unknown>, line: string) => void,
+): LinearAgentClient {
   return {
     async createActivity({ agentSessionId, content }) {
       log(
@@ -185,20 +301,35 @@ function createDryRunClient(log: (event: Record<string, unknown>, line: string) 
     },
     async updateSession({ agentSessionId, externalUrls }) {
       log(
-        { event: 'session_update', dry_run: true, session_id: agentSessionId, external_urls: externalUrls },
+        {
+          event: 'session_update',
+          dry_run: true,
+          session_id: agentSessionId,
+          external_urls: externalUrls,
+        },
         `[dry-run] externalUrls on ${agentSessionId}: ${externalUrls.map((entry) => `${entry.label}=${entry.url}`).join(', ')}`,
       );
     },
     async createSessionOnIssue(issueId) {
       log(
-        { event: 'session_create', dry_run: true, operation: 'agentSessionCreateOnIssue', issue_id: issueId },
+        {
+          event: 'session_create',
+          dry_run: true,
+          operation: 'agentSessionCreateOnIssue',
+          issue_id: issueId,
+        },
         `[dry-run] agentSessionCreateOnIssue on issue ${issueId}`,
       );
       return { sessionId: `dry-run-issue-${issueId}` };
     },
     async createSessionOnComment(commentId) {
       log(
-        { event: 'session_create', dry_run: true, operation: 'agentSessionCreateOnComment', comment_id: commentId },
+        {
+          event: 'session_create',
+          dry_run: true,
+          operation: 'agentSessionCreateOnComment',
+          comment_id: commentId,
+        },
         `[dry-run] agentSessionCreateOnComment on comment ${commentId}`,
       );
       return { sessionId: `dry-run-comment-${commentId}` };
@@ -206,16 +337,76 @@ function createDryRunClient(log: (event: Record<string, unknown>, line: string) 
   };
 }
 
-function createEchoSessionHandler(): (context: LinearAgentSessionContext) => LinearAgentSessionOutcome {
+function createEchoSessionHandler(): (
+  context: LinearAgentSessionContext,
+) => LinearAgentSessionOutcome {
   return (context) => {
     const label = context.issue?.identifier ?? context.sessionId;
-    const excerpt = context.prompt.length > 200 ? `${context.prompt.slice(0, 200)}…` : context.prompt;
+    const excerpt =
+      context.prompt.length > 200 ? `${context.prompt.slice(0, 200)}…` : context.prompt;
     return {
       summary: excerpt
         ? `Dirgha received the ${context.action} event for ${label}: ${excerpt}`
         : `Dirgha received the ${context.action} event for ${label}.`,
     };
   };
+}
+
+export function buildLinearAgentActivity(input: {
+  agentSessionId: string;
+  type: LinearActivityContent['type'];
+  body?: string;
+  action?: string;
+  parameter?: string;
+  result?: string;
+  signal?: Parameters<typeof buildLinearSignal>[0];
+}): LinearActivityCreateInput {
+  const agentSessionId = input.agentSessionId.trim();
+  if (!agentSessionId) throw new Error('A non-empty agentSessionId is required.');
+  const allowed = ['thought', 'response', 'error', 'action', 'elicitation'];
+  if (!allowed.includes(input.type))
+    throw new Error(`Unknown activity type ${String(input.type)}.`);
+  const body = input.body?.trim();
+  const action = input.action?.trim();
+  const parameter = input.parameter?.trim();
+  const result = input.result?.trim();
+  if (input.type === 'action') {
+    if (input.body !== undefined) {
+      throw new Error('Action activities use --action, --parameter and --result, not --message.');
+    }
+    if (!action || !parameter) {
+      throw new Error('Action activities require --action and --parameter; --result is optional.');
+    }
+    if (input.signal) throw new Error('Auth and select signals require an elicitation activity.');
+    return {
+      agentSessionId,
+      content: { type: 'action', action, parameter, ...(result ? { result } : {}) },
+    };
+  }
+  if (input.action !== undefined || input.parameter !== undefined || input.result !== undefined) {
+    throw new Error('The --action, --parameter and --result fields require --type action.');
+  }
+  if (!body) throw new Error(`${input.type} activities require a non-empty activity body.`);
+  const signaled = input.signal
+    ? withLinearActivitySignal({ type: input.type, body }, buildLinearSignal(input.signal))
+    : undefined;
+  if (signaled?.signal === 'auth') {
+    return {
+      agentSessionId,
+      content: signaled.content,
+      signal: 'auth',
+      signalMetadata: signaled.signalMetadata,
+    };
+  }
+  if (signaled?.signal === 'select') {
+    return {
+      agentSessionId,
+      content: signaled.content,
+      signal: 'select',
+      signalMetadata: signaled.signalMetadata,
+    };
+  }
+  return { agentSessionId, content: { type: input.type, body } };
 }
 
 export interface LinearAgentCliDeps {
@@ -227,7 +418,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
   const env = deps.env ?? process.env;
 
   function readSecret(flags: Record<string, string | boolean>): string {
-    const secretEnv = typeof flags['secret-env'] === 'string' ? flags['secret-env'] : 'LINEAR_WEBHOOK_SECRET';
+    const secretEnv =
+      typeof flags['secret-env'] === 'string' ? flags['secret-env'] : 'LINEAR_WEBHOOK_SECRET';
     const secret = env[secretEnv];
     if (!secret) throw new Error(`Missing webhook signing secret: set ${secretEnv}.`);
     return secret;
@@ -253,7 +445,9 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       client = createDryRunClient(log);
     } else {
       if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
-        throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY, or pass --dry-run.');
+        throw new Error(
+          'Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY, or pass --dry-run.',
+        );
       }
       client = createLinearAgentClient({
         ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
@@ -281,6 +475,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
             action: result.action,
             handled: result.handled,
             activities: result.activities,
+            stopped: result.stopped === true,
             external_urls: result.externalUrls,
             ...(result.error ? { error: result.error } : {}),
           },
@@ -288,7 +483,9 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
         );
       },
       onError: (error: unknown) => {
-        stderr.write(`linear-agent error: ${error instanceof Error ? error.message : String(error)}\n`);
+        stderr.write(
+          `linear-agent error: ${error instanceof Error ? error.message : String(error)}\n`,
+        );
       },
     });
 
@@ -337,7 +534,8 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       return fail('stale_timestamp', 'timestamp is missing or outside the 60-second window');
     }
     const handled =
-      event.type === 'AgentSessionEvent' && (event.action === 'created' || event.action === 'prompted');
+      event.type === 'AgentSessionEvent' &&
+      (event.action === 'created' || event.action === 'prompted');
     const summary = {
       valid: true,
       type: event.type ?? null,
@@ -427,7 +625,13 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     const state = flagString(flags, 'state') ?? createLinearOAuthState();
     const name = flagString(flags, 'name') ?? LINEAR_OAUTH_DEFAULT_MANIFEST_NAME;
     const description = flagString(flags, 'description');
-    const authorizeUrl = buildLinearAuthorizeUrl({ clientId, redirectUri, scopes, state, actor: 'app' });
+    const authorizeUrl = buildLinearAuthorizeUrl({
+      clientId,
+      redirectUri,
+      scopes,
+      state,
+      actor: 'app',
+    });
     const manifest = buildLinearAppManifest({
       name,
       ...(description !== undefined ? { description } : {}),
@@ -452,6 +656,49 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       stdout.write(`State: ${state}\n`);
       stdout.write(`App manifest:\n${JSON.stringify(manifest, null, 2)}\n`);
     }
+    return 0;
+  }
+
+  async function runActivity(flags: Record<string, string | boolean>): Promise<number> {
+    const signalFlag = flagString(flags, 'signal');
+    const options = flagString(flags, 'options');
+    let signal: Parameters<typeof buildLinearSignal>[0] | undefined;
+    if (signalFlag === 'auth') signal = { signal: 'auth', url: flagString(flags, 'url') ?? '' };
+    if (signalFlag === 'select') signal = { signal: 'select', options: (options ?? '').split(',') };
+    if (signalFlag !== undefined && !signal) {
+      throw new Error(
+        '--signal supports auth/select. Use a plain --type response to acknowledge a stop.',
+      );
+    }
+    if (signalFlag !== 'auth' && flagString(flags, 'url') !== undefined) {
+      throw new Error('--url requires --signal auth.');
+    }
+    if (signalFlag !== 'select' && options !== undefined) {
+      throw new Error('--options requires --signal select.');
+    }
+    const request = buildLinearAgentActivity({
+      agentSessionId: flagString(flags, 'session') ?? '',
+      type: flagString(flags, 'type') as Parameters<typeof buildLinearAgentActivity>[0]['type'],
+      body: flagString(flags, 'message'),
+      action: flagString(flags, 'action'),
+      parameter: flagString(flags, 'parameter'),
+      result: flagString(flags, 'result'),
+      signal,
+    });
+    const apply = flags.apply === true;
+    if (apply && !env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
+      throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY.');
+    }
+    if (apply) {
+      await createLinearAgentClient({
+        ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+        ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      }).createActivity(request);
+    }
+    stdout.write(
+      `${JSON.stringify({ dry_run: !apply, operation: 'agentActivityCreate', variables: { input: request }, ...(apply ? { sent: true } : {}) })}\n`,
+    );
     return 0;
   }
 
@@ -531,6 +778,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
         if (sub === 'serve') return await runServe(flags);
         if (sub === 'verify') return await runVerify(flags);
         if (sub === 'auth') return await runAuth(flags);
+        if (sub === 'activity') return await runActivity(flags);
         if (sub === 'session') return await runSession(flags, positionals.slice(1));
         stderr.write(`Unknown linear-agent command '${sub}'. Run 'dirgha linear-agent --help'.\n`);
         return 1;
