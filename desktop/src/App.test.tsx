@@ -2719,6 +2719,31 @@ describe("desktop command center", () => {
     ).toBe("thread-title");
   });
 
+  it("blocks the workspace on first launch until the local host reports ready", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.status = async () => ({
+      ...readyStatus,
+      phase: "crashed",
+      message: "The App Server output stream closed.",
+    });
+    render(<App runtime={runtime} />);
+
+    const gate = await screen.findByRole("heading", {
+      name: "Local service unavailable",
+    });
+    expect(gate.closest("[data-first-launch-gate]")).not.toBeNull();
+    expect(screen.getByText("The App Server output stream closed.")).toBeTruthy();
+    // The workspace shell, its project opener and its session stay hidden.
+    expect(screen.queryByRole("button", { name: "Open project folder" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recovered task" })).toBeNull();
+    expect(document.getElementById("thread-title")).toBeNull();
+
+    runtime.restart = async () => readyStatus;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { name: "Recovered task" });
+    expect(screen.queryByText("Local service unavailable")).toBeNull();
+  });
+
   it("keeps the workspace region labelled on thread and management destinations", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

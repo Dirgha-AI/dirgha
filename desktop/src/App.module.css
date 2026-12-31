@@ -10,6 +10,25 @@
   background: var(--surface-shell);
 }
 
+/* First launch, before the local host has reported Ready once: one
+   full-window state, no sidebar and no workspace chrome. */
+.firstLaunch {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.firstLaunchSection {
+  display: grid;
+  min-width: 0;
+  height: calc(100% - 16px);
+  margin: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
+}
+
 /* The tab strip and pane controls share one chrome row over the thread
    header; the strip takes the slack, the controls stay at the right edge
    even when there are no tabs yet. */

@@ -583,6 +583,18 @@
   End, and keep one tab stop (`tabIndex={selected ? 0 : -1}`) via
   `desktop/src/components/rovingTabs.ts`. Tests:
   `desktop/src/features/controlplane/ControlPlaneLists.test.tsx`.
+- **Desktop: no workspace shell in an error state on first launch (audit row 10).**
+  The workspace state now latches `runtimeReadyOnce` when the local host first
+  reports `ready`. Until then `App` renders only the first-launch gate:
+  the startup skeleton while connecting, and one blocking "Local service
+  unavailable" state with the host's message and a Retry button (calls
+  `restartRuntime`) when the host is stopped or crashed. The sidebar, the
+  project opener and the Session view stay hidden until the host is ready;
+  after the first ready the existing reconnecting notice is unchanged.
+  Test: `desktop/src/App.test.tsx` ("blocks the workspace on first launch
+  until the local host reports ready") and
+  `desktop/src/app/workspaceState.test.ts` ("latches runtimeReadyOnce once
+  the host reports ready and keeps it").
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
