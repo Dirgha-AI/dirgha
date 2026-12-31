@@ -32,6 +32,19 @@
   `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
   `src/merge/__tests__/auto-approve.test.ts`,
   `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and
