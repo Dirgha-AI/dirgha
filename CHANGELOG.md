@@ -37,6 +37,13 @@
   button when that action is disabled at the list edge), and removal still
   moves to the next/previous row's primary action. Tests:
   `desktop/src/features/execution/queue/PendingQueue.test.tsx`.
+- **Compound-command shell analysis: exec permission rules match each subcommand (2027-01-01).**
+  `shellCommandSegments` splits a command line on `&&`, `||`, `;`, `|`, `&`,
+  newlines, and the commands inside `$(...)` and backticks, and
+  `evaluatePermissionRulesDetailed` matches exec rules against each segment as
+  well as the raw line — a chained command can no longer bypass a rule that
+  only matches a simple command. Test: `src/safety/__tests__/shell-scanner-compound.test.ts`.
+
 - **Audit row 208: user-visible diagnostics and config-error copy use the Dirgha name (2027-01-01).**
   The desktop diagnostics export is named `dirgha-diagnostics.json` (web) and
   `dirgha-diagnostics-<unix>.json` with the "Export Dirgha diagnostics" dialog
