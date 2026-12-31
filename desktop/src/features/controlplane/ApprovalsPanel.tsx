@@ -1,7 +1,8 @@
 import { Inbox, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { nextListIndex } from "../../components/rovingTabs";
 import type { ApprovalDecision, ApprovalRecord } from "./controlPlaneContract";
 import type { ControlPlaneError } from "./controlPlaneClient";
 import { formatRemaining, liveStatus, remainingSeconds } from "./approvalWindow";
@@ -49,6 +50,16 @@ export function ApprovalsPanel({
   const { t } = useTranslation();
   const rows = useMemo(() => order(approvals), [approvals]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextListIndex(event.key, index, rows.length);
+    if (next === null) return;
+    const target = rows[next];
+    if (!target) return;
+    event.preventDefault();
+    setSelectedId(target.id);
+    optionRefs.current[next]?.focus();
+  };
   const anyPending = rows.some((row) => row.status === "pending");
   const now = useNow(250, anyPending || Boolean(selectedId));
 
@@ -106,17 +117,22 @@ export function ApprovalsPanel({
   return (
     <div className={`${page.splitView} ${styles.split}`} data-pane="approvals">
       <div className={page.listPane} role="listbox" aria-label={t("controlPlane.approvals.list", "Approval queue")}>
-        {rows.map((approval) => {
+        {rows.map((approval, index) => {
           const status = liveStatus(approval, now, offsetMs);
           const remaining = remainingSeconds(approval, now, offsetMs);
           return (
             <button
               key={approval.id}
+              ref={(node) => {
+                optionRefs.current[index] = node;
+              }}
               type="button"
               role="option"
               aria-selected={approval.id === selectedId}
+              tabIndex={approval.id === selectedId ? 0 : -1}
               data-active={approval.id === selectedId}
               onClick={() => setSelectedId(approval.id)}
+              onKeyDown={(event) => onOptionKeyDown(event, index)}
             >
               <span className={styles.listTop}>
                 <strong>{approval.tool}</strong>
