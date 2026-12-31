@@ -5,3 +5,4 @@
  */
 
 export * from './gate.js';
+export * from './auto-approve.js';

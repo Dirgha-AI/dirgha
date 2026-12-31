@@ -87,6 +87,7 @@ describe('PR review receipts', () => {
       by_severity: { high: 1, low: 1 },
       by_category: { correctness: 1, style: 1 },
       open_high: 1,
+      by_triage: { open: 2 },
     });
     expect(payload.work_item?.id).toBe('ENG-123');
     expect(summarizeFindings(ARTIFACT.findings).open_high).toBe(1);
