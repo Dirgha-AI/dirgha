@@ -97,7 +97,11 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "verify",
+  // dirgha deploy: plan/render switches (never apply).
+  "render",
+  "terraform-plan",
+  "list-targets",]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -412,6 +416,10 @@ const VALUE_FLAGS = new Set<string>([
   "expected-state",
   "issue",
   "region",
+  // dirgha deploy: target request fields.
+  "cluster-name",
+  "namespace",
+  "image-digest",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

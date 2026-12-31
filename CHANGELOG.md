@@ -14,6 +14,19 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform module and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`).**
+  The CLI plans a self-hosted deployment, validates the request (target,
+  cluster name, namespace, image digest) and, for `aws`, renders a Terraform
+  root around `deploy/terraform/aws-eks`, which provisions a VPC, an EKS
+  cluster, the EBS CSI driver with IRSA, a gp3 StorageClass and a Helm release
+  of `deploy/helm/dirgha` (control plane + policy gate, org policy lock on by
+  default). It never applies: `--apply` is refused, `--render` writes only
+  files, and `--terraform-plan` runs the operator's own `terraform plan`.
+  `gcp` and `azure` are roadmap targets on the same Helm chart;
+  `cerebrium` is a written adapter design (cold start, isolation, H100 / A100 /
+  RTX scaling, pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`.
+  Spec: `docs/deploy/multi-cloud.md`. Tests:
+  `src/cli/subcommands/__tests__/deploy.test.ts` (15 cases).
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and

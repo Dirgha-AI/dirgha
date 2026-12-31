@@ -153,6 +153,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
+  entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */

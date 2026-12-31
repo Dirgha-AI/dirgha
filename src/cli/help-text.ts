@@ -115,6 +115,10 @@ Automation:
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
                                       root-cause grouping, approval-gated fixes
+  deploy --target <aws|gcp|azure|cerebrium>
+                                      Deployment planner: AWS EKS Terraform
+                                      module + Helm release, Cerebrium spec;
+                                      renders only, never applies
   redteam <catalog|self-audit|campaign|verify|archive>
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
