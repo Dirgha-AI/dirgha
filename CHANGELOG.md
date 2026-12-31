@@ -35,6 +35,21 @@
   pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`. Spec:
   `docs/deploy/multi-cloud.md`. Tests:
   `src/cli/subcommands/__tests__/deploy.test.ts`.
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
 - **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
   `dirgha pr review --import=<sarif|json>` merges external findings with tool
   attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
