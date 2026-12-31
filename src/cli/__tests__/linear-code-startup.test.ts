@@ -98,6 +98,10 @@ describe("linear-code list startup", () => {
     ["-e", "checkout"],
     ["-i", "ENG-42"],
     ["-s", "session"],
+    ["-e=checkout"],
+    ["-i=ENG-42"],
+    ["-s=session"],
+    ["-e=checkout", "-i=ENG-42", "-s=session"],
   ])("forwards an explicit pre-verb config without losing it or starting unrelated services: %s", async (...preVerb) => {
     await readOnlyList(["list", "--json"], preVerb);
   });

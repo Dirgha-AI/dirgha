@@ -458,6 +458,19 @@ function samePath(left: string, right: string): boolean {
     : resolve(left) === resolve(right);
 }
 
+/** Canonicalize and validate the repository before any metadata or worktree write. */
+async function canonicalRepositoryRoot(environment: LinearCodeEnvironmentDefinition): Promise<string> {
+  let repository: string;
+  try { repository = await realpath(environment.repository); }
+  catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${environment.id}: ${error instanceof Error ? error.message : String(error)}`); }
+  const executableInput = await git(repository, ['rev-parse', '--show-toplevel']);
+  const executable = await realpath(executableInput).catch(() => executableInput);
+  if (!samePath(executable, repository)) {
+    throw new LinearCodeError(`Environment ${environment.id} must name the repository root (canonical path: ${JSON.stringify(executable)}).`);
+  }
+  return repository;
+}
+
 /** Resolve a path through existing ancestors without creating missing directories. */
 async function canonicalPathWithoutCreation(path: string): Promise<string> {
   const missing: string[] = [];
@@ -476,11 +489,16 @@ async function canonicalPathWithoutCreation(path: string): Promise<string> {
   }
 }
 
-/** Resolve the root once so a symlink alias has one persistent session address. */
+/** Resolve storage paths once so aliases retain one canonical session address. */
 async function canonicalSessionOptions(options: LinearCodeRunOptions): Promise<LinearCodeRunOptions> {
   const root = sessionRoot(options);
   try {
-    return { ...options, worktreeRoot: await canonicalPathWithoutCreation(root) };
+    const scoped: LinearCodeRunOptions = { ...options, worktreeRoot: await canonicalPathWithoutCreation(root) };
+    if (options.stateFile !== undefined) {
+      const filename = resolve(options.stateFile);
+      scoped.stateFile = join(await canonicalPathWithoutCreation(dirname(filename)), basename(filename));
+    }
+    return scoped;
   } catch (error) {
     throw new LinearCodeError(`Cannot access Linear Code worktree root ${root}: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -627,9 +645,7 @@ export async function allocateLinearCodeSession(
   const selected = resumed
     ? selectLinearCodeEnvironment(config, undefined, resumed.environmentId)
     : selectLinearCodeEnvironment(config, input.issue, options.environmentId);
-  let environment = selected;
-  try { environment = { ...selected, repository: await realpath(selected.repository) }; }
-  catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${selected.id}: ${error instanceof Error ? error.message : String(error)}`); }
+  const environment = { ...selected, repository: await canonicalRepositoryRoot(selected) };
   // Canonicalize missing paths through their existing ancestors before making
   // a directory: a rejected in-repository root must not be created, and an
   // entry named '..cache' is not the parent-directory path segment.
@@ -648,11 +664,6 @@ export async function allocateLinearCodeSession(
   assertSessionParentOutsideRepository(environment.repository, await realpath(realParent));
   if (await access(workspace).then(() => true, () => false)) {
     throw new LinearCodeError(`Session ${sessionId} workspace already exists without resumable state; refusing to overwrite it.`);
-  }
-  const executableInput = await git(environment.repository, ['rev-parse', '--show-toplevel']);
-  const executable = await realpath(executableInput).catch(() => executableInput);
-  if (!samePath(executable, environment.repository)) {
-    throw new LinearCodeError(`Environment ${environment.id} must name the repository root (canonical path: ${JSON.stringify(executable)}).`);
   }
   await git(environment.repository, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', workspace, baseCommit]);
   const allocation: LinearCodeExecution = {
@@ -750,12 +761,14 @@ export async function withLinearCodeSessionLock<T>(
   const selected = resumed
     ? selectLinearCodeEnvironment(config, undefined, resumed.environmentId)
     : selectLinearCodeEnvironment(config, input.issue, options.environmentId);
-  let repository: string;
-  try { repository = await realpath(selected.repository); }
-  catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${selected.id}: ${error instanceof Error ? error.message : String(error)}`); }
-  assertSessionParentOutsideRepository(repository, sessionRoot(scoped));
+  const repository = await canonicalRepositoryRoot(selected);
   const filename = sessionStateFile(input, scoped);
-  await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
+  const parent = dirname(filename);
+  // The metadata file may be overridden independently of the worktree root.
+  // Validate its actual directory both before and after a missing path is made.
+  assertSessionParentOutsideRepository(repository, parent);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  assertSessionParentOutsideRepository(repository, await realpath(parent));
   let handle: Awaited<ReturnType<typeof open>>;
   try { handle = await open(`${filename}.lock`, 'wx', 0o600); }
   catch (error) {

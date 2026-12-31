@@ -309,6 +309,34 @@ describe('Linear Code session allocation and execution', () => {
     expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('');
   });
 
+  it('rejects an in-repository custom state file before locking creates it', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-state-outside-');
+    const stateFile = path.join(root, 'internal', 'session-1.json');
+    const operation = vi.fn(async () => undefined);
+    await expect(withLinearCodeSessionLock(configuration(root), input(), { worktreeRoot, stateFile }, operation))
+      .rejects.toThrow(/must resolve outside the repository/);
+    expect(operation).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(stateFile))).toBe(false);
+    expect(existsSync(path.join(worktreeRoot, 'session-1'))).toBe(false);
+    expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('');
+  });
+
+  it('rejects a repository subdirectory before creating a lock in its actual worktree', async () => {
+    const root = await repository();
+    const nested = path.join(root, 'nested');
+    await mkdir(nested);
+    const stateFile = path.join(root, 'session-1.json');
+    const operation = vi.fn(async () => undefined);
+    await expect(withLinearCodeSessionLock(configuration(nested), input(), {
+      worktreeRoot: await temporary('dirgha-linear-code-outside-'), stateFile,
+    }, operation)).rejects.toThrow(/must name the repository root/);
+    expect(operation).not.toHaveBeenCalled();
+    expect(existsSync(stateFile)).toBe(false);
+    expect(existsSync(`${stateFile}.lock`)).toBe(false);
+    expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('');
+  });
+
   it('loads absent state without creating its root, then allocates a missing external root', async () => {
     const root = await repository();
     const parent = await temporary('dirgha-linear-code-missing-root-');
@@ -453,7 +481,7 @@ describe('Linear Code session allocation and execution', () => {
     expect(allocation.steps.find(step => step.phase === 'test')?.stdoutTail).toContain('tests pass');
   }, 15_000);
   it('serializes a session and releases its own lock', async () => {
-    const root = await temporary('dirgha-linear-code-lock-repository-');
+    const root = await repository();
     const config = configuration(root);
     const worktreeRoot = await temporary('dirgha-linear-code-lock-');
     let release!: () => void;

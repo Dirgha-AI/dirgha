@@ -86,7 +86,9 @@ export function extractLinearCodeCliTail(argv: readonly string[]): string[] | un
       if (name === undefined) continue;
       const next = argv[index + 1];
       const consumesValue = isValueFlagToken(token, LINEAR_CODE_PARSE_OPTIONS) && next !== undefined && !next.startsWith('-');
+      const forwardsLinearShort = /^-[ies](?:=|$)/.test(token);
       const forwarded = SINGLE_USE_FLAGS.has(name) || LINEAR_CODE_BOOLEAN_FLAGS.has(name)
+        || forwardsLinearShort
         || (consumesValue && LINEAR_CODE_PARSE_OPTIONS.shortValueFlags.has(name));
       if (forwarded) tail.push(token);
       if (consumesValue) {
