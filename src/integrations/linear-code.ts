@@ -28,6 +28,7 @@ import { safeEnvironment } from '../utils/env.js';
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const OUTPUT_TAIL_CHARS = 16_000;
+const TERMINATION_GRACE_MS = 1_000;
 const COMMIT_OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const ENVIRONMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const PREFIX = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
@@ -104,6 +105,8 @@ export interface LinearCodeExecution {
   repository: string;
   workspace: string;
   baseCommit: string;
+  /** Immutable issue identity; retained for issue-less resumes and placeholders. */
+  issue?: { id?: string; identifier?: string; title?: string };
   mode: LinearCodeMode;
   /** Latest lifecycle status; preserved alongside bounded successful command logs. */
   status: 'ready' | 'running' | 'completed' | 'failed';
@@ -328,6 +331,12 @@ export function selectLinearCodeEnvironment(config: LinearCodeConfiguration, iss
   if (id !== undefined) {
     const environment = active.find(candidate => candidate.id === id);
     if (!environment) throw new LinearCodeError(`Environment ${JSON.stringify(id)} is not configured (archived environments cannot run).`);
+    if (issue?.identifier !== undefined) {
+      const selected = selectLinearCodeEnvironment(config, issue);
+      if (selected.id !== environment.id) {
+        throw new LinearCodeError(`Issue ${issue.identifier} selects ${selected.id}, not session environment ${environment.id}.`);
+      }
+    }
     return environment;
   }
   const identifier = issue?.identifier;
@@ -415,13 +424,72 @@ function sessionRoot(options: LinearCodeRunOptions): string {
   return resolve(options.worktreeRoot ?? resolve(options.homeDir ?? homedir(), '.dirgha', 'linear-code', 'worktrees'));
 }
 
+function samePath(left: string, right: string): boolean {
+  return process.platform === 'win32'
+    ? resolve(left).toLowerCase() === resolve(right).toLowerCase()
+    : resolve(left) === resolve(right);
+}
+
+/** Resolve the root once so a symlink alias has one persistent session address. */
+async function canonicalSessionOptions(options: LinearCodeRunOptions): Promise<LinearCodeRunOptions> {
+  const root = sessionRoot(options);
+  try {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    return { ...options, worktreeRoot: await realpath(root) };
+  } catch (error) {
+    throw new LinearCodeError(`Cannot access Linear Code worktree root ${root}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function normalizeIssue(issue: LinearCodeInput['issue'], label = 'Linear Code issue'): LinearCodeExecution['issue'] {
+  if (issue === undefined) return undefined;
+  if (!issue || typeof issue !== 'object' || Array.isArray(issue)) {
+    throw new LinearCodeError(`${label} must be an object.`);
+  }
+  for (const [key, value] of Object.entries(issue)) {
+    if (value !== undefined && typeof value !== 'string') {
+      throw new LinearCodeError(`${label} ${key} must be a string.`);
+    }
+  }
+  const id = issue.id?.trim();
+  const identifier = issue.identifier?.trim().toUpperCase();
+  if (!id && !identifier) throw new LinearCodeError(`${label} needs an id or identifier.`);
+  return {
+    ...(id ? { id } : {}),
+    ...(identifier ? { identifier } : {}),
+    ...(issue.title !== undefined ? { title: issue.title } : {}),
+  };
+}
+
+/** Compare all supplied identity fields and retain metadata on an issue-less resume. */
+function bindIssue(saved: LinearCodeExecution['issue'], supplied: LinearCodeInput['issue']): LinearCodeExecution['issue'] {
+  const expected = normalizeIssue(saved, 'Stored session issue');
+  const provided = normalizeIssue(supplied);
+  if (!expected) {
+    if (provided) throw new LinearCodeError('Session is not bound to a Linear issue.');
+    return undefined;
+  }
+  if (!provided) return expected;
+  let matched = false;
+  if (expected.id !== undefined && provided.id !== undefined) {
+    if (expected.id !== provided.id) throw new LinearCodeError(`Session is bound to a different Linear issue (${expected.identifier ?? expected.id}).`);
+    matched = true;
+  }
+  if (expected.identifier !== undefined && provided.identifier !== undefined) {
+    if (expected.identifier !== provided.identifier) throw new LinearCodeError(`Session is bound to issue ${expected.identifier}, not ${provided.identifier}.`);
+    matched = true;
+  }
+  if (!matched) throw new LinearCodeError('Supplied Linear issue does not identify the issue bound to this session.');
+  return { ...expected, ...(provided.title !== undefined ? { title: provided.title } : {}) };
+}
+
 function sessionStateFile(input: LinearCodeInput, options: LinearCodeRunOptions): string {
   return options.stateFile ?? join(sessionRoot(options), `${validateLinearCodeSessionId(input.sessionId)}.json`);
 }
 
 /** Save allocation and stdout tails, never the process environment or setup credentials. */
 export async function saveLinearCodeSessionState(allocation: LinearCodeExecution, input: LinearCodeInput, options: LinearCodeRunOptions = {}): Promise<void> {
-  const filename = sessionStateFile(input, options);
+  const filename = sessionStateFile(input, await canonicalSessionOptions(options));
   await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
   const temporary = `${filename}.${randomUUID()}.tmp`;
   try {
@@ -437,7 +505,8 @@ export async function loadLinearCodeSessionState(
   input: LinearCodeInput,
   options: LinearCodeRunOptions = {},
 ): Promise<LinearCodeExecution | undefined> {
-  const filename = sessionStateFile(input, options);
+  const scoped = await canonicalSessionOptions(options);
+  const filename = sessionStateFile(input, scoped);
   let state: unknown;
   try { state = JSON.parse(await readFile(filename, 'utf8')); }
   catch (error) {
@@ -448,21 +517,17 @@ export async function loadLinearCodeSessionState(
   const value = state as Record<string, unknown>;
   const allocation = state as unknown as LinearCodeExecution;
   if (typeof value.environmentId !== 'string') throw new LinearCodeError(`Session state ${filename} has no environment id.`);
-  const environment = selectLinearCodeEnvironment(config, input.issue, value.environmentId);
+  const environment = selectLinearCodeEnvironment(config, undefined, value.environmentId);
+  const issue = bindIssue(normalizeIssue(allocation.issue, `Session state ${filename} issue`), input.issue);
   if (options.environmentId !== undefined && options.environmentId !== environment.id) {
     throw new LinearCodeError(`Session belongs to environment ${environment.id}, not ${options.environmentId}.`);
   }
-  if (input.issue?.identifier !== undefined) {
-    const selected = selectLinearCodeEnvironment(config, input.issue);
-    if (selected.id !== environment.id) {
-      throw new LinearCodeError(`Issue ${input.issue.identifier} selects ${selected.id}, not session environment ${environment.id}.`);
-    }
-  }
+  if (issue !== undefined) selectLinearCodeEnvironment(config, issue, environment.id);
   const status = value.status;
   if (typeof status !== 'string' || !['ready', 'running', 'completed', 'failed'].includes(status)) {
     throw new LinearCodeError(`Session state ${filename} has an invalid status.`);
   }
-  const workspace = resolve(options.worktreeRoot ?? resolve(options.homeDir ?? homedir(), '.dirgha', 'linear-code', 'worktrees'), validateLinearCodeSessionId(input.sessionId));
+  const workspace = join(sessionRoot(scoped), validateLinearCodeSessionId(input.sessionId));
   if (allocation.environmentId !== environment.id || allocation.workspace !== workspace ||
     !COMMIT_OID.test(value.baseCommit as string) || typeof allocation.prepared !== 'boolean' ||
     !Array.isArray(allocation.steps) || typeof allocation.testExecuted !== 'boolean' ||
@@ -475,17 +540,17 @@ export async function loadLinearCodeSessionState(
     throw new LinearCodeError(`Session state ${filename} does not match its configured repository workspace.`);
   }
   const canonical = await realpath(workspace).catch(() => undefined);
-  if (!canonical || canonical !== workspace) throw new LinearCodeError(`Session workspace ${workspace} is missing or not a canonical path.`);
+  if (!canonical || !samePath(canonical, workspace)) throw new LinearCodeError(`Session workspace ${workspace} is missing or not a canonical path.`);
   if (!LINEAR_CODE_MODES.includes(allocation.mode)) throw new LinearCodeError(`Session state ${filename} has an invalid phase.`);
   const sourceCommon = await realpath(resolve(environment.repository, await git(environment.repository, ['rev-parse', '--git-common-dir']))).catch(() => undefined);
   const sessionCommon = await realpath(resolve(workspace, await git(workspace, ['rev-parse', '--git-common-dir']))).catch(() => undefined);
-  if (!sourceCommon || sourceCommon !== sessionCommon) {
+  if (!sourceCommon || !sessionCommon || !samePath(sourceCommon, sessionCommon)) {
     throw new LinearCodeError(`Session ${filename} worktree does not belong to configured repository ${environment.repository}.`);
   }
-  const { repository: _storedRepository, ...saved } = allocation;
+  const { repository: _storedRepository, issue: _storedIssue, ...saved } = allocation;
   // The configured repository was checked against the Git common directory
   // above: never persist a stale source label when resuming this worktree.
-  return { ...saved, repository: environment.repository, steps: [...allocation.steps], mode: input.mode ?? allocation.mode };
+  return { ...saved, ...(issue !== undefined ? { issue } : {}), repository: environment.repository, steps: [...allocation.steps], mode: input.mode ?? allocation.mode };
 }
 
 /**
@@ -498,12 +563,15 @@ export async function allocateLinearCodeSession(
   input: LinearCodeInput,
   options: LinearCodeRunOptions = {},
 ): Promise<LinearCodeExecution> {
+  const scoped = await canonicalSessionOptions(options);
   const sessionId = validateLinearCodeSessionId(input.sessionId);
-  const root = resolve(options.homeDir ?? homedir(), '.dirgha', 'linear-code', 'worktrees');
-  const workspace = resolve(options.worktreeRoot ?? root, sessionId);
-  const resumed = await loadLinearCodeSessionState(config, input, options);
+  const workspace = join(sessionRoot(scoped), sessionId);
+  const resumed = await loadLinearCodeSessionState(config, input, scoped);
   if (resumed) return resumed;
-  const environment = selectLinearCodeEnvironment(config, input.issue, options.environmentId);
+  const selected = selectLinearCodeEnvironment(config, input.issue, options.environmentId);
+  let environment = selected;
+  try { environment = { ...selected, repository: await realpath(selected.repository) }; }
+  catch (error) { throw new LinearCodeError(`Cannot access repository for environment ${selected.id}: ${error instanceof Error ? error.message : String(error)}`); }
   const ref = environment.ref ?? 'HEAD';
   if (ref.startsWith('-') || /[\0\s]/.test(ref)) throw new LinearCodeError(`Environment ${environment.id} has an invalid ref.`);
   let baseCommit: string;
@@ -519,17 +587,19 @@ export async function allocateLinearCodeSession(
   if (await access(workspace).then(() => true, () => false)) {
     throw new LinearCodeError(`Session ${sessionId} workspace already exists without resumable state; refusing to overwrite it.`);
   }
-  const executable = await git(environment.repository, ['rev-parse', '--show-toplevel']);
-  if (executable !== environment.repository && process.platform !== 'win32') {
+  const executableInput = await git(environment.repository, ['rev-parse', '--show-toplevel']);
+  const executable = await realpath(executableInput).catch(() => executableInput);
+  if (!samePath(executable, environment.repository)) {
     throw new LinearCodeError(`Environment ${environment.id} must name the repository root (canonical path: ${JSON.stringify(executable)}).`);
   }
   await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', workspace, baseCommit], { cwd: environment.repository });
   const allocation: LinearCodeExecution = {
     environmentId: environment.id, repository: environment.repository, workspace, baseCommit,
+    ...(input.issue !== undefined ? { issue: normalizeIssue(input.issue) } : {}),
     mode: input.mode ?? (input.action === 'created' ? 'implement' : 'investigate'),
     status: 'ready', prepared: false, steps: [], testExecuted: false,
   };
-  await saveLinearCodeSessionState(allocation, input, options);
+  await saveLinearCodeSessionState(allocation, input, scoped);
   return allocation;
 }
 export async function runLinearCodeSession(
@@ -538,12 +608,14 @@ export async function runLinearCodeSession(
   input: LinearCodeInput,
   options: LinearCodeRunOptions = {},
 ): Promise<LinearCodeExecution> {
-  const environment = selectLinearCodeEnvironment(config, input.issue, allocation.environmentId);
+  const scoped = await canonicalSessionOptions(options);
+  const issue = bindIssue(allocation.issue, input.issue);
+  const environment = selectLinearCodeEnvironment(config, issue, allocation.environmentId);
   const inherited = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 30 * 60 * 1000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new LinearCodeError('Command timeout must be a positive finite number.');
   const execute = options.runCommand ?? runLinearCodeArgv;
-  const prompt = buildLinearCodePrompt(input, environment);
+  const prompt = buildLinearCodePrompt({ ...input, issue }, environment);
   const mode = input.mode ?? (input.action === 'created' ? allocation.mode : 'investigate');
   if (!LINEAR_CODE_MODES.includes(mode)) throw new LinearCodeError(`Unknown Linear Code mode ${JSON.stringify(String(mode))}.`);
   if (input.action === 'prompted' && input.mode === undefined && allocation.status === 'ready') allocation.mode = 'investigate';
@@ -555,16 +627,16 @@ export async function runLinearCodeSession(
   allocation.steps = [];
   allocation.testExecuted = false;
   delete allocation.lastError;
-  await saveLinearCodeSessionState(allocation, input, options);
+  await saveLinearCodeSessionState(allocation, input, scoped);
   const phases: Array<'prepare' | LinearCodeMode> = [...(allocation.prepared ? [] : ['prepare' as const]), mode];
   if (mode === 'implement' && environment.commands.test) phases.push('test');
   try {
     for (const phase of phases) {
       let hadCommand = false;
-      for await (const argv of commandsFor(environment, phase, prompt, input.issue)) {
+      for await (const argv of commandsFor(environment, phase, prompt, issue)) {
         const env = phase === 'prepare' ? prepareEnvironment(environment, inherited) : codingEnvironment(environment, inherited);
         env.LINEAR_CODE_PHASE = phase;
-        env.LINEAR_CODE_ISSUE = input.issue?.identifier ?? '';
+        env.LINEAR_CODE_ISSUE = issue?.identifier ?? '';
         const runner = argv.length === 0 ? options.agent : execute;
         if (!runner) throw new LinearCodeError(`Internal ${phase} requested without a Dirgha agent adapter.`);
         const started = options.now?.() ?? Date.now();
@@ -582,23 +654,23 @@ export async function runLinearCodeSession(
           stdoutTail: tail(result.stdout), stderrTail: tail(result.stderr),
         });
         if (phase === 'test') allocation.testExecuted = true;
-        await saveLinearCodeSessionState(allocation, input, options);
+        await saveLinearCodeSessionState(allocation, input, scoped);
       }
       if (!hadCommand && phase === 'test' && input.mode === 'test') throw new LinearCodeError('An explicit test command is required.');
       if (phase === 'prepare') {
         allocation.prepared = true;
-        await saveLinearCodeSessionState(allocation, input, options);
+        await saveLinearCodeSessionState(allocation, input, scoped);
       }
     }
     allocation.status = 'completed';
-    await saveLinearCodeSessionState(allocation, input, options);
+    await saveLinearCodeSessionState(allocation, input, scoped);
     return allocation;
   } catch (error) {
     allocation.status = 'failed';
     if (error instanceof LinearCodeCommandError) {
       allocation.lastError = { phase: error.phase, message: tail(error.message), exitCode: error.exitCode };
     }
-    await saveLinearCodeSessionState(allocation, input, options);
+    await saveLinearCodeSessionState(allocation, input, scoped);
     throw error;
   }
 }
@@ -609,7 +681,8 @@ export async function withLinearCodeSessionLock<T>(
   options: LinearCodeRunOptions,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const filename = sessionStateFile(input, options);
+  const scoped = await canonicalSessionOptions(options);
+  const filename = sessionStateFile(input, scoped);
   await mkdir(dirname(filename), { recursive: true, mode: 0o700 });
   let handle: Awaited<ReturnType<typeof open>>;
   try { handle = await open(`${filename}.lock`, 'wx', 0o600); }
@@ -639,22 +712,18 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
     let outputExceeded = false;
     let timedOut = false;
     let settled = false;
+    let terminationTimer: NodeJS.Timeout | undefined;
     // Use spawn rather than execFile here: execFile does not forward detached
     // to its own spawn call, so it cannot establish the promised process group.
     const child = spawn(executable!, args, {
       cwd: input.cwd, env: input.env, shell: false, windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const killGroup = (signal: NodeJS.Signals): void => {
-      try {
-        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal);
-        else child.kill(signal);
-      } catch { /* The process may already be reaped. */ }
-    };
     const fail = (code: number | null, signal: NodeJS.Signals | null, cause?: Error): void => {
       if (settled) return;
       settled = true;
       clearTimeout(killTimer);
+      if (terminationTimer) clearTimeout(terminationTimer);
       const suffix = timedOut ? ` (timed out after ${input.timeoutMs}ms)` : '';
       const reason = outputExceeded ? ' exceeded the output limit' : suffix;
       const failure = code ?? signal;
@@ -662,6 +731,36 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
         `${input.phase} command ${JSON.stringify(executable)} exited ${String(failure)}${reason}: ${tail(cause?.message || stderr || stdout)}`,
         input.phase, code, input.cwd,
       ));
+    };
+    const killGroup = (signal: NodeJS.Signals): void => {
+      const pid = child.pid;
+      if (process.platform === 'win32' && pid !== undefined) {
+        try {
+          // Windows has no process-group signal; taskkill /T terminates the
+          // whole tree without interpolating any user-controlled command text.
+          const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore', shell: false, windowsHide: true,
+          });
+          killer.once('error', () => { try { child.kill(signal); } catch { /* already gone */ } });
+          killer.unref();
+        } catch {
+          try { child.kill(signal); } catch { /* already gone */ }
+        }
+      } else if (pid !== undefined) {
+        try { process.kill(-pid, signal); }
+        catch { try { child.kill(signal); } catch { /* already gone */ } }
+      } else {
+        try { child.kill(signal); } catch { /* already gone */ }
+      }
+      // Descendants that inherited pipes must not hold a rejected command open
+      // indefinitely. A deliberate daemon can still outlive its process group;
+      // retain and supervise that case explicitly rather than claim quiescence.
+      if (terminationTimer) clearTimeout(terminationTimer);
+      terminationTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        fail(null, signal);
+      }, TERMINATION_GRACE_MS);
     };
     const collect = (chunk: Buffer, isStderr: boolean): void => {
       const remaining = Math.max(0, MAX_OUTPUT_BYTES - outputBytes);
@@ -680,6 +779,7 @@ export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<
     child.once('close', (code, signal) => {
       if (settled) return;
       clearTimeout(killTimer);
+      if (terminationTimer) clearTimeout(terminationTimer);
       if (code === 0 && signal === null && !timedOut && !outputExceeded) {
         settled = true;
         resolveCommand({ stdout, stderr });

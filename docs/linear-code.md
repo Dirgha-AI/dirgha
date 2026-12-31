@@ -53,7 +53,13 @@ configuration is for the local operator, not an untrusted issue field.
   `ENG` selects `ENG-123`, not `ENGADGET-123`. An explicit
   `--issue ENG-123` still does not run until exactly one profile matches. A
   single active profile can also be used without an issue. More than one
-  requires an issue or `--environment`.
+  requires an issue or `--environment`. When both are supplied, they must
+  agree: `ENG-123` cannot be redirected to an `OPS` environment. An allocated
+  session is bound to its normalized issue identifier (and issue id when a
+  receiver supplies one). Resuming with a different issue fails, including
+  another issue with the same prefix. Omitting `--issue` on an explicitly named
+  session restores the bound identifier and title for prompts, placeholders,
+  and `LINEAR_CODE_ISSUE`; it does not create a new issue selection.
 - `ref` is a Git ref resolved at first allocation (default `HEAD`). A full
   commit is resolved before creating a **detached worktree**. It neither
   advances nor reuses an existing branch and never removes uncommitted changes
@@ -73,9 +79,11 @@ configuration is for the local operator, not an untrusted issue field.
   when needed.
 - Commands execute with the session checkout as cwd, bounded output capture,
   and a timeout. On POSIX, timeouts also kill the command's spawned process
-  group so test grandchildren cannot continue modifying the checkout. Scripts
-  can communicate exactly which tests ran on their stdout/stderr. Dirgha does
-  not infer a passing test from an agent saying so.
+  group. On Windows, `taskkill /T /F` targets the process tree. Failure settles
+  within a bounded grace period even if inherited output pipes remain open;
+  deliberately detached daemons still require explicit supervision. Test
+  stdout/stderr can communicate exactly which tests ran; Dirgha does not infer
+  a passing test from an agent saying so.
 - `archived: true` hides a profile from normal selection and listing. Profiles
   need `issues` unless archived.
 - The internal agent runs with the existing provider, lifecycle hooks, headless
@@ -105,8 +113,10 @@ dirgha linear-code test --issue ENG-123 --session-id eng-123 \
 ```
 
 Without `commands.investigate` or `commands.implement`, Dirgha's own agent is
-used (`--model` and `--max-turns` are available). Configured MCP servers are
-loaded only with `--mcp`. A configured `commands.test` is required for `test`
+used. Explicit `--model` and `-m` values use the normal alias, exact-id, and
+ambiguous-id resolver; ambiguous selections fail before allocation.
+`--max-turns` bounds the internal agent. Configured MCP servers are loaded only
+with `--mcp`. A configured `commands.test` is required for `test`
 and runs automatically after `implement`; `investigate` never runs it.
 Implementation can succeed with `testExecuted: false` if no test is configured:
 that is not a claimed test pass. Every internal-agent invocation is a fresh
@@ -127,7 +137,9 @@ The worktree and small metadata file are kept under
 `~/.dirgha/linear-code/worktrees/<session-id>` (or `--worktree-root`). Metadata
 contains the allocation and bounded command output tails, never its child
 environment. A follow-up reuses the same commit/checkout, no matter where the
-source repository's current branch now points. The root must resolve outside
+source repository's current branch now points. A symlinked worktree root is
+canonicalized before allocation so its sessions resume at the same address. The
+root must resolve outside
 the selected repository. `--reprepare` explicitly reruns preparation for a
 known `--session-id`; its existing worktree is retained. A session lock rejects
 concurrent runs. A crashed process may leave a `.lock` file; inspect that file

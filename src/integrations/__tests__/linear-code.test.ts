@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -82,6 +82,8 @@ describe('Linear Code profile parsing and selection', () => {
     expect(() => selectLinearCodeEnvironment(two, { identifier: 'OTHER-123' })).toThrow(/matches 0/);
     expect(selectLinearCodeEnvironment(two, { identifier: 'OPS-1' }).id).toBe('repo-two');
     expect(() => selectLinearCodeEnvironment(two)).toThrow(/Select an environment/);
+    expect(() => selectLinearCodeEnvironment(two, { identifier: 'ENG-123' }, 'repo-two')).toThrow(/not session environment/);
+    expect(selectLinearCodeEnvironment(two, { identifier: 'OPS-1' }, 'repo-two').id).toBe('repo-two');
   });
 
   it('passes prompt, issue and guidance as individual argv values, never through a shell', () => {
@@ -241,10 +243,52 @@ describe('Linear Code session allocation and execution', () => {
       { id: 'repo-two', repository: otherRoot, issues: ['DESIGN'] },
     ] });
     await allocateLinearCodeSession(config, input(), { worktreeRoot });
-    await expect(allocateLinearCodeSession(config, input({ issue: { identifier: 'DESIGN-2' } }), { worktreeRoot })).rejects.toThrow(/not session environment/);
+    await expect(allocateLinearCodeSession(config, input({ issue: { identifier: 'DESIGN-2' } }), { worktreeRoot })).rejects.toThrow(/bound to issue/);
+    await expect(allocateLinearCodeSession(config, input({ issue: { identifier: 'ENG-456' } }), { worktreeRoot })).rejects.toThrow(/not ENG-456/);
     await expect(allocateLinearCodeSession(config, input(), { worktreeRoot, environmentId: 'repo-two' })).rejects.toThrow(/belongs to environment/);
+    await expect(allocateLinearCodeSession(config, input({ issue: { id: 'another-id', identifier: 'ENG-123' } }), { worktreeRoot })).rejects.toThrow(/different Linear issue/);
+    await expect(allocateLinearCodeSession(config, input({ issue: undefined }), { worktreeRoot, environmentId: 'repo-two' })).rejects.toThrow(/belongs to environment/);
   });
 
+  it('restores the exact bound issue, including placeholders, on an issue-less resume', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-bound-issue-');
+    const config = configuration(root, { prepare: [['prepare', '{{issue}}']], commands: { investigate: ['investigate', '{{issue}}', '{{title}}'] } });
+    await allocateLinearCodeSession(config, input(), { worktreeRoot });
+    const withoutIssue = input({ issue: undefined, action: 'prompted', prompt: 'Keep the issue context' });
+    const resumed = await allocateLinearCodeSession(config, withoutIssue, { worktreeRoot });
+    expect(resumed.issue).toEqual({ id: 'issue', identifier: 'ENG-123', title: 'Title' });
+    await runLinearCodeSession(config, resumed, withoutIssue, { worktreeRoot, runCommand: successCommand });
+    const commands = successCommand.mock.calls.map(([call]) => call);
+    expect(commands[0]!.argv).toEqual(['prepare', 'ENG-123']);
+    expect(commands[1]!.argv[1]).toBe('ENG-123');
+    expect(commands[1]!.argv[2]).toBe('Title');
+    expect(commands[1]!.cwd).toBe(resumed.workspace);
+    for (const command of commands) expect(command.env.LINEAR_CODE_ISSUE).toBe('ENG-123');
+  }, 15_000);
+
+  it('resumes through a symlinked worktree root using one canonical address', async () => {
+    const root = await repository();
+    const parent = await temporary('dirgha-linear-code-canonical-root-');
+    const worktreeRoot = path.join(parent, 'actual');
+    const alias = path.join(parent, 'alias');
+    await mkdir(worktreeRoot);
+    await symlink(worktreeRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const config = configuration(root);
+    const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot: alias });
+    expect(allocation.workspace).toBe(path.join(worktreeRoot, 'session-1'));
+    const resumed = await allocateLinearCodeSession(config, input(), { worktreeRoot: alias });
+    expect(resumed.workspace).toBe(allocation.workspace);
+    expect(JSON.parse(await readFile(path.join(worktreeRoot, 'session-1.json'), 'utf8'))).toMatchObject({ workspace: allocation.workspace });
+  }, 15_000);
+
+  it('rejects a repository subdirectory instead of creating a nested worktree', async () => {
+    const root = await repository();
+    const nested = path.join(root, 'nested');
+    await mkdir(nested);
+    const config = configuration(nested);
+    await expect(allocateLinearCodeSession(config, input(), { worktreeRoot: await temporary('dirgha-linear-code-outside-') })).rejects.toThrow(/must name the repository root/);
+  });
   it('runs a real argv subprocess in the worktree and interpolates no shell syntax', async () => {
     const root = await repository();
     const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');

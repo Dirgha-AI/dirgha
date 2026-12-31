@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import { createInternalLinearCodeAgent, createLinearCodeSubcommand, LINEAR_CODE_USAGE } from '../linear-code.js';
+import { createInternalLinearCodeAgent, createLinearCodeSubcommand, LINEAR_CODE_USAGE, normalizeLinearCodeArgv, resolveLinearCodeModel } from '../linear-code.js';
 import { runLinearCodeArgv } from '../../../integrations/linear-code.js';
 import type { LinearCodeCommandInput } from '../../../integrations/linear-code.js';
 import type { HeadlessRunOptions } from '../headless-run.js';
@@ -58,7 +58,7 @@ describe('linear-code CLI', () => {
     expect(implemented.workspace).toBe(path.join(worktrees, 'session'));
     expect(implemented.testExecuted).toBe(true);
     expect(implemented.steps.map(step => step.phase)).toEqual(['prepare', 'implement', 'test']);
-    expect(cli.agent.mock.calls[0]![0].argv[1]).toContain('eng-42');
+    expect(cli.agent.mock.calls[0]![0].argv[1]).toContain('ENG-42');
     expect(cli.agent.mock.calls[0]![0].argv[1]).toContain('Implement; $(not shell)');
     expect(cli.agent.mock.calls[0]![0].cwd).toBe(implemented.workspace);
     const investigate = await cli.run(['investigate', '--config', config, '--issue', 'ENG-42', '--session-id', 'session', '--worktree-root', worktrees, 'Where is selection done?', '--json']);
@@ -83,6 +83,8 @@ describe('linear-code CLI', () => {
     const output = JSON.parse(cli.out.mock.calls.at(-1)![0]) as { steps: Array<{ phase: string }> };
     expect(output.steps.map(step => step.phase)).toEqual(['prepare', 'investigate']);
     expect(cli.agent).toHaveBeenCalledTimes(2);
+    expect(cli.agent.mock.calls[1]![0].argv[1]).toContain('ENG-42');
+    expect(cli.agent.mock.calls[1]![0].argv[1]).toContain('Keep working');
     expect(await cli.run(['test', '--session-id', 'eng-42', '--reprepare', '--config', '/missing'])).toBe(2);
   }, 15_000);
 
@@ -107,10 +109,27 @@ describe('linear-code CLI', () => {
     const cli = harness('/unused');
     expect(await cli.run(['deploy'])).toBe(2);
     expect(await cli.run(['test', '--unknown'])).toBe(2);
+    expect(await cli.run(['test', '--modle=kimi'])).toBe(2);
+    expect(await cli.run(['test', '--output-format=json'])).toBe(2);
+    expect(await cli.run(['implement', '-m', 'claude', 'task'])).toBe(2);
+    expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain('Ambiguous model');
     expect(await cli.run(['implement', '--config', '/missing', '--session-id', '/unsafe', 'task'])).toBe(2);
     expect(cli.out).not.toHaveBeenCalled();
     expect(cli.err.mock.calls.flatMap(([message]) => [message]).join('')).toContain('Usage: dirgha linear-code');
   });
+
+  it('resolves explicit model flags through the ordinary resolver without a provider', async () => {
+    expect(await resolveLinearCodeModel('kimi')).toBe('moonshotai/kimi-k2.6');
+    expect(await resolveLinearCodeModel('claude-sonnet-4-6')).toBe('claude-sonnet-4-6');
+    await expect(resolveLinearCodeModel('claude')).rejects.toThrow(/Ambiguous model/);
+    expect(normalizeLinearCodeArgv(['-i', 'ENG-42', '-e=checkout', '-s', 'session', '-m', 'kimi', '--', '-i']))
+      .toEqual(['--issue', 'ENG-42', '--environment=checkout', '--session-id', 'session', '-m', 'kimi', '--', '-i']);
+    const { config, home, worktrees } = await fixture();
+    const cli = harness(home);
+    expect(await cli.run(['-i', 'ENG-42', '--config', config, '-s', 'short-model', '--worktree-root', worktrees, '-m', 'kimi', 'implement', 'Do work'])).toBe(0);
+    expect(cli.agent).toHaveBeenCalledOnce();
+    expect(await cli.run(['implement', '--config', config, '--issue', 'ENG-42', '--session-id', 'two-models', '--worktree-root', worktrees, '-m', 'kimi', '--model', 'sonnet', 'Do work'])).toBe(2);
+  }, 15_000);
 
   it('uses the real headless engine cwd/policy and a unique session for investigate and implement', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'dirgha-linear-code-agent-')));
@@ -129,6 +148,11 @@ describe('linear-code CLI', () => {
       { cwd: root, prompt: 'Implement', mode: 'act', sessionId: expect.stringMatching(/^linear-code-/) },
     ]);
     expect(run.mock.calls[0]![0].sessionId).not.toBe(run.mock.calls[1]![0].sessionId);
+    const explicit = createInternalLinearCodeAgent('resolved/model', undefined, false, {
+      loadConfig, runHeadless: run, resolveModelAlias: (model: string) => model,
+    });
+    await explicit({ phase: 'implement', argv: ['dirgha-internal-agent', 'Implement'], cwd: root, env: {}, timeoutMs: 1000 });
+    expect(run.mock.calls[2]![0].model).toBe('resolved/model');
     await expect(agent({ phase: 'test', argv: ['test'], cwd: root, env: {}, timeoutMs: 10 })).rejects.toThrow(/only investigate or implement/);
   });
 
@@ -139,7 +163,7 @@ describe('linear-code CLI', () => {
     expect(result.stdout).toBe(';echo SHOULD_NOT_RUN');
     await expect(runLinearCodeArgv({ phase: 'test', argv: [process.execPath, '-e', 'process.stdout.write("x".repeat(1024 * 1024 + 1))'], cwd: root, env: { PATH: process.env.PATH }, timeoutMs: 2000 })).rejects.toThrow(/output limit/);
   });
-  it.runIf(process.platform !== 'win32')('kills the process group after a command timeout', async () => {
+  it('kills the process tree after a command timeout', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'dirgha-linear-code-process-group-')));
     const script = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => require(\\"node:fs\\").writeFileSync(\\"grandchild.txt\\", \\"late\\"), 500)"]); setTimeout(() => {}, 5000)';
     await expect(runLinearCodeArgv({ phase: 'test', argv: [process.execPath, '-e', script], cwd: root, env: { PATH: process.env.PATH }, timeoutMs: 100 })).rejects.toMatchObject({ name: 'LinearCodeCommandError', phase: 'test' });

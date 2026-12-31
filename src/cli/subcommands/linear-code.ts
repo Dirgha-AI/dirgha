@@ -42,7 +42,7 @@ export const LINEAR_CODE_USAGE = [
   '  --worktree-root <dir> Parent for retained worktrees',
   '  --reprepare           Run preparation again for a named existing session',
   '  --timeout-ms <ms>     External command and provider request timeout',
-  '  --model <id>          Model for internal investigate/implement agent',
+  '  -m, --model <id>      Model for internal investigate/implement agent',
   '  --max-turns <n>       Maximum agent turns (a positive integer)',
   '  --mcp                 Opt in to configured MCP servers for the internal agent',
   '  --json                One JSON result document on stdout',
@@ -76,6 +76,34 @@ function positiveInteger(flags: Flags, name: string): number | undefined {
   return parsed;
 }
 const enabled = (value: string | boolean | undefined): boolean => value === true || value === 'true';
+const LINEAR_CODE_FLAGS = new Set([
+  'config', 'issue', 'title', 'environment', 'session-id', 'worktree-root',
+  'reprepare', 'timeout-ms', 'model', 'm', 'max-turns', 'mcp', 'json', 'help', 'h',
+]);
+const LINEAR_CODE_VALUE_SHORT_FLAGS: Readonly<Record<string, string>> = {
+  i: 'issue', e: 'environment', s: 'session-id',
+};
+
+/** Local aliases do not change shared parser behaviour for other commands. */
+export function normalizeLinearCodeArgv(argv: readonly string[]): string[] {
+  let positionalOnly = false;
+  return argv.map((token) => {
+    if (token === '--') positionalOnly = true;
+    if (positionalOnly) return token;
+    const match = /^-([ies])(?:=(.*))?$/.exec(token);
+    const flag = match?.[1];
+    return flag ? `--${LINEAR_CODE_VALUE_SHORT_FLAGS[flag]}${match?.[2] === undefined ? '' : `=${match[2]}`}` : token;
+  });
+}
+
+/** Resolve explicit model values before allocation so ambiguity is a usage error. */
+export async function resolveLinearCodeModel(model: string | undefined): Promise<string | undefined> {
+  if (model === undefined) return undefined;
+  const { resolveModelFlag } = await import('../model-flag.js');
+  const resolved = resolveModelFlag(model);
+  if (resolved.error) throw new LinearCodeError(resolved.error);
+  return resolved.model;
+}
 
 /** Explicit engine seam: tests do not load providers or rewrite module registries. */
 export interface LinearCodeAgentEngine {
@@ -92,17 +120,24 @@ export function createInternalLinearCodeAgent(model?: string, maxTurns?: number,
     }
     const prompt = command.argv[1];
     if (command.argv[0] !== 'dirgha-internal-agent' || !prompt) throw new Error('Invalid internal Dirgha adapter input.');
-    const { loadConfig, runHeadless, resolveModelAlias } = injected ?? (await Promise.all([
-      import('../config.js'), import('../headless-run.js'), import('../../intelligence/prices.js'),
-    ]).then(([config, engine, prices]) => ({
-      loadConfig: config.loadConfig, runHeadless: engine.runHeadless, resolveModelAlias: prices.resolveModelAlias,
-    })));
-    const config = { ...await loadConfig(command.cwd) };
+    let engine: LinearCodeAgentEngine;
+    if (injected) engine = injected;
+    else {
+      const [configModule, headlessModule, prices] = await Promise.all([
+        import('../config.js'), import('../headless-run.js'), import('../../intelligence/prices.js'),
+      ]);
+      engine = {
+        loadConfig: configModule.loadConfig,
+        runHeadless: headlessModule.runHeadless,
+        resolveModelAlias: prices.resolveModelAlias,
+      };
+    }
+    const config = { ...await engine.loadConfig(command.cwd) };
     let out = '';
     let err = '';
-    const exit = await runHeadless({
+    const exit = await engine.runHeadless({
       providerTimeoutMs: command.timeoutMs,
-      prompt, cwd: command.cwd, config, model: model ?? resolveModelAlias(config.model),
+      prompt, cwd: command.cwd, config, model: model ?? engine.resolveModelAlias(config.model),
       mode: command.phase === 'investigate' ? 'plan' : 'act',
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       mcp,
@@ -129,7 +164,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
     async run(argv: string[]): Promise<number> {
       const out = deps.stdout ?? ((text: string) => stdout.write(text));
       const err = deps.stderr ?? ((text: string) => stderr.write(text));
-      const { flags, positionals, unknownFlags } = parseFlags(argv);
+      const { flags, positionals } = parseFlags(normalizeLinearCodeArgv(argv));
       const fail = (message: string, usage: boolean): number => {
         err(`${message}\n`);
         if (usage) err(`${LINEAR_CODE_USAGE}\n`);
@@ -137,7 +172,14 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
       };
       try {
         if (flags.help || flags.h) { out(`${LINEAR_CODE_USAGE}\n`); return 0; }
-        if (unknownFlags.length) return fail(`Unknown option(s): ${unknownFlags.map(name => `--${name}`).join(', ')}`, true);
+        const unsupported = Object.keys(flags).filter(name => !LINEAR_CODE_FLAGS.has(name));
+        if (unsupported.length) {
+          return fail(`Unknown option(s): ${unsupported.map(name => `${name.length === 1 ? '-' : '--'}${name}`).join(', ')}`, true);
+        }
+        if (flags.m !== undefined) {
+          if (flags.model !== undefined) return fail('Use only one of -m and --model.', true);
+          flags.model = flags.m;
+        }
         const action = positionals[0];
         if (action === 'list' && positionals.length > 1) return fail('list does not accept a prompt.', true);
         if (action !== 'list' && !(LINEAR_CODE_MODES as readonly string[]).includes(action ?? '')) {
@@ -152,6 +194,8 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
         if (enabled(flags.mcp) && mode !== 'investigate' && mode !== 'implement' && mode !== undefined) {
           return fail('--mcp applies only to investigate or implement.', true);
         }
+        const model = mode === undefined || mode === 'test'
+          ? undefined : await resolveLinearCodeModel(stringFlag(flags, 'model'));
         const sessionId = stringFlag(flags, 'session-id');
         if (sessionId) validateLinearCodeSessionId(sessionId);
         const homeDir = deps.homeDir ?? homedir();
@@ -164,11 +208,10 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
           else for (const environment of environments) out(`${environment.id}  ${environment.repository}  ${environment.issues?.join(',')}\n`);
           return 0;
         }
-        if (mode === undefined) throw new LinearCodeError('A coding mode is required.');
         const issue = stringFlag(flags, 'issue');
         const input: LinearCodeInput = {
           action: 'created', mode, sessionId: sessionId ?? randomUUID(), prompt,
-          ...(issue !== undefined ? { issue: { id: issue, identifier: issue, title: stringFlag(flags, 'title') ?? issue } } : {}),
+          ...(issue !== undefined ? { issue: { identifier: issue, title: stringFlag(flags, 'title') ?? issue } } : {}),
         };
         const timeoutMs = positiveInteger(flags, 'timeout-ms');
         const maxTurns = positiveInteger(flags, 'max-turns');
@@ -181,7 +224,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
           ...(environmentId ? { environmentId } : {}),
           ...(timeoutMs ? { timeoutMs } : {}),
           runCommand: runLinearCodeArgv,
-          agent: deps.agent ?? createInternalLinearCodeAgent(stringFlag(flags, 'model'), maxTurns, enabled(flags.mcp)),
+          agent: deps.agent ?? createInternalLinearCodeAgent(model, maxTurns, enabled(flags.mcp)),
         };
         // Always return the callback result: a validation return must still
         // pass through the lock's finally and release it for subsequent runs.
