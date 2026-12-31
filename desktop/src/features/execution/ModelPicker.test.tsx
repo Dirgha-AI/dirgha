@@ -359,3 +359,41 @@ it("words a blocked connection plainly and hides the empty search box", async ()
   // does not show an empty, focused search field in that state.
   expect(screen.queryByPlaceholderText("Search model IDs")).toBeNull();
 });
+it("enables Apply and confirms the model as soon as an exact model ID is typed", async () => {
+  const savedOpenAi: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: [
+      { ...freshCatalog.connections[0]!, configured: true, credentialSource: "credential_store", explicit: true },
+      freshCatalog.connections[1]!,
+    ],
+  };
+  const onChange = vi.fn();
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: savedOpenAi })}
+      project={null}
+      thread={thread}
+      settings={null}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
+  });
+  fireEvent.click(trigger);
+
+  fireEvent.change(await screen.findByLabelText("Model ID"), {
+    target: { value: "Qwen/Qwen3-32B" },
+  });
+  expect(screen.getByRole("note").textContent).toContain(
+    "Not in catalog — use anyway",
+  );
+  const applyButton = screen.getByRole("button", {
+    name: "Apply",
+  }) as HTMLButtonElement;
+  expect(applyButton.disabled).toBe(false);
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledWith("openai", "Qwen/Qwen3-32B", "auto", null);
+});
