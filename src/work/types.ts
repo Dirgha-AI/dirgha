@@ -13,7 +13,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-export type WorkItemSource = 'local' | 'linear' | 'github';
+export type WorkItemSource = 'local' | 'linear' | 'github' | 'gitlab';
 
 export type WorkItemStatus =
   | 'triage'
@@ -69,6 +69,18 @@ export interface WorkItem {
   estimate?: number;
   createdAt?: string;
   completedAt?: string;
+  /** Linked GitHub PR numbers recorded by `work link` / `work sync`. */
+  linkedPrs?: number[];
+  /** Preview/deploy URL extracted from the linked PR (D2). */
+  previewUrl?: string;
+  /** Last external `updatedAt` observed during GitHub issue sync (D3). */
+  externalUpdatedAt?: string;
+  /** When the item was last synced with its external tracker. */
+  lastSyncedAt?: string;
+  /** Status at the last sync, used to detect local edits for two-way push. */
+  lastSyncedStatus?: WorkItemStatus;
+  /** Labels at the last sync, used to detect local label edits for two-way push. */
+  lastSyncedLabels?: string[];
 }
 
 export interface WorkItemCreateInput {
@@ -107,6 +119,12 @@ export interface WorkItemUpdateInput {
   relations?: WorkRelation[];
   addRelations?: WorkRelation[];
   removeRelations?: WorkRelation[];
+  /** Linked GitHub PR numbers (deduplicated, sorted). */
+  linkedPrs?: number[];
+  /** Preview/deploy URL from the linked PR. */
+  previewUrl?: string;
+  /** Explicit completion timestamp (e.g. a merged PR's mergedAt) when moving to done/canceled. */
+  completedAt?: string;
 }
 
 export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status';
@@ -233,10 +251,10 @@ export class WorkItemError extends Error {
   }
 }
 
-/** Parse `linear:ENG-123`, `github:owner/repo#42`, `local:local-1`, or a bare id. */
+/** Parse `linear:ENG-123`, `github:owner/repo#42`, `gitlab:group/project#42`, `local:local-1`, or a bare id. */
 export function parseWorkItemRef(ref: string): { source?: WorkItemSource; id: string } {
   const trimmed = ref.trim();
-  const prefixed = /^(local|linear|github):(.+)$/i.exec(trimmed);
+  const prefixed = /^(local|linear|github|gitlab):(.+)$/i.exec(trimmed);
   if (prefixed) {
     return { source: prefixed[1]!.toLowerCase() as WorkItemSource, id: prefixed[2]!.trim() };
   }

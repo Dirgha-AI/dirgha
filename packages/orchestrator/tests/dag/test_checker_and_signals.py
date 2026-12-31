@@ -28,7 +28,7 @@ def count(state, table):
     with closing(sqlite3.connect(str(state / "db"))) as c: return c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 @pytest.fixture()
 def state(tmp_path):
-    d = tmp_path / "state"; assert db.migrate(d)["schema_version"] == 5; return d
+    d = tmp_path / "state"; assert db.migrate(d)["schema_version"] >= 5; return d
 def test_streaming_bounded_chunks_pages_backpressure_and_receipt_failure(state):
     data = b"A" * streamer.MAX_CHUNK_BYTES + b"B" * streamer.MAX_CHUNK_BYTES + b"C" * (512 * 1024)
     with session(state) as conn:

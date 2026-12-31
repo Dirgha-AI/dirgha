@@ -52,6 +52,8 @@ const PR_REVIEW_RECEIPT_SCHEMA = "dirgha.pr.review-receipt/v1";
 const PR_MERGE_DECISION_SCHEMA = "dirgha.pr.merge-decision/v1";
 /** `src/pr/receipt.ts` — PR_DOSSIER_SCHEMA. */
 const PR_DOSSIER_SCHEMA = "dirgha.pr.dossier/v1";
+/** `src/db/receipt.ts` — DB_MIGRATION_SCHEMA. */
+const DB_MIGRATION_SCHEMA = "dirgha.db.migration/v1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -404,6 +406,12 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
       ]),
       ...(Array.isArray(payload.evidence) ? { evidence_count: payload.evidence.length } : {}),
     }),
+  },
+  {
+    kind: "db.migration",
+    title: "Store migration (sqlite→postgres)",
+    matches: (payload) => payload.schema === DB_MIGRATION_SCHEMA,
+    summarize: (payload) => pick(payload, ["migration", "dry_run", "diff", "verification"]),
   },
   {
     kind: "inference.generation",

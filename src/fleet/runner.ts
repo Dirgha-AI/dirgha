@@ -15,6 +15,10 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import { createEventStream, type EventStream } from "../kernel/event-stream.js";
 import { extractText } from "../kernel/message.js";
@@ -39,11 +43,25 @@ import {
   type HostGrant,
 } from "./host-client.js";
 import { writeFleetState } from "./state.js";
+import { InstaboxHostClient, leaseBoundCommand } from "./instabox-host.js";
+import {
+  DagPlane,
+  buildFleetNodeDoc,
+  buildSandboxPolicy,
+  ensureWorkerIdentity,
+  fleetNodeId,
+  fleetRootId,
+  localBoxId,
+  sealWorkerEvidence,
+  slugifyNodeId,
+  stableRepoId,
+} from "./dag-plane.js";
 import {
   AGENT_TYPE_TOOLS,
   type AgentType,
   type FleetAgent,
   type FleetConfig,
+  type FleetDagConfig,
   type FleetEvent,
   type FleetResult,
   type FleetSubtask,
@@ -131,6 +149,12 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   // Dispatch boundary: refuses while DRY_RUN is set without an override.
   assertRealDispatchAllowed("fleet-dispatch");
 
+  if (config.hosts && config.hosts.length > 0 && !config.dag) {
+    throw new Error(
+      "fleet: hosts require a DAG state dir (remote workers are lease-bound through the Task DAG)",
+    );
+  }
+
   const repoRoot = await getRepoRoot(cwd);
   const model = config.model ?? defaultModel();
   const plannerModel = config.plannerModel ?? model;
@@ -148,6 +172,33 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   const worktrees: WorktreeHandle[] = [];
   const agents: FleetAgent[] = [];
   const goalSlug = slug(config.goal);
+
+  // `hosts` is the explicit InstaBox policy: subtasks are spread across exactly
+  // those boxes. Without it, host-bound subtasks keep the environment host
+  // policy (`DIRGHA_FLEET_HOST_POLICY`), never an allowlist derived from the
+  // task's own target.
+  const instaboxHosts = config.hosts && config.hosts.length > 0 ? [...new Set(config.hosts)] : [];
+  if (instaboxHosts.length > 0) {
+    subtasks.forEach((sub, index) => {
+      if (!sub.host) sub.host = instaboxHosts[index % instaboxHosts.length];
+    });
+  }
+  const hostClient =
+    config.hostClient ??
+    (instaboxHosts.length > 0
+      ? new InstaboxHostClient({ hosts: instaboxHosts })
+      : hostClientFromEnvironment());
+
+  const dag = config.dag
+    ? await prepareFleetDag({
+        dag: config.dag,
+        runId,
+        goalSlug,
+        subtasks,
+        repoRoot,
+        hostClient,
+      })
+    : undefined;
 
   // Shared scratchpad + ledger scope for the entire fleet run.
   const scratchpad = await openScratchpad(repoRoot, goalSlug);
@@ -218,13 +269,15 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     goalSlug,
     fleetConfig: config,
     allAgents: agents,
+    dag,
   });
 
   await runHostAgents(
     agents.filter((agent) => Boolean(agent.subtask.host)),
-    config.hostClient ?? hostClientFromEnvironment(),
+    hostClient,
     config.concurrency ?? 3,
     config.timeoutMs ?? 10 * 60 * 1000,
+    dag ? { runtime: dag, goalSlug } : undefined,
   );
 
   const successCount = agents.filter((a) => a.status === "completed").length;
@@ -254,6 +307,18 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     await Promise.allSettled(worktrees.map((wt) => destroyWorktree(wt)));
   }
 
+  let dagSummary: FleetResult["dag"];
+  if (dag) {
+    const verified = await dag.plane.verifyReceipts(dag.rootId);
+    dagSummary = {
+      rootId: dag.rootId,
+      nodes: Object.fromEntries(dag.nodes),
+      evidenceIds: [...dag.evidenceIds],
+      // An empty chain is not evidence of a verified run: require at least one receipt.
+      receiptsVerified: verified.verified === true && verified.receipts > 0,
+    };
+  }
+
   return {
     goal: config.goal,
     agents,
@@ -265,7 +330,223 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     failed: agents.filter(
       (a) => a.status === "failed" || a.status === "cancelled" || a.status === "lost",
     ),
+    ...(dagSummary ? { dag: dagSummary } : {}),
   };
+}
+
+/* ---------------------- Task DAG front end ----------------------- */
+
+export interface FleetDagRuntime {
+  plane: DagPlane;
+  rootId: string;
+  box: string;
+  policyPath: string;
+  ttlSeconds: number;
+  /** subtask id → DAG node id */
+  nodes: Map<string, string>;
+  evidenceIds: string[];
+  /** subtask id → lease heartbeat timer while the worker runs. */
+  heartbeats?: Map<string, ReturnType<typeof setInterval>>;
+  /** subtask id → why the last heartbeat renewal failed (the worker is aborted on it). */
+  heartbeatErrors?: Map<string, string>;
+  /** subtask id → abort hook for the running worker, invoked when lease renewal fails. */
+  aborters?: Map<string, () => void>;
+  /** remote boxes that could not be measured at preflight (stopped/suspended): their workers go `lost`. */
+  unreachableBoxes?: Set<string>;
+}
+
+/** The path measured on a remote InstaBox box by `measureFreeBytes`. */
+export const REMOTE_PREFLIGHT_PATH = "/data";
+
+export function fleetWorkerId(goalSlug: string, subtaskId: string): string {
+  return slugifyNodeId(`${goalSlug}-${subtaskId}`).slice(0, 64).replace(/-+$/, "") || "worker";
+}
+
+async function ensurePolicyFile(stateDir: string): Promise<string> {
+  const path = join(stateDir, "fleet-sandbox-policy.json");
+  mkdirSync(stateDir, { recursive: true });
+  if (!existsSync(path)) writeFileSync(path, JSON.stringify(buildSandboxPolicy()), { mode: 0o600 });
+  return path;
+}
+
+/** Import one DAG node per subtask and preflight the box before any worker runs. */
+export async function prepareFleetDag(args: {
+  dag: FleetDagConfig;
+  runId: string;
+  goalSlug: string;
+  subtasks: FleetSubtask[];
+  repoRoot: string;
+  hostClient?: HostDispatchClient;
+}): Promise<FleetDagRuntime> {
+  const plane = new DagPlane({ stateDir: args.dag.stateDir, ...(args.dag.exec ? { exec: args.dag.exec } : {}) });
+  await plane.init();
+  const box = args.dag.box ?? localBoxId();
+  const preflightPath = args.dag.preflightPath ?? args.repoRoot;
+  const boxes = new Set<string>([box, ...args.subtasks.map((sub) => sub.host).filter((h): h is string => Boolean(h))]);
+  const unreachableBoxes = new Set<string>();
+  for (const target of boxes) {
+    if (target === box) {
+      await plane.preflight(target, preflightPath);
+      continue;
+    }
+    // A remote box must be measured over the transport; never admit it on this
+    // host's local disk stats.
+    if (!args.hostClient?.measureFreeBytes) {
+      throw new Error(
+        `fleet: remote host ${target} has no transport that can measure its free disk for the 10 GiB preflight`,
+      );
+    }
+    try {
+      const free = await args.hostClient.measureFreeBytes(target);
+      await plane.preflightMeasured(target, REMOTE_PREFLIGHT_PATH, free);
+    } catch (error) {
+      if (error instanceof HostUnreachableError) {
+        // One stopped box must not abort the whole launch: its workers go `lost`
+        // at dispatch and are never relocated to another box.
+        unreachableBoxes.add(target);
+        continue;
+      }
+      throw error;
+    }
+  }
+  const policyPath = await ensurePolicyFile(args.dag.stateDir);
+  const repoId = args.dag.repoId ?? stableRepoId(args.repoRoot);
+  const nodes = new Map<string, string>();
+  for (const sub of args.subtasks) {
+    const nodeId = fleetNodeId(args.goalSlug, `${sub.id}-${args.runId}`);
+    const doc = buildFleetNodeDoc({
+      nodeId,
+      title: sub.title,
+      kind: sub.type === "research" ? "research" : "build",
+      repoId,
+      scopePath: `fleet/${args.goalSlug}/${sub.id}/`,
+      box,
+    });
+    const dir = await mkdtemp(join(tmpdir(), "dirgha-fleet-node-"));
+    const file = join(dir, "node.json");
+    await writeFile(file, JSON.stringify(doc), "utf8");
+    await plane.addNode(file);
+    nodes.set(sub.id, nodeId);
+  }
+  for (const sub of args.subtasks) {
+    if (sub.host && unreachableBoxes.has(sub.host)) {
+      const nodeId = nodes.get(sub.id);
+      if (nodeId) await plane.failNode(nodeId, "host_unreachable");
+    }
+  }
+  return {
+    plane,
+    rootId: args.dag.rootId ?? fleetRootId(args.goalSlug, args.runId),
+    box,
+    policyPath,
+    ttlSeconds: args.dag.ttlSeconds ?? 300,
+    nodes,
+    evidenceIds: [],
+    heartbeats: new Map(),
+    heartbeatErrors: new Map(),
+    aborters: new Map(),
+    unreachableBoxes,
+  };
+}
+
+/** Claim the worker's node under its per-worker did:key; fail closed on refusal. */
+export async function claimWorkerLease(dag: FleetDagRuntime, agent: FleetAgent, goalSlug: string, box?: string): Promise<void> {
+  const nodeId = dag.nodes.get(agent.id);
+  if (!nodeId) return;
+  const workerId = fleetWorkerId(goalSlug, agent.id);
+  const identity = ensureWorkerIdentity(workerId);
+  const lease = await dag.plane.claim({
+    workerId,
+    nodeId,
+    box: box ?? dag.box,
+    policyPath: dag.policyPath,
+    ttlSeconds: dag.ttlSeconds,
+  });
+  agent.dag = {
+    rootId: dag.rootId,
+    nodeId,
+    workerId,
+    did: identity.did,
+    leaseId: lease.lease_id,
+    fenceToken: lease.fence_token,
+  };
+  // Renew the lease while the worker runs: a run outliving the TTL would otherwise
+  // lose its lease mid-task and be reclaimable by a second worker.
+  const interval = Math.max(1000, Math.floor((dag.ttlSeconds * 1000) / 3));
+  const timer = setInterval(() => {
+    void dag.plane
+      .renewLease(lease.lease_id, lease.fence_token, dag.ttlSeconds)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        dag.heartbeatErrors?.set(agent.id, message);
+        clearInterval(timer);
+        dag.heartbeats?.delete(agent.id);
+        if (agent.status === "running") {
+          agent.status = "failed";
+          agent.error = `lease renewal failed: ${message}`;
+        }
+        dag.aborters?.get(agent.id)?.();
+      });
+  }, interval);
+  timer.unref?.();
+  dag.heartbeats?.set(agent.id, timer);
+}
+
+/** Seal the worker's evidence bundle, then release its lease under the same fence. */
+export async function settleWorkerLease(dag: FleetDagRuntime, agent: FleetAgent): Promise<void> {
+  const record = agent.dag;
+  if (!record) return;
+  const timer = dag.heartbeats?.get(agent.id);
+  if (timer) {
+    clearInterval(timer);
+    dag.heartbeats?.delete(agent.id);
+  }
+  dag.aborters?.delete(agent.id);
+  const heartbeatError = dag.heartbeatErrors?.get(agent.id);
+  if (heartbeatError && agent.status === "completed") {
+    agent.status = "failed";
+    agent.error = `lease renewal failed: ${heartbeatError}`;
+  }
+  try {
+    const identity = ensureWorkerIdentity(record.workerId);
+    const evidence = await sealWorkerEvidence(dag.plane, {
+      rootDagId: record.rootId,
+      nodeId: record.nodeId,
+      identity,
+      command: agent.subtask.task,
+      output: agent.output || agent.error || "(no output)",
+      headCommit: "",
+      baseTreeSha256: `sha256:${"0".repeat(64)}`,
+      patchSha256: `sha256:${"0".repeat(64)}`,
+      result: agent.status === "completed" ? "pass" : "fail",
+    });
+    record.evidenceId = evidence.evidence_id;
+    dag.evidenceIds.push(evidence.evidence_id);
+  } catch (error) {
+    agent.status = agent.status === "completed" ? "failed" : agent.status;
+    agent.error = `${agent.error ? `${agent.error}; ` : ""}${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
+  // Release under the same fence even when sealing failed: an unreleased lease
+  // keeps the node and its sandbox alive until the TTL sweeps it.
+  if (record.leaseId !== undefined && record.fenceToken !== undefined && !record.leaseReleased) {
+    try {
+      const state =
+        agent.status === "completed"
+          ? "review"
+          : agent.status === "lost"
+            ? "failed"
+            : "queued";
+      await dag.plane.release(record.leaseId, record.fenceToken, state);
+      record.leaseReleased = true;
+    } catch (error) {
+      if (agent.status !== "lost") agent.status = "failed";
+      agent.error = `${agent.error ? `${agent.error}; ` : ""}${
+        error instanceof Error ? error.message : String(error)
+      }`;
+    }
+  }
 }
 
 /* --------------------------- host dispatch ---------------------------- */
@@ -292,12 +573,37 @@ export async function dispatchHostTask(
   agent: FleetAgent,
   client: HostDispatchClient,
   timeoutMs?: number,
+  dag?: { runtime: FleetDagRuntime; goalSlug: string },
 ): Promise<void> {
   const hostId = agent.subtask.host;
   if (!hostId) throw new Error("dispatchHostTask requires a subtask that names a host");
   agent.hostId = hostId;
   agent.status = "running";
   agent.startedAt = Date.now();
+
+  if (dag?.runtime?.unreachableBoxes?.has(hostId)) {
+    agent.status = "lost";
+    agent.completedAt = Date.now();
+    agent.lossReason = `HOST-UNREACHABLE: host '${hostId}' could not be measured at preflight`;
+    agent.error = agent.lossReason;
+    return;
+  }
+
+  if (dag?.runtime) {
+    try {
+      await claimWorkerLease(dag.runtime, agent, dag.goalSlug, hostId);
+    } catch (error) {
+      agent.status = "failed";
+      agent.completedAt = Date.now();
+      agent.error = error instanceof Error ? error.message : String(error);
+      return;
+    }
+  }
+
+  // A lost lease must stop the remote command, not just mark the task failed:
+  // the box keeps running until its own timeout otherwise.
+  const abort = new AbortController();
+  if (dag?.runtime) dag.runtime.aborters?.set(agent.id, () => abort.abort());
 
   let grant: HostGrant;
   try {
@@ -307,14 +613,26 @@ export async function dispatchHostTask(
     agent.status = "failed";
     agent.completedAt = Date.now();
     agent.error = (error as Error).message;
+    if (dag?.runtime) await settleWorkerLease(dag.runtime, agent);
     return;
   }
 
   try {
-    const command = agent.subtask.hostCommand ?? agent.subtask.task;
-    const result = await client.dispatch(grant, command, timeoutMs);
+    const base = agent.subtask.hostCommand ?? agent.subtask.task;
+    const command =
+      dag?.runtime && agent.dag
+        ? leaseBoundCommand(base, {
+            leaseId: agent.dag.leaseId ?? "",
+            fenceToken: agent.dag.fenceToken ?? 0,
+            did: agent.dag.did,
+          })
+        : base;
+    const result = await client.dispatch(grant, command, timeoutMs, abort.signal);
     agent.output = result.stdout;
-    if (result.exitCode === 0) {
+    if (abort.signal.aborted) {
+      agent.status = "failed";
+      agent.error = `${agent.error ? `${agent.error}; ` : ""}remote command aborted: lease lost`;
+    } else if (result.exitCode === 0) {
       agent.status = "completed";
     } else {
       agent.status = "failed";
@@ -327,6 +645,7 @@ export async function dispatchHostTask(
     if (unreachable) agent.lossReason = (error as Error).message;
   } finally {
     agent.completedAt = Date.now();
+    if (dag?.runtime) await settleWorkerLease(dag.runtime, agent);
   }
 }
 
@@ -336,13 +655,14 @@ async function runHostAgents(
   client: HostDispatchClient,
   concurrency: number,
   timeoutMs: number,
+  dag?: { runtime: FleetDagRuntime; goalSlug: string },
 ): Promise<void> {
   const queue = [...agents];
   const inflight = new Set<Promise<void>>();
   while (queue.length > 0 || inflight.size > 0) {
     while (inflight.size < Math.max(1, concurrency) && queue.length > 0) {
       const agent = queue.shift()!;
-      const p = dispatchHostTask(agent, client, timeoutMs).finally(() => {
+      const p = dispatchHostTask(agent, client, timeoutMs, dag).finally(() => {
         inflight.delete(p);
       });
       inflight.add(p);
@@ -369,6 +689,7 @@ interface RunOptions {
   goalSlug: string;
   fleetConfig: FleetConfig;
   allAgents: FleetAgent[];
+  dag?: FleetDagRuntime;
 }
 
 async function runWithConcurrency(
@@ -401,6 +722,49 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
   const sessionId = `fleet-${agent.id}-${Date.now().toString(36)}`;
   agent.sessionId = sessionId;
 
+  if (opts.dag) {
+    try {
+      await claimWorkerLease(opts.dag, agent, opts.goalSlug);
+    } catch (error) {
+      agent.status = "failed";
+      agent.error = error instanceof Error ? error.message : String(error);
+      agent.completedAt = Date.now();
+      opts.onAgent?.(agent);
+      emitFleetEvent(opts.events, {
+        type: "fleet_agent_end",
+        agentId: agent.id,
+        status: agent.status,
+        error: agent.error,
+        usage: agent.usage,
+      });
+      return;
+    }
+  }
+
+  try {
+    await runOneAgentBody(agent, opts, sessionId);
+  } catch (err) {
+    agent.status = "failed";
+    agent.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    agent.completedAt = Date.now();
+    if (opts.dag) await settleWorkerLease(opts.dag, agent);
+    opts.onAgent?.(agent);
+    emitFleetEvent(opts.events, {
+      type: "fleet_agent_end",
+      agentId: agent.id,
+      status: agent.status,
+      error: agent.error,
+      usage: agent.usage,
+    });
+  }
+}
+
+async function runOneAgentBody(
+  agent: FleetAgent,
+  opts: RunOptions,
+  sessionId: string,
+): Promise<void> {
   // Create a persistent session for crash-safe audit + resume.
   const sessions = createSessionStore();
   const fleetSession = await sessions.create(sessionId);
@@ -415,6 +779,7 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
   });
 
   const controller = new AbortController();
+  opts.dag?.aborters?.set(agent.id, () => controller.abort());
   const parentListener = () => {
     controller.abort();
   };
@@ -482,11 +847,15 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
     agent.output = lastAssistant ? extractText(lastAssistant) : "";
 
     if (result.stopReason === "aborted") {
-      agent.status = "cancelled";
-      agent.error =
-        controller.signal.aborted && !opts.signal?.aborted
-          ? `timeout after ${opts.timeoutMs}ms`
-          : "cancelled";
+      if (agent.error?.startsWith("lease renewal failed")) {
+        agent.status = "failed";
+      } else {
+        agent.status = "cancelled";
+        agent.error =
+          controller.signal.aborted && !opts.signal?.aborted
+            ? `timeout after ${opts.timeoutMs}ms`
+            : "cancelled";
+      }
     } else if (result.stopReason === "error") {
       agent.status = "failed";
       agent.error = agent.error ?? "agent-loop reported error";
@@ -502,16 +871,6 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
     unsubscribe();
     localEvents.close();
   }
-
-  agent.completedAt = Date.now();
-  opts.onAgent?.(agent);
-  emitFleetEvent(opts.events, {
-    type: "fleet_agent_end",
-    agentId: agent.id,
-    status: agent.status,
-    error: agent.error,
-    usage: agent.usage,
-  });
 }
 
 /* Per-event side effects: text accumulation + verbose mirroring. */

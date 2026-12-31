@@ -13,8 +13,313 @@
 
 ## [Unreleased]
 
-### Fixed
+### Added
+- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
+  The CLI plans a self-hosted deployment, validates the request (target,
+  cluster name, namespace, image digest, master-key source) and, for `aws`,
+  renders two Terraform stages: `cluster/` calls `deploy/terraform/aws-eks`
+  (VPC, EKS, EBS CSI with IRSA); `release/` reads the applied cluster with
+  `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`, configures the
+  `kubernetes`/`helm` providers from them, and calls
+  `deploy/terraform/dirgha-release` (the `deploy/helm/dirgha` release:
+  control plane + fail-closed policy gate, org policy lock for
+  `profile = enterprise`). Two stages because those providers cannot be
+  configured from values unknown at plan time. It never applies: `--apply` is
+  refused, `--render` writes only files (refusing to overwrite an existing
+  render directory unless `--force` is passed), and `--terraform-plan` runs
+  the operator's own `terraform plan` in `cluster/`. `--master-key-env <VAR>`
+  writes the key to `release/terraform.tfvars` with mode 0600 (also on a
+  `--force` rewrite) and never echoes it; `--master-key-secret <name>` and
+  `--existing-namespace` render `create_namespace = false`. The release
+  refuses to install without a master key and a pinned digest (plan-time
+  preconditions), and the cluster module refuses a public EKS endpoint
+  without explicit non-`0.0.0.0/0` CIDRs. `gcp` and
+  `azure` are roadmap targets on the same release module; `cerebrium` is a
+  written adapter design (cold start, isolation, H100 / A100 / RTX scaling,
+  pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`. Spec:
+  `docs/deploy/multi-cloud.md`. Tests:
+  `src/cli/subcommands/__tests__/deploy.test.ts`.
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
+- **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
+  `dirgha pr review --import=<sarif|json>` merges external findings with tool
+  attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
+  touches and failing closed on malformed input (`src/pr/import-findings.ts`).
+  `--triage F1=dismissed,...` moves findings between `open`, `resolved`,
+  `dismissed` and `acknowledged` (`src/pr/triage.ts`); only open high/critical
+  findings fail the merge gate and count toward `open_high` in the signed
+  `pr.review` receipt, and artifact summaries gain `byTriage`.
+  `scorePrRisk` (`src/pr/risk.ts`) scores risk deterministically from changed
+  paths and labels; `dirgha merge check --risk auto` (default) uses that tier
+  and records `risk` in the `pr.merge.decision` receipt. `--observe` runs the
+  auto-approval rules (low risk, no open high/critical findings, green checks,
+  ≤ 10 files and ≤ 400 changed lines) and records `would_auto_approve` and each
+  rule in the receipt without changing the verdict. Docs:
+  `docs/pr-stack-review.md`; tests: `src/pr/__tests__/risk.test.ts`,
+  `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
+  `src/merge/__tests__/auto-approve.test.ts`,
+  `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
+- **GitLab work-item provider (`dirgha work --provider gitlab`, D4).**
+  `createGitLabProvider` (`src/work/gitlab-provider.ts`) implements
+  `WorkItemProvider` over the GitLab REST API v4 (`/api/v4/projects/:id/issues`
+  and issue notes) with a personal, project or group token (`PRIVATE-TOKEN`;
+  `GITLAB_TOKEN` / `DIRGHA_GITLAB_TOKEN` / `GITLAB_PRIVATE_TOKEN`),
+  `--repo group/project` (or `GITLAB_PROJECT`) and `GITLAB_URL` /
+  `DIRGHA_GITLAB_URL` for self-managed instances. Issues map to work items
+  with id `gitlab:<project>#<iid>`; status maps to scoped labels
+  `status::<status>` plus the opened/closed state, and `create`, `update`,
+  `comment` and `close` require a token. `--provider gitlab`, `gitlab:` refs
+  and `work providers` are wired; `fetchImpl` is injectable so tests run
+  offline. Docs: `docs/work-items.md`; tests:
+  `src/work/__tests__/gitlab-provider.test.ts`,
+  `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
+- **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
+  The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
+  validation and wave planning, shared-host runtime, run-store status and
+  offline attempt-receipt verification through
+  `dag_ctl --state-dir <dir> --json swarm ...`, keeping the backend's error
+  codes and validation details (`validation_error`, `budget_exceeded`,
+  `export_verify_failed`) and failing closed on non-JSON output. State resolves
+  from `--state-dir`, `DIRGHA_DAG_STATE_DIR`, then `.dirgha/swarm`;
+  `DIRGHA_DAG_BIN` selects an installed `dag` executable instead of
+  `python3 -m dag_ctl`. Docs: `docs/SWARM.md`; tests:
+  `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
+  output and error paths, plus live Python validate/plan when pyyaml and
+  jsonschema are present).
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  switchover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
+- **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
+  Reads `dirgha.receipt/v1` receipts and computes per-service availability,
+  nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
+  configurable window, with published SLI definitions and targets (0.999
+  availability, 1000 ms p95, 30-day window). A `--status-out` file feeds
+  `scripts/status-page.mjs` so the dashboard reads measured data. Missing data
+  is `unknown`, never 1.0 or zero latency; malformed receipts are counted and
+  skipped. Tests: `scripts/__tests__/slo-from-receipts.test.mjs` (seeded
+  receipts, breach, no-data, malformed, CLI and status-page render), wired
+  into `npm run test:ops`.
+- **Signed-installer CI pipeline with certificate drop-in stubs
+  (`scripts/sign-installer.mjs`, `.github/workflows/signed-installer.yml`,
+  `docs/release/SIGNED-INSTALLERS.md`).** macOS codesign + notarytool +
+  stapler, Windows signtool Authenticode and Linux GPG detached-signature
+  plans behind `--mode signed|dry-run|unsigned`; missing certificates fail
+  closed with a named reason (`macos_signing_certificate_missing`,
+  `macos_notarization_credentials_missing`,
+  `windows_signing_certificate_missing`, `linux_gpg_key_missing`,
+  `artifact_missing`), an unsigned artefact can never be labelled signed, and
+  a dry-run with certificates present writes the command plan plus an
+  Ed25519-signed `dirgha.signing-receipt/v1` receipt (`artifact_signed: false`,
+  `receipt_signed: true`). Signed execution substitutes real credentials from
+  the environment while plans and receipts keep placeholders; the workflow
+  imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
+  `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
+  `npm run test:ops`).
+- **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
+  Each checkpointed GPU attempt writes a hash-chained receipt naming its
+  checkpoints and the pre-interrupt checkpoint it restored from; the verifier
+  fails closed on a tampered receipt, a broken checkpoint or receipt link, and
+  any step or loss discontinuity across a resume. Tests:
+  `src/fleet/__tests__/gpu-checkpoint.test.ts`.
+- **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
+  Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
+  `dag claim --box-labels` places a GPU node only on a box whose labels match
+  the GPU type, meet VRAM and capability requirements and fit the whole
+  `gpu_count` gang — any mismatch fails closed (`gpu_label_missing`,
+  `gpu_label_mismatch`, `vram_insufficient`, `capability_missing`,
+  `gpu_gang_unavailable`, `gpu_lease_busy`). A box holds one active GPU lease
+  at a time (`gpu_leases`), released or expired with the lease. The fleet DAG
+  plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
+  Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
+  `src/fleet/__tests__/dag-plane.test.ts`.
+- **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
+  Dry-run by default: prints the schema and row diff and the DDL that would
+  run; `--apply` migrates and verifies, exiting 1 when verification fails
+  (`--apply --dry-run` is a usage error); every completed migration (dry run
+  or apply) writes a signed `db.migration` receipt (`--receipt-out`, default
+  `.dirgha/receipts/`), and a failure before a plan is produced (unopenable
+  SQLite file, psql error) exits 1 without one. The launcher routes
+  `db migrate` to the TypeScript CLI while `db plan|check` stay native-host
+  verbs. Docs: `docs/DB-MIGRATION.md`, ADR 0007. Tests:
+  `src/cli/subcommands/__tests__/db-migrate.test.ts` and the launcher routing
+  test in `bin/dirgha.test.mjs`.
+- **psql target and signed receipt for store migrations (`src/db/postgres-psql.ts`, `src/db/receipt.ts`).**
+  `createPsqlTarget(url)` speaks to PostgreSQL through the `psql` CLI (no new
+  dependency): it inspects `information_schema` columns/counts and
+  `pg_constraint` foreign keys (composite keys in column order), and applies
+  the schema, affinity-aware inserts (quoted text, `bytea` hex, numeric) and
+  identity `setval` (empty tables restart at 1) in one
+  `--single-transaction` script with `SET CONSTRAINTS ALL DEFERRED`. The
+  `db.migration` receipt (`dirgha.db.migration/v1`) binds the source
+  fingerprint, the credential-free target label (`host:port/database`), the
+  dry-run flag, the diff summary and the verification verdict; a non-dry-run
+  receipt whose verification (tables, digests, foreign keys) did not pass
+  fails verification with `db_migration_unverified`. Registered in the
+  TypeScript and Rust receipt kind registries with a kind-binding conformance
+  vector. Tests: `src/db/__tests__/postgres-psql.test.ts`,
+  `src/db/__tests__/receipt.test.ts`.
+- **SQLite → PostgreSQL migration core (`src/db/migrate.ts`).**
+  Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
+  (new tables, missing or extra columns, row counts) and the exact DDL without
+  writing; applying runs the schema, row copies (with per-column affinities so
+  the target encodes values for a typed column) and identity sequences in one
+  transaction with foreign-key checks deferred to commit (`SET CONSTRAINTS ALL
+  DEFERRED`), so cyclic and self-referencing rows load after the deferrable
+  constraints exist; verification checks every table (column set, row count,
+  row-content digest) and every foreign key at the target, naming the table or
+  key that differs. Tests: `src/db/__tests__/migrate.test.ts` with the
+  in-memory target in `src/db/__tests__/support/memory-target.ts` (it validates
+  foreign keys at commit and rejects a dangling reference).
+- **SQLite → PostgreSQL migration planner (`src/db/sqlite-schema.ts`, `src/db/postgres-plan.ts`).**
+  Reads a SQLite store's tables, columns, primary keys (in key order),
+  foreign keys, indexes and row counts — skipping `sqlite_*` housekeeping and
+  FTS5 virtual/shadow tables — and keeps inline `UNIQUE` constraints as unique
+  indexes. Normalises cells per column affinity and digests rows
+  order-independently. Translates the schema to PostgreSQL DDL: affinity
+  mapping (`INTEGER`→`BIGINT`, `REAL`→`DOUBLE PRECISION`, `BLOB`→`BYTEA`,
+  `NUMERIC`→`NUMERIC`, text/other and an empty declared type→`TEXT`), a
+  single `INTEGER PRIMARY KEY` as `BIGINT GENERATED BY DEFAULT AS IDENTITY`,
+  indexes, and foreign keys as `ALTER TABLE ... ADD CONSTRAINT ... DEFERRABLE
+  INITIALLY IMMEDIATE` after every table exists so reference cycles and
+  self-references are valid. Tests: `src/db/__tests__/schema-plan.test.ts`.
+- **Two-arm eval harness for the CLI verbs (`bench/agent-evals/`).** A short
+  offline harness following the moskito methodology: `verbs` vs `baseline`
+  arms over three tasks (`call --fresh`, `review <patch>`, `db plan`), hidden
+  graders validated against known-good and known-bad answers before scoring,
+  and token accounting from each trial's `transcript.json`. Grader validation
+  runs with no agent and no network: `python3 bench/agent-evals/harness.py
+  --validate-graders`.
 
+- **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
+  the control-plane HTTP API using the `dirgha login` server/token (or
+  `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
+  database and `--copy` boots it on a SQLite snapshot (`VACUUM INTO`) of the
+  configured database so mutations are discarded; both need a repo checkout
+  for the control-plane server source. `review <patch>` runs `git apply --check`
+  (read-only), lists touched files by area and flags the gate each area needs
+  (migrations → `dirgha db plan`, contract → contract diff, safety → human
+  review). Both take `--json` and exit 0/1/2.
+
+- **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
+  Every routed request passes through `enforceDefaultDeny` before its handler.
+  Only routes declared `public` or HMAC `webhook` in the typed contract (plus
+  the self-authenticated `/scim/v2/` prefix) are reachable without a
+  credential; every other route, including any undeclared one, requires a
+  resolved session or API-token identity and answers `401 unauthenticated`.
+  Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
+  flows, billing and automation webhooks, public artifact view, pilot intake
+  and share links.
+- **Swarm increment 1 acceptance suite (`packages/orchestrator/tests/dag/test_swarm_acceptance.py`).**
+  Covers the six roadmap acceptance items end to end: a 20-node DAG completed on one host with
+  20 attempt receipts and a verified export bundle, two workers refused an overlapping lease
+  (`path_conflict`), an over-budget send rejected with no log row (`send_budget_exceeded`),
+  a kill -9 mid-run where the reaper reassigns a node to a surviving worker or orphans it at
+  `max_attempts`, a tampered export failing verification (`export_verify_failed`), and `plan`
+  refusing a budget overrun through the API and the CLI (`budget_exceeded`, exit code 1).
+
+- **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
+  `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
+  with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
+  slot, executes `write`/`exec`/`sleep` actions through the edit gate, sends notifies through the
+  message router, and completes nodes with attempt receipts carrying route and replica.
+- **Maintainer handbook: ADRs, runbooks, on-call and the gate/receipt map.**
+  `docs/MAINTAINER-HANDBOOK.md` maps the system, explains how the fail-closed
+  policy gate and signed offline-verifiable receipts fit together, indexes the
+  ADRs and links the runbooks: `docs/runbooks/cut-a-release.md`,
+  `docs/runbooks/rotate-a-key.md` and `docs/runbooks/on-call.md`. Three new
+  ADRs (`docs/adr/0004`–`0006`): fail-closed WASM policy gate, signed
+  offline-verifiable receipts, and local-first work items. A new maintainer
+  can cut a release and rotate a key from the handbook alone.
+
+- **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
+  `extractContract` merges the live router table with per-route declarations
+  (auth mode, request/response fields, error codes, effects); undeclared routes
+  default to `session-or-token`, never public. From the same contract,
+  `explainRoute` answers one route, `contractToOpenApi` emits OpenAPI 3.1 with
+  per-operation schemas and security, and `diffContracts` reports breaking and
+  compatible changes (`route_removed`, `auth_tightened`, `response_field_removed`,
+  `required_request_field_added`, ...). `contract-cli` exposes `routes`,
+  `explain`, `openapi` and `diff` as one JSON envelope with stable codes and
+  exit 0/1/2.
+
+
+- **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
+  `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
+  database, diffs the result against the live schema, and classifies pending
+  statements as `safe`, `caution`, `unknown` or `destructive`. The plan is
+  hashed (target, history, SQL, risks, diff) and `dirgha db plan --approve
+  <hash>` applies pending migrations in one transaction only on a matching
+  hash. `ensure_current` is the startup guard and refuses while a migration is
+  pending, a file was edited after apply, or the schema drifted; `dirgha db
+  check` exposes it with stable JSON codes.
+
+### Security
+
+- **Patched dependency floors for the open Dependabot alerts.** The pnpm
+  lockfile pinned `tar@7.5.24`, `protobufjs@6.11.6`, `sharp@0.32.6` and
+  `sharp@0.34.5`, and the npm lockfile pinned `tar@8.1.2` and
+  `minimatch@11.0.13`; every one of those versions falls inside an advisory
+  range. `package.json` keeps matching `overrides` for npm and
+  `pnpm-workspace.yaml` carries the same floors for pnpm: `tar >=8.2.2 <9`,
+  `protobufjs >=7.6.6 <8`, `sharp ^0.35.5`, and `minimatch@^11.0.0
+  >=11.0.25 <12` (the `minimatch@3` line pulled in by `glob@7` stays at
+  3.1.5, which no current advisory covers). The refreshed lockfiles resolve
+  tar 8.2.3, protobufjs 7.6.6, sharp 0.35.5 (npm) / 0.35.6 (pnpm) and
+  minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
+
+### Fixed
+- **REPL prompt after close no longer throws an unhandled rejection.**
+  `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
+  which skips `rl.prompt()` when the readline interface closed between the end
+  of a turn and the next prompt (the flaky error in the offline unit run).
+
+
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
+
+- **Headless and resume runs pass the error classifier into the agent
+  loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
+  `errorClassifier`, so after timeouts were reclassified as retryable
+  (SANC-640 D4) those two paths could not retry them. Both now wire
+  `createErrorClassifier()`, matching the interactive CLI and TUI.
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
   sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
   rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
@@ -82,6 +387,215 @@
   wires the minimum end to end (work item → run → PR via the GitHub forge →
   review → merge receipt → done). CLI: `dirgha work states | transition |
   review | history`; documented in `docs/DEVELOPER-WORKFLOW.md`.
+- **`dirgha fleet merge` goes through the merge car when DAG-scheduled.** With
+  `--dag-state-dir <dir> --root <id> --repo <r> --base <sha> --git-dir <dir>`
+  (and `--node <id>` or the target) the fleet merge acquires the rail owner and
+  builds a merge car for the node instead of applying the diff straight back.
+  The car refuses a node without an eligible exact-head review approval and
+  evidence (`approval_missing`), a wrong base or a stale rail epoch, and the
+  refusal is reported with its DAG code. Naming `--dag-state-dir` without
+  `--root` is refused rather than falling back to a direct apply; single-node
+  merges default to `--admission rehearsal`.
+
+- **Remote fleet dispatch: `dirgha fleet launch --host <instabox>`.** Subtasks
+  are spread round-robin across the named boxes and dispatched through the
+  existing host-dispatch contract (`InstaboxHostClient`): a box the policy does
+  not name is refused, a stopped box is terminal (`HOST-UNREACHABLE`) and never
+  relocated. Each remote worker is claimed under a DAG lease with its own
+  Ed25519 did:key; the dispatched command carries the lease id, fence token and
+  worker did and fails closed (`FLEET-LEASE-MISSING`) without them. Before the
+  dispatch, the box's free disk is measured over the transport (`df` on the
+  box's `/data`) and recorded as a `dag host preflight` against the 10 GiB
+  floor (`--free-bytes`, recording the box-side path with `device=remote`
+  instead of statting this host's filesystem), so a box below the floor is
+  refused at claim time. After the worker returns, the
+  coordinator seals the worker evidence and releases the lease under the same
+  fence token. A refused lease release fails the worker; a failed heartbeat
+  renewal aborts the running worker (the local agent loop and the remote
+  `instabox exec` child both carry an abort signal). `--host` (CLI or `FleetConfig.hosts`) is
+  refused without a DAG state dir, and the InstaBox
+  transport only grants boxes named explicitly by `--host` — programmatic
+  host-bound subtasks keep the `DIRGHA_FLEET_HOST_POLICY` environment client.
+  A stopped box is terminal (`lost`) and its lease is released to `failed`,
+  never re-queued; one stopped box does not abort the launch — it is skipped at
+  preflight, its DAG node moves to terminal `failed` (`dag node fail`) and its
+  worker goes `lost` without a claim. A remote host whose transport cannot
+  measure its disk is refused rather than admitted on the coordinator's stats,
+  and a failed `df` on a reachable box is a measurement error (`HOST-MEASURE-FAILED`),
+  not a lost host. The remote dispatch honours `--timeout-ms`.
+
+- **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
+  Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
+  launch import one DAG node per subtask after preflighting the box's disk
+  floor, claim a path lease per worker under its did:key before the agent
+  runs, renew the lease on a heartbeat while the worker runs (a failed
+  renewal fails the worker), seal a signed evidence bundle for the worker's
+  output, release the lease under the same fence token — to `review` when
+  complete, `failed` when the host was lost, `queued` on a transient failure —
+  and verify the receipt chain at the end (an empty chain does not count as
+  verified). A refused claim fails the worker closed instead of running
+  unleased. The result carries the DAG root, node map, evidence ids and
+  receipt verification. `dirgha fleet status --dag-state-dir <dir> [--root <id>]`
+  prints each fleet node's state and active lease and verifies the root's
+  receipt chain.
+
+- **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
+  front end to the `dag_ctl` control plane: it imports a node per subtask,
+  claims a path lease under a per-worker Ed25519 did:key, seals a signed
+  evidence bundle, releases leases, verifies receipt chains and reads DAG node
+  state. Calls run `dag_ctl --state-dir <dir> --json` and fail closed with the
+  DAG's own error code (`DagCommandError`).
+
+- **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
+  `packages/orchestrator` gains the worker-facing commands a fleet run needs to
+  be lease-driven and receipted: `dag lease renew` heartbeats an active lease
+  under its current fence token and `dag lease release` releases it to `review`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
+  recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
+  one root or all roots and fails closed on a broken chain; `dag evidence
+  seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
+  per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
+  digest and signature, and `dag evidence list` reads the envelopes for a root.
+  Stale fence tokens, expired leases and tampered evidence are refused.
+
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
+- **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
+  `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
+  document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
+  (role/route/model allowlist, scope globs, action shapes, acyclic node graph,
+  stop-rule ranges), fills the contract defaults, and returns the normalised
+  spec with a canonical `spec_sha256`. `plan_spec` computes longest-path waves,
+  per-route caps, concurrency, comms ceilings and the cost ceiling, and refuses
+  overruns with `budget_exceeded` per metric. `cmd_swarm.py` adds
+  `dag swarm validate SPEC` and `dag swarm plan SPEC` and discovers optional
+  `swarm_cmd_*.py` sibling subcommands. Example spec:
+  `fixtures/swarm-spec-v1.example.yaml`.
+- **Swarm pre-write edit gate and red/green check.**
+  `packages/orchestrator/src/dag_ctl/swarm_gate.py` adds `validate_edit`
+  (path normalisation, symlink-escape detection under a worktree root, scope
+  globs, deny-list, byte cap and secret scan, first failure wins),
+  `apply_edit` (atomic temp-file + `os.replace` write only on allow, raises
+  `edit_denied` on deny) and `red_green` (runs a command in the base and head
+  directories and passes only when base exits non-zero and head exits 0).
+  Every gate decision lands in `swarm_gate_decisions` and the receipt log;
+  every check lands in `swarm_checks` and the receipt log
+  (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
+  `dag swarm gate edit` and `dag swarm check red-green`).
+- **Swarm attempt receipts with offline-verifiable export bundles (swarm increment 1, item E).**
+  `packages/orchestrator/src/dag_ctl/swarm_receipts.py` adds `mint_attempt_receipt`
+  (writes a `dirgha.receipt/v1` receipt bound to a message log digest),
+  `export_bundle` (writes `receipts.jsonl`, `messages.jsonl` without raw bodies, and
+  `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
+  per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
+  `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
+
+- **GitHub sync for work items (SANC-681 D2/D3).** `dirgha work sync` adds
+  event-driven PR status automation (`--pr <n>`: draft -> `in_progress`, open
+  or approved -> `in_review`, changes requested -> `in_progress`, merged ->
+  base-branch rule with defaults `main -> done` and `staging -> in_review`
+  overridable with `--rule <base>:<status>` or
+  `.dirgha/work/sync-rules.json`, closed unmerged keeps status and records the
+  closure once unless `--rule closed:<status>`; `--rule` is PR-only),
+  records the PR review decision, checks summary and preview URL (first https
+  URL with preview/deploy context in the PR body, else in the newest
+  preview/deploy comment) on the item, stores `completedAt` from the PR's
+  `mergedAt`, and closes linked open PRs with `gh pr close` when the item is
+  canceled. `--issues` pulls GitHub issues into `.dirgha/work/items.json`
+  keyed by `externalId`/`source: github` with `externalUpdatedAt` idempotency,
+  and `--direction two-way` pushes local status, label and comment changes
+  back through `gh issue edit/comment/close` only with `--apply` (status
+  labels round-trip, and closed issues map to `done` unless canceled).
+  Dry-run by default, `--json` output, pure planners in
+  `src/work/github-sync.ts`.
+
+- **Swarm message log with atomic send budgets and bounded reads.** The
+  `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
+  append-only `swarm_messages` table with per-root send and read budgets in
+  `swarm_send_budgets`, so an over-budget send rolls back without writing a
+  message or receipt, and reads clamp to a bounded page size with an explicit
+  read budget. `swarm_messages.message_log_digest` defines the shared message
+  log digest used by the swarm export verifier.
+- **Swarm run store with path-leased claims, renewal and reaper (DAG control plane).**
+  `dag_ctl.swarm_store` adds `create_run`, `claim_node`, `renew_lease`, `release_lease`,
+  `complete_node`, `reap_expired`, `run_status` and `run_complete` over new SQLite tables
+  (`swarm_runs`, `swarm_nodes`, `swarm_leases`, `swarm_lease_paths`, `swarm_attempts`,
+  migration `0010_swarm_runs.sql`). Claims hand out only nodes whose dependencies are done,
+  reduce scope globs to literal path prefixes, refuse overlapping active leases, fence every
+  lease with a monotonic token, expire overdue leases into reassignment or orphaned nodes,
+  and mint an `swarm_attempt_completed` receipt on completion. CLI subcommands:
+  `dag swarm store init|claim|renew|reap|status`.
+- **Swarm per-route in-flight caps and stable replica assignment.**
+  `packages/orchestrator` gains `swarm_routes` (migration
+  `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
+  Each route registers its model, provider, cost ceiling, `max_in_flight` and
+  `replicas`; `acquire_slot` expires stale slots, refuses the next concurrent
+  slot with `route_cap_exceeded`, and assigns a replica with
+  `sha256("<route>:<attempt_id>") % replicas`; `release_slot` frees the slot
+  idempotently. `select_route` walks a role's route list in order, enforces the
+  role's model allowlist (`model_not_allowed`), and `route_status` reports
+  active and available slots per route.
+
+- **Workflow tools on `dirgha mcp serve` (closes C12).** The MCP stdio server
+  now exposes eight Linear-parity workflow tools alongside the built-in coding
+  tools: `dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+  `dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+  `dirgha_receipt_verify` and `dirgha_merge_check`. The work tools read and
+  write the local provider (`.dirgha/work/items.json`), `dirgha_work_decide`
+  records a signed decision receipt in the workspace evidence ledger with the
+  workspace audit key, `dirgha_receipt_verify` verifies receipt JSON/JSONL
+  files offline with the same verifiers as `dirgha receipt verify`, and
+  `dirgha_merge_check` evaluates the deterministic merge gate read-only (it
+  never merges and refuses `apply`). Every tool validates its arguments,
+  returns JSON text content and fails closed with `isError: true`.
+
+- **`dirgha work metrics` — Dirgha loop metrics from receipts.** Computes
+  issue-to-PR time, PR cycle time, receipt coverage, findings fixed, cost per
+  merged PR, weekly throughput and current WIP from local work items
+  (`.dirgha/work/items.json`), the activity log
+  (`.dirgha/work/activity.jsonl`) and signed `pr.review` /
+  `pr.merge.decision` / `pr.dossier` receipts read from the workspace evidence
+  ledger, `.dirgha/receipts/*.json` and repeatable `--receipts <file|dir>`
+  paths (files written by `pr review --receipt-out`, `merge check --out` and
+  `pr receipt create --out`). Receipts are deduplicated by `payload_sha256`.
+  Supports `--since <ISO date>` and `--json` (`{ window, totals, items }`),
+  prints a compact text table by default, and degrades to zeros on missing or
+  malformed files without throwing.
+
+- **Linear Agent OAuth (`actor=app`) and proactive session creation.**
+  `src/integrations/linear-oauth.ts` (re-exported from
+  `src/integrations/linear-agent.ts`) adds `buildLinearAuthorizeUrl`
+  (`https://linear.app/oauth/authorize`, `response_type=code`, `actor=app`,
+  default scopes `read,write,app:assignable,app:mentionable`),
+  `createLinearOAuthState` / timing-safe `verifyLinearOAuthState`,
+  `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
+  `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
+  missing `access_token` or invalid JSON) and `buildLinearAppManifest`
+  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
+  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  `Authorization: Bearer <token>` (API keys stay raw) and adds
+  `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
+  `createSessionOnComment` (`agentSessionCreateOnComment`) with the
+  `$input: AgentSessionCreateOnIssue!` /
+  `AgentSessionCreateOnComment!` wrapper (variables
+  `{ input: { issueId | commentId, externalUrls? } }`), id validation and
+  GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
+  [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
+  [--expected-state] [--json]` prints the authorize URL, scopes, state and
+  manifest (dry-run, no network) or verifies `--expected-state` against
+  `--state` and exchanges `--code`, printing redacted token metadata;
+  `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
+  `dirgha linear-agent session create (--issue <id> | --comment <id>)
+  [--apply] [--json]` prints the mutation and variables by default and calls
+  Linear only with `--apply`. New flags are registered in
+  `src/cli/flags.ts`; docs in `docs/linear-agent.md`. Tests:
+  `src/integrations/__tests__/linear-oauth.test.ts`,
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
 
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to

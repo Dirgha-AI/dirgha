@@ -19,6 +19,10 @@
  *                   [--message <text>] [--json]
  *   dirgha work start <id> [--base main] [--out <plan.json>] [--apply] [--json]
  *   dirgha work link <id> --pr <number> [--apply] [--json]
+ *   dirgha work sync [<id>] --pr <number> [--repo owner/name]
+ *                   [--rule <base>:<status>] [--apply] [--json]
+ *   dirgha work sync --issues [--direction one-way|two-way] [--repo owner/name]
+ *                   [--limit N] [--apply] [--json]
  *   dirgha work comment <id> --message <text> [--json]
  *   dirgha work close <id> [--message <text>] [--json]
  *   dirgha work relate <id> <blocks|blocked_by|related|duplicate> <other>
@@ -30,13 +34,14 @@
  *   dirgha work tui [filters]
  *   dirgha work search <query> [filters] [--json]
  *   dirgha work activity [<id>] [--limit N] [--json]
+ *   dirgha work metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]
  *   dirgha work next [filters] [--json]
  *   dirgha work agent [<id>] --command <cmd> [--base main] [--pr <n>]
  *                   [--apply] [--keep-open] [--no-branch] [--json]
  *   dirgha work providers [--json]
  *
- * `start`, `link` and `agent` are dry-run by default: they print what they
- * would do and touch nothing until `--apply` is passed.
+ * `start`, `link`, `agent` and `sync` are dry-run by default: they print what
+ * they would do and touch nothing until `--apply` is passed.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -60,15 +65,26 @@ import {
   branchNameForWorkItem,
   buildBoard,
   buildSubmitPlan,
+  collectWorkMetrics,
   createWorkItemProvider,
   defaultOrderForSort,
+  loadSyncRules,
+  normalizeGitHubPr,
   parseIntegerFlag,
   parseListFlag,
+  parseRuleFlag,
   pickNextWorkItem,
+  planCancelLinkedPrs,
+  planPrReviewState,
+  planPrStatusSync,
   projectProgress,
   providerForRef,
   listWorkDecisions,
   recordWorkDecision,
+  buildDecisionDocContainer,
+  createLinearDocumentClient,
+  syncDecisionDoc,
+  type DecisionDocSyncResult,
   verifyWorkDecisions,
   workDecisionSummary,
   WORKFLOW_ACTOR_KINDS,
@@ -83,8 +99,10 @@ import {
   verifyWorkTransitionReceipt,
   queryWorkItems,
   renderBoard,
+  renderWorkMetrics,
   runWorkItemAgentSession,
   runWorkTui,
+  syncGithubIssues,
   workItemFileStem,
   workItemToMarkdown,
   type WorkAgentCommandRunner,
@@ -114,11 +132,12 @@ const HELP = `Usage: dirgha work <command> [options]
 Native, local-first work items for the issue -> PR loop. The local provider
 stores everything under .dirgha/work/ (items, cycles, projects, views,
 activity) with no external service. Optional providers: linear (GraphQL;
-LINEAR_API_KEY), github (gh CLI; --repo owner/name).
+LINEAR_API_KEY), github (gh CLI; --repo owner/name), gitlab (REST API v4;
+--repo group/project, GITLAB_TOKEN, GITLAB_URL).
 
 Commands:
   list [filters] [--sort <field>] [--order asc|desc] [--limit N] [--view <name>]
-       [--provider local|linear|github] [--repo owner/name] [--json]
+       [--provider local|linear|github|gitlab] [--repo owner/name] [--json]
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
                --parent <id>
@@ -139,6 +158,22 @@ Commands:
   link <id> --pr <number> [--provider ...] [--repo ...] [--apply] [--json]
       Comment the PR link on the work item and move it to in_review.
       Dry-run by default; --apply writes to the provider.
+  sync [<id>] --pr <number> [--repo owner/name] [--rule <base>:<status>]
+       [--apply] [--json]
+      Sync a work item from its GitHub PR: draft -> in_progress, open/approved
+      -> in_review, merged -> the base-branch rule (default main -> done,
+      staging -> in_review; override with --rule or
+      .dirgha/work/sync-rules.json), closed unmerged -> keep status and record
+      the closure once unless --rule closed:<status>. Records the review
+      decision, checks summary and preview URL, and plans closing linked open
+      PRs when the item is canceled. --rule is PR-only. Dry-run by default;
+      --apply writes.
+  sync --issues [--direction one-way|two-way] [--repo owner/name] [--limit N]
+       [--apply] [--json]
+      Pull GitHub issues (gh issue list) into .dirgha/work/items.json keyed by
+      externalId/source github; two-way also pushes local status, label and
+      comment changes back with gh issue edit/comment/close. --rule is not
+      accepted here. Dry-run by default; --apply writes.
   submit <id> [--branch <name>] [--base <branch>] [--head-sha <sha>]
          [--pr <number>] [--pr-url <url>] [--session <id>]
          [--provider ...] [--repo ...] [--apply] [--json]
@@ -163,6 +198,14 @@ Commands:
       provider-prefixed (local:local-1) id. --verify checks every receipt
       against --public-key (or the workspace audit key) and exits 1 on any
       failure.
+  decisions --sync-doc [--doc-title <title>] [--doc-id <id>]
+            [--project <id> | --team <id> | --issue <id>] [--verify]
+            [--apply] [--json]
+      Publish the signed decision log as a Linear document. Dry-run by
+      default: prints the planned action and never calls Linear; --apply
+      creates the document (needs one container: --project, --team or
+      --issue) or updates the existing document with the same title when its
+      content differs. With --verify, an invalid receipt blocks the sync.
   close <id> [--message <text>] [--provider ...] [--json]
   relate <id> <blocks|blocked_by|related|duplicate> <other> [--remove] [--json]
   cycle create [--name <name>] [--start <iso>] [--end <iso>] [--json]
@@ -179,6 +222,12 @@ Commands:
       c comment, / search, ? help, q quit.
   search <query> [filters] [--json]
   activity [<id>] [--limit N] [--json]
+  metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]
+      Loop metrics from local work items, activity and signed receipts
+      (workspace evidence ledger, .dirgha/receipts/*.json and any --receipts
+      files or directories): issue-to-PR time, PR cycle time, receipt
+      coverage, findings fixed, cost per merged PR, weekly throughput and
+      current WIP.
   next [filters] [--json]
       Pick the next ready item (urgent first, then most recently updated).
   agent [<id>] --command <cmd> [--base main] [--pr <n>] [--apply]
@@ -208,23 +257,28 @@ Commands:
       and merge decision, with optional offline receipt verification.
 
 Options:
-  --provider <source>   local | linear | github (default: inferred from the id
-                        prefix, else local)
-  --repo <owner/name>   GitHub repository (github provider)
+  --provider <source>   local | linear | github | gitlab (default: inferred
+                        from the id prefix, else local)
+  --repo <owner/name>   GitHub repository (github provider) or group/project
+                        (gitlab provider)
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
+  --since <iso>         Reporting window start for work metrics (ISO date).
+  --receipts <path>     Signed receipt JSON file or directory for work metrics
+                        (repeatable; .dirgha/receipts and the workspace
+                        evidence ledger are read automatically).
   --json                Machine-readable output.
   --help, -h            Show this help.
 `;
 
-const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github'];
+const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github', 'gitlab'];
 const RELATION_TYPES: readonly WorkRelationType[] = ['blocks', 'blocked_by', 'related', 'duplicate'];
 
 function asSource(value: string | boolean | undefined): WorkItemSource | undefined {
   if (typeof value !== 'string') return undefined;
   if (!SOURCES.includes(value as WorkItemSource)) {
-    throw new Error(`Unknown provider '${value}'. Use local, linear or github.`);
+    throw new Error(`Unknown provider '${value}'. Use local, linear, github or gitlab.`);
   }
   return value as WorkItemSource;
 }
@@ -264,6 +318,28 @@ function asProjectStatus(value: string | boolean | undefined): WorkProject['stat
     throw new Error(`Unknown project status '${value}'. Use ${PROJECT_STATUSES.join(', ')}.`);
   }
   return value as WorkProject['status'];
+}
+
+/** Collect every value for a repeatable value flag (`--name v`, `--name=v`). */
+function repeatedFlagValues(argv: readonly string[], name: string): string[] {
+  const values: string[] = [];
+  const exact = `--${name}`;
+  const prefix = `--${name}=`;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--') break;
+    if (arg === exact) {
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        values.push(next);
+        index += 1;
+      }
+    } else if (arg.startsWith(prefix)) {
+      const value = arg.slice(prefix.length);
+      if (value.trim() !== '') values.push(value);
+    }
+  }
+  return values;
 }
 
 function buildFilter(flags: Record<string, string | boolean>): WorkItemFilter {
@@ -330,6 +406,8 @@ export interface WorkCliDeps {
   runCommand?: WorkAgentCommandRunner;
   /** Injectable provider factory for tests. */
   createProvider?: typeof createWorkItemProvider;
+  /** Injectable clock for deterministic `work metrics` windows in tests. */
+  now?: () => Date;
 }
 
 export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
@@ -596,7 +674,12 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       ...(existingPr ? { existingPr } : {}),
       ...(typeof flags.session === 'string' ? { sessionId: flags.session } : {}),
       provider: provider.source,
-      hasToken: provider.source === 'linear' ? Boolean(process.env.LINEAR_API_KEY) : true,
+      hasToken:
+        provider.source === 'linear'
+          ? Boolean(process.env.LINEAR_API_KEY)
+          : provider.source === 'gitlab'
+            ? Boolean(process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN)
+            : true,
     });
     const apply = flags.apply === true;
     if (!apply) {
@@ -632,6 +715,246 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (flags.json) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else stdout.write(`Submitted ${item.id}: ${plan.statusSync.apply ? `status -> ${plan.statusSync.next}` : plan.statusSync.reason}\n`);
     return 0;
+  }
+
+  const PR_VIEW_FIELDS =
+    'number,url,state,isDraft,reviewDecision,baseRefName,headSha,mergedAt,headRefName,title,body,comments,statusCheckRollup';
+  const PR_LIST_FIELDS = 'number,title,body,headRefName,state,url';
+
+  function parseGhJson<T>(stdout: string, what: string): T {
+    try {
+      return JSON.parse(stdout) as T;
+    } catch {
+      throw new Error(`${what} returned non-JSON: ${stdout.slice(0, 200)}`);
+    }
+  }
+
+  async function ghCall(args: string[], cwd: string): Promise<string> {
+    const result = await runner('gh', args, { cwd });
+    if (result.exitCode !== 0) {
+      const detail = (result.stderr || result.stdout).trim();
+      throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${result.exitCode})${detail ? `: ${detail}` : ''}`);
+    }
+    return result.stdout;
+  }
+
+  async function runSyncIssues(
+    flags: Record<string, string | boolean>,
+    cwd: string,
+    apply: boolean,
+    now: string,
+  ): Promise<number> {
+    const directionRaw = typeof flags.direction === 'string' ? flags.direction : 'one-way';
+    if (directionRaw !== 'one-way' && directionRaw !== 'two-way') {
+      throw new Error(`Unknown sync direction '${directionRaw}'. Use one-way or two-way.`);
+    }
+    const repo =
+      typeof flags.repo === 'string'
+        ? flags.repo.trim()
+        : (process.env.DIRGHA_WORK_REPO ?? process.env.GITHUB_REPO ?? '').trim();
+    if (!repo) throw new Error('work sync --issues requires --repo owner/name (or DIRGHA_WORK_REPO).');
+    const limit = parseIntegerFlag('limit', flags.limit);
+    if (limit !== undefined && limit < 1) throw new Error('--limit must be a positive integer.');
+    const result = await syncGithubIssues({
+      cwd,
+      repo,
+      direction: directionRaw,
+      apply,
+      runner,
+      now,
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    if (flags.json) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            schema: result.schema,
+            dry_run: result.dryRun,
+            repo: result.repo,
+            direction: result.direction,
+            plan: result.plan,
+            applied: result.applied,
+            commands: result.commands,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } else {
+      const { plan } = result;
+      stdout.write(
+        `${apply ? 'Synced' : 'Would sync'} GitHub issues for ${result.repo} (${result.direction}): ${plan.create.length} create, ${plan.update.length} update, ${plan.push.length} push, ${plan.skipped.length} skipped\n`,
+      );
+      for (const entry of plan.create) stdout.write(`  + ${entry.item.id} [${entry.item.status}] ${entry.item.title}\n`);
+      for (const entry of plan.update) stdout.write(`  ~ ${entry.itemId}: ${entry.changes.join(', ')}\n`);
+      for (const entry of plan.push) {
+        stdout.write(`  ^ ${entry.itemId}: ${entry.changes.join('; ')}\n`);
+        for (const args of entry.commands) stdout.write(`      gh ${args.join(' ')}\n`);
+      }
+      for (const entry of plan.skipped) {
+        stdout.write(`  = ${entry.itemId ?? `#${entry.issueNumber ?? '?'}`}: ${entry.reason}\n`);
+      }
+      if (!apply) stdout.write('Dry run; pass --apply to update local items and run gh write commands.\n');
+    }
+    return 0;
+  }
+
+  async function resolveSyncPrItem(
+    ref: string | undefined,
+    prNumber: number,
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<{ provider: WorkItemProvider; id: string }> {
+    if (ref) return providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const provider = makeProvider({ source: 'local', ...providerOptions(flags, cwd) });
+    const items = await provider.list();
+    const matches = items.filter(
+      (item) => (item.linkedPrs ?? []).includes(prNumber) || (item.url ?? '').includes(`/pull/${prNumber}`),
+    );
+    if (matches.length === 1) return { provider, id: matches[0]!.id };
+    if (matches.length === 0) {
+      throw new Error(
+        `work sync --pr ${prNumber} requires a work item id (or link it with work link <id> --pr ${prNumber}).`,
+      );
+    }
+    throw new Error(
+      `work sync --pr ${prNumber} matches multiple work items (${matches.map((item) => item.id).join(', ')}); pass the item id.`,
+    );
+  }
+
+  async function runSyncPr(
+    ref: string | undefined,
+    prNumber: number,
+    flags: Record<string, string | boolean>,
+    cwd: string,
+    apply: boolean,
+    now: string,
+  ): Promise<number> {
+    const { provider, id } = await resolveSyncPrItem(ref, prNumber, flags, cwd);
+    const item = await provider.get(id);
+    const repo = typeof flags.repo === 'string' ? flags.repo.trim() : item.repo ?? '';
+    if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+      throw new Error('work sync --pr requires --repo owner/name (or an item with repo).');
+    }
+    const rawPr = parseGhJson<Record<string, unknown>>(
+      await ghCall(['pr', 'view', String(prNumber), '--repo', repo, '--json', PR_VIEW_FIELDS], cwd),
+      'gh pr view',
+    );
+    const pr = normalizeGitHubPr(rawPr);
+    const rules = await loadSyncRules({ cwd, rules: typeof flags.rule === 'string' ? [flags.rule] : [] });
+    const statusPlan = planPrStatusSync({ item, pr, rules, now });
+    const reviewPlan = planPrReviewState({ item, pr, now });
+    let cancelPlan: ReturnType<typeof planCancelLinkedPrs> | undefined;
+    if (item.status === 'canceled' || statusPlan.nextStatus === 'canceled') {
+      const rawOpen = parseGhJson<Array<Record<string, unknown>>>(
+        await ghCall(
+          ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', PR_LIST_FIELDS],
+          cwd,
+        ),
+        'gh pr list',
+      );
+      cancelPlan = planCancelLinkedPrs({
+        item: { ...item, status: 'canceled' },
+        prs: rawOpen.map((entry) => normalizeGitHubPr(entry)),
+        repo,
+        now,
+      });
+    }
+    const linkedPrs = [...new Set([...(item.linkedPrs ?? []), pr.number])].sort((a, b) => a - b);
+    const linkedPrsChanged = JSON.stringify(linkedPrs) !== JSON.stringify(item.linkedPrs ?? []);
+    const previewChanged = Boolean(reviewPlan.previewUrl && reviewPlan.previewUrl !== item.previewUrl);
+    const commands: string[][] = [];
+    if (apply) {
+      const update: WorkItemUpdateInput = {};
+      if (statusPlan.changed) {
+        update.status = statusPlan.nextStatus;
+        if (statusPlan.nextStatus === 'done' && statusPlan.completedAt) {
+          update.completedAt = statusPlan.completedAt;
+        }
+      }
+      if (linkedPrsChanged) update.linkedPrs = linkedPrs;
+      if (previewChanged && reviewPlan.previewUrl) update.previewUrl = reviewPlan.previewUrl;
+      if (Object.keys(update).length > 0) await provider.update(id, update);
+      if (statusPlan.comment) await provider.comment(id, statusPlan.activity.body);
+      if (reviewPlan.changed) await provider.comment(id, reviewPlan.comment);
+      for (const args of cancelPlan?.commands ?? []) {
+        await ghCall(args, cwd);
+        commands.push(args);
+      }
+    } else if (cancelPlan) {
+      commands.push(...cancelPlan.commands);
+    }
+    const result = {
+      dry_run: !apply,
+      mode: 'pr',
+      repo,
+      work_item: item.id,
+      pr: {
+        number: pr.number,
+        url: pr.url,
+        state: pr.state,
+        is_draft: pr.isDraft,
+        review_decision: pr.reviewDecision ?? null,
+        base_ref: pr.baseRefName,
+        head_sha: pr.headSha,
+      },
+      status: statusPlan,
+      review: reviewPlan,
+      cancel_linked_prs: cancelPlan ?? null,
+      linked_prs: linkedPrs,
+      commands,
+      ...(apply
+        ? {
+            applied: {
+              status_changed: statusPlan.changed,
+              commented: statusPlan.comment || reviewPlan.changed,
+              preview_url: previewChanged ? reviewPlan.previewUrl ?? null : null,
+              closed_prs: cancelPlan?.prs.length ?? 0,
+            },
+          }
+        : {}),
+    };
+    if (flags.json) {
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      const transition = statusPlan.changed ? ` (${item.status} -> ${statusPlan.nextStatus})` : '';
+      stdout.write(
+        `${apply ? 'Synced' : 'Would sync'} PR #${pr.number} on ${item.id}: ${statusPlan.reason}${transition}\n`,
+      );
+      stdout.write(
+        `Review: ${reviewPlan.reviewDecision}; checks: ${reviewPlan.checks.summary}${reviewPlan.previewUrl ? `; preview: ${reviewPlan.previewUrl}` : ''}\n`,
+      );
+      if (cancelPlan && cancelPlan.prs.length > 0) {
+        stdout.write(
+          `${apply ? 'Closed' : 'Would close'} linked PRs: ${cancelPlan.prs.map((entry) => `#${entry.number}`).join(', ')}\n`,
+        );
+      }
+      if (!apply) stdout.write('Dry run; pass --apply to update the work item and run gh commands.\n');
+    }
+    return 0;
+  }
+
+  async function runSync(
+    positionals: string[],
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<number> {
+    const prFlag = typeof flags.pr === 'string' ? flags.pr : undefined;
+    if (prFlag !== undefined && !/^\d+$/.test(prFlag)) throw new Error('work sync --pr must be a PR number.');
+    if (typeof flags.rule === 'string') parseRuleFlag(flags.rule);
+    const prNumber = prFlag !== undefined ? Number.parseInt(prFlag, 10) : undefined;
+    const issues = flags.issues === true;
+    if (prNumber === undefined && !issues) throw new Error('work sync requires --pr <number> or --issues.');
+    if (prNumber !== undefined && issues) {
+      throw new Error('work sync accepts either --pr <number> or --issues, not both.');
+    }
+    if (issues && typeof flags.rule === 'string') {
+      throw new Error('work sync --rule is only supported with --pr <number>.');
+    }
+    const apply = flags.apply === true;
+    const now = new Date().toISOString();
+    if (issues) return runSyncIssues(flags, cwd, apply, now);
+    return runSyncPr(positionals[0], prNumber!, flags, cwd, apply, now);
   }
 
   async function runComment(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -950,6 +1273,34 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
+  async function runMetrics(
+    flags: Record<string, string | boolean>,
+    cwd: string,
+    argv: readonly string[],
+  ): Promise<number> {
+    const sinceRaw = flags.since;
+    if (sinceRaw === true) throw new Error('work metrics --since requires an ISO date.');
+    if (sinceRaw !== undefined && typeof sinceRaw !== 'string') {
+      throw new Error('work metrics --since requires an ISO date.');
+    }
+    if (sinceRaw !== undefined && sinceRaw.trim() !== '' && Number.isNaN(Date.parse(sinceRaw))) {
+      throw new Error(`--since must be an ISO date (got '${sinceRaw}').`);
+    }
+    const receiptPaths = repeatedFlagValues(argv, 'receipts');
+    if (flags.receipts === true && receiptPaths.length === 0) {
+      throw new Error('work metrics --receipts requires a file or directory path.');
+    }
+    const report = await collectWorkMetrics({
+      cwd,
+      ...(sinceRaw && sinceRaw.trim() !== '' ? { since: sinceRaw } : {}),
+      ...(receiptPaths.length > 0 ? { receiptPaths } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    else stdout.write(renderWorkMetrics(report));
+    return 0;
+  }
+
   async function runNext(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const source = asSource(flags.provider) ?? 'local';
     const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
@@ -1085,8 +1436,47 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           : getOrCreateAuditKeyPair(cwd).publicKey;
       verification = verifyWorkDecisions(receipts, publicKey);
     }
+    let docSync: DecisionDocSyncResult | undefined;
+    let docRefusal: string | undefined;
+    if (flags['sync-doc'] === true) {
+      if (verification && !verification.ok) {
+        docRefusal = `refusing to sync an unverified decision log: ${verification.failures.length} of ${summaries.length} receipt(s) invalid`;
+      } else {
+        const apply = flags.apply === true;
+        const container = buildDecisionDocContainer({
+          ...(typeof flags.project === 'string' ? { projectId: flags.project } : {}),
+          ...(typeof flags.team === 'string' ? { teamId: flags.team } : {}),
+          ...(typeof flags.issue === 'string' ? { issueId: flags.issue } : {}),
+        });
+        const client = apply
+          ? createLinearDocumentClient({
+              apiKey: process.env.DIRGHA_LINEAR_API_KEY || process.env.LINEAR_API_KEY,
+              accessToken: process.env.DIRGHA_LINEAR_ACCESS_TOKEN,
+            })
+          : undefined;
+        docSync = await syncDecisionDoc({
+          summaries,
+          ...(client ? { client } : {}),
+          ...(typeof flags['doc-title'] === 'string' ? { title: flags['doc-title'] } : {}),
+          ...(typeof flags['doc-id'] === 'string' ? { documentId: flags['doc-id'] } : {}),
+          ...(container ? { container } : {}),
+          apply,
+        });
+      }
+    }
     if (flags.json) {
-      stdout.write(`${JSON.stringify({ decisions: summaries, ...(verification ? { verification } : {}) }, null, 2)}\n`);
+      stdout.write(
+        `${JSON.stringify(
+          {
+            decisions: summaries,
+            ...(verification ? { verification } : {}),
+            ...(docSync ? { docSync } : {}),
+            ...(docRefusal ? { docSyncError: docRefusal } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
     } else {
       if (summaries.length === 0) stdout.write('No work decisions recorded.\n');
       for (const summary of summaries) {
@@ -1101,8 +1491,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             : `Verification failed: ${verification.failures.length} of ${summaries.length} receipt(s) invalid.\n`,
         );
       }
+      if (docRefusal) stderr.write(`${docRefusal}\n`);
+      if (docSync) {
+        const target = docSync.document_id ? ` (${docSync.document_id})` : '';
+        stdout.write(`Decision document: ${docSync.action} '${docSync.title}'${target} — ${docSync.reason}\n`);
+        if (docSync.dry_run) stdout.write('Dry run: nothing sent to Linear; pass --apply to sync.\n');
+        else if (docSync.applied) stdout.write(`Synced Linear document '${docSync.title}' (${docSync.action}).\n`);
+      }
     }
-    return verification && !verification.ok ? 1 : 0;
+    return (verification && !verification.ok) || docRefusal ? 1 : 0;
   }
 
   function runProviders(flags: Record<string, string | boolean>): number {
@@ -1123,6 +1520,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           'board',
           'tui',
           'agent',
+          'metrics',
         ],
       },
       {
@@ -1134,6 +1532,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         source: 'github',
         configured: Boolean(process.env.DIRGHA_WORK_REPO ?? process.env.GITHUB_REPO),
         detail: '--repo owner/name or DIRGHA_WORK_REPO',
+      },
+      {
+        source: 'gitlab',
+        configured: Boolean(
+          process.env.GITLAB_PROJECT &&
+            (process.env.GITLAB_TOKEN || process.env.DIRGHA_GITLAB_TOKEN || process.env.GITLAB_PRIVATE_TOKEN),
+        ),
+        detail: '--repo group/project (or GITLAB_PROJECT) and GITLAB_TOKEN (or DIRGHA_GITLAB_TOKEN)',
       },
     ];
     if (flags.json) stdout.write(`${JSON.stringify({ providers }, null, 2)}\n`);
@@ -1407,6 +1813,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runLink(positionals.slice(1), flags, cwd);
           case 'submit':
             return await runSubmit(positionals.slice(1), flags, cwd);
+          case 'sync':
+            return await runSync(positionals.slice(1), flags, cwd);
           case 'comment':
             return await runComment(positionals.slice(1), flags, cwd);
           case 'decide':
@@ -1431,6 +1839,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runSearch(positionals.slice(1), flags, cwd);
           case 'activity':
             return await runActivity(positionals.slice(1), flags, cwd);
+          case 'metrics':
+            return await runMetrics(flags, cwd, argv);
           case 'next':
             return await runNext(flags, cwd);
           case 'agent':

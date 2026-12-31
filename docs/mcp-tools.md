@@ -47,3 +47,27 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
   | dirgha-native-host --mcp
 ```
+
+## Workflow tools on `dirgha mcp serve`
+
+`dirgha mcp serve` (`src/cli/subcommands/mcp.ts`) serves the built-in coding tools plus eight Linear-parity workflow tools from `src/mcp/workflow-tools.ts`. They operate on the local work provider in the server's working directory (`.dirgha/work/items.json`), the workspace audit key and evidence ledger, and the deterministic merge gate. Every tool validates its arguments, returns JSON text content, and fails closed with `isError: true` instead of throwing.
+
+| Tool | Description | Inputs |
+|---|---|---|
+| `dirgha_work_list` | List local work items from `.dirgha/work/items.json`, with optional status, label, assignee, project and limit filters. | `status`, `label`, `assignee`, `project`, `limit` |
+| `dirgha_work_show` | Show one local work item by id, including comments and relations. | `id`* |
+| `dirgha_work_new` | Create a local work item. | `title`*, `description`, `priority`, `labels` |
+| `dirgha_work_update` | Update status, priority, assignee or labels and optionally append a comment. | `id`*, `status`, `priority`, `assignee`, `labels`, `comment` |
+| `dirgha_work_comment` | Append a comment to a local work item. | `id`*, `comment`* |
+| `dirgha_work_decide` | Record a signed work decision receipt (`dirgha.decision-receipt/1`) in the workspace evidence ledger with the workspace audit key. | `item`*, `decision`*, `reason_code`*, `rationale` |
+| `dirgha_receipt_verify` | Verify a receipt JSON/JSONL file offline with the same verifiers as `dirgha receipt verify`; defaults to the workspace audit public key when present. | `path`*, `public_key` |
+| `dirgha_merge_check` | Evaluate the deterministic merge gate read-only; never merges and refuses `apply`. | `pr`*, `repo`, `reviewer`, `model`, `risk`, `policy`, `review`, `diff` |
+
+`*` marks required inputs. `dirgha_merge_check` is dry-run only: it reports `dry_run: true`, `merged: false` and the gate verdict, and passing `apply: true` is refused before any `gh` call.
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"me","version":"1"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | dirgha mcp serve
+```

@@ -122,6 +122,8 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
   entry("receipt", async () => (await import("./receipt.js")).receiptSubcommand),
   entry("receipts", async () => (await import("./receipts.js")).receiptsSubcommand),
+  entry("call", async () => (await import("./call.js")).callSubcommand),
+  entry("review", async () => (await import("./review.js")).reviewSubcommand),
   entry("jobs", async () => (await import("./jobs.js")).jobsSubcommand),
   entry("wallet", async () => (await import("./wallet.js")).walletSubcommand),
   entry("market", async () => (await import("./market.js")).marketSubcommand),
@@ -140,6 +142,8 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
   entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
+  entry("db", async () => (await import("./db.js")).dbSubcommand),
+  entry("swarm", async () => (await import("./swarm.js")).swarmSubcommand),
   entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
   entry("loop", async () => (await import("./loop.js")).loopSubcommand),
   entry("automations", async () => (await import("./automations.js")).automationsSubcommand),
@@ -149,6 +153,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
+  entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */
