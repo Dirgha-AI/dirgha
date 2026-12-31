@@ -42,6 +42,20 @@ where it was for tests and dry runs.
 dirgha kiln recipe validate <recipe.json> [--json]
 dirgha kiln licence check --licences <file> --recipe <recipe.json> [--json]
 dirgha kiln offer init --recipe <recipe.json> --out <dir> [--provider-id <id>] [--price <usd>] [--json]
+dirgha kiln data add <train.jsonl> --name <name> --licence <spdx> --source <uri>
+               [--store <dir>] [--json]
+dirgha kiln data seal <name> --eval <eval.jsonl> [--store <dir>] [--json]
+dirgha kiln eval run --manifest <manifest.json>|--dataset <name> [--store <dir>]
+               --baseline-predictions <jsonl> --candidate-predictions <jsonl>
+               [--gate-file <json>] [--model <id>] [--out <report.json>] [--json]
+dirgha kiln policy map --manifest <manifest.json> --run-receipt <file>
+               --run-public-key <file> --eval-report <file>
+               --map <label=effect,...> --signing-key <key>
+               --out <policy.json> [--json]
+dirgha kiln policy verify <policy.json> --public-key <file> [--json]
+dirgha kiln serve --policy <policy.json> --public-key <file> --signing-key <key>
+               --predictor <executable> [--host <addr>] [--port <n>]
+               [--receipts <jsonl>] [--deploy-receipt <json>] [--json]
 dirgha kiln run --recipe <file> --offer <file> --partner-id <id>
                 --partner-public-key <file> --harness-run <file>
                 --price-ceiling <usd> --signing-key <file>
@@ -122,3 +136,53 @@ the synthetic trainer: it exercises the wiring, not training.
    carry `kiln-trl-<version>` and provider `kiln`.
 7. Signed receipt: Ed25519 signature over the RFC 8785 canonical body,
    verifiable offline (`kiln receipt verify` / `verifyTinkerReceipt`).
+
+
+## The loop slice — data → gates → QLoRA → eval → policy → receipted endpoint
+
+The verbs above close the governed loop on one box with no paid spend:
+
+- **`data add`** (`src/tinker/dataset.ts`) copies a private JSONL file into
+  `<store>/datasets/<name>/train.jsonl`, pins its SHA-256, checks the dataset
+  licence with the same allowlist as the licence gate (`LicenseRef-…` is
+  permitted), scans every row for secrets (private-key blocks, cloud keys,
+  GitHub/Slack tokens, `sk-…` API keys) and PII (email, SSN), and reports
+  exact duplicates. A secret refuses the ingest; an unpermitted licence
+  refuses with a named reason.
+- **`data seal`** pins `<eval.jsonl>` to the dataset as `eval.jsonl`. It
+  re-checks the licence and the train digest, then runs the **leakage gate**:
+  any eval row that appears in train — exact or after case/whitespace
+  normalisation, or sharing an id — refuses with `leakage:eval_in_train`.
+  The sealed split digest is written to the manifest and is what the eval
+  report and policy bind.
+- **`eval run`** (`src/tinker/eval-run.ts`) scores baseline and candidate
+  predictions (`{id,label}` JSONL) on the sealed split — a missing prediction
+  is a failure — and runs the paired exact McNemar gate
+  (`src/eval/gate.ts`, default policy: ≥4 paired items, no regressions,
+  significance at α=0.05). The report `dirgha.kiln-eval.v1` carries the
+  digest-bound evaluation; a failing gate never promotes.
+- **`policy map`** (`src/tinker/serve-policy.ts`) refuses unless the eval
+  gate passed, the run receipt verifies against the run public key, and the
+  receipt's `datasetDigest` matches the sealed dataset. It then signs a
+  `dirgha.kiln-serve-policy.v1` document binding the run receipt, eval
+  verdict, sealed dataset and a `label → allow|deny|ask` map. Unmapped
+  labels always resolve to `deny`. `policy verify` checks the signature and
+  shape; `serve` refuses to start on a policy that does not verify.
+- **`serve`** (`src/tinker/serve.ts`) binds a loopback HTTP endpoint
+  (`POST /decide` with `{ "input": "…" }`, `GET /health`). The operator
+  predictor is an executable spawned argv-only (never through a shell); it
+  reads `{ "input" }` on stdin and prints `{ "label" }` on stdout. Every decision is mapped through the policy and appended to a
+  JSONL log as a signed `dirgha.kiln-decision-receipt.v1` in a hash chain
+  (input digest only, never the text). Startup writes a signed
+  `dirgha.kiln-deploy-receipt.v1` binding the policy digest, artifact digest
+  and endpoint. Predictor errors and invalid requests resolve to `deny`.
+  `dirgha kiln receipt verify <file> --public-key <file>` verifies both new
+  receipt schemas offline.
+
+```
+<store>/datasets/<name>/manifest.json · train.jsonl · eval.jsonl
+```
+
+`scripts/kiln/loop-smoke.sh` walks the whole slice on a box with no GPU and
+no network (fake training provider, deterministic predictions) and ends with
+the policy verified and the serving refusal path exercised.
