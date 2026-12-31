@@ -59,6 +59,7 @@ export const RUN_USAGE = [
   "  --continue                               Continue the most recently saved session",
   "  --session <id>                           Continue a saved session by id",
   "  --fork                                   Continue in a new session seeded from that history",
+  "  --title <text>                           Name the saved session for later resume",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -193,6 +194,13 @@ export const runSubcommand: Subcommand = {
       continuedSessionId = resolved.sessionId;
       history = resolved.history;
     }
+    if (flags.title === true) {
+      stderr.write("dirgha run: --title requires a text value\n");
+      return RUN_EXIT_USAGE;
+    }
+    const title = typeof flags.title === "string" && flags.title.trim().length > 0
+      ? flags.title.trim()
+      : undefined;
 
     let config;
     try {
@@ -270,6 +278,7 @@ export const runSubcommand: Subcommand = {
         ...(mcpEnabled ? {} : { mcp: false }),
         ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
         ...(history !== undefined ? { history } : {}),
+        ...(title !== undefined ? { title } : {}),
       });
     } finally {
       process.removeListener("SIGINT", onInterrupt);

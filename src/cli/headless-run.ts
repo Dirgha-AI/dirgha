@@ -107,6 +107,8 @@ export interface HeadlessRunOptions {
   signal?: AbortSignal;
   /** Load configured MCP servers (default true). `false` disables them. */
   mcp?: boolean;
+  /** Name recorded on the session (`--title`). */
+  title?: string;
 }
 
 class RunStreamEmitter {
@@ -442,6 +444,12 @@ async function runHeadlessWithStop(
   // a session `usage` entry (`dirgha stats`), a step-cost ledger row
   // (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
   const session = await createSessionStore().create(sessionId).catch(() => undefined);
+  const sessionTitle = opts.title?.trim();
+  if (sessionTitle && session) {
+    await session
+      .append({ type: "title", ts: new Date().toISOString(), title: sessionTitle })
+      .catch(() => undefined);
+  }
   let sessionClosed = false;
   cleanup.closeSession = async () => {
     if (sessionClosed) return;
