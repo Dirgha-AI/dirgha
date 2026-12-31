@@ -534,6 +534,21 @@ describe('handleAgentSessionEvent', () => {
 });
 
 describe('createLinearAgentWebhookHandler', () => {
+  it('rejects invalid budgets before constructing a receiver or returning an acknowledgement', () => {
+    const options = {
+      secret: SECRET,
+      client: recordingClient(),
+      onSession: () => ({ summary: 'x' }),
+    };
+    expect(() => createLinearAgentWebhookHandler({ ...options, initialActivityTimeoutMs: 0 })).toThrow(
+      /initialActivityTimeoutMs/,
+    );
+    expect(() => createLinearAgentServer({ ...options, initialActivityTimeoutMs: Infinity })).toThrow(
+      /initialActivityTimeoutMs/,
+    );
+    expect(() => createLinearAgentServer({ ...options, ackTimeoutMs: 0 })).toThrow(/ackTimeoutMs/);
+  });
+
   function signedRequest(event: unknown, options: { secret?: string; timestamp?: number } = {}) {
     const rawBody = JSON.stringify(event);
     const signature = signLinearWebhook(rawBody, options.secret ?? SECRET);
@@ -618,6 +633,46 @@ describe('createLinearAgentWebhookHandler', () => {
     ]);
   });
 
+  it('counts body receipt time toward the initial activity budget', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const client: LinearAgentClient = {
+        ...recordingClient(),
+        createActivity: (input) => {
+          signal = input.signal;
+          return new Promise<void>(() => {});
+        },
+      };
+      const onSession = vi.fn(() => ({ summary: 'must not start' }));
+      const handler = createLinearAgentWebhookHandler({
+        secret: SECRET,
+        client,
+        onSession,
+        now: () => NOW + 2_000,
+        initialActivityTimeoutMs: 9_000,
+      });
+      const rawBody = JSON.stringify(sessionEvent({ webhookTimestamp: NOW + 2_000 }));
+      const response = handler({
+        rawBody,
+        headers: { 'linear-signature': signLinearWebhook(rawBody, SECRET) },
+        receivedAt: NOW,
+      });
+      expect(response.status).toBe(200);
+      expect(onSession).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6_999);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+      await expect(response.result).resolves.toMatchObject({
+        error: 'Initial Linear agent activity timed out after 7000 ms.',
+      });
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('acknowledges non-AgentSessionEvent webhooks without processing', () => {
     const client = recordingClient();
     const handler = createLinearAgentWebhookHandler({
@@ -688,8 +743,9 @@ describe('createLinearAgentServer', () => {
       port: 0,
       ackTimeoutMs: 25,
     });
-    expect(server.server.requestTimeout).toBe(25);
+    expect(server.server.requestTimeout).toBe(0);
     expect(server.server.headersTimeout).toBe(25);
+    expect(server.server).toHaveProperty('connectionsCheckingInterval', 25);
     const address = await server.listen();
     const socket = createConnection({ host: '127.0.0.1', port: address.port });
     try {
@@ -701,8 +757,8 @@ describe('createLinearAgentServer', () => {
         let raw = '';
         socket.on('data', (chunk: Buffer) => {
           raw += chunk.toString('utf8');
-          if (raw.includes('\r\n\r\n')) resolve(raw);
         });
+        socket.on('end', () => resolve(raw));
         socket.once('error', reject);
         socket.setTimeout(2_000, () => {
           socket.destroy();
@@ -715,6 +771,59 @@ describe('createLinearAgentServer', () => {
           'Content-Type: application/json\r\n' +
           'Content-Length: 1024\r\n\r\n' +
           '{',
+      );
+      const rawResponse = await response;
+      expect(rawResponse).toMatch(/^HTTP\/1\.1 408 /);
+      const [headers, rawBody] = rawResponse.split('\r\n\r\n');
+      expect(headers?.toLowerCase()).toContain('content-type: application/json');
+      const expectedBody = JSON.stringify({ ok: false, error: 'request_timeout' });
+      expect(rawBody?.split('\r\n').slice(0, 3)).toEqual([
+        expectedBody.length.toString(16),
+        expectedBody,
+        '0',
+      ]);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      socket.destroy();
+      await server.close();
+    }
+  });
+
+  it('times out incomplete request headers within the acknowledgement budget', async () => {
+    const onSession = vi.fn(() => ({ summary: 'unused' }));
+    const server = createLinearAgentServer({
+      secret: SECRET,
+      client: recordingClient(),
+      onSession,
+      host: '127.0.0.1',
+      port: 0,
+      ackTimeoutMs: 50,
+    });
+    expect(server.server.headersTimeout).toBe(50);
+    expect(server.server).toHaveProperty('connectionsCheckingInterval', 50);
+    const address = await server.listen();
+    const socket = createConnection({ host: '127.0.0.1', port: address.port });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('error', reject);
+      });
+      const response = new Promise<string>((resolve, reject) => {
+        let raw = '';
+        socket.on('data', (chunk: Buffer) => {
+          raw += chunk.toString('utf8');
+        });
+        socket.on('end', () => resolve(raw));
+        socket.once('error', reject);
+        socket.setTimeout(1_000, () => {
+          reject(new Error('Timed out waiting for the native header timeout.'));
+        });
+      });
+      socket.write(
+        'POST /webhook HTTP/1.1\r\n' +
+          `Host: 127.0.0.1:${address.port}\r\n` +
+          'Content-Type: application/json\r\n' +
+          'Content-Length: 1024\r\n',
       );
       expect(await response).toMatch(/^HTTP\/1\.1 408 /);
       expect(onSession).not.toHaveBeenCalled();

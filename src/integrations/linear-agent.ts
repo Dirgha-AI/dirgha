@@ -351,14 +351,18 @@ function mergeExternalUrls(outcome: LinearAgentSessionOutcome): LinearExternalUr
   return urls;
 }
 
+function assertInitialActivityTimeout(value: number): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error('initialActivityTimeoutMs must be a positive finite number.');
+  }
+}
+
 async function createInitialActivity(
   deps: HandleAgentSessionEventDeps,
   input: { agentSessionId: string; content: LinearActivityContent },
 ): Promise<void> {
   const timeoutMs = deps.initialActivityTimeoutMs ?? LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error('initialActivityTimeoutMs must be a positive finite number.');
-  }
+  assertInitialActivityTimeout(timeoutMs);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -454,6 +458,8 @@ export async function handleAgentSessionEvent(
 export interface LinearWebhookRequest {
   headers: Record<string, string | string[] | undefined>;
   rawBody: string | Buffer;
+  /** Time at which request headers arrived; receiving the body consumes the activity budget. */
+  receivedAt?: number;
 }
 
 export interface LinearWebhookResponse {
@@ -477,6 +483,7 @@ function headerValue(headers: LinearWebhookRequest['headers'], name: string): st
 }
 
 export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptions): LinearAgentWebhookHandler {
+  assertInitialActivityTimeout(options.initialActivityTimeoutMs ?? LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS);
   return function handleLinearWebhook(request: LinearWebhookRequest): LinearWebhookResponse {
     const signature = headerValue(request.headers, 'linear-signature');
     if (!verifyLinearSignature(request.rawBody, signature, options.secret)) {
@@ -499,10 +506,16 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
     if (event.type !== 'AgentSessionEvent') {
       return { status: 200, body: { ok: true, ignored: true, type: event.type ?? null } };
     }
+    // Receiving and verifying the body consume the same activity-publication budget.
+    const elapsedBodyMs = request.receivedAt === undefined ? 0 : Math.max(0, now() - request.receivedAt);
+    const remainingActivityMs = Math.max(
+      1,
+      (options.initialActivityTimeoutMs ?? LINEAR_AGENT_INITIAL_ACTIVITY_TIMEOUT_MS) - elapsedBodyMs,
+    );
     const result = handleAgentSessionEvent(event, {
       client: options.client,
       onSession: options.onSession,
-      initialActivityTimeoutMs: options.initialActivityTimeoutMs,
+      initialActivityTimeoutMs: remainingActivityMs,
     }).catch((error: unknown) => ({
       sessionId: event.agentSession?.id ?? '',
       action: event.action ?? '',
@@ -576,33 +589,41 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
     throw new Error('ackTimeoutMs must be a positive integer.');
   }
 
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    void (async () => {
-      try {
-        const rawBody = await readRawBody(request, ackTimeoutMs);
-        const outcome = handler({ headers: request.headers, rawBody });
-        response.writeHead(outcome.status, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(outcome.body));
-        if (outcome.result) {
-          outcome.result
-            .then((result) => options.onResult?.(result))
-            .catch((error: unknown) => options.onError?.(error));
+  const server = createServer(
+    {
+      // Node checks native header timeouts on a coarse interval, not on the deadline itself.
+      // Keep its worst-case overshoot within the acknowledgement budget's headroom.
+      connectionsCheckingInterval: Math.min(ackTimeoutMs, 250),
+    },
+    (request: IncomingMessage, response: ServerResponse) => {
+      const receivedAt = Date.now();
+      void (async () => {
+        try {
+          const rawBody = await readRawBody(request, ackTimeoutMs);
+          const outcome = handler({ headers: request.headers, rawBody, receivedAt });
+          response.writeHead(outcome.status, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(outcome.body));
+          if (outcome.result) {
+            outcome.result
+              .then((result) => options.onResult?.(result))
+              .catch((error: unknown) => options.onError?.(error));
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!response.headersSent) {
+            const timedOut = error instanceof LinearWebhookRequestTimeout;
+            response.writeHead(timedOut ? 408 : 400, {
+              'content-type': 'application/json',
+              ...(timedOut ? { connection: 'close' } : {}),
+            });
+            response.end(JSON.stringify({ ok: false, error: timedOut ? 'request_timeout' : message }));
+          }
+          options.onError?.(error);
         }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (!response.headersSent) {
-          const timedOut = error instanceof LinearWebhookRequestTimeout;
-          response.writeHead(timedOut ? 408 : 400, {
-            'content-type': 'application/json',
-            ...(timedOut ? { connection: 'close' } : {}),
-          });
-          response.end(JSON.stringify({ ok: false, error: timedOut ? 'request_timeout' : message }));
-        }
-        options.onError?.(error);
-      }
-    })();
-  });
-  server.requestTimeout = ackTimeoutMs;
+      })();
+    },
+  );
+  server.requestTimeout = 0; // The per-body timer above returns a JSON 408 without this racing it.
   server.headersTimeout = Math.min(server.headersTimeout, ackTimeoutMs);
 
   return {
