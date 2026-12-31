@@ -1,0 +1,218 @@
+/**
+ * `dirgha linear-code` — local per-repository coding environments.
+ *
+ * This is not a remote environment controller or a hosted security sandbox.
+ * Licensed under the Apache License, Version 2.0.
+ */
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
+import { stderr, stdout } from 'node:process';
+import type { Subcommand } from './index.js';
+import { parseFlags } from '../flags.js';
+import {
+  LINEAR_CODE_MODES, LinearCodeCommandError, LinearCodeError,
+  allocateLinearCodeSession, listLinearCodeEnvironments,
+  loadLinearCodeConfiguration, loadLinearCodeSessionState, runLinearCodeArgv, runLinearCodeSession,
+  selectLinearCodeEnvironment,
+  validateLinearCodeSessionId, withLinearCodeSessionLock,
+  type LinearCodeCommandInput, type LinearCodeCommandOutput,
+  type LinearCodeCommandRunner, type LinearCodeInput, type LinearCodeMode,
+  type LinearCodeRunOptions,
+} from '../../integrations/linear-code.js';
+
+export const LINEAR_CODE_USAGE = [
+  'Usage: dirgha linear-code <investigate|implement|test|list> [options]',
+  '',
+  'Run a coding issue in a per-repository detached git worktree. Preparation',
+  'runs once for each new session; all later phases reuse the same workspace.',
+  'Implement runs a separately configured test command, when present.',
+  '',
+  '  list                                    Print configured environments',
+  '  investigate <prompt>                    Read-only Dirgha agent investigation',
+  '  implement <prompt>                      Modify code with the Dirgha agent, then test',
+  '  test                                    Run the configured test command',
+  '',
+  'Options:',
+  '  --config <file>       Environment JSON (default ~/.dirgha/linear-code.json)',
+  '  --issue <identifier>  Linear issue key such as ENG-123; selects a repository prefix',
+  '  --title <text>        Optional issue heading passed to the coding command',
+  '  --environment <id>    Explicit environment instead of prefix selection',
+  '  --session-id <id>     Reuse/resume this session (default: generated UUID)',
+  '  --worktree-root <dir> Parent for retained worktrees',
+  '  --reprepare           Run preparation again for a named existing session',
+  '  --timeout-ms <ms>     External command and provider request timeout',
+  '  --model <id>          Model for internal investigate/implement agent',
+  '  --max-turns <n>       Maximum agent turns (a positive integer)',
+  '  --mcp                 Opt in to configured MCP servers for the internal agent',
+  '  --json                One JSON result document on stdout',
+  '  --help                Show this help',
+  '',
+  'Exit codes: 0 success; 2 invalid arguments or selection; 3 failed setup/agent/test.',
+  'Worktrees are preserved. No commit, PR, or Linear-hosted environment is created.',
+].join('\n');
+
+export interface LinearCodeCliDeps {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  /** Tests inject an agent; this factory never creates a provider itself. */
+  agent?: LinearCodeCommandRunner;
+  stdout?: (text: string) => void;
+  stderr?: (text: string) => void;
+}
+
+type Flags = Record<string, string | boolean>;
+function stringFlag(flags: Flags, name: string): string | undefined {
+  const value = flags[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length === 0) throw new LinearCodeError(`--${name} requires a value.`);
+  return value;
+}
+function positiveInteger(flags: Flags, name: string): number | undefined {
+  const value = stringFlag(flags, name);
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) throw new LinearCodeError(`--${name} must be a positive integer.`);
+  return parsed;
+}
+const enabled = (value: string | boolean | undefined): boolean => value === true || value === 'true';
+
+/** Explicit engine seam: tests do not load providers or rewrite module registries. */
+export interface LinearCodeAgentEngine {
+  loadConfig: typeof import('../config.js').loadConfig;
+  runHeadless: typeof import('../headless-run.js').runHeadless;
+  resolveModelAlias: (model: string) => string;
+}
+
+/** Use the same headless engine and permission policy as the ordinary CLI. */
+export function createInternalLinearCodeAgent(model?: string, maxTurns?: number, mcp = false, injected?: LinearCodeAgentEngine): LinearCodeCommandRunner {
+  return async (command: LinearCodeCommandInput): Promise<LinearCodeCommandOutput> => {
+    if (command.phase !== 'investigate' && command.phase !== 'implement') {
+      throw new Error('The internal Dirgha adapter accepts only investigate or implement.');
+    }
+    const prompt = command.argv[1];
+    if (command.argv[0] !== 'dirgha-internal-agent' || !prompt) throw new Error('Invalid internal Dirgha adapter input.');
+    const { loadConfig, runHeadless, resolveModelAlias } = injected ?? (await Promise.all([
+      import('../config.js'), import('../headless-run.js'), import('../../intelligence/prices.js'),
+    ]).then(([config, engine, prices]) => ({
+      loadConfig: config.loadConfig, runHeadless: engine.runHeadless, resolveModelAlias: prices.resolveModelAlias,
+    })));
+    const config = { ...await loadConfig(command.cwd) };
+    let out = '';
+    let err = '';
+    const exit = await runHeadless({
+      providerTimeoutMs: command.timeoutMs,
+      prompt, cwd: command.cwd, config, model: model ?? resolveModelAlias(config.model),
+      mode: command.phase === 'investigate' ? 'plan' : 'act',
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      mcp,
+      // Each run is independent. Only the retained workspace is shared across invocations.
+      sessionId: `linear-code-${randomUUID()}`,
+      outputFormat: 'json',
+      stdout: chunk => { out += chunk; },
+      stderr: chunk => { err += `${chunk}\n`; },
+    });
+    if (exit !== 0) {
+      throw new LinearCodeCommandError(`Dirgha agent exited ${exit}: ${err || out.slice(-16000)}`, command.phase, exit, command.cwd);
+    }
+    try {
+      const result = JSON.parse(out) as { text?: string };
+      return { stdout: result.text ?? out, stderr: err };
+    } catch { return { stdout: out, stderr: err }; }
+  };
+}
+
+export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcommand {
+  return {
+    name: 'linear-code',
+    description: 'Investigate, implement and test in per-repository coding environments',
+    async run(argv: string[]): Promise<number> {
+      const out = deps.stdout ?? ((text: string) => stdout.write(text));
+      const err = deps.stderr ?? ((text: string) => stderr.write(text));
+      const { flags, positionals, unknownFlags } = parseFlags(argv);
+      const fail = (message: string, usage: boolean): number => {
+        err(`${message}\n`);
+        if (usage) err(`${LINEAR_CODE_USAGE}\n`);
+        return usage ? 2 : 3;
+      };
+      try {
+        if (flags.help || flags.h) { out(`${LINEAR_CODE_USAGE}\n`); return 0; }
+        if (unknownFlags.length) return fail(`Unknown option(s): ${unknownFlags.map(name => `--${name}`).join(', ')}`, true);
+        const action = positionals[0];
+        if (action === 'list' && positionals.length > 1) return fail('list does not accept a prompt.', true);
+        if (action !== 'list' && !(LINEAR_CODE_MODES as readonly string[]).includes(action ?? '')) {
+          return fail('Expected investigate, implement, test, or list.', true);
+        }
+        const mode = action as LinearCodeMode | undefined;
+        const prompt = positionals.slice(1).join(' ').trim();
+        if (action !== 'list' && mode !== 'test' && !prompt) return fail(`${mode} requires a prompt.`, true);
+        if (enabled(flags.reprepare) && !stringFlag(flags, 'session-id')) {
+          return fail('--reprepare requires --session-id; never reprepare a guessed id.', true);
+        }
+        if (enabled(flags.mcp) && mode !== 'investigate' && mode !== 'implement' && mode !== undefined) {
+          return fail('--mcp applies only to investigate or implement.', true);
+        }
+        const sessionId = stringFlag(flags, 'session-id');
+        if (sessionId) validateLinearCodeSessionId(sessionId);
+        const homeDir = deps.homeDir ?? homedir();
+        const configFile = resolve(stringFlag(flags, 'config') ?? deps.env?.LINEAR_CODE_CONFIG ??
+          process.env.LINEAR_CODE_CONFIG ?? resolve(homeDir, '.dirgha', 'linear-code.json'));
+        const config = await loadLinearCodeConfiguration(configFile);
+        if (action === 'list') {
+          const environments = listLinearCodeEnvironments(config).map(({ id, repository, issues, commands }) => ({ id, repository, issues, commands }));
+          if (enabled(flags.json)) out(`${JSON.stringify({ environments, activeOnly: true })}\n`);
+          else for (const environment of environments) out(`${environment.id}  ${environment.repository}  ${environment.issues?.join(',')}\n`);
+          return 0;
+        }
+        if (mode === undefined) throw new LinearCodeError('A coding mode is required.');
+        const issue = stringFlag(flags, 'issue');
+        const input: LinearCodeInput = {
+          action: 'created', mode, sessionId: sessionId ?? randomUUID(), prompt,
+          ...(issue !== undefined ? { issue: { id: issue, identifier: issue, title: stringFlag(flags, 'title') ?? issue } } : {}),
+        };
+        const timeoutMs = positiveInteger(flags, 'timeout-ms');
+        const maxTurns = positiveInteger(flags, 'max-turns');
+        const worktreeRoot = stringFlag(flags, 'worktree-root');
+        const environmentId = stringFlag(flags, 'environment');
+        const options: LinearCodeRunOptions = {
+          ...(deps.env ? { env: deps.env } : {}),
+          ...(deps.homeDir ? { homeDir } : {}),
+          ...(worktreeRoot ? { worktreeRoot: resolve(worktreeRoot) } : {}),
+          ...(environmentId ? { environmentId } : {}),
+          ...(timeoutMs ? { timeoutMs } : {}),
+          runCommand: runLinearCodeArgv,
+          agent: deps.agent ?? createInternalLinearCodeAgent(stringFlag(flags, 'model'), maxTurns, enabled(flags.mcp)),
+        };
+        // Always return the callback result: a validation return must still
+        // pass through the lock's finally and release it for subsequent runs.
+        return await withLinearCodeSessionLock(input, options, async (): Promise<number> => {
+          if (mode === 'test') {
+            const previous = await loadLinearCodeSessionState(config, input, options);
+            const environment = previous
+              ? selectLinearCodeEnvironment(config, input.issue, previous.environmentId)
+              : selectLinearCodeEnvironment(config, input.issue, environmentId);
+            if (!environment.commands.test) {
+              return fail('This environment has no test command; no test was executed.', true);
+            }
+          }
+          const allocation = await allocateLinearCodeSession(config, input, options);
+          if (enabled(flags.reprepare)) allocation.prepared = false;
+          const result = await runLinearCodeSession(config, allocation, input, options);
+          if (enabled(flags.json)) out(`${JSON.stringify({ ...result, sessionId: input.sessionId, local: true })}\n`);
+          else {
+            out(`Environment: ${result.environmentId}\nRepository: ${result.repository}\nBase commit: ${result.baseCommit}\nWorkspace: ${result.workspace}\nSession: ${input.sessionId}\n${mode}: succeeded\n`);
+            out(`Tests: ${result.testExecuted ? 'executed and passed' : 'not executed'}\n`);
+            if (!result.testExecuted && mode === 'implement') out('No test command is configured; this is not a claimed test pass.\n');
+            for (const step of result.steps) out(`${step.phase}: ${step.executable} exit ${step.exitCode}\n${step.stdoutTail}${step.stderrTail}`);
+          }
+          return 0;
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return fail(message, error instanceof LinearCodeError && !(error instanceof LinearCodeCommandError));
+      }
+    },
+  };
+}
+
+export const linearCodeSubcommand: Subcommand = createLinearCodeSubcommand();

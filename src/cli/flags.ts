@@ -116,6 +116,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "terraform-plan",
   "list-targets",
   "existing-namespace",
+  // Dirgha Linear Code: opt in to MCP and re-run preparation explicitly.
+  "mcp",
+  "reprepare",
 ]);
 
 /**
@@ -343,6 +346,11 @@ const VALUE_FLAGS = new Set<string>([
   "vram",
   "wait",
   "workspace",
+  // Dirgha Linear Code: local repository environment selection and resume.
+  "config",
+  "environment",
+  "session-id",
+  "issue",
   // dirgha eval bench: suite selection, task limit, sandbox placement and the
   // SWE-bench test command / clone cache.
   "limit",

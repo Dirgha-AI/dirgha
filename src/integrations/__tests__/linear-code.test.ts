@@ -1,0 +1,275 @@
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  allocateLinearCodeSession, buildLinearCodePrompt, linearCodeArgv,
+  LinearCodeCommandError, LinearCodeError, listLinearCodeEnvironments,
+  loadLinearCodeConfiguration, loadLinearCodeSessionState, parseLinearCodeConfiguration,
+  runLinearCodeSession, selectLinearCodeEnvironment, withLinearCodeSessionLock,
+  type LinearCodeCommandInput, type LinearCodeConfiguration, type LinearCodeInput,
+} from '../linear-code.js';
+
+const exec = promisify(execFile);
+const dirs: string[] = [];
+const OLD_HOME = process.env.HOME;
+afterEach(() => { process.env.HOME = OLD_HOME; });
+
+async function temporary(prefix: string): Promise<string> {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), prefix)));
+  dirs.push(dir);
+  return dir;
+}
+async function repository(): Promise<string> {
+  const root = await temporary('dirgha-linear-code-repo-');
+  await exec('git', ['init', '--initial-branch=main'], { cwd: root });
+  await exec('git', ['config', 'user.email', 'linear-code-tests@example.invalid'], { cwd: root });
+  await exec('git', ['config', 'user.name', 'Linear Code Tests'], { cwd: root });
+  await writeFile(path.join(root, 'tracked.txt'), 'base\n');
+  await exec('git', ['add', 'tracked.txt'], { cwd: root });
+  await exec('git', ['commit', '-m', 'Initial fixture'], { cwd: root });
+  return root;
+}
+function configuration(root: string, patch: Record<string, unknown> = {}): LinearCodeConfiguration {
+  return parseLinearCodeConfiguration({ version: 1, environments: [{ id: 'repo-one', repository: root, issues: ['ENG', 'B2'], commands: { implement: ['agent', '{{prompt}}'], test: ['test'] }, ...patch }] });
+}
+function input(patch: Partial<LinearCodeInput> = {}): LinearCodeInput {
+  return { action: 'created', sessionId: 'session-1', issue: { id: 'issue', identifier: 'eng-123', title: 'Title' }, prompt: 'Implement the issue', ...patch };
+}
+const successCommand = vi.fn(async (_command: LinearCodeCommandInput) => ({ stdout: 'ok', stderr: '' }));
+afterEach(() => { successCommand.mockClear(); });
+
+describe('Linear Code profile parsing and selection', () => {
+  it('resolves repository paths relative to its profile and requires version 1', async () => {
+    const dir = await temporary('dirgha-linear-code-config-');
+    await mkdir(path.join(dir, 'repository'));
+    await writeFile(path.join(dir, 'environments.json'), JSON.stringify({ version: 1, environments: [{ id: 'alpha', repository: 'repository', issues: ['eng'] }] }));
+    const loaded = await loadLinearCodeConfiguration(path.join(dir, 'environments.json'));
+    expect(loaded.environments[0]!.repository).toBe(path.join(dir, 'repository'));
+    expect(() => parseLinearCodeConfiguration({ version: 2, environments: [] })).toThrow(/version/);
+  });
+
+  it.each([
+    { version: 1, environments: { id: 'bad' } },
+    { version: 1, environments: [{ id: 'bad/name', repository: 'r', issues: ['ENG'] }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', env: { NPM_TOKEN: 'secret' } }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', prepareEnv: ['PATH'] }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', prepare: [['echo'], []] }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', commands: { implement: 'do all the work' } }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', issues: ['EN*'] }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', issues: ['ENG'], archived: 'false' }] },
+    { version: 1, environments: [{ id: 'one', repository: 'r', issues: ['ENG'] }, { id: 'two', repository: 'other', issues: ['eng'] }] },
+    { version: 1, environments: [{ id: 'r', repository: 'r', issues: ['ENG'] }, { id: 'r', repository: 'r', issues: ['B2'] }] },
+  ])('rejects malformed or ambiguous configuration %#', value => {
+    expect(() => parseLinearCodeConfiguration(value)).toThrow(LinearCodeError);
+  });
+
+  it('selects the issue prefix case-insensitively, unique default, explicit environment and archived state', () => {
+    const config = configuration('/repo');
+    expect(selectLinearCodeEnvironment(config, { identifier: 'ENG-123' })?.id).toBe('repo-one');
+    expect(selectLinearCodeEnvironment(config, { identifier: 'B2-123' })?.id).toBe('repo-one');
+    expect(selectLinearCodeEnvironment(config).id).toBe('repo-one');
+    expect(() => selectLinearCodeEnvironment(config, { identifier: 'OTHER-123' })).toThrow(/matches 0/);
+    const archived = configuration('/repo', { archived: true });
+    expect(listLinearCodeEnvironments(archived)).toHaveLength(0);
+    expect(listLinearCodeEnvironments(archived, true)).toHaveLength(1);
+    expect(() => selectLinearCodeEnvironment(archived)).toThrow();
+    const two = parseLinearCodeConfiguration({ version: 1, environments: [
+      config.environments[0]!, {...config.environments[0]!, id: 'repo-two', repository: '/repo-two', issues: ['OPS']}
+    ] });
+    expect(() => selectLinearCodeEnvironment(two, { identifier: 'OTHER-123' })).toThrow(/matches 0/);
+    expect(selectLinearCodeEnvironment(two, { identifier: 'OPS-1' }).id).toBe('repo-two');
+    expect(() => selectLinearCodeEnvironment(two)).toThrow(/Select an environment/);
+  });
+
+  it('passes prompt, issue and guidance as individual argv values, never through a shell', () => {
+    const value = input({ prompt: 'Fix; $(do not run) {{issue}}' });
+    const config = configuration('/repo', { guidance: 'Repository rules' });
+    const prompt = buildLinearCodePrompt(value, config.environments[0]!);
+    expect(prompt).toBe('eng-123\nTitle\n\nFix; $(do not run) {{issue}}\nRepository rules');
+    expect(buildLinearCodePrompt(input({ issue: undefined }), config.environments[0]!)).toBe('Implement the issue\nRepository rules');
+    expect(linearCodeArgv(['prepare', '{{issue}}'], prompt, value.issue, undefined, false)).toEqual(['prepare', 'eng-123']);
+    expect(linearCodeArgv(['agent', '{{prompt}}', '{{issue}}', '{{guidance}}'], prompt, value.issue, 'Repository rules').slice(1)).toEqual([prompt, 'eng-123', 'Repository rules']);
+    expect(linearCodeArgv(['agent'], prompt, value.issue).at(-1)).toBe(prompt);
+  });
+});
+
+describe('Linear Code session allocation and execution', () => {
+  it('prepares, implements and tests in a real isolated worktree; preserves main and uncommitted changes', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    await writeFile(path.join(root, '.gitignore'), '.local\n');
+    await writeFile(path.join(root, '.local'), 'must not copy\n');
+    await writeFile(path.join(root, 'tracked.txt'), 'local uncommitted edit\n');
+    await exec('git', ['add', '.gitignore'], { cwd: root });
+    await exec('git', ['commit', '-m', 'add ignore'], { cwd: root });
+    const options = { worktreeRoot, env: { PATH: process.env.PATH, LINEAR_API_KEY: 'never-in-child', SETUP_SECRET: 'setup-only', SETUP_ONLY: 'preparation-credential' }, runCommand: successCommand };
+    const config = configuration(root, { prepare: [['install', '--offline']], prepareEnv: ['SETUP_SECRET', 'SETUP_ONLY'], env: { CI: 'true' } });
+    const allocation = await allocateLinearCodeSession(config, input(), options);
+    expect(allocation.workspace.startsWith(root + path.sep)).toBe(false);
+    expect(successCommand).not.toHaveBeenCalled();
+    await runLinearCodeSession(config, allocation, input(), options);
+    const commands = successCommand.mock.calls.map(([call]) => call);
+    expect(commands.map(call => call.phase)).toEqual(['prepare', 'implement', 'test']);
+    for (const command of commands) expect(command.cwd).toBe(allocation.workspace);
+    expect(commands[0]!.env.SETUP_ONLY).toBe('preparation-credential');
+    expect(commands[0]!.env.SETUP_SECRET).toBe('setup-only');
+    for (const command of commands.slice(1)) {
+      expect(command.env.SETUP_SECRET).toBeUndefined();
+      expect(command.env.SETUP_ONLY).toBeUndefined();
+      expect(command.env.LINEAR_API_KEY).toBeUndefined();
+      expect(command.env.CI).toBe('true');
+    }
+    expect(commands[1]!.argv.at(-1)).toContain('Implement the issue');
+    expect(allocation.testExecuted).toBe(true);
+    expect(allocation.steps.map(step => step.executable)).toEqual(['install', 'agent', 'test']);
+    await expect(readFile(path.join(allocation.workspace, '.local'), 'utf8')).rejects.toThrow();
+    expect(await readFile(path.join(root, 'tracked.txt'), 'utf8')).toBe('local uncommitted edit\n');
+    expect((await exec('git', ['status', '--porcelain=v1'], { cwd: root })).stdout.trim()).toBe('M tracked.txt');
+    successCommand.mockClear();
+  }, 15_000);
+
+  it('resumes the same prepared checkout for investigate without rerunning setup', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = configuration(root, { prepare: [['install']], commands: { implement: ['implement'], investigate: ['investigate'] } });
+    const options = { worktreeRoot, runCommand: successCommand };
+    const first = await allocateLinearCodeSession(config, input(), options);
+    await runLinearCodeSession(config, first, input(), options);
+    successCommand.mockClear();
+    const followup = input({ action: 'prompted', sessionId: first.workspace.split(path.sep).at(-1), prompt: 'Trace the error' });
+    const resumed = await allocateLinearCodeSession(config, followup, options);
+    expect(resumed.workspace).toBe(first.workspace);
+    expect(resumed.prepared).toBe(true);
+    await runLinearCodeSession(config, resumed, followup, options);
+    expect(successCommand.mock.calls.map(([call]) => call.phase)).toEqual(['investigate']);
+    const saved = JSON.parse(await readFile(path.join(worktreeRoot, 'session-1.json'), 'utf8')) as { environmentId: string; env?: unknown };
+    expect(saved.environmentId).toBe('repo-one');
+    expect(saved.env).toBeUndefined();
+    expect(JSON.stringify(saved)).not.toContain('LINEAR_API_KEY');
+  }, 15_000);
+
+  it('does not run implement or test when preparation fails; preserved state can be diagnosed', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = configuration(root, { prepare: [['npm', 'ci']] });
+    const options = { worktreeRoot };
+    const allocation = await allocateLinearCodeSession(config, input(), options);
+    await expect(runLinearCodeSession(config, allocation, input(), options)).rejects.toMatchObject({ name: 'LinearCodeCommandError', phase: 'prepare', exitCode: expect.any(Number) });
+    expect(allocation.prepared).toBe(false);
+    expect(allocation.steps).toEqual([]);
+    expect(await readFile(path.join(allocation.workspace, 'tracked.txt'), 'utf8')).toBe('base\n');
+    const resumed = await loadLinearCodeSessionState(config, input(), options);
+    expect(resumed?.prepared).toBe(false);
+  }, 15_000);
+
+  it('records failed preparation with its phase and exit status', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = configuration(root, { prepare: [[process.execPath, '-e', 'process.exit(9)']] });
+    const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot });
+    await expect(runLinearCodeSession(config, allocation, input(), { worktreeRoot })).rejects.toMatchObject({ phase: 'prepare', exitCode: 9 });
+    const state = await loadLinearCodeSessionState(config, input(), { worktreeRoot });
+    expect(state?.status).toBe('failed');
+    expect(state?.lastError).toEqual({ phase: 'prepare', message: expect.stringContaining('9'), exitCode: 9 });
+  });
+
+  it('propagates a failing test rather than treating an agent response as success', async () => {
+    const root = await repository();
+    const config = configuration(root);
+    const options = { worktreeRoot: await temporary('dirgha-linear-code-worktrees-'), runCommand: vi.fn(async (command: LinearCodeCommandInput) => {
+      if (command.phase === 'test') throw new LinearCodeCommandError('assertion failed', command.phase, 7, command.cwd);
+      return { stdout: 'implementation ok', stderr: '' };
+    }) };
+    const allocation = await allocateLinearCodeSession(config, input(), options);
+    await expect(runLinearCodeSession(config, allocation, input(), options)).rejects.toMatchObject({ phase: 'test', exitCode: 7 });
+    expect(allocation.testExecuted).toBe(false);
+    expect(allocation.lastError).toEqual({ phase: 'test', message: 'assertion failed', exitCode: 7 });
+    expect(allocation.steps.map(step => step.phase)).toEqual(['implement']);
+  }, 15_000);
+
+  it('uses an injected internal Dirgha adapter when commands are omitted, with no inferred test pass', async () => {
+    const root = await repository();
+    const config = configuration(root, { commands: {} });
+    const agent = vi.fn(async () => ({ stdout: 'agent did work', stderr: '' }));
+    const options = { worktreeRoot: await temporary('dirgha-linear-code-worktrees-'), agent, runCommand: successCommand };
+    const allocation = await allocateLinearCodeSession(config, input(), options);
+    await runLinearCodeSession(config, allocation, input(), options);
+    expect(agent).toHaveBeenCalledOnce();
+    expect(agent.mock.calls[0]![0].argv.slice(0, 2)).toEqual(['dirgha-internal-agent', expect.stringContaining('Implement the issue')]);
+    expect(allocation.testExecuted).toBe(false);
+    expect(allocation.steps.map(step => step.phase)).toEqual(['implement']);
+    expect(successCommand).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('fails an explicit test without a configured command instead of claiming success', async () => {
+    const root = await repository();
+    const config = configuration(root, { commands: { implement: ['agent'] } });
+    const options = { worktreeRoot: await temporary('dirgha-linear-code-worktrees-'), agent: successCommand };
+    const testInput = input({ mode: 'test', prompt: '' });
+    const allocation = await allocateLinearCodeSession(config, testInput, options);
+    await expect(runLinearCodeSession(config, allocation, testInput, options)).rejects.toThrow(/explicit test command/);
+    expect(allocation.status).toBe('ready');
+    expect(allocation.testExecuted).toBe(false);
+    expect(successCommand).not.toHaveBeenCalled();
+  });
+
+  it('resumes by session id without reselecting among multiple repositories', async () => {
+    const root = await repository();
+    const otherRoot = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = parseLinearCodeConfiguration({ version: 1, environments: [
+      { id: 'one', repository: root, issues: ['ENG'] },
+      { id: 'two', repository: otherRoot, issues: ['OPS'] },
+    ] });
+    await allocateLinearCodeSession(config, input(), { worktreeRoot });
+    const resumed = await allocateLinearCodeSession(config, input({ issue: undefined, mode: 'test', prompt: '' }), { worktreeRoot });
+    expect(resumed.environmentId).toBe('one');
+    expect(resumed.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    const reassigned = parseLinearCodeConfiguration({ version: 1, environments: [{ id: 'one', repository: otherRoot, issues: ['ENG'] }] });
+    await expect(loadLinearCodeSessionState(reassigned, input(), { worktreeRoot })).rejects.toThrow(/does not belong/);
+  });
+
+  it('rejects a resumed session redirected to another issue or environment', async () => {
+    const root = await repository();
+    const otherRoot = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = parseLinearCodeConfiguration({ version: 1, environments: [
+      { id: 'repo-one', repository: root, issues: ['ENG'] },
+      { id: 'repo-two', repository: otherRoot, issues: ['DESIGN'] },
+    ] });
+    await allocateLinearCodeSession(config, input(), { worktreeRoot });
+    await expect(allocateLinearCodeSession(config, input({ issue: { identifier: 'DESIGN-2' } }), { worktreeRoot })).rejects.toThrow(/not session environment/);
+    await expect(allocateLinearCodeSession(config, input(), { worktreeRoot, environmentId: 'repo-two' })).rejects.toThrow(/belongs to environment/);
+  });
+
+  it('runs a real argv subprocess in the worktree and interpolates no shell syntax', async () => {
+    const root = await repository();
+    const worktreeRoot = await temporary('dirgha-linear-code-worktrees-');
+    const config = configuration(root, { prepare: [[process.execPath, '-e', 'require("node:fs").writeFileSync("ready.txt", process.env.SETUP_SECRET)']], prepareEnv: ['SETUP_SECRET', 'SETUP_ONLY'], commands: { implement: [process.execPath, '-e', 'require("node:fs").writeFileSync("done.txt", process.argv[1] + "\\n" + String(process.env.SETUP_SECRET))', '{{prompt}}'], test: [process.execPath, '-e', 'console.log("tests pass")'] } });
+    const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot, env: { PATH: process.env.PATH, SETUP_SECRET: 'visible only during setup' } });
+    await runLinearCodeSession(config, allocation, input(), { worktreeRoot, env: { PATH: process.env.PATH, SETUP_SECRET: 'visible only during setup' } });
+    expect(await readFile(path.join(allocation.workspace, 'ready.txt'), 'utf8')).toBe('visible only during setup');
+    expect((await readFile(path.join(allocation.workspace, 'done.txt'), 'utf8')).split('\n')).toContain('undefined');
+    expect(allocation.steps.find(step => step.phase === 'test')?.stdoutTail).toContain('tests pass');
+  }, 15_000);
+  it('serializes a session and releases its own lock', async () => {
+    const worktreeRoot = await temporary('dirgha-linear-code-lock-');
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const begin = new Promise<void>(resolve => { started = resolve; });
+    const first = withLinearCodeSessionLock(input(), { worktreeRoot }, async () => {
+      started();
+      await waiting;
+      return 'done';
+    });
+    await begin;
+    await expect(withLinearCodeSessionLock(input(), { worktreeRoot }, async () => 'unexpected')).rejects.toThrow(/Cannot lock/);
+    release();
+    await expect(first).resolves.toBe('done');
+    await expect(withLinearCodeSessionLock(input(), { worktreeRoot }, async () => 'next')).resolves.toBe('next');
+  });
+});
