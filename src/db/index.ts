@@ -47,3 +47,20 @@ export {
   type TableDiff,
   type TableVerification,
 } from './migrate.js';
+export {
+  DB_MIGRATION_KIND,
+  DB_MIGRATION_SCHEMA,
+  buildDbMigrationReceiptPayload,
+  signDbMigrationReceipt,
+  verifyDbMigrationReceipt,
+  type DbMigrationReceiptInput,
+  type DbMigrationReceiptPayload,
+} from './receipt.js';
+export {
+  applyScript,
+  createPsqlTarget,
+  describePostgresUrl,
+  insertStatements,
+  sequenceStatement,
+  type PsqlTargetOptions,
+} from './postgres-psql.js';
