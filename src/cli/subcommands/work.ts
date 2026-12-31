@@ -28,7 +28,7 @@
  *   dirgha work relate <id> <blocks|blocked_by|related|duplicate> <other>
  *                   [--remove] [--json]
  *   dirgha work cycle <create|list|current|show|close|add> ...
- *   dirgha work project <create|list|show|update> ...
+ *   dirgha work project <create|list|show|update|updates> ...
  *   dirgha work view <save|list|show|run|delete> ...
  *   dirgha work board [filters] [--tui] [--json]
  *   dirgha work tui [filters]
@@ -76,6 +76,9 @@ import {
   planCancelLinkedPrs,
   planPrReviewState,
   planPrStatusSync,
+  createProjectUpdate,
+  renderProjectUpdateDigest,
+  type ProjectUpdatePeriod,
   projectProgress,
   providerForRef,
   listWorkDecisions,
@@ -184,6 +187,10 @@ Commands:
           [--status planned|started|paused|completed|canceled]
           [--target-date <iso>] [--json]
   project list|show <id|name>|update <id|name> ...
+  project updates <id|name> [--period daily|weekly]
+          [--since <iso>] [--until <iso>] [--json]
+      Read-only daily/weekly project updates from local activity, with current
+      progress. --until is exclusive. Nothing is posted to Linear.
   view save <name> [filters] [--sort <field>] [--order asc|desc] [--json]
   view list|show <name>|run <name> [--limit N]|delete <name>
   board [filters] [--sort <field>] [--order asc|desc] [--tui] [--json]
@@ -214,7 +221,9 @@ Options:
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
-  --since <iso>         Reporting window start for work metrics (ISO date).
+  --since <iso>         Inclusive start for work metrics or project updates.
+  --until <iso>         Exclusive project update range end (defaults to now).
+  --period <period>     Project update buckets: daily | weekly (default daily).
   --receipts <path>     Signed receipt JSON file or directory for work metrics
                         (repeatable; .dirgha/receipts and the workspace
                         evidence ledger are read automatically).
@@ -1080,8 +1089,31 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         else stdout.write(`Updated ${project.id}: ${project.name} [${project.status}]\n`);
         return 0;
       }
+      case 'updates': {
+        if (rest.length !== 1) throw new Error('Usage: dirgha work project updates <id|name>.');
+        const rawPeriod = flags.period;
+        if (rawPeriod !== undefined && typeof rawPeriod !== 'string') {
+          throw new Error('--period requires daily or weekly.');
+        }
+        if (rawPeriod !== undefined && rawPeriod !== 'daily' && rawPeriod !== 'weekly') {
+          throw new Error(`Unknown update period '${rawPeriod}'. Use daily or weekly.`);
+        }
+        const readRange = (name: string): string | undefined => {
+          const value = flags[name];
+          if (value === undefined) return undefined;
+          if (typeof value !== 'string') throw new Error(`--${name} requires an ISO date or timestamp.`);
+          return value;
+        };
+        const report = await createProjectUpdate(provider, rest[0]!, {
+          cadence: rawPeriod as ProjectUpdatePeriod | undefined,
+          since: readRange('since'),
+          until: readRange('until'),
+        });
+        stdout.write(flags.json ? `${JSON.stringify(report, null, 2)}\n` : renderProjectUpdateDigest(report));
+        return 0;
+      }
       default:
-        throw new Error(`Unknown work project command '${sub ?? ''}'. Use create, list, show or update.`);
+        throw new Error(`Unknown work project command '${sub ?? ''}'. Use create, list, show, update or updates.`);
     }
   }
 

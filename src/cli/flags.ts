@@ -122,8 +122,10 @@ const VALUE_FLAGS = new Set<string>([
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",
-  // dirgha work metrics: reporting window start (ISO date).
+  // dirgha work metrics and project updates: reporting range and cadence.
   "since",
+  "until",
+  "period",
   // dirgha work sync: issue sync direction and PR base-branch status rules.
   "direction",
   "rule",

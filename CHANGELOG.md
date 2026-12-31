@@ -14,6 +14,14 @@
 ## [Unreleased]
 
 ### Added
+- **A13: read-only daily and weekly project update digests.**
+  `dirgha work project updates <id|name>` summarizes current project progress
+  and recorded creation, start, completion and comment events in UTC day or
+  ISO-week buckets. It has explicit `--since` / exclusive `--until` ranges and
+  JSON or Markdown output. It neither schedules nor posts a Pulse feed: Linear
+  remains the system of record for native project updates. Tests:
+  `src/work/__tests__/project-updates.test.ts` and
+  `src/cli/subcommands/__tests__/work-project-updates.test.ts`.
 - **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
   Dry-run by default: prints the schema and row diff and the DDL that would
   run; `--apply` migrates and verifies, exiting 1 when verification fails

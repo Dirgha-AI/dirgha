@@ -26,6 +26,7 @@ export * from './local-provider.js';
 export * from './linear-provider.js';
 export * from './github-provider.js';
 export * from './decisions.js';
+export * from './project-updates.js';
 export * from './board.js';
 export * from './tui.js';
 export * from './agent.js';

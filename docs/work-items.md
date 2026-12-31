@@ -1,6 +1,6 @@
 # Native work items (`dirgha work`)
 
-<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts src/work/__tests__/github-sync.test.ts src/cli/subcommands/__tests__/work-sync.test.ts -->
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/work/__tests__/project-updates.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/cli/subcommands/__tests__/work-project-updates.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts src/work/__tests__/github-sync.test.ts src/cli/subcommands/__tests__/work-sync.test.ts -->
 
 Dirgha's work layer is a local-first, Linear-like tracker that lives in the
 repository under `.dirgha/work/`. It needs no external service and adds no
@@ -14,7 +14,7 @@ existing TypeScript stack.
 | Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
 | Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
 | Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
-| Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
+| Projects | String field only | `work project create/list/show/update`, plus read-only `work project updates --period daily/weekly` progress digests; no feed copy or automatic posting |
 | Labels | String array | String array with add/remove/replace flags and label filters; no colour registry |
 | Priorities | 0–4 field | 0–4 with validation, sorting and filtering |
 | Assignees | String field | String field with filtering; no user registry or permissions |
@@ -51,6 +51,7 @@ dirgha work update local-1 --status in_progress --add-label urgent --message "pi
 dirgha work relate local-1 blocks local-2
 dirgha work cycle create --name "Sprint 1" --start 2026-12-20 --end 2027-01-02
 dirgha work project create --name Parser --lead salik --status started
+dirgha work project updates Launch --period weekly --since 2026-12-01 --json
 dirgha work view save "Salik bugs" --label bug --assignee salik --sort priority
 dirgha work view run "Salik bugs"
 dirgha work board
@@ -124,6 +125,39 @@ and `status:canceled` back to the same statuses, and a closed issue maps to
 `done` unless it carries a canceled label (so a stale status label cannot
 undo a close). The plan shape is `{ create, update, push, skipped }`; writes
 only happen with `--apply`.
+
+## Project updates (on-demand Pulse companion)
+
+```bash
+# Current UTC day; daily is the default.
+dirgha work project updates Launch
+
+# Monday-based ISO weeks and a half-open reporting range.
+dirgha work project updates Launch --period weekly --since 2026-12-01 --until 2026-12-29T00:00:00Z --json
+```
+
+Project updates report current progress and recorded creation, start,
+completion and comment events, grouped by UTC day or ISO week. Cancellation
+is not counted as completion; canceled items are excluded from the progress
+denominator and reported separately. Timestamps must be UTC (`Z`) or include
+an explicit offset; date-only values use UTC. Invalid or reversed ranges are
+rejected. The JSON schema is `dirgha.project-updates/1`; `progress` and project
+membership are current snapshots, not historical reconstructions, and
+`delivery` is always `not-posted`. Moving an item therefore changes which
+project reports its activity history.
+
+Bucket `start`/`end` are full UTC period boundaries and can extend beyond a
+partial `--since`/`--until` range. The complete activity log is read without
+silent truncation. With no `--since`, the range starts at the current UTC day
+or week; a date-only `--until` needs an explicit earlier `--since`. Events
+within a bucket are chronological, with provider order used to break ties.
+
+These are read-only companion summaries from local `projects.json`, `items.json`
+and `activity.jsonl`. They do not add a second notification feed or scheduler.
+Linear remains the system of record for native Pulse content and delivery;
+`work comment` remains the explicit path for writing an agent update to its
+issue. Loop metrics and dashboards are separately available through
+`work metrics`; this command does not copy those metrics into Pulse.
 
 ## Work metrics (`dirgha work metrics`)
 
