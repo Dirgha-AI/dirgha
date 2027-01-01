@@ -79,6 +79,12 @@
   API key" (was " · credential needed"), and the picker no longer shows an
   empty auto-focused search field while nothing can be searched. Tests:
   `desktop/src/features/execution/ModelPicker.test.tsx`.
+- **Audit row 126: validate `SessionEntry` shapes at the JSON.parse boundary (2027-01-01).**
+  `src/context/session.ts` adds `isValidSessionEntry`/`parseSessionEntry` and
+  routes `replayTrusted`, `parseSessionEntries`, `streamJsonl` and
+  `listSummaries` through them: a JSONL record with a missing/non-finite `ts`,
+  an unknown `type` or a malformed payload is rejected instead of being cast to
+  a `SessionEntry`. Tests: `src/context/__tests__/session-entry-validation.test.ts`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
