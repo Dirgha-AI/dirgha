@@ -592,6 +592,14 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **Browser QA: Chromium launch retried with backoff, 60 s budget, and an explicit environment skip.**
+  `launchChromiumWithRetry` in `src/browser-qa/runner.ts` retries the launch
+  once after a 2 s backoff, and `DEFAULT_LAUNCH_TIMEOUT_MS` is now 60 s.
+  `src/browser-qa/__tests__/browser-qa.test.ts` uses `context.skip` with the
+  launch reason when the browser binary could not start in this environment
+  after the retry, instead of failing on `unavailable`; a real product
+  assertion failure still fails.
+
 - **Browser QA journey tests survive a slow Chromium launch on busy CI runners (`src/browser-qa/cdp.ts`, `src/browser-qa/__tests__/browser-qa.test.ts`).**
   The launch budget goes from 30 s to 45 s and honours
   `DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS`; the two journey tests retry once when

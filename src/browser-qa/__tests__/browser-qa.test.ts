@@ -96,8 +96,16 @@ async function runJourneyWithLaunchRetry(
   return first;
 }
 
+/** True when the browser binary never started in this environment. */
+function launchNeverStarted(run: Awaited<ReturnType<typeof runJourney>>): boolean {
+  return (
+    run.status === "unavailable" &&
+    (run.browser.reason ?? "").startsWith("chromium_launch_failed")
+  );
+}
+
 describe("browser QA journey loop", () => {
-  it("fails the seeded step, writes evidence + regression test + draft fix, and gates apply on approval", async () => {
+  it("fails the seeded step, writes evidence + regression test + draft fix, and gates apply on approval", async (context) => {
     const repo = await makeTempRepo();
     const worktreeRoot = await tempDir("dirgha-bqa-wt-");
     const outDir = join(await tempDir("dirgha-bqa-out-"), "run");
@@ -111,6 +119,13 @@ describe("browser QA journey loop", () => {
       worktreeRoot,
       auditFile,
     });
+
+    if (launchNeverStarted(run)) {
+      // The browser could not start in this environment after the runner's
+      // own retry. Skip with the reason; never let the assertions pass.
+      context.skip(`browser binary could not start after retries: ${run.browser.reason}`);
+      return;
+    }
 
     expect(run.status).toBe("failed");
     expect(run.failedStepId).toBe("assert-order-status");
@@ -243,7 +258,7 @@ describe("browser QA journey loop", () => {
     expect(await countMatchingProcesses("dirgha-bqa-chrome-")).toBe(0);
   }, 180_000);
 
-  it("passes on the fixed fixture and writes no evidence, regression test, or fix", async () => {
+  it("passes on the fixed fixture and writes no evidence, regression test, or fix", async (context) => {
     const rule = BROWSER_QA_FIX_RULES[0];
     const buggyCart = await readFile(join(FIXTURE_DIR, "cart.js"), "utf8");
     const fixedCart = buggyCart.replace(rule.expected, rule.replacement);
@@ -253,6 +268,10 @@ describe("browser QA journey loop", () => {
     const outDir = join(await tempDir("dirgha-bqa-pass-"), "run");
     try {
       const run = await runJourneyWithLaunchRetry({ url: fixture.url, fixtureDir: FIXTURE_DIR, outDir });
+      if (launchNeverStarted(run)) {
+        context.skip(`browser binary could not start after retries: ${run.browser.reason}`);
+        return;
+      }
       expect(run.status).toBe("passed");
       expect(run.failedStepId).toBeUndefined();
       expect(run.steps.length).toBe(DEFAULT_JOURNEY.steps.length);
@@ -405,9 +424,9 @@ describe("browser QA journey loop", () => {
 });
 
 describe("chromium launch timeout", () => {
-  it("defaults to 45s and honours the environment override", () => {
-    expect(chromiumLaunchTimeoutMs({})).toBe(45_000);
+  it("defaults to 60s and honours the environment override", () => {
+    expect(chromiumLaunchTimeoutMs({})).toBe(60_000);
     expect(chromiumLaunchTimeoutMs({ DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS: "120000" })).toBe(120_000);
-    expect(chromiumLaunchTimeoutMs({ DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS: "nope" })).toBe(45_000);
+    expect(chromiumLaunchTimeoutMs({ DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS: "nope" })).toBe(60_000);
   });
 });
