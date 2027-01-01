@@ -144,6 +144,9 @@
 - **Desktop release doc: updater block described accurately (1 Jan 2027).**
   `docs/desktop/RELEASE.md` no longer calls the `plugins.updater` block an
   empty placeholder; a test compares the doc claim with `tauri.conf.json`.
+- **OS forced-colors layer (1 Jan 2027).** Desktop `tokens.css` adds a
+  `@media (forced-colors: active)` rule for active/selected controls using
+  system `Highlight`/`HighlightText`, with a test guarding the rule.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
