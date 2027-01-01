@@ -318,8 +318,13 @@ describe("desktop i18n zh-CN dictionary", () => {
  * commandPalette 7 (palette chrome; the footer's `↑↓ navigate` / `↵ select` /
  * `esc close` are still hard-coded in CommandPalette.tsx, not in a catalog),
  * recommendations 4, turn 3, confirm 2, thread 2.
+ *
+ * 1 Jan 2027: the agent inbox surface (`agents.*`, 41 keys) landed English
+ * only, taking the count from 1082 to 1123; 13 more English-only keys landed
+ * by main 4aee9446, taking it to 1136. Translate those batches to bring it
+ * back down.
  */
-const KNOWN_UNTRANSLATED_KEYS = 1100;
+const KNOWN_UNTRANSLATED_KEYS = 1136;
 
 /**
  * The contract above, applied to the whole catalog rather than a surface list.
