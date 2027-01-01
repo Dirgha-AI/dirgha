@@ -43,12 +43,20 @@ on:
   pull_request:
     paths:
       - "desktop/**"
+      # desktop/src-tauri links crates/dirgha-core by path; that crate takes its
+      # versions and dependency pins from the root workspace manifest.
+      - "crates/dirgha-core/**"
+      - "Cargo.toml"
       - ".github/workflows/desktop-memory.yml"
   push:
     branches:
       - main
     paths:
       - "desktop/**"
+      # desktop/src-tauri links crates/dirgha-core by path; that crate takes its
+      # versions and dependency pins from the root workspace manifest.
+      - "crates/dirgha-core/**"
+      - "Cargo.toml"
       - ".github/workflows/desktop-memory.yml"
   schedule:
     - cron: "15 3 * * *" # 03:15 UTC nightly, after the e2e window
