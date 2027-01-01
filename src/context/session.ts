@@ -570,27 +570,77 @@ class SessionFileWriter {
   }
 
   private async writeBatch(text: string): Promise<void> {
-    const fh = await open(this.path, "a");
-    try {
-      // Check the file's last byte on every flush: a crash (or another writer
-      // appending a partial line) leaves a tail without a trailing newline.
-      let prefix = "";
-      const info = await fh.stat();
-      if (info.size > 0) {
-        const reader = await open(this.path, "r");
-        try {
-          const last = Buffer.alloc(1);
-          await reader.read(last, 0, 1, info.size - 1);
-          if (last[0] !== 0x0a) prefix = "\n";
-        } finally {
-          await reader.close();
+    await withSessionFileLock(this.path, async () => {
+      const fh = await open(this.path, "a");
+      try {
+        // Check the file's last byte on every flush: a crash (or another writer
+        // appending a partial line) leaves a tail without a trailing newline.
+        let prefix = "";
+        const info = await fh.stat();
+        if (info.size > 0) {
+          const reader = await open(this.path, "r");
+          try {
+            const last = Buffer.alloc(1);
+            await reader.read(last, 0, 1, info.size - 1);
+            if (last[0] !== 0x0a) prefix = "\n";
+          } finally {
+            await reader.close();
+          }
         }
+        await fh.write(`${prefix}${text}`);
+        await fh.sync();
+      } finally {
+        await fh.close();
       }
-      await fh.write(`${prefix}${text}`);
-      await fh.sync();
-    } finally {
-      await fh.close();
+    });
+  }
+}
+
+/**
+ * Cross-process append lock. `sessionWriters` serializes appends inside one
+ * process; two processes appending to the same session file are ordered by
+ * an exclusive lock file beside it (`<session>.jsonl.lock`). A lock older
+ * than SESSION_LOCK_STALE_MS belongs to a process that died mid-append and
+ * is taken over.
+ */
+export const SESSION_LOCK_STALE_MS = 30_000;
+const SESSION_LOCK_RETRY_MS = 20;
+const SESSION_LOCK_WAIT_MS = 15_000;
+
+export async function withSessionFileLock<T>(
+  path: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  const lockPath = `${path}.lock`;
+  const deadline = Date.now() + SESSION_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const handle = await open(lockPath, "wx");
+      try {
+        await handle.write(`${process.pid}\n`);
+      } finally {
+        await handle.close();
+      }
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const info = await stat(lockPath).catch(() => undefined);
+      if (info && Date.now() - info.mtimeMs > SESSION_LOCK_STALE_MS) {
+        await unlink(lockPath).catch(() => {});
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`session file is locked by another process: ${lockPath}`);
+      }
+      await new Promise((resolveDelay) =>
+        setTimeout(resolveDelay, SESSION_LOCK_RETRY_MS),
+      );
     }
+  }
+  try {
+    return await action();
+  } finally {
+    await unlink(lockPath).catch(() => {});
   }
 }
 
