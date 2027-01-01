@@ -705,6 +705,82 @@ export function isAuditCredentialTarget(
   return a === b || a.startsWith(p);
 }
 
+function closingParen(command: string, openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < command.length; i++) {
+    if (command[i] === "(") depth++;
+    else if (command[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Split a shell command line into the simple commands it runs, so exec rules
+ * are matched per subcommand instead of against the raw line. Splits on
+ * top-level `&&`, `||`, `;`, `|`, `&` and newlines, and also yields commands
+ * inside `$(...)` and backtick substitutions. Quoted text stays intact.
+ */
+export function shellCommandSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  const push = (text: string): void => {
+    const trimmed = text.trim();
+    if (trimmed.length > 0) segments.push(trimmed);
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote !== null) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      current += ch + command[++i]!;
+      continue;
+    }
+    if (ch === "$" && command[i + 1] === "(") {
+      const end = closingParen(command, i + 1);
+      if (end !== -1) {
+        for (const part of shellCommandSegments(command.slice(i + 2, end))) push(part);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      const end = command.indexOf("`", i + 1);
+      if (end !== -1) {
+        for (const part of shellCommandSegments(command.slice(i + 1, end))) push(part);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "&" || ch === "|" || ch === ";" || ch === "\n") {
+      push(current);
+      current = "";
+      if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
+      continue;
+    }
+    current += ch;
+  }
+  push(current);
+  return segments;
+}
+
 function matchRuleResource(
   rule: PermissionRule,
   req: PermissionCheck,
@@ -880,9 +956,19 @@ export function evaluatePermissionRulesDetailed(
   const denies: Array<{ rule: PermissionRule; index: number }> = [];
   const asks: Array<{ rule: PermissionRule; index: number }> = [];
   const allows: Array<{ rule: PermissionRule; index: number }> = [];
+  const evalTargets =
+    req.action === "exec"
+      ? [...new Set([req.target, ...shellCommandSegments(req.target)])]
+      : [req.target];
   for (let index = 0; index < rules.length; index++) {
     const rule = rules[index]!;
-    const matched = ruleMatches(rule, req, opts.cwd);
+    let matched = false;
+    for (const target of evalTargets) {
+      if (ruleMatches(rule, target === req.target ? req : { ...req, target }, opts.cwd)) {
+        matched = true;
+        break;
+      }
+    }
     steps.push({ rule, index, matched });
     if (!matched) continue;
     if (rule.effect === "deny") denies.push({ rule, index });
