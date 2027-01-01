@@ -37,6 +37,8 @@ export interface TurnPlanState extends TurnPlan {
 
 export interface WorkspaceState {
   runtime: SidecarStatus;
+  /** The local host has reported Ready at least once since this launch. */
+  runtimeReadyOnce: boolean;
   projects: Project[];
   settings: SettingsSnapshot | null;
   threads: Thread[];
@@ -108,6 +110,7 @@ export const initialRuntimeStatus: SidecarStatus = {
 
 export const initialWorkspaceState: WorkspaceState = {
   runtime: initialRuntimeStatus,
+  runtimeReadyOnce: false,
   projects: [],
   settings: null,
   threads: [],
@@ -439,6 +442,7 @@ export function workspaceReducer(
         // down, so the restart the supervisor performed clears the banner and
         // the composer is usable again.
         error: action.status.phase === "ready" ? null : state.error,
+        runtimeReadyOnce: state.runtimeReadyOnce || action.status.phase === "ready",
       };
     case "projects":
       return {

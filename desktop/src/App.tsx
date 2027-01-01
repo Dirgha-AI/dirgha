@@ -69,6 +69,7 @@ import {
   markStartupPhase,
   serializeStartupTiming,
 } from "./app/startupTiming";
+import { FirstLaunchGate } from "./features/shell/FirstLaunchGate";
 import { StartupSkeleton } from "./features/shell/StartupSkeleton";
 import styles from "./App.module.css";
 
@@ -742,6 +743,29 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   useFocusHandoff(reviewFloating, REVIEW_PANEL_ID, () =>
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
+
+  // Until the local host has reported Ready once, the launch shows the gate
+  // (starting skeleton, or one blocking state with a retry) and never the
+  // workspace shell in an error state (audit row 10).
+  if (!state.runtimeReadyOnce) {
+    return (
+      <main className={`${styles.shell} ${styles.firstLaunch}`}>
+        <section
+          id="main-workspace"
+          tabIndex={-1}
+          className={styles.firstLaunchSection}
+          aria-label={t("app.workspaceRegion", "Workspace")}
+        >
+          <FirstLaunchGate
+            runtime={state.runtime}
+            error={state.error}
+            busy={state.busy}
+            onRetry={() => void controller.restartRuntime()}
+          />
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main

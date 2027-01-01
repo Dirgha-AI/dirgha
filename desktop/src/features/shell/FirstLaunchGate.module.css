@@ -1,0 +1,58 @@
+/* First-launch gate: one blocking state while the local host is not yet
+   Ready (audit row 10). Tokens only. */
+
+.gate {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface-raised);
+}
+
+.card {
+  display: grid;
+  max-width: 420px;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--danger);
+}
+
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-lg) var(--font-ui);
+}
+
+.body,
+.detail {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.detail {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.retry {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.retry:hover:not(:disabled) {
+  background: var(--surface-hover);
+}

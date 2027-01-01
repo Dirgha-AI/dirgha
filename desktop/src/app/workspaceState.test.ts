@@ -604,3 +604,17 @@ describe("transport recovery", () => {
     expect(recovered.error).toBeNull();
   });
 });
+
+describe("first-launch host gate", () => {
+  it("latches runtimeReadyOnce once the host reports ready and keeps it", () => {
+    const status = (phase: "crashed" | "ready" | "stopped") => ({
+      phase, message: null, launchSource: null, serverInfo: null,
+    });
+    expect(initialWorkspaceState.runtimeReadyOnce).toBe(false);
+    const crashed = workspaceReducer(initialWorkspaceState, { type: "runtime", status: status("crashed") });
+    expect(crashed.runtimeReadyOnce).toBe(false);
+    const ready = workspaceReducer(crashed, { type: "runtime", status: status("ready") });
+    expect(ready.runtimeReadyOnce).toBe(true);
+    expect(workspaceReducer(ready, { type: "runtime", status: status("stopped") }).runtimeReadyOnce).toBe(true);
+  });
+});
