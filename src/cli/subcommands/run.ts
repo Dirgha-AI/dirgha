@@ -13,7 +13,7 @@
  */
 
 import { stdout, stderr } from "node:process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseFlags } from "../flags.js";
 import { loadConfig } from "../config.js";
@@ -45,6 +45,7 @@ import type { Message } from "../../kernel/types.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
+  "  --file <path>                            Read the prompt from a file (instead of a positional prompt)",
   "  --output-format <text|json|stream-json>  Output format (default: text)",
   "  --json                                   Alias for --output-format stream-json",
   "  -m, --model <id>                         Model id (default from config)",
@@ -114,7 +115,16 @@ export const runSubcommand: Subcommand = {
       );
       return RUN_EXIT_USAGE;
     }
-    const prompt = positionals.join(" ").trim();
+    const promptArg = positionals.join(" ").trim();
+    const fileFlag = flags.file;
+    if (fileFlag === true) {
+      stderr.write(`dirgha run: --file requires a path\n${RUN_USAGE}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    if (typeof fileFlag === "string" && promptArg) {
+      stderr.write("dirgha run: pass a prompt or --file, not both\n");
+      return RUN_EXIT_USAGE;
+    }
     let inputFormat: "text" | "stream-json" = "text";
     if (flags["input-format"] !== undefined) {
       if (flags["input-format"] === "text" || flags["input-format"] === "stream-json") {
@@ -126,7 +136,7 @@ export const runSubcommand: Subcommand = {
         return RUN_EXIT_USAGE;
       }
     }
-    if (inputFormat === "text" && !prompt) {
+    if (inputFormat === "text" && !promptArg && typeof fileFlag !== "string") {
       stderr.write(`${RUN_USAGE}\n`);
       return RUN_EXIT_USAGE;
     }
@@ -142,6 +152,25 @@ export const runSubcommand: Subcommand = {
     if (cwdFlag && !existsSync(cwd)) {
       stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
       return RUN_EXIT_USAGE;
+    }
+    let prompt = promptArg;
+    if (typeof fileFlag === "string") {
+      const promptPath = resolve(cwd, fileFlag);
+      if (!existsSync(promptPath)) {
+        stderr.write(`--file: prompt file does not exist: ${promptPath}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      try {
+        prompt = readFileSync(promptPath, "utf8").trim();
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        stderr.write(`--file: cannot read ${promptPath}: ${message}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      if (!prompt) {
+        stderr.write(`--file: prompt file is empty: ${promptPath}\n`);
+        return RUN_EXIT_USAGE;
+      }
     }
     let maxTurns: number | undefined;
     if (flags["max-turns"] !== undefined) {
