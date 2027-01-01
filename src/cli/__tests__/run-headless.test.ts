@@ -795,6 +795,20 @@ describe("dirgha run subcommand usage", () => {
     expect(out).toContain("--output-format <text|json|stream-json>");
   });
 
+  it.each([
+    ["--environment", "checkout"],
+    ["--session-id", "session"],
+    ["--mcp"],
+    ["--reprepare"],
+    ["-e", "checkout"],
+    ["-i", "ENG-42"],
+  ])("rejects Linear-only option %s instead of consuming the run prompt", async (...option) => {
+    const { code, out, err } = await captureRun([...option, "prompt"]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    expect(err).toContain("unknown option(s)");
+  });
+
   it("usage errors exit 2", async () => {
     expect((await captureRun([])).code).toBe(2);
     expect((await captureRun(["--output-format", "yaml", "hi"])).code).toBe(2);
