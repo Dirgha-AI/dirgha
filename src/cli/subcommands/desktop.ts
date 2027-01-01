@@ -108,8 +108,8 @@ export const desktopSubcommand: Subcommand = {
     if (!existsSync(distRoot)) {
       stderr.write(
         `${style(defaultTheme.warning, "!")} Desktop distribution not found at ${distRoot}.\n` +
-          `  The npm package does not ship a desktop bundle; the desktop app is a source build today.\n` +
-          `  From a source checkout, build it with: npm --prefix ${desktopRoot} run build:web\n` +
+          `  Published packages ship desktop/dist; if it is missing, build it from a source checkout:\n` +
+          `  npm --prefix ${desktopRoot} run build:web\n` +
           `  Source: https://github.com/Dirgha-AI/dirgha#build-native\n`
       );
       return 1;
