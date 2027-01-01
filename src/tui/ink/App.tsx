@@ -1056,6 +1056,30 @@ export function App(props: AppProps): React.JSX.Element {
       // unrecognised slash commands fell through to runTurn() and were sent
       // to the LLM as user prompts — surprising behaviour that S1/2026-04-27
       // fixes.
+      if (value.startsWith("!")) {
+        const command = value.slice(1).trim();
+        if (command.length === 0) return;
+        void (async () => {
+          try {
+            const { runBangCommand } = await import("../../cli/bang-shell.js");
+            const result = await runBangCommand(command, { cwd: props.cwd });
+            const text =
+              result.output.trimEnd() || `(no output, exit ${result.exitCode ?? "?"})`;
+            setTranscript((prev) => [...prev, { kind: "notice", id: randomUUID(), text }]);
+          } catch (err) {
+            setTranscript((prev) => [
+              ...prev,
+              {
+                kind: "notice",
+                id: randomUUID(),
+                text: `[shell error] ${err instanceof Error ? err.message : String(err)}`,
+              },
+            ]);
+          }
+        })();
+        return;
+      }
+
       if (value.startsWith("/")) {
         const ctx: SlashContext = {
           get model() {

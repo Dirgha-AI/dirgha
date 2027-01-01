@@ -7,6 +7,14 @@ while a turn is still running.
 Everything here is optional. With no config file, the CLI behaves exactly as
 it did before this document existed.
 
+## Shell escape (`!` mode)
+
+A prompt line that starts with `!` runs that command in a PTY instead of
+sending it to the model — `!git status` prints the output in the transcript.
+The command goes through the same PTY plan as `dirgha shell`
+(`src/cli/pty.ts`), is recorded in the shell history like a `dirgha shell -c`
+run, and prints `(exit N)` when it fails.
+
 ## Configurable keymap
 
 Shortcuts live under the top-level `keymap` field in `~/.dirgha/config.json`
