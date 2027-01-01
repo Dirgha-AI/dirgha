@@ -32,6 +32,7 @@ import { graphTraverseTool } from "./graph-traverse.js";
 import { transactionalWriteTool } from "./transactional-write.js";
 import { dbWorkspaceInfoTool } from "./db-workspace-info.js";
 import { hostExecTool } from "./host-exec.js";
+import { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
 import { webFetchTool } from "./webfetch.js";
 import { webSearchTool } from "./websearch.js";
 
@@ -69,6 +70,8 @@ export * from "./lsp-code-actions.js";
 
 export const builtInTools: Tool[] = [
   hostExecTool,
+  listMcpResourcesTool,
+  readMcpResourceTool,
   webFetchTool,
   webSearchTool,
   fsReadTool,
@@ -114,6 +117,7 @@ export {
 } from "./shell-bg.js";
 export { webFetchTool } from "./webfetch.js";
 export { webSearchTool } from "./websearch.js";
+export { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
 export {
   fsReadTool,
   fsWriteTool,
