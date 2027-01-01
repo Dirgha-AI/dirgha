@@ -83,6 +83,20 @@ export function getMaxOutputSync(modelId: string): number | undefined {
   return _syncMap.get(bareId)?.output;
 }
 
+/** Synchronous read of the cached models.dev catalogue (null when missing or unreadable). */
+export function readCachedCatalogueSync(): ModelsDevCatalog | null {
+  try {
+    const raw = readFileSync(cachePath, 'utf-8');
+    const parsed = JSON.parse(raw) as ModelsDevCatalog;
+    if (!parsed || typeof parsed !== 'object' || !parsed.providers || typeof parsed.providers !== 'object') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 /** Call after getCatalogue() resolves to keep the sync map warm. */
 export function populateSyncMap(catalog: ModelsDevCatalog): void {
   _buildSyncMap(catalog);

@@ -27,6 +27,7 @@ import { TOGETHER_CATALOGUE } from "../providers/together-catalogue.js";
 import { PERPLEXITY_CATALOGUE } from "../providers/perplexity-catalogue.js";
 import type { ModelDescriptor } from "../providers/catalogue.js";
 import type { ModelChoice } from "./model-search.js";
+import { readCachedCatalogueSync, type ModelsDevCatalog } from "./models-dev-sync.js";
 
 const PROVIDER_CATALOGUES: Array<{
   provider: string;
@@ -71,6 +72,14 @@ export interface CatalogueOptions {
    * the built-in variants from `thinkingMode`. Invalid names are ignored.
    */
   customVariants?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * models.dev catalogue to merge in (defaults to the on-disk cache). Models
+   * already described by a static catalogue or the price table keep their
+   * entry; the rest are added so `dirgha models list` covers the breadth of
+   * the models.dev providers (openrouter, stepfun, …).
+   * Pass `null` to skip the merge entirely.
+   */
+  modelsDev?: ModelsDevCatalog | null;
 }
 
 const VARIANT_NAME = /^[a-z][a-z0-9_-]*$/i;
@@ -151,6 +160,33 @@ export function buildModelCatalogue(opts: CatalogueOptions = {}): CatalogueModel
       free: isFree(p.inputPerM, p.outputPerM),
       variants: [],
     });
+  }
+  const modelsDev = opts.modelsDev !== undefined ? opts.modelsDev : readCachedCatalogueSync();
+  if (modelsDev) {
+    for (const [providerId, provider] of Object.entries(modelsDev.providers)) {
+      const models = Array.isArray(provider?.models) ? provider.models : [];
+      for (const model of models) {
+        if (!model?.id || byId.has(model.id)) continue;
+        const inputPerM = model.cost?.inputPerM ?? 0;
+        const outputPerM = model.cost?.outputPerM ?? 0;
+        byId.set(model.id, {
+          id: model.id,
+          provider: providerId,
+          label: model.name || model.id,
+          inputPerM,
+          outputPerM,
+          contextWindow: model.contextWindow ?? 0,
+          free: isFree(inputPerM, outputPerM),
+          variants: [],
+          tools: model.capabilities?.tools,
+          vision: model.modalities?.input?.includes("image") ?? false,
+          ...(model.maxOutput ? { maxOutputTokens: model.maxOutput } : {}),
+          ...(model.cost?.cacheReadPerM !== undefined
+            ? { cachedInputPerM: model.cost.cacheReadPerM }
+            : {}),
+        });
+      }
+    }
   }
   const out = [...byId.values()];
   const recent = new Set(opts.recentModels ?? []);
