@@ -30,16 +30,40 @@ def _chunk_path(state_dir, chunk_digest):
     return Path(state_dir) / "cas" / "chunks" / value[:2] / value
 
 
+def _sync_directory(path):
+    """A file fsync does not make a later hard-link or rename crash-durable."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _durable_mkdir(path):
+    """Persist every newly-created ancestor, not merely the leaf directory."""
+    path, missing, candidate = Path(path), [], Path(path)
+    while not candidate.exists():
+        missing.append(candidate)
+        candidate = candidate.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for directory in reversed(missing):
+        _sync_directory(directory)
+    if missing:
+        _sync_directory(candidate)
+    return path
+
+
 def _atomic_write(path, data):
     path, tmp = Path(path), None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        _durable_mkdir(path.parent)
         fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
+        _sync_directory(path.parent)
         tmp = None
     except OSError as exc:
         fail("io_error", f"cannot write {path}: {exc}")
@@ -80,7 +104,10 @@ def iter_chunks(stream, chunk_size=MAX_CHUNK_BYTES):
 def _existing_chunk_ok(state_dir, chunk_digest, size):
     path = _chunk_path(state_dir, chunk_digest)
     try:
-        return path.is_file() and path.stat().st_size == size and digest_bytes(path.read_bytes()) == chunk_digest
+        if not path.is_file() or path.stat().st_size != size or digest_bytes(path.read_bytes()) != chunk_digest:
+            return False
+        _sync_directory(path.parent)
+        return True
     except OSError as exc:
         fail("io_error", f"cannot verify existing chunk {chunk_digest}: {exc}", chunk_sha256=chunk_digest)
 
@@ -91,8 +118,11 @@ def _stage_chunk(staging, chunk_digest, data):
 
 def _publish_chunk(staged, final):
     try:
-        final.parent.mkdir(parents=True, exist_ok=True)
+        _durable_mkdir(final.parent)
         os.replace(staged, final)
+        _sync_directory(final.parent)
+        _sync_directory(final.parent.parent)
+        _sync_directory(Path(staged).parent)
     except OSError as exc:
         fail("io_error", f"cannot publish artifact chunk {final}: {exc}")
 
@@ -124,7 +154,14 @@ def object_manifest(conn, sha256):
 
 
 def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=None, content_type=DEFAULT_CONTENT_TYPE,
-               retention_class=DEFAULT_RETENTION, uploader_did=LOCAL_ACTOR, chunk_size=MAX_CHUNK_BYTES):
+               retention_class=DEFAULT_RETENTION, uploader_did=LOCAL_ACTOR, chunk_size=MAX_CHUNK_BYTES,
+               origin_upload_id=None):
+    """Commit raw content and optional multipart provenance atomically.
+
+    An origin is an internal multipart claim, never caller-supplied metadata on
+    a manifest. Raw CAS imports without such provenance cannot become typed
+    artifact versions merely because their bytes happen to match.
+    """
     if expected_sha256 is not None:
         _hex_digest(expected_sha256)
     if expected_size is not None and (isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0):
@@ -155,7 +192,20 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
         with write_tx(conn):
             existing = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
             if existing is not None:
+                if origin_upload_id is not None and conn.execute(
+                    "SELECT 1 FROM artifact_object_origins WHERE sha256=?", (content_sha256,)
+                ).fetchone() is None:
+                    fail("retention_conflict", "unowned raw CAS content cannot acquire a multipart publication claim")
                 return _object_dict(conn, existing)
+            if origin_upload_id is not None:
+                origin = conn.execute(
+                    "SELECT expected_sha256,content_type,retention_class,uploader_did FROM artifact_uploads "
+                    "WHERE upload_id=? AND prepared_sha256=?", (origin_upload_id, content_sha256)
+                ).fetchone()
+                if origin is None or (origin["content_type"], origin["retention_class"], origin["uploader_did"]) != (
+                    content_type, retention_class, uploader_did
+                ):
+                    fail("retention_conflict", "multipart origin does not match the prepared raw object policy")
             now = now_ms(conn)
             conn.execute(
                 "INSERT INTO artifact_objects(sha256,byte_length,chunk_size,chunk_count,content_type,retention_class,uploader_did,created_at_ms) VALUES (?,?,?,?,?,?,?,?)",
@@ -166,6 +216,9 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
                     "INSERT INTO artifact_chunks(sha256,ordinal,chunk_sha256,byte_length) VALUES (?,?,?,?)",
                     (content_sha256, ordinal, chunk_digest, size),
                 )
+            if origin_upload_id is not None:
+                conn.execute("INSERT INTO artifact_object_origins(sha256,upload_id) VALUES (?,?)",
+                             (content_sha256, origin_upload_id))
             row = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
             return _object_dict(conn, row)
     finally:
@@ -239,8 +292,13 @@ def extract_to(conn, state_dir, sha256, dest):
                 handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, dest)
-        tmp = None
+        # Linking publishes atomically without replacing a pre-existing file.
+        os.link(tmp, dest)
+        _sync_directory(dest.parent)
+    except FileExistsError as exc:
+        if dest.exists():
+            fail("export_exists", "artifact extraction refuses to replace an existing path", path=str(dest))
+        fail("io_error", f"cannot extract artifact to {dest}: {exc}")
     except OSError as exc:
         fail("io_error", f"cannot extract artifact to {dest}: {exc}")
     finally:

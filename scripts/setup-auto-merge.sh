@@ -52,6 +52,8 @@ ensure_label "risk:medium" "fbca04" "Medium risk"
 ensure_label "risk:high" "b60205" "High risk (founder-gate)"
 ensure_label "review:approved" "0e8a16" "Independent review approved"
 ensure_label "post-merge-regression" "d93f0b" "Post-merge heavy verification regression"
+ensure_label "post-merge-verification-incomplete" "d93f0b" "Post-merge verification requires an exact-SHA rerun"
+ensure_label "exact-sha-rerun" "fbca04" "Use the recorded commit SHA; later results do not substitute"
 ensure_label "p0" "b60205" "P0 priority"
 
 echo "== $REPO: branch protection ($BRANCH) =="

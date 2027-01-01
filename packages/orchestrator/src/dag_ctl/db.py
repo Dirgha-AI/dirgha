@@ -1,10 +1,11 @@
-import re, sqlite3
+import re, sqlite3, time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = ROOT / "migrations"
 BUSY_TIMEOUT_MS = 5000
+BUSY_RETRIES, BUSY_BASE_DELAY_S = 5, 0.05
 LOCAL_ACTOR = "local:operator"
 _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
@@ -25,13 +26,27 @@ def connect(state_dir, *, must_exist=True):
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=BUSY_TIMEOUT_MS / 1000.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    for pragma in ("PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}"):
-        conn.execute(pragma)
+    for pragma in ("PRAGMA busy_timeout={}".format(BUSY_TIMEOUT_MS), "PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL"):
+        _with_busy_retry(lambda statement=pragma: conn.execute(statement))
     return conn
+
+def is_busy_error(exc):
+    return isinstance(exc, sqlite3.OperationalError) and any(token in str(exc).lower() for token in ("locked", "busy"))
+
+def _with_busy_retry(call):
+    for attempt in range(BUSY_RETRIES):
+        try:
+            return call()
+        except sqlite3.OperationalError as exc:
+            if not is_busy_error(exc) or attempt == BUSY_RETRIES - 1: raise
+            time.sleep(BUSY_BASE_DELAY_S * (2 ** attempt))
+
+def _begin_immediate(conn):
+    _with_busy_retry(lambda: conn.execute("BEGIN IMMEDIATE"))
 
 @contextmanager
 def write_tx(conn):
-    conn.execute("BEGIN IMMEDIATE")
+    _begin_immediate(conn)
     try:
         yield conn
         conn.execute("COMMIT")

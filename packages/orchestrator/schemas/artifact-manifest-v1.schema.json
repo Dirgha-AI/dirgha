@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dirgha/artifact-manifest-v1.schema.json",
+  "$comment": "artifact_store._manifest_semantics additionally requires zero-based contiguous ordinals, non-final chunks exactly chunk_size, chunk lengths summing to byte_length, and at most 4096 chunks.",
+  "title": "Completed Dirgha object-CAS artifact manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "artifact_id", "version", "sha256", "byte_length", "chunk_size", "chunks", "content_type", "retention", "content_class", "uploader_did", "created_at_ms"],
+  "properties": {
+    "schema": {"const": "dirgha.artifact-manifest/v1"},
+    "artifact_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"},
+    "version": {"type": "integer", "minimum": 1},
+    "sha256": {"$ref": "#/$defs/sha256"},
+    "byte_length": {"type": "integer", "minimum": 0},
+    "chunk_size": {"type": "integer", "minimum": 1, "maximum": 1048576},
+    "chunks": {
+      "type": "array", "maxItems": 4096,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["ordinal", "sha256", "byte_length"],
+        "properties": {
+          "ordinal": {"type": "integer", "minimum": 0},
+          "sha256": {"$ref": "#/$defs/sha256"},
+          "byte_length": {"type": "integer", "minimum": 1, "maximum": 1048576}
+        }
+      }
+    },
+    "content_type": {"type": "string", "minLength": 1, "maxLength": 128},
+    "retention": {
+      "type": "object", "additionalProperties": false,
+      "required": ["class", "retain_until_ms", "legal_hold"],
+      "properties": {
+        "class": {"type": "string", "minLength": 1, "maxLength": 64},
+        "retain_until_ms": {"type": ["integer", "null"], "minimum": 1},
+        "legal_hold": {"type": "boolean"}
+      }
+    },
+    "content_class": {"enum": ["public", "private", "secret"]},
+    "uploader_did": {"type": "string", "minLength": 1, "maxLength": 256},
+    "created_at_ms": {"type": "integer", "minimum": 0}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  }
+}
