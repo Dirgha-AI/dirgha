@@ -32,7 +32,7 @@ export interface ParsedFlags {
 }
 
 /** Value flags that may be repeated; each occurrence is kept in `multi`. */
-const MULTI_VALUE_FLAGS = new Set<string>(["add-dir"]);
+const MULTI_VALUE_FLAGS = new Set<string>(["add-dir", "file"]);
 
 const BOOLEAN_FLAGS = new Set<string>([
   "json",

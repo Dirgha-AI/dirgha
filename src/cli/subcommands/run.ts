@@ -37,6 +37,7 @@ import {
   type ContinuityFlags,
 } from "../session-continuity.js";
 import { loadJsonSchemaArgument } from "../json-schema.js";
+import { loadRunAttachments, withAttachments } from "../run-attachments.js";
 import {
   parseStreamJsonInput,
   readStreamText,
@@ -58,6 +59,7 @@ export const RUN_USAGE = [
   "  --max-identical-content-repeats <n>      Loop guard: identical error content before abort (default 6)",
   "  --max-turns-without-progress <n>         Loop guard: unchanged assistant output turns (default 3)",
   "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
+  "  --file <path>                            Attach a file to the prompt (repeatable, max 1 MB each)",
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
   "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
   "  --json-schema <schema|file>              Require the final output to be JSON matching this schema",
@@ -103,7 +105,7 @@ export const runSubcommand: Subcommand = {
       stderr.write("dirgha run: --max-wall-clock-ms may only be specified once\n");
       return RUN_EXIT_USAGE;
     }
-    const { flags, positionals, unknownFlags } = parseFlags(argv);
+    const { flags, positionals, unknownFlags, multi } = parseFlags(argv);
     if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(`${RUN_USAGE}\n`);
       return 0;
@@ -142,6 +144,16 @@ export const runSubcommand: Subcommand = {
     if (cwdFlag && !existsSync(cwd)) {
       stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
       return RUN_EXIT_USAGE;
+    }
+    let attachmentPrefix = "";
+    const attachmentPaths = multi.file ?? [];
+    if (attachmentPaths.length > 0) {
+      const loaded = loadRunAttachments(attachmentPaths, cwd);
+      if (!loaded.ok) {
+        stderr.write(`dirgha run: ${loaded.error}\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      attachmentPrefix = loaded.prefix;
     }
     let maxTurns: number | undefined;
     if (flags["max-turns"] !== undefined) {
@@ -305,7 +317,7 @@ export const runSubcommand: Subcommand = {
     process.once("SIGTERM", onInterrupt);
     const runOne = (promptText: string): Promise<number> =>
       runHeadless({
-        prompt: promptText,
+        prompt: withAttachments(attachmentPrefix, promptText),
         cwd,
         config,
         model,
