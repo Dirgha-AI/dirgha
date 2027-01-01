@@ -175,7 +175,7 @@ export const demoSubcommand: Subcommand = {
   description: "Zero-key proof: signed Lokahi manifest, real policy verdicts, offline-verifiable trace",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags } = parseFlags(argv);
-    if (flags.help || flags.h) {
+    if (flags.help || flags.h || argv[0] === "help") {
       printDemoHelp();
       return 0;
     }

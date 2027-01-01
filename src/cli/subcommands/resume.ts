@@ -43,7 +43,7 @@ export const resumeSubcommand: Subcommand = {
   description: 'Reopen a saved session and continue (dirgha resume <id> [prompt])',
   async run(argv): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write('usage: dirgha resume [<session-id>] [new prompt]\n');
       stdout.write('       dirgha resume --continue [new prompt]        Continue the most recent session\n');
       stdout.write('       dirgha resume --session <id> [new prompt]    Continue a session by id\n');

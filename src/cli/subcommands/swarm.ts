@@ -151,7 +151,7 @@ export async function runSwarmCli(argv: string[], ctx: SubcommandCtx, deps: Swar
   const { flags, positionals, unknownFlags } = parseFlags(argv);
   const cwd = ctx?.cwd ?? process.cwd();
   const env = deps.env ?? process.env;
-  if (flags.help === true || flags.h === true || positionals.length === 0) {
+  if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
     stdout.write(HELP);
     return 0;
   }

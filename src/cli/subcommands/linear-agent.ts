@@ -773,7 +773,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     description: 'Linear Agent platform receiver, OAuth (actor=app) and proactive session creation',
     async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
-      if (flags.help === true || flags.h === true || positionals.length === 0) {
+      if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
         stdout.write(HELP);
         return positionals.length === 0 && flags.help !== true && flags.h !== true ? 1 : 0;
       }

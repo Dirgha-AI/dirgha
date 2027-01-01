@@ -559,6 +559,17 @@
   holding the run open forever. `src/cli/__tests__/run-wall-clock-cleanup.test.ts`
   ("keeps a never-settling ancillary write within the two-second drain") now
   passes; the run-wall-clock, kernel and cli suites pass (474 tests).
+- **Every subcommand now prints usage for `dirgha <verb> help`, not just `--help`.**
+  Subcommands that only honoured `--help`/`-h` treated the bare `help` word as
+  work: `dirgha ask help` sent a model prompt and `dirgha audit-codebase help`
+  started an audit fleet. All subcommands (`ask`, `chat`, `run`, `verify`,
+  `resume`, `register`, `demo`, `teleop`, `robot`, `robotics`, `cluster`,
+  `work`, `db`, `swarm`, `merge`, `loop`, `linear-agent`, `pr`, `deploy`,
+  `codemap`, `voice`, `import-session`, `audit-codebase`, `mcp`) now answer
+  `help` the same way as `--help` (usage on stdout, exit 0), matching the
+  `dirgha help <verb>` convention. New drift guard:
+  `src/cli/subcommands/__tests__/help-coverage.test.ts` runs `--help`, `-h`
+  and `help` against every manifest verb.
 
 - **Subagent sessions persist each assistant message and tool call once.** The
   delegator passed the child session to the agent loop (the kernel's single

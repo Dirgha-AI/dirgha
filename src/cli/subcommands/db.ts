@@ -224,7 +224,7 @@ export const dbSubcommand: Subcommand = {
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
     const cwd = ctx?.cwd ?? process.cwd();
-    if (flags.help === true || flags.h === true || positionals.length === 0) {
+    if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
       stdout.write(HELP);
       return 0;
     }
