@@ -205,6 +205,7 @@ const VALUE_FLAGS = new Set<string>([
   "accept-timeout",
   "action",
   "actor",
+  "agent",
   "amount",
   "api-base",
   "approval",
