@@ -149,6 +149,27 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     load: () => import("./rewind.js").then((m) => m.rewindCommand),
   },
   {
+    name: "undo",
+    description: "Undo the latest turn and return its prompt to the composer",
+    load: () => import("./rewind.js").then((m) => m.undoCommand),
+  },
+  {
+    name: "redo",
+    description: "Redo the turn that /undo reverted",
+    load: () => import("./rewind.js").then((m) => m.redoCommand),
+  },
+  {
+    name: "btw",
+    aliases: ["side"],
+    description: "Ask a side question — answered in a notice, not added to the conversation",
+    load: () => import("./rewind.js").then((m) => m.btwCommand),
+  },
+  {
+    name: "editor",
+    description: "Compose the prompt in $VISUAL / $EDITOR",
+    load: () => import("./rewind.js").then((m) => m.editorCommand),
+  },
+  {
     name: "fork",
     description: "Fork the current session into a child (parent stays intact)",
     load: () => import("./fork.js").then((m) => m.forkCommand),
