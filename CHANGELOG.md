@@ -85,13 +85,6 @@
   `listSummaries` through them: a JSONL record with a missing/non-finite `ts`,
   an unknown `type` or a malformed payload is rejected instead of being cast to
   a `SessionEntry`. Tests: `src/context/__tests__/session-entry-validation.test.ts`.
-- **`dirgha help <verb>` equivalence test across every public verb (audit row 89).**
-  `src/cli/__tests__/help-operand-form.test.ts` spawns the launcher for all 99
-  manifest verbs and asserts `help <verb>` prints the same usage as
-  `<verb> --help` with exit 0, that a verb alias resolves through the same
-  operand, and that a trailing operand (`help ledger tail`) still asks for
-  usage rather than running the command. The operand form itself landed in
-  `5227485`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
@@ -114,14 +107,6 @@
   `dirgha resume --search <query>` filters the resume picker through the same search.
   Tests: `src/context/__tests__/session-search.test.ts`, `src/cli/subcommands/__tests__/sessions.test.ts`,
   `src/cli/slash/__tests__/session-commands.test.ts`.
-- **Session worktree config (X-18).**
-  `src/context/session-worktree.ts` binds a session to its own git worktree:
-  `worktree.directory` config validation/resolution (`parseWorktreeConfig`,
-  `resolveWorktreeRoot`, default `<repo>/.dirgha/worktrees`),
-  `createSessionWorktree` (branch `dirgha/session-<id>`), and the
-  `worktree_session_bound` system entry with `bindSessionWorktree` /
-  `sessionWorktree` read-back. Tests in
-  `src/context/__tests__/session-worktree.test.ts`.
 - **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
   is now in the coverage gate with thresholds set just under the measured
   baseline, so a regression in receipt signing or chain verification fails CI.
@@ -144,16 +129,6 @@
 - **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
   `task_list`, `task_delete` and `task_summary` are registered in the CLI's
   built-in tool set so the agent can keep a live task list.
-
-- **Named subagents: built-in agents, per-agent tool policy and permissions, `subagent` launch decisions and a nesting cap.** `src/agents/definitions.ts` defines the built-in roster (`build`, `plan`, `explore`, `general` plus hidden `compaction`, `summary`, `title`), parses `mode`, `permissions`, `steps`, `hidden`, `color`, `disabled` and `request` on custom agent definitions, and adds `resolveAgentProfile`, `agentsForMode` and `subagentPermission`. The `task` tool accepts an `agent` name; `SubagentDelegator` launches the named profile with its own tools, model, prompt and step budget, intersects a model-supplied `toolAllowlist` with the agent's tools and the safe defaults (never broadening), withholds a tool the agent's permissions deny, enforces `subagent.<id>` deny decisions, and caps nesting at depth 2.
-- **Desktop conversation rewind-to-message (Trae parity DE-13).** `thread/fork` now accepts an optional `fromMessageIndex`, so a fork can keep only the first N messages of the source thread. The Checkpoints panel adds a **Rewind** action that restores the checkpoint (files) and forks the thread at that checkpoint's message boundary, then reports the new thread. Tests: `app_server/test_thread_rewind.py`, `desktop/src/features/inspector/conversation-rewind.test.tsx`.
-
-- **Desktop release doc: updater block described accurately (1 Jan 2027).**
-  `docs/desktop/RELEASE.md` no longer calls the `plugins.updater` block an
-  empty placeholder; a test compares the doc claim with `tauri.conf.json`.
-- **OS forced-colors layer (1 Jan 2027).** Desktop `tokens.css` adds a
-  `@media (forced-colors: active)` rule for active/selected controls using
-  system `Highlight`/`HighlightText`, with a test guarding the rule.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
@@ -781,23 +756,6 @@
   (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
   refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
   with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
-- **Desktop: New Session with no folder open opens the folder picker.** Clicking
-  the sidebar New Session with no project selected now opens the project folder picker
-  instead of doing nothing; the sidebar button is enabled in that state. Test:
-  `desktop/src/App.test.tsx`.
-
-- **Approvals: cache the parsed queue so `get` / `list` stop replaying the whole history (audit row 125).**
-  `LocalApprovalStore` keeps a parsed-event projection keyed by the queue
-  file size and mtime, and updates it incrementally on append. `get` and
-  `list` no longer re-read or re-parse the full log per call; `verify()`
-  still reads and walks the chain from scratch. Test
-  `src/approvals/__tests__/store-read-cache.test.ts`.
-- **Desktop sidebar keeps one shape across views (audit row 212, S2).**
-  The New Session button and Session search used to render only on the
-  Sessions destination, so the sidebar changed shape when switching views.
-  Both now stay fixed at the top on every destination. Test
-  `desktop/src/features/navigation/DesktopSidebar.test.tsx`: "keeps New Session
-  and the session search on every destination".
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
