@@ -760,10 +760,6 @@
   The startup skeleton now shows only on first connect (no Session on screen yet);
   a restart leaves the Session body in place instead of replacing it with the grey
   skeleton until the App Server fails. Test: `desktop/src/App.test.tsx`.
-- **Desktop: New Session with no folder open opens the folder picker.** Clicking
-  the sidebar New Session with no project selected now opens the project folder picker
-  instead of doing nothing; the sidebar button is enabled in that state. Test:
-  `desktop/src/App.test.tsx`.
 
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
