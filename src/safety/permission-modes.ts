@@ -123,6 +123,7 @@ const NETWORK_TOOLS = new Set<string>([
   "browser",
   "github",
   "webfetch",
+  "websearch",
   "agent_server",
   "gpu_compute",
   "image_generate",
