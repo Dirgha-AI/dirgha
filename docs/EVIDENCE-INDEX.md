@@ -197,7 +197,7 @@ after moving a doc or adding a test.
 | `docs/security/SECURITY-QUESTIONNAIRE.md` | `packages/control-plane/test/approval-step-up.test.ts`<br>`packages/control-plane/test/auth-lockout.test.ts`<br>`packages/control-plane/test/mfa.test.ts`<br>`packages/control-plane/test/saml.test.ts`<br>`scripts/__tests__/release-truth.test.mjs` |
 | `docs/security/SOC2-GAP.md` | `scripts/__tests__/release-truth.test.mjs` |
 | `docs/security/TENANCY.md` | `packages/lab-ops/tests/tenancy.test.ts` |
-| `docs/serving-benchmark.md` | `src/cli/subcommands/__tests__/serve.test.ts` |
+| `docs/serving-benchmark.md` | `src/providers/__tests__/vllm.test.ts`<br>`src/serving/__tests__/benchmark.test.ts`<br>`src/serving/__tests__/receipt.test.ts` |
 | `docs/standalone-cli.md` | `scripts/__tests__/standalone-cli.test.mjs` |
 | `docs/support.md` | `scripts/__tests__/vuln-window.test.mjs`<br>`src/cli/__tests__/support-bundle.test.ts` |
 | `docs/teleop-bundles.md` | `src/safety/__tests__/teleop-verifier.test.ts` |
