@@ -1084,7 +1084,10 @@ async function main() {
           "  --json     Emit JSON (with {ok,data} around the report) even on a TTY.\n" +
           "  --verbose  Show internal details (versions, gate size, tool counts, native host).\n" +
           "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
-          "  --v1       Run the extended v1 diagnostic suite instead.",
+          "  --v1       Run the extended v1 diagnostic suite instead.\n" +
+          "  Global options (place before doctor):\n" +
+          "  --log-level <level>  Diagnostic threshold: DEBUG | INFO | WARN | ERROR\n" +
+          "  --print-logs         Print diagnostic log lines to stderr\n",
       );
       return;
     }
