@@ -8,7 +8,7 @@
  * lives in `~/.dirgha/sessions/<id>.jsonl`.
  */
 
-import { stdout, stderr } from 'node:process';
+import { stdin, stdout, stderr } from 'node:process';
 import { drainBackgroundShellNotifications } from "../../tools/shell-bg.js";
 import { drainSubagentReports } from "../../subagents/reports.js";
 import { runAgentLoop } from '../../kernel/agent-loop.js';
@@ -34,6 +34,7 @@ import { createErrorClassifier } from '../../intelligence/error-classifier.js';
 import { parseFlags } from '../flags.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
+import { createHeadlessPermissionEngine } from '../../safety/headless-policy.js';
 import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
 import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
@@ -222,12 +223,18 @@ export const resumeSubcommand: Subcommand = {
       typeof flags.mode === 'string' && (MODES as readonly string[]).includes(flags.mode)
         ? (flags.mode as Mode)
         : await resolveMode();
-    const permission = createRuntimePermissionEngine({
-      cwd: process.cwd(),
-      modules: config.modules,
-      executionMode: mode,
-      guardLog,
-    });
+    const interactive = stdin.isTTY === true && stdout.isTTY === true;
+    const permission = interactive
+      ? createRuntimePermissionEngine({
+          cwd: process.cwd(),
+          modules: config.modules,
+          executionMode: mode,
+          guardLog,
+        })
+      : createHeadlessPermissionEngine(process.cwd(), {
+          onAdvisory: (message) => stderr.write(`${message}\n`),
+          guardLog,
+        });
     const autoApprove = isAutoApprove(mode);
     const executor = createToolExecutor({
       registry,

@@ -42,6 +42,7 @@ import type {
 import { canonicalizePath } from "../utils/fs.js";
 import { extractToolIntent, type RuntimeEnforceOptions } from "./lokahi-runtime.js";
 import { evaluateLokahiGateSync } from "./policy.js";
+import { evaluateLoadedRules, loadPermissionRules } from "./permission-rules.js";
 import { SECRET_TARGET_RE } from "./demo-engine.js";
 import type { GuardDecisionLog } from "./guard/decision-log.js";
 import {
@@ -286,11 +287,13 @@ export function createHeadlessPermissionEngine(
   const root = canonicalizePath(resolve(cwd));
   const rootPrefix = root.endsWith(sep) ? root : root + sep;
   const allowedTools = headlessAllowedTools(opts.extraAllowedTools);
+  const loadedRules = loadPermissionRules({ cwd, includeBuiltins: false });
 
-  const deny = (reason: string): PermissionDecision => ({
+  const deny = (reason: string, ruleIds?: string[]): PermissionDecision => ({
     allowed: false,
     reason,
     requiresApproval: false,
+    ...(ruleIds !== undefined && ruleIds.length > 0 ? { ruleIds } : {}),
   });
   const allow = (reason: string): PermissionDecision => ({
     allowed: true,
@@ -351,6 +354,14 @@ export function createHeadlessPermissionEngine(
           "headless-lokahi: agent configuration is not writable by the agent",
         );
       }
+    }
+
+    const policyDecision = evaluateLoadedRules(loadedRules, req, cwd);
+    if (
+      policyDecision.effect === "deny" &&
+      (policyDecision.ruleIds.length > 0 || loadedRules.failClosed)
+    ) {
+      return deny(policyDecision.reason, policyDecision.ruleIds);
     }
 
     // 4. Lokahi WASM gate. Non-critical mode is intentional: the real gate
