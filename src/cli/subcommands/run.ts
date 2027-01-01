@@ -48,6 +48,7 @@ import type { Message } from "../../kernel/types.js";
 import type { AgentProfile } from "../../agents/definitions.js";
 import { loadFileAttachments, withAttachments } from "../run-attachments.js";
 import { reportAttachFailure, resolveAttachTarget, runAttached } from "../run-attach.js";
+import { loadCustomCommands, renderCommandPrompt } from "../../agents/commands.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -82,6 +83,7 @@ export const RUN_USAGE = [
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
   "  --agent <name>                           Run as a named agent (tools, prompt, model)",
   "  -i, --interactive                        Keep a footer prompt open: each line continues the session",
+  "  --command <name> [args...]               Run a saved command from .dirgha/commands",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -128,7 +130,6 @@ export const runSubcommand: Subcommand = {
       );
       return RUN_EXIT_USAGE;
     }
-    const prompt = positionals.join(" ").trim();
     const interactive = flags.interactive === true || flags.i === true;
     let inputFormat: "text" | "stream-json" = "text";
     if (flags["input-format"] !== undefined) {
@@ -140,10 +141,6 @@ export const runSubcommand: Subcommand = {
         );
         return RUN_EXIT_USAGE;
       }
-    }
-    if (inputFormat === "text" && !prompt && !interactive) {
-      stderr.write(`${RUN_USAGE}\n`);
-      return RUN_EXIT_USAGE;
     }
     const format = parseFormat(flags);
     if (!format) {
@@ -170,6 +167,34 @@ export const runSubcommand: Subcommand = {
     const cwd = cwdFlag ? resolve(cwdFlag) : ctx.cwd;
     if (cwdFlag && !existsSync(cwd)) {
       stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    const commandFlag = flags.command;
+    if (commandFlag === true) {
+      stderr.write("dirgha run: --command requires a name\n");
+      return RUN_EXIT_USAGE;
+    }
+    let prompt: string;
+    if (typeof commandFlag === "string") {
+      const { commands } = await loadCustomCommands({ cwd });
+      const command = commands.find(
+        (candidate) => candidate.name.toLowerCase() === commandFlag.toLowerCase(),
+      );
+      if (!command) {
+        const names = commands.map((candidate) => candidate.name).sort();
+        stderr.write(
+          `dirgha run: unknown command "${commandFlag}"${
+            names.length > 0 ? ` (available: ${names.join(", ")})` : " (no commands in .dirgha/commands)"
+          }\n`,
+        );
+        return RUN_EXIT_USAGE;
+      }
+      prompt = renderCommandPrompt(command, positionals);
+    } else {
+      prompt = positionals.join(" ").trim();
+    }
+    if (inputFormat === "text" && !prompt.trim() && !interactive) {
+      stderr.write(`${RUN_USAGE}\n`);
       return RUN_EXIT_USAGE;
     }
     if (flags.file === true) {
