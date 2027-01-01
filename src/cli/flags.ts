@@ -307,6 +307,8 @@ const VALUE_FLAGS = new Set<string>([
   "max-wall-clock-ms",
   "pubkey",
   "reason",
+  // dirgha run: reasoning effort for thinking models.
+  "reasoning",
   "release-version",
   "repo",
   "report-key",

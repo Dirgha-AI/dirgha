@@ -109,6 +109,8 @@ export interface HeadlessRunOptions {
   mcp?: boolean;
   /** Name recorded on the session (`--title`). */
   title?: string;
+  /** Reasoning effort for thinking models (`--reasoning`). */
+  thinking?: "off" | "low" | "medium" | "high";
 }
 
 class RunStreamEmitter {
@@ -813,6 +815,7 @@ async function runHeadlessWithStop(
       toolExecutor: executor,
       events,
       autoApprove: isAutoApprove(mode),
+      ...(opts.thinking !== undefined ? { thinking: opts.thinking } : {}),
       errorClassifier: createErrorClassifier(),
       ...(session !== undefined ? { session } : {}),
       ...(hooks !== undefined ? { hooks } : {}),
