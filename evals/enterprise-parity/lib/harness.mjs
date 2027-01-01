@@ -2,7 +2,7 @@
 // Every task runs offline against the built CLI with a temp HOME and loopback
 // fake services; nothing here touches the real ~/.dirgha or the network.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ export const ROOT = resolve(HERE, "..");
 export const REPO = resolve(ROOT, "..", "..");
 export const CLI = join(REPO, "bin", "dirgha.mjs");
 export const FIXTURES = join(ROOT, "fixtures");
+export const PTY = join(HERE, "pty-tui.py");
 const FAKE = join(HERE, "fake-services.mjs");
 const SCRUB_KEYS = ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "NVIDIA_API_KEY", "FIRECRAWL_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY", "CEREBRAS_API_KEY", "COHERE_API_KEY", "PERPLEXITY_API_KEY", "OPENAI_BASE_URL", "DEEPSEEK_BASE_URL", "ANTHROPIC_BASE_URL"];
 
@@ -99,8 +100,23 @@ function makeContext(opts) {
     cli(args, { cwd = ws, env = {}, timeoutMs = 30000, input = "" } = {}) {
       return runProcess(process.execPath, [CLI, ...args], { cwd, env: scrubEnv({ HOME: home, ...env }), timeoutMs, input });
     },
+    spawnCli(args, { cwd = ws, env = {} } = {}) {
+      return spawn(process.execPath, [CLI, ...args], { cwd, env: scrubEnv({ HOME: home, ...env }), stdio: "ignore" });
+    },
     cmd(cmd, args, { cwd = ws, env = {}, timeoutMs = 30000, input = "" } = {}) {
       return runProcess(cmd, args, { cwd, env: scrubEnv({ HOME: home, ...env }), timeoutMs, input });
+    },
+    async waitForSession(timeoutMs = 8000) {
+      const dir = join(home, ".dirgha", "sessions");
+      const end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        if (existsSync(dir)) {
+          const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+          if (files.length > 0) return files;
+        }
+        await sleep(100);
+      }
+      return [];
     },
     async identity(keyId = "battery") {
       const r = await t.cli(["identity", "create", "--key-id", keyId, "--json"]);
