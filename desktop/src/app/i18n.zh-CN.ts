@@ -1155,6 +1155,7 @@ export const ZH_CN: Record<string, string> = {
   "composer.model.heading": "此聊天使用的模型",
   "composer.model.historyNote": "更换模型后，历史记录仍保留在此聊天中。",
   "composer.model.refresh": "刷新模型目录",
+  "composer.model.refreshUnavailable": "连接模型提供方后即可刷新",
   "composer.model.connection": "连接",
   "composer.model.chooseConnection": "选择一个连接",
   "composer.model.credentialNeeded": " · 需要 API 密钥",

@@ -191,6 +191,8 @@ export function ModelPicker({
         catalog?.connectionId !== selectedConnectionId &&
         !modelError,
     );
+  const refreshUnavailable =
+    !selectedConnectionId || selectedConnectionBlocked;
 
   const effortText = (value: string) => effortLabel(value, t);
 
@@ -289,14 +291,18 @@ export function ModelPicker({
             <button
               type="button"
               onClick={() => void refresh()}
-              disabled={
-                !selectedConnectionId ||
-                selectedConnectionBlocked ||
-                loadingModels
-              }
+              disabled={refreshUnavailable || loadingModels}
               aria-label={t("composer.model.refresh", "Refresh model catalog")}
+              title={
+                refreshUnavailable
+                  ? t(
+                      "composer.model.refreshUnavailable",
+                      "Connect a model provider to refresh",
+                    )
+                  : t("composer.model.refresh", "Refresh model catalog")
+              }
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden="true" />
             </button>
           </header>
 
