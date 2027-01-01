@@ -46,6 +46,42 @@ const IGNORED_DIRS = new Set<string>([
   '__pycache__',
 ]);
 
+/** A typed `@query` split into its path part and an optional `#Lstart-end` suffix. */
+export interface AtQueryParts {
+  path: string;
+  /** Normalised `#L20-45` / `#L20` suffix, or null when no line range was typed. */
+  range: string | null;
+}
+
+/**
+ * Split `@path#L20-45` (also accepts `#20-45` or a single line) into the path
+ * query the file index matches and a normalised range suffix. Anything after
+ * `#` that is not a line range stays part of the path, so a filename with `#`
+ * still matches.
+ */
+export function splitAtQuery(query: string): AtQueryParts {
+  const hash = query.lastIndexOf('#');
+  if (hash <= 0) return { path: query, range: null };
+  const raw = query.slice(hash + 1);
+  const m = /^L?(\d+)(?:\s*[-:–]\s*L?(\d+))?$/i.exec(raw);
+  if (!m) return { path: query, range: null };
+  const start = Number(m[1]);
+  const end = m[2] !== undefined ? Number(m[2]) : null;
+  if (!Number.isSafeInteger(start) || start < 1) return { path: query, range: null };
+  if (end !== null && (!Number.isSafeInteger(end) || end < start)) {
+    return { path: query, range: null };
+  }
+  return {
+    path: query.slice(0, hash),
+    range: end === null ? `#L${start}` : `#L${start}-${end}`,
+  };
+}
+
+/** The value spliced back into the composer for a picked path: `path#L20-45`. */
+export function atPickValue(path: string, range: string | null): string {
+  return range === null ? path : `${path}${range}`;
+}
+
 const MAX_MATCHES = 8;
 const MAX_WALK_ENTRIES = 5000;
 
@@ -118,16 +154,18 @@ function AtFileCompleteInner(props: AtFileCompleteProps): React.JSX.Element {
     return (): void => { cancelled = true; };
   }, [props.cwd]);
 
+  const parts = React.useMemo(() => splitAtQuery(props.query), [props.query]);
+
   const matches: Scored[] = React.useMemo(() => {
     if (index === null) return [];
     const scored: Scored[] = [];
     for (const p of index) {
-      const m = fuzzyMatch(p, props.query);
+      const m = fuzzyMatch(p, parts.path);
       if (m.ok) scored.push({ path: p, score: m.score });
     }
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, MAX_MATCHES);
-  }, [index, props.query]);
+  }, [index, parts.path]);
 
   React.useEffect(() => {
     setCursor(c => Math.max(0, Math.min(c, matches.length - 1)));
@@ -139,7 +177,7 @@ function AtFileCompleteInner(props: AtFileCompleteProps): React.JSX.Element {
     if (key.downArrow) { setCursor(c => Math.min(matches.length - 1, c + 1)); return; }
     if (key.tab || key.return) {
       const pick = matches[cursor];
-      if (pick) props.onPick(pick.path);
+      if (pick) props.onPick(atPickValue(pick.path, parts.range));
     }
   });
 
@@ -162,7 +200,7 @@ function AtFileCompleteInner(props: AtFileCompleteProps): React.JSX.Element {
   if (matches.length === 0) {
     return (
       <Box borderStyle="single" borderColor={palette.border.default} paddingX={1} width={width}>
-        <Text color={palette.text.secondary} dimColor>no matches for @{props.query}</Text>
+        <Text color={palette.text.secondary} dimColor>no matches for @{parts.path}{parts.range ?? ''}</Text>
       </Box>
     );
   }
@@ -170,7 +208,7 @@ function AtFileCompleteInner(props: AtFileCompleteProps): React.JSX.Element {
   return (
     <Box flexDirection="column" borderStyle="single" borderColor={palette.text.accent} paddingX={1} width={width}>
       <Box justifyContent="space-between">
-        <Text color={palette.text.accent} bold>@{props.query}</Text>
+        <Text color={palette.text.accent} bold>@{parts.path}{parts.range ?? ''}</Text>
         <Text color={palette.text.secondary} dimColor>↑↓ · tab/enter · esc</Text>
       </Box>
       {matches.map((m, i) => (
