@@ -317,7 +317,8 @@ printf '%s\n' \
 
 Every call passes through the safety gate. Run `tools/list` against your
 build for the live schemas; [mcp-tools.md](mcp-tools.md) is generated from the
-same reply.
+same reply. The Savvy computer-use surface and client configuration for
+opencode, Hermes and codex are in [mcp-guides.md](mcp-guides.md).
 
 In the enterprise deployment, workspace MCP server registration is an admin
 act and each tool call is gated before it reaches the server. The allowlist
