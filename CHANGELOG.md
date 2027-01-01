@@ -595,6 +595,7 @@
 
 ### Added
 
+- **Native UI: ratatui renderer over a recorded run-stream log (D-22).** New workspace member `crates/native-ui` (`dirgha-native-ui`) folds `dirgha --stream-json` NDJSON into a `Scene`, draws it with ratatui under a 16 ms frame deadline; tests cover the recorded fixture, burst coalescing and the p95 frame budget.
 - **`dirgha work transition --merge-decision <receipt.json>`.** The `merge`
   transition can now satisfy its `merge_decision_allow` guard from the CLI: the
   flag loads a signed `pr.merge.decision` receipt, verifies it against

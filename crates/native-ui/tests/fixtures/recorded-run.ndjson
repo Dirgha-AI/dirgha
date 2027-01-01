@@ -1,0 +1,10 @@
+{"seq":0,"ts":"2027-01-01T00:00:00Z","type":"run_start","data":{"sessionId":"s1","model":"dirgha-test","cwd":"/work","mode":"default","maxTurns":4}}
+{"seq":1,"ts":"2027-01-01T00:00:00Z","type":"agent_start","data":{"sessionId":"s1","model":"dirgha-test"}}
+{"seq":2,"ts":"2027-01-01T00:00:00Z","type":"turn_start","data":{"turnId":"t1","turnIndex":0}}
+{"seq":3,"ts":"2027-01-01T00:00:00Z","type":"text_delta","data":{"delta":"Reading "}}
+{"seq":4,"ts":"2027-01-01T00:00:00Z","type":"text_delta","data":{"delta":"the repo"}}
+{"seq":5,"ts":"2027-01-01T00:00:00Z","type":"text_end","data":{}}
+{"seq":6,"ts":"2027-01-01T00:00:01Z","type":"tool_start","data":{"id":"c1","name":"shell","input":{"command":"ls"}}}
+{"seq":7,"ts":"2027-01-01T00:00:01Z","type":"tool_end","data":{"id":"c1","output":"README.md","isError":false,"durationMs":12}}
+{"seq":8,"ts":"2027-01-01T00:00:01Z","type":"turn_end","data":{"turnId":"t1","stopReason":"end_turn"}}
+{"seq":9,"ts":"2027-01-01T00:00:01Z","type":"run_end","data":{"sessionId":"s1","model":"dirgha-test","status":"ok","stopReason":"end_turn","turns":1,"usage":{"inputTokens":10,"outputTokens":5,"cachedTokens":0},"exitCode":0}}
