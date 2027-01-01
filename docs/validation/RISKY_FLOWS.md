@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **278**
-- Risky flows: **151**
+- Scanned files: **279**
+- Risky flows: **153**
 - Dry-run covered: **13**
-- Accepted risk: **138** (114 from documented root defaults)
+- Accepted risk: **140** (114 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -93,6 +93,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:scan` | scan.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:science` | science.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:serve` | serve.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:server` | server.ts module | dispatch | Exempt: Loopback-only control plane (dirgha server / attach): dispatch() and subscribe() are the in-process DaemonServer JSON-RPC seam behind bearer-token auth bound to 127.0.0.1, never a fleet or agent dispatch. | exemption |
 | `cli:sessions` | sessions.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:skills` | skills.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:status` | status.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -105,6 +106,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:update` | update.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:verify` | verify.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:voice` | voice.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `daemon:server` | local daemon HTTP server | dispatch | Binds a loopback-only authenticated server; it is a service entry point, not a spend/send/deploy flow that can be planned. | registry-entry |
 | `fleet:cli-command` | dirgha fleet CLI front-end | dispatch | Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN. | registry-entry |
 | `fleet:dag-plane` | dag-plane.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |

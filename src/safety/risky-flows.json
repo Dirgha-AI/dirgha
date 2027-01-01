@@ -454,6 +454,10 @@
     {
       "file": "src/modules/abundance/types.ts",
       "reason": "Type declarations only."
+    },
+    {
+      "file": "src/cli/subcommands/server.ts",
+      "reason": "Loopback-only control plane (dirgha server / attach): dispatch() and subscribe() are the in-process DaemonServer JSON-RPC seam behind bearer-token auth bound to 127.0.0.1, never a fleet or agent dispatch."
     }
   ]
 }

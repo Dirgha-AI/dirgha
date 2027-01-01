@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 278,
-    "riskyFlows": 151,
+    "scannedFiles": 279,
+    "riskyFlows": 153,
     "dryRunCovered": 13,
-    "acceptedRisk": 138,
+    "acceptedRisk": 140,
     "acceptedRiskFromDefaults": 114,
     "unclassified": 0
   },
@@ -797,6 +797,19 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:server",
+      "file": "src/cli/subcommands/server.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "server.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Exempt: Loopback-only control plane (dirgha server / attach): dispatch() and subscribe() are the in-process DaemonServer JSON-RPC seam behind bearer-token auth bound to 127.0.0.1, never a fleet or agent dispatch."
+      },
+      "classificationSource": "exemption"
+    },
+    {
       "id": "cli:sessions",
       "file": "src/cli/subcommands/sessions.ts",
       "riskCategories": [
@@ -1009,6 +1022,19 @@
         "flag": "apply",
         "guard": "runWorkItemAgentSession",
         "test": "src/cli/subcommands/__tests__/work-sync.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "daemon:server",
+      "file": "src/daemon/server.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "local daemon HTTP server",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Binds a loopback-only authenticated server; it is a service entry point, not a spend/send/deploy flow that can be planned."
       },
       "classificationSource": "registry-entry"
     },

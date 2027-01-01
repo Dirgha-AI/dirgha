@@ -43,7 +43,21 @@ export interface ApprovalRespondParams { requestId: string; decision: 'approve' 
 
 export interface EventNotification {
   streamId: string;
+  /** Session that owns the stream (present on control-plane notifications). */
+  sessionId?: string;
   event: AgentEvent;
+}
+
+/** Service descriptor written by `dirgha serve` so clients can attach. */
+export interface ControlPlaneServiceInfo {
+  schema: 'dirgha.control-plane.service.v1';
+  url: string;
+  host: string;
+  port: number;
+  pid: number;
+  startedAt: string;
+  cwd: string;
+  token: string;
 }
 
 export interface HealthResult {
