@@ -310,6 +310,8 @@ const VALUE_FLAGS = new Set<string>([
   "provider",
   "provider-timeout-ms",
   "max-wall-clock-ms",
+  "json-schema",
+  "input-format",
   "pubkey",
   "reason",
   // dirgha run: reasoning effort for thinking models.

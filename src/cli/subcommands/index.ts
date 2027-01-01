@@ -29,6 +29,8 @@ export interface SubcommandCtx {
   /** Offline/integration injectable model factory; production dispatch uses
    * the normal ProviderRegistry when this is omitted. */
   providerFactory?: (model: string) => import("../../kernel/types.js").Provider;
+  /** Injectable stdin for tests; production dispatch reads process.stdin. */
+  stdin?: NodeJS.ReadableStream;
 }
 
 export interface Subcommand {
