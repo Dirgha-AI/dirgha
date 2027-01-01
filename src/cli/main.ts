@@ -986,6 +986,37 @@ if (flags.otel === true) {
   let prompt = positionals.join(" ").trim();
   if (!prompt && !stdin.isTTY) prompt = (await readAllStdin()).trim();
 
+  // Top-level session continuity: `--continue` picks the most recently
+  // updated session, `--session <id>` names one (alias of `--resume <id>`).
+  const resumeFlag =
+    typeof flags["session"] === "string"
+      ? flags["session"]
+      : typeof flags["resume"] === "string"
+        ? flags["resume"]
+        : null;
+  const continueFlag = flags["continue"] === true;
+  let resumeId: string | null = resumeFlag;
+  let resumeMessages: Message[] | undefined;
+  if (continueFlag && resumeFlag) {
+    process.stderr.write("dirgha: use either --continue or --session <id>, not both\n");
+    exit(2);
+  }
+  if (continueFlag || resumeFlag) {
+    const { resolveContinuity } = await import("./session-continuity.js");
+    const resolved = await resolveContinuity(
+      continueFlag ? { continue: true } : { session: resumeFlag! },
+      sessions,
+    );
+    if (!resolved.ok) {
+      process.stderr.write(`dirgha: ${resolved.error}\n`);
+      exit(2);
+    }
+    resumeId = resolved.sessionId;
+    resumeMessages = resolved.history.filter(
+      (message) => message.role === "user" || message.role === "assistant",
+    );
+  }
+
   if (!prompt) {
     if (print || json) {
       printHelp();
@@ -1077,6 +1108,9 @@ if (flags.otel === true) {
         config,
         cwd: cwd(),
         systemPrompt: system,
+        ...(resumeMessages && resumeMessages.length > 0
+          ? { initialMessages: resumeMessages }
+          : {}),
         slashCommands,
         ledgerContext: inkLedgerPromise,
         lspContext: inkLspPromise,
@@ -1102,6 +1136,9 @@ if (flags.otel === true) {
         config,
         cwd: cwd(),
         systemPrompt: system,
+        ...(resumeMessages && resumeMessages.length > 0
+          ? { initialMessages: resumeMessages }
+          : {}),
         taskDelegatorRef,
         guardLog,
         writableRoots: toolWritableRoots,
@@ -1115,7 +1152,6 @@ if (flags.otel === true) {
     return;
   }
 
-  const resumeId = typeof flags["resume"] === "string" ? flags["resume"] : null;
   const sessionId = resumeId ?? randomUUID();
   const events = createEventStream();
   if (json) {
