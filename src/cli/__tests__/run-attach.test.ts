@@ -46,14 +46,6 @@ function capture() {
   };
 }
 
-async function waitFor(cond: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
 function startFakePlane(): Promise<{ server: ControlPlaneServer; listeners: Set<(n: EventNotification) => void> }> {
   const listeners = new Set<(n: EventNotification) => void>();
   return startControlPlaneServer({
