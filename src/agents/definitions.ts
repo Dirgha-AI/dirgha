@@ -43,6 +43,23 @@ export type AgentMode = "primary" | "subagent" | "all";
 export type PermissionDecision = "allow" | "ask" | "deny";
 
 /**
+ * Rule-model actions that may be given a per-agent decision even though they
+ * are not tool names (`question: deny` stops the agent asking the user;
+ * `doom_loop: ask` makes a repeated identical action wait for approval).
+ */
+const AGENT_PERMISSION_ACTIONS = [
+  "read",
+  "write",
+  "edit",
+  "delete",
+  "exec",
+  "network",
+  "spend",
+  "question",
+  "doom_loop",
+] as const;
+
+/**
  * Per-agent permission decisions applied after the global rules.
  *
  * Keys are tool names (`shell: deny`) or actions. The `subagent` action
@@ -287,7 +304,8 @@ function parsePermissions(
       );
     }
     const isSubagentAction = action === "subagent" || action.startsWith("subagent.");
-    if (known && !isSubagentAction && !known.has(action)) {
+    const isRuleAction = (AGENT_PERMISSION_ACTIONS as readonly string[]).includes(action);
+    if (known && !isSubagentAction && !isRuleAction && !known.has(action)) {
       throw new AgentDefinitionError(
         path,
         `unknown tool ${JSON.stringify(action)} in permissions; known tools: ${[...known].sort().join(", ")}`,

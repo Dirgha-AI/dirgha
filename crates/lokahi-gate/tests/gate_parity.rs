@@ -45,8 +45,8 @@ const UPDATE_ENV: &str = "UPDATE_GATE_PARITY_RUST";
 
 /// The action vocabulary the wasm-gate bridge validates against
 /// (`GUARD_ACTIONS` in `src/safety/guard/types.ts`).
-const GUARD_ACTIONS: [&str; 7] = [
-    "read", "write", "edit", "delete", "exec", "network", "spend",
+const GUARD_ACTIONS: [&str; 9] = [
+    "read", "write", "edit", "delete", "exec", "network", "spend", "question", "doom_loop",
 ];
 
 fn repo_root() -> PathBuf {
