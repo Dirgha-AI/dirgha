@@ -589,7 +589,7 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         } else {
           stdout.write(
             `Created agent ${created.definition.name} at ${created.path}\n` +
-              `Run it with: dirgha agent ${created.definition.name}\n`,
+              `Run it with: dirgha run --agent ${created.definition.name}\n`,
           );
         }
         return EXIT_OK;
