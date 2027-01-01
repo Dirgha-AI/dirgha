@@ -32,7 +32,10 @@ export interface ParsedFlags {
 }
 
 /** Value flags that may be repeated; each occurrence is kept in `multi`. */
-const MULTI_VALUE_FLAGS = new Set<string>(["add-dir"]);
+const MULTI_VALUE_FLAGS = new Set<string>(["add-dir", "file"]);
+
+/** Short aliases for repeatable value flags (e.g. `-f path` = `--file path`). */
+const MULTI_SHORT_FLAGS: Record<string, string> = { f: "file" };
 
 const BOOLEAN_FLAGS = new Set<string>([
   "json",
@@ -570,6 +573,19 @@ export function parseFlags(argv: string[]): ParsedFlags {
       }
     } else if (arg.startsWith("-") && arg.length > 1) {
       const key = arg.slice(1);
+      const multiKey = MULTI_SHORT_FLAGS[key];
+      if (multiKey) {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("-")) {
+          multi[multiKey] = [...(multi[multiKey] ?? []), next];
+          flags[multiKey] = next;
+          i++;
+        } else {
+          flags[multiKey] = true;
+          missingValueFlags.push(key);
+        }
+        continue;
+      }
       if (BOOLEAN_FLAGS.has(key)) {
         flags[key] = true;
         continue;
