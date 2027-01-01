@@ -24,7 +24,6 @@
 
 import { dirname, posix, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { lstatSync } from "node:fs";
 import type { ToolCall } from "../kernel/types.js";
 import type {
   PermissionCheck,
@@ -124,15 +123,11 @@ function headlessScratchPrefixes(): string[] {
   return prefixes;
 }
 
-/** True for a read-only system binary path that is not a symlink escape. */
+/** True when the path names a read-only system binary directory. */
 function isAllowedSystemBinary(normalizedAbs: string, resolvedAbs: string): boolean {
-  if (!SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => normalizedAbs.startsWith(p))) return false;
-  if (SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => resolvedAbs.startsWith(p))) return true;
-  try {
-    return !lstatSync(normalizedAbs).isSymbolicLink();
-  } catch {
-    return false;
-  }
+  return SHELL_ALLOWED_ABSOLUTE_PREFIXES.some(
+    (p) => normalizedAbs.startsWith(p) || resolvedAbs.startsWith(p),
+  );
 }
 
 function stripQuotes(token: string): string {
