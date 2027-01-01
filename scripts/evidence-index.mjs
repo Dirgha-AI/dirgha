@@ -13,6 +13,12 @@
  * worse than no pointer. The optional `maxOrphans` in the config ratchets the
  * orphan count so it can fall but not grow.
  *
+ * --check gates invariants, not bytes. It fails on a broken evidence pointer,
+ * an orphan count over budget, or a committed index row that points at a doc
+ * or test file that no longer exists. Counts and rows that lag the tree (a
+ * new test file, a doc that gained a test) print a note and exit 0; run
+ * --write to refresh them.
+ *
  * The last-commit column is opt-in (`--with-commits`) and never written to the
  * index: commit SHAs change on every merge or rebase, so a checked-in column
  * of them makes --check fail after any merge and cannot be a CI gate.
@@ -34,11 +40,12 @@
  * Usage:
  *   node scripts/evidence-index.mjs                # print the index
  *   node scripts/evidence-index.mjs --write        # write docs/EVIDENCE-INDEX.md
- *   node scripts/evidence-index.mjs --check        # fail if stale, broken or over budget
+ *   node scripts/evidence-index.mjs --check        # fail on broken pointer, orphan budget or missing entry target
  *   node scripts/evidence-index.mjs --with-commits # add the last-commit column (local only)
  *
- * Exit codes: 0 ok / index current, 1 stale index, broken pointer, orphan
- * budget exceeded or unreadable config, 2 usage error. Apache-2.0.
+ * Exit codes: 0 ok, 1 broken pointer, orphan budget exceeded, index missing,
+ * an index entry pointing at a missing file or unreadable config, 2 usage
+ * error. Apache-2.0.
  */
 
 import { execFileSync } from "node:child_process";
@@ -246,6 +253,44 @@ export function countOrphans(entries) {
   return entries.filter((entry) => entry.excluded === undefined && entry.tests.length === 0).length;
 }
 
+/** Parse the committed index's table rows: doc path -> listed test paths. */
+export function parseCommittedIndex(text) {
+  const rows = [];
+  for (const line of String(text).split("\n")) {
+    const match = /^\|\s*`([^`]+)`\s*\|(.*)\|\s*$/.exec(line);
+    if (!match) continue;
+    rows.push({
+      doc: match[1],
+      tests: [...match[2].matchAll(/`([^`]+)`/g)].map((found) => found[1]),
+    });
+  }
+  return rows;
+}
+
+/**
+ * Invariant check on a committed index: every doc row and every test pointer
+ * it lists must exist in the tree. Rows missing from the index are stale
+ * content, not a broken pointer.
+ */
+export function indexEntryProblems({ root, text }) {
+  const problems = [];
+  for (const row of parseCommittedIndex(text)) {
+    if (!fs.existsSync(path.join(root, row.doc))) {
+      problems.push({ entry: row.doc, value: row.doc, reason: "index entry points at a missing doc" });
+    }
+    for (const testFile of row.tests) {
+      if (!fs.existsSync(path.join(root, testFile))) {
+        problems.push({
+          entry: row.doc,
+          value: testFile,
+          reason: "index entry points at a missing test file",
+        });
+      }
+    }
+  }
+  return problems;
+}
+
 /**
  * Deterministic markdown rendering: same tree in, same bytes out. The
  * last-commit column is only rendered on request because it is not stable
@@ -370,14 +415,27 @@ function main(argv) {
       failed = true;
     }
     const current = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : null;
-    if (current !== rendered) {
-      process.stderr.write(
-        `evidence-index: ${INDEX_PATH} is ${current === null ? "missing" : "stale"}; run --write\n`,
-      );
+    if (current === null) {
+      process.stderr.write(`evidence-index: ${INDEX_PATH} is missing; run --write\n`);
       failed = true;
+    } else {
+      for (const problem of indexEntryProblems({ root, text: current })) {
+        process.stderr.write(
+          `evidence-index: ${problem.reason}: ${problem.entry} -> ${problem.value}\n`,
+        );
+        failed = true;
+      }
     }
     if (failed) return 1;
-    process.stdout.write(`evidence-index: ${INDEX_PATH} is current (${orphans} orphans)\n`);
+    const lagging = current !== rendered;
+    if (lagging) {
+      process.stderr.write(
+        `evidence-index: note: ${INDEX_PATH} lags the tree (counts or rows differ); run --write to refresh\n`,
+      );
+    }
+    process.stdout.write(
+      `evidence-index: ${INDEX_PATH} ok (${orphans} orphans, ${report.testCount} test files scanned)${lagging ? "; index lags the tree" : ""}\n`,
+    );
     return 0;
   }
   process.stdout.write(rendered);

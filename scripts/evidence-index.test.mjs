@@ -109,7 +109,7 @@ test("rendering is deterministic", (t) => {
   assert.equal(first, second);
 });
 
-test("--check fails when the index is missing or stale and passes after --write", (t) => {
+test("--check fails when the index is missing and passes after --write", (t) => {
   const root = makeRepo(t, FIXTURE);
   const missing = runCli(root, ["--check"]);
   assert.equal(missing.status, 1);
@@ -117,12 +117,59 @@ test("--check fails when the index is missing or stale and passes after --write"
 
   const write = runCli(root, ["--write"]);
   assert.equal(write.status, 0, write.stderr);
-  assert.equal(runCli(root, ["--check"]).status, 0);
+  const current = runCli(root, ["--check"]);
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /is current|ok \(/);
+});
 
+test("a new test file without a regenerated index passes with a note", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  assert.equal(runCli(root, ["--write"]).status, 0);
+  fs.writeFileSync(
+    path.join(root, "src/other/__tests__/extra.test.ts"),
+    "test('extra', () => {});\n",
+  );
+  const check = runCli(root, ["--check"]);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stderr, /lags the tree/);
+  assert.match(check.stdout, /ok \(/);
+});
+
+test("a new doc with no evidence marker fails the orphan budget", (t) => {
+  const root = makeRepo(t, {
+    ...FIXTURE,
+    "docs/evidence-index.config.json": JSON.stringify({
+      exclude: [{ glob: "docs/adr/**", reason: "decision record" }],
+      maxOrphans: 0,
+    }),
+  });
+  // Keep the fixture's existing orphan out of the budget so only the new doc trips it.
+  fs.writeFileSync(path.join(root, "docs/feature-beta.md"), "# Beta\n\n<!-- evidence: src/feature/__tests__/feature-alpha.test.ts -->\n");
+  assert.equal(runCli(root, ["--write"]).status, 0);
+  assert.equal(runCli(root, ["--check"]).status, 0);
   fs.writeFileSync(path.join(root, "docs/feature-gamma.md"), "# Gamma\n");
-  const stale = runCli(root, ["--check"]);
-  assert.equal(stale.status, 1);
-  assert.match(stale.stderr, /stale/);
+  const check = runCli(root, ["--check"]);
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /orphans exceed the budget of 0/);
+});
+
+test("an index entry pointing at a missing doc or test file fails", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  assert.equal(runCli(root, ["--write"]).status, 0);
+  fs.rmSync(path.join(root, "docs/feature-alpha.md"));
+  const missingDoc = runCli(root, ["--check"]);
+  assert.equal(missingDoc.status, 1);
+  assert.match(missingDoc.stderr, /index entry points at a missing doc: docs\/feature-alpha\.md/);
+
+  const root2 = makeRepo(t, FIXTURE);
+  assert.equal(runCli(root2, ["--write"]).status, 0);
+  fs.rmSync(path.join(root2, "src/feature/__tests__/feature-alpha.test.ts"));
+  const missingTest = runCli(root2, ["--check"]);
+  assert.equal(missingTest.status, 1);
+  assert.match(
+    missingTest.stderr,
+    /index entry points at a missing test file: docs\/feature-alpha\.md -> src\/feature\/__tests__\/feature-alpha\.test\.ts/,
+  );
 });
 
 test("broken evidence pointers are reported and fail --check", (t) => {
