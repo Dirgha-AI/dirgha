@@ -636,7 +636,7 @@ async function runHeadlessWithStop(
         return closing;
       };
       const mcp = await loading;
-      mcpInstructions = mcp.instructions;
+      mcpInstructions = mcp.instructions ?? {};
       for (const tool of mcp.tools) {
         try {
           registry.register(tool);

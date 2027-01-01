@@ -369,7 +369,7 @@ export const askSubcommand: Subcommand = {
           onWarn: (msg) => stderr.write(`warning: ${msg}\n`),
         });
         mcpShutdown = mcp.shutdown;
-        mcpInstructions = mcp.instructions;
+        mcpInstructions = mcp.instructions ?? {};
         for (const tool of mcp.tools) {
           try {
             registry.register(tool);

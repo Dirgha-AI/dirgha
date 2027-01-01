@@ -196,8 +196,9 @@ export function sessionTitleInstruction(): string {
  * initialize reply) as one system-prompt section. Empty when no server sent any.
  */
 export function formatMcpInstructionsSection(
-  instructions: Record<string, string>,
+  instructions: Record<string, string> | undefined,
 ): string {
+  if (!instructions) return "";
   const entries = Object.entries(instructions)
     .filter(([, text]) => typeof text === "string" && text.trim().length > 0)
     .sort(([a], [b]) => a.localeCompare(b));
