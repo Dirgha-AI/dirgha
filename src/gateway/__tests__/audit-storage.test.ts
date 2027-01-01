@@ -45,18 +45,18 @@ describe("audit storage constants", () => {
 });
 
 describe("normalizeAuditPublicKey", () => {
-  it("lowercases and trims a valid 64-hex key", () => {
-    const key = "A".repeat(64);
-    expect(normalizeAuditPublicKey(`  ${key}  `, "Audit key")).toBe("a".repeat(64));
+  it("lowercases and trims a valid 64-hex key, including surrounding newlines", () => {
+    const key = "AB".repeat(32);
+    expect(normalizeAuditPublicKey(`  ${key}\n`, "Audit key")).toBe(key.toLowerCase());
+    expect(normalizeAuditPublicKey(`${key}\n`, "Audit key")).toBe(key.toLowerCase());
   });
 
   it("rejects malformed keys and names the label", () => {
-    expect(() => normalizeAuditPublicKey("xyz", "Audit key")).toThrow(
-      /Audit key is not a valid Ed25519 public key/,
-    );
-    expect(() => normalizeAuditPublicKey("a".repeat(63), "Audit key")).toThrow(
-      /not a valid Ed25519 public key/,
-    );
+    for (const value of ["", "xyz", "a".repeat(63), "g".repeat(64), "a".repeat(65)]) {
+      expect(() => normalizeAuditPublicKey(value, "Audit key")).toThrow(
+        "Audit key is not a valid Ed25519 public key",
+      );
+    }
   });
 });
 
@@ -78,6 +78,45 @@ describe("workspace paths", () => {
     expect(() => workspaceAuditPath(cwd, ["..", "escape"])).toThrow(/must be relative/);
     expect(() => workspaceAuditPath(cwd, ["/abs"])).toThrow(/must be relative/);
     expect(() => assertNoLinkedSegments(cwd, ["a/b"])).not.toThrow();
+  });
+
+  it("rejects linked parent path components before using them", async () => {
+    const cwd = await tempWorkspace();
+    const outside = await tempWorkspace();
+    fs.mkdirSync(path.join(outside, "keys"));
+    fs.symlinkSync(outside, path.join(cwd, "linked-data"), "junction");
+
+    expect(() => {
+      const auditPath = workspaceAuditPath(cwd, ["linked-data", "keys", "audit.jsonl"]);
+      fs.writeFileSync(auditPath, "this write must not reach the link target", "utf8");
+    }).toThrow(/symbolic link or junction/);
+    expect(
+      fs.existsSync(path.join(outside, "keys", "audit.jsonl")),
+      "a rejected path must not reach the link target",
+    ).toBe(false);
+  });
+
+  it("rejects a link or junction in the final path component", async () => {
+    const cwd = await tempWorkspace();
+    const outside = await tempWorkspace();
+    fs.mkdirSync(path.join(cwd, "data"));
+    fs.mkdirSync(path.join(outside, "audit"));
+    fs.symlinkSync(path.join(outside, "audit"), path.join(cwd, "data", "audit"), "junction");
+
+    expect(() => {
+      const auditDir = workspaceAuditPath(cwd, ["data", "audit"]);
+      fs.writeFileSync(path.join(auditDir, "entry.jsonl"), "blocked", "utf8");
+    }).toThrow(/symbolic link or junction/);
+    expect(fs.existsSync(path.join(outside, "audit", "entry.jsonl"))).toBe(false);
+  });
+
+  it("rejects traversal and empty path components", async () => {
+    const cwd = await tempWorkspace();
+    for (const segments of [["data", "..", "keys"], ["data", ""], ["data", "."], [cwd, "keys"]]) {
+      expect(() => workspaceAuditPath(cwd, segments)).toThrow(
+        "Audit paths must be relative and remain inside their configured root",
+      );
+    }
   });
 
   it("derives and persists a sha256 workspace id", async () => {
