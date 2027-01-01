@@ -364,15 +364,19 @@ export async function showWelcomeWizard(
   }
   const ollamaModel = ollama.running ? ollama.models[0] : undefined;
 
+  // A running local model is a working zero-key start: seed it and skip the
+  // wizard instead of asking the user to pick it.
+  if (ollamaModel) {
+    writeConfigModel(`ollama/${ollamaModel}`);
+    stdout.write(
+      `  ${success("Local Ollama found")} — ${accent(ollamaModel)} selected automatically.\n`,
+    );
+    stdout.write(`  No API key needed. Starting dirgha…\n\n`);
+    return "launch";
+  }
+
   const choices: WizardChoice[] = [];
   let next = 1;
-  if (ollamaModel) {
-    choices.push({
-      key: String(next++),
-      action: "ollama",
-      label: `Use local Ollama (${ollamaModel})`,
-    });
-  }
   choices.push({
     key: String(next++),
     action: "demo",

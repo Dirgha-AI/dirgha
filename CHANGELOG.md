@@ -69,6 +69,9 @@
 - **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
   is now in the coverage gate with thresholds set just under the measured
   baseline, so a regression in receipt signing or chain verification fails CI.
+- **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
+  first run writes that model to `~/.dirgha/config.json` and launches
+  straight into the prompt instead of waiting for a wizard choice.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
