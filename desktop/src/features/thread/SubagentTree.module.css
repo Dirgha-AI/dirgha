@@ -1,0 +1,69 @@
+.tree {
+  margin: 0 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.count {
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.list,
+.children {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.children {
+  padding-left: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  justify-content: space-between;
+  padding: 3px 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  border-radius: 6px;
+}
+
+.row:hover,
+.row:focus-visible {
+  background: var(--surface-hover);
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  font-size: 0.76rem;
+  opacity: 0.75;
+}
+
+.status[data-status="running"] {
+  color: var(--signal);
+}
+
+.status[data-status="failed"] {
+  color: var(--danger);
+}
