@@ -2842,6 +2842,41 @@ describe("desktop command center", () => {
     expect(screen.getByRole("heading", { name: "Recovered task" })).toBeTruthy();
   });
 
+  it("signals the first finished Turn so telemetry consent can wait for it", async () => {
+    const turnEvent = (candidate: Turn): Event => ({
+      eventId: `event-${candidate.id}`,
+      sequence: 1,
+      type: "turn.updated",
+      threadId: thread.id,
+      turnId: candidate.id,
+      itemId: null,
+      timestamp: "2026-07-16T00:00:02Z",
+      payload: { turn: candidate as unknown as JsonValue },
+    });
+
+    const onFirstTurnComplete = vi.fn();
+    const running = render(
+      <App
+        runtime={new TestRuntime([project], [thread], [turnEvent(runningTurn)])}
+        onFirstTurnComplete={onFirstTurnComplete}
+      />,
+    );
+    await screen.findByRole("heading", { name: "Recovered task" });
+    expect(onFirstTurnComplete).not.toHaveBeenCalled();
+    running.unmount();
+
+    render(
+      <App
+        runtime={new TestRuntime([project], [thread], [turnEvent(turn)])}
+        onFirstTurnComplete={onFirstTurnComplete}
+      />,
+    );
+    await screen.findByRole("heading", { name: "Recovered task" });
+    await waitFor(() => expect(onFirstTurnComplete).toHaveBeenCalledTimes(1));
+
+
+  });
+
   it("keeps the workspace region labelled on thread and management destinations", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

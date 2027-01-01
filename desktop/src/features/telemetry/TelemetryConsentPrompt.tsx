@@ -83,7 +83,7 @@ export function TelemetryConsentPrompt({
         <p className={styles.note}>
           {t(
             "settings.telemetry.consentHonest",
-            "This build has no telemetry endpoint configured, so answering records your choice only — nothing leaves your machine yet.",
+            "Nothing is sent unless you choose to share, and you can change your mind at any time in Settings.",
           )}{" "}
           <a
             href={PRIVACY_POLICY_URL}

@@ -153,9 +153,25 @@ const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
 
-export function App({ runtime }: { runtime: ClientRuntime }) {
+export function App({
+  runtime,
+  onFirstTurnComplete,
+}: {
+  runtime: ClientRuntime;
+  /** The shell asks for telemetry consent after the first finished Turn. */
+  onFirstTurnComplete?: () => void;
+}) {
   const { t } = useTranslation();
   const controller = useWorkspaceController(runtime);
+  const firstTurnDone = controller.state.turns.some(
+    (candidate) => candidate.completedAt !== null,
+  );
+  const firstTurnNotified = useRef(false);
+  useEffect(() => {
+    if (!firstTurnDone || firstTurnNotified.current) return;
+    firstTurnNotified.current = true;
+    onFirstTurnComplete?.();
+  }, [firstTurnDone, onFirstTurnComplete]);
   // Mounted for its effect: paints saved appearance preferences at startup,
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
