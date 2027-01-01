@@ -155,9 +155,6 @@
   PTY flag to `~/.dirgha/shell-history.jsonl` (mode 0600); `dirgha shell history
   [--limit <n>] [--json]` lists them newest first. `DIRGHA_SHELL_HISTORY=off`
   disables recording. Tests in `src/cli/__tests__/shell-history.test.ts`.
-- **`ask_user` tool (1 Jan 2027).** The CLI agent can ask the user a
-  question (with optional choices) and gets the answer back; each answer is
-  recorded to `~/.dirgha/questions.jsonl`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
