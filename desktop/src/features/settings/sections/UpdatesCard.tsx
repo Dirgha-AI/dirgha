@@ -1,7 +1,7 @@
 /** Application updates — extracted from the old SettingsPage unchanged. */
 
 import { Download, Rocket } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -15,8 +15,24 @@ import {
   classifyUpdateError,
   downloadPercent,
 } from "../updates/updateChannel";
+import {
+  markUpdateAutoChecked,
+  readUpdateAutoCheck,
+  setUpdateAutoCheck,
+  shouldAutoCheck,
+  type UpdateAutoCheckRecord,
+  type UpdateAutoCheckStorage,
+} from "../updates/updateAutoCheck";
 
 type UpdateState = "idle" | "checking" | "current" | "available" | "installing";
+
+function browserStorage(): UpdateAutoCheckStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
   const { t } = useTranslation();
@@ -25,12 +41,13 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
   const [updateProgress, setUpdateProgress] =
     useState<DesktopUpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [autoCheck, setAutoCheck] = useState<UpdateAutoCheckRecord>(() =>
+    readUpdateAutoCheck(browserStorage()),
+  );
+  const autoCheckStartedRef = useRef(false);
+  const serviceOnly = runtime.host?.updates === false;
 
-  if (runtime.host?.updates === false) return <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
-    <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2><p>{t("settings.updates.serviceBefore", "Update Dirgha on the service machine, then open a fresh link with")} <code>dirgha web</code>{t("settings.updates.serviceAfter", ". Reload this page after updating.")}</p>
-  </section>;
-
-  const checkForUpdate = async () => {
+  const checkForUpdate = useCallback(async () => {
     setUpdateState("checking");
     setUpdateInfo(null);
     setUpdateProgress(null);
@@ -43,7 +60,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       setUpdateState("idle");
       setUpdateError(classifyUpdateError(cause).message);
     }
-  };
+  }, [runtime]);
 
   const installUpdate = async () => {
     setUpdateState("installing");
@@ -55,6 +72,28 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       setUpdateState("available");
       setUpdateError(classifyUpdateError(cause).message);
     }
+  };
+
+  // Opt-in scheduled check: only when the user turned the switch on, and at
+  // most once per interval. The timestamp is written after the check so a
+  // refused or failing check is retried on the next mount.
+  useEffect(() => {
+    if (serviceOnly) return;
+    if (autoCheckStartedRef.current) return;
+    if (!shouldAutoCheck(autoCheck)) return;
+    autoCheckStartedRef.current = true;
+    void checkForUpdate().then(() => {
+      setAutoCheck((previous) => markUpdateAutoChecked(browserStorage(), previous));
+    });
+  }, [autoCheck, checkForUpdate, serviceOnly]);
+
+  if (serviceOnly) return <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
+    <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2><p>{t("settings.updates.serviceBefore", "Update Dirgha on the service machine, then open a fresh link with")} <code>dirgha web</code>{t("settings.updates.serviceAfter", ". Reload this page after updating.")}</p>
+  </section>;
+
+  const toggleAutoCheck = (enabled: boolean) => {
+    autoCheckStartedRef.current = false;
+    setAutoCheck(setUpdateAutoCheck(browserStorage(), enabled));
   };
 
   return (
@@ -92,6 +131,14 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       <p className={styles.note}>
         {updateStatusMessage(updateState, updateInfo, updateProgress, t)}
       </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={autoCheck.enabled}
+          onChange={(event) => toggleAutoCheck(event.target.checked)}
+        />
+        {t("settings.updates.autoCheck", "Check for updates automatically once a day")}
+      </label>
       {updateInfo?.body ? <p>{updateInfo.body}</p> : null}
     </section>
   );
