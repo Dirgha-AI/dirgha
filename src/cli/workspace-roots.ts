@@ -13,6 +13,12 @@ export interface AddDirResult {
  */
 export function resolveAddDirs(cwd: string, raw: readonly string[]): AddDirResult {
   const base = resolve(cwd);
+  let realBase = base;
+  try {
+    realBase = realpathSync(base);
+  } catch {
+    // Keep the resolved path when the platform cannot realpath the base.
+  }
   const roots: string[] = [];
   for (const entry of raw) {
     if (!entry || entry.startsWith("-")) {
@@ -34,7 +40,7 @@ export function resolveAddDirs(cwd: string, raw: readonly string[]): AddDirResul
     } catch {
       // Keep the resolved path when the platform cannot realpath it.
     }
-    if (real !== base && !roots.includes(real)) roots.push(real);
+    if (real !== realBase && !roots.includes(real)) roots.push(real);
   }
   return { ok: true, roots };
 }

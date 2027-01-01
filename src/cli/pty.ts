@@ -18,7 +18,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, fstatSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 export interface PtyPlan {
@@ -95,6 +95,23 @@ export interface RunPtyOptions {
   timeoutMs?: number;
 }
 
+/**
+ * Whether fd 0 is a socket or unusable.
+ *
+ * BSD `script` calls tcgetattr on stdin and rejects a socket with ENOTSUP
+ * ("Operation not supported on socket") rather than treating it as a missing
+ * terminal, which exits 1 for every wrapped command. Captured runs therefore
+ * give the wrapper `/dev/null` as stdin instead of a descriptor it cannot
+ * inspect; a real terminal, pipe or `/dev/null` is still handed through.
+ */
+function stdinIsSocket(): boolean {
+  try {
+    return fstatSync(0).isSocket();
+  } catch {
+    return true;
+  }
+}
+
 /** Spawn a `planPty` plan and resolve with its exit code (and output when capturing). */
 export function runPty(plan: PtyPlan, opts: RunPtyOptions = {}): Promise<PtyResult> {
   return new Promise((resolve) => {
@@ -102,7 +119,7 @@ export function runPty(plan: PtyPlan, opts: RunPtyOptions = {}): Promise<PtyResu
     const child = spawn(plan.command, [...plan.args], {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
-      stdio: capture ? ["inherit", "pipe", "pipe"] : "inherit",
+      stdio: capture ? [stdinIsSocket() ? "ignore" : "inherit", "pipe", "pipe"] : "inherit",
     });
 
     let output = "";
