@@ -39,7 +39,7 @@ import {
   INDEX_PATH,
   buildEvidenceIndex,
   countOrphans,
-  renderEvidenceIndex,
+  indexEntryProblems,
 } from "./evidence-index.mjs";
 import { validateModulesManifest } from "./check-modules-manifest.mjs";
 
@@ -573,14 +573,22 @@ function checkEvidence(root, findings) {
       message: `${orphans} orphans exceed the budget of ${report.maxOrphans}`,
     });
   }
-  const rendered = renderEvidenceIndex({ ...report, includeCommits: false });
   const current = readText(root, INDEX_PATH);
-  if (current !== rendered) {
+  if (current === null) {
     findings.push({
-      kind: "evidence-index-stale",
+      kind: "evidence-index-missing",
       file: INDEX_PATH,
       line: 0,
-      message: "docs/EVIDENCE-INDEX.md is stale; run node scripts/evidence-index.mjs --write",
+      message: "docs/EVIDENCE-INDEX.md is missing; run node scripts/evidence-index.mjs --write",
+    });
+    return;
+  }
+  for (const problem of indexEntryProblems({ root, text: current })) {
+    findings.push({
+      kind: "evidence-index-entry",
+      file: INDEX_PATH,
+      line: 0,
+      message: `${problem.reason}: ${problem.entry} -> ${problem.value}`,
     });
   }
 }

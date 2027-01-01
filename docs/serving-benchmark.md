@@ -1,5 +1,7 @@
 # Serving throughput and cost benchmark
 
+<!-- evidence: src/cli/subcommands/__tests__/serve.test.ts -->
+
 `dirgha serve` measures a grounded serving path for local models: a vLLM
 provider adapter behind the existing model-provider port (`vllm/<model>`),
 and a benchmark harness that pins exact hardware, quantisation,
