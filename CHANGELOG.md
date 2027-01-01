@@ -656,6 +656,12 @@
   user configured. Other credentials (`_TOKEN`, `_SECRET`, `_PASSWORD`) still
   need `DIRGHA_SHELL_ENV_ALLOW` or a per-call `env` map, and sandboxed
   commands keep the strict scrubbed environment.
+- **Docs: `@dirgha/sdk` is labelled private and source-only (audit row 96).**
+  `packages/sdk/README.md` no longer advertises `npm i @dirgha/sdk` — the
+  package is `private: true` at 0.1.0 with no `dist/` build, so it installs
+  from source. The root README names it as a private, source-only package.
+  `scripts/docs-truth-sdk.test.mjs` guards both claims and that README SDK
+  links resolve.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

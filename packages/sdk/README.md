@@ -9,12 +9,15 @@ single error model.
 
 ## Install
 
+`@dirgha/sdk` is **not published to npm**: `packages/sdk/package.json` is
+`private: true` at version 0.1.0, and there is no `dist/` build yet. Use it
+from this repository:
+
 ```sh
-npm i @dirgha/sdk   # or fetch from source: npm install --prefix packages/sdk
+npm install --prefix packages/sdk
 ```
 
-Requires Node ≥ 22.6 (the package runs directly from TypeScript source;
-publishing a `dist/` build is not yet configured — see "Status").
+Requires Node ≥ 22.6 (the package runs directly from TypeScript source).
 
 ## Quick start
 
