@@ -86,7 +86,7 @@ export const shellSubcommand: Subcommand = {
 
     if (parsed.command === undefined) {
       if (parsed.json) {
-        emitJson(ok({ mode: "interactive", shell: command, pty: plan.pty, reason: plan.reason }));
+        emitJson(ok({ mode: "interactive", shellPath: command, pty: plan.pty, reason: plan.reason }));
       }
       const result = await runPty(plan, { cwd: ctx.cwd });
       return result.exitCode ?? 1;
@@ -104,7 +104,7 @@ export const shellSubcommand: Subcommand = {
       );
     } else {
       stdout.write(result.output);
-      if (!plan.pty) stderr.write(`dirgha shell: ran without a PTY (${plan.reason ?? "no_wrapper"})\n`);
+      if (!plan.pty) stderr.write(`dirgha shell — ran without a PTY (${plan.reason ?? "no_wrapper"})\n`);
     }
     return result.exitCode ?? 1;
   },
