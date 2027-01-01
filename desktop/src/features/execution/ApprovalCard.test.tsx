@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type { Approval } from "../../generated/app-server";
 import { ApprovalCard } from "./ApprovalCard";
 
-function approval(request: Approval["request"]): Approval {
+function approval(request: Approval["request"], overrides: Partial<Approval> = {}): Approval {
   return {
     id: "apr-1",
     threadId: "thread-1",
@@ -17,6 +17,7 @@ function approval(request: Approval["request"]): Approval {
     decision: null,
     requestedAt: "2026-10-29T01:00:00Z",
     resolvedAt: null,
+    ...overrides,
   };
 }
 
@@ -146,6 +147,77 @@ describe("ApprovalCard", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Allow for Session" })).toBeTruthy();
+  });
+
+  it.each(["network", "destructive"] as const)(
+    "shows the full command inline for %s requests",
+    (category) => {
+      const command = `curl https://example.test/${"x".repeat(5000)}`;
+      const { container } = render(
+        <ApprovalCard
+          approval={approval({ toolName: "bash", arguments: { command } }, { category })}
+          busy={false}
+          onRespond={vi.fn()}
+        />,
+      );
+      expect(container.querySelector("details")).toBeNull();
+      expect(screen.queryByText("Review arguments")).toBeNull();
+      const commandText = container.querySelector("pre")?.textContent ?? "";
+      expect(commandText).toContain(`"command": "${command}"`);
+      expect(commandText).not.toContain("truncated");
+    },
+  );
+
+  it("keeps benign arguments behind the native keyboard-accessible expander", () => {
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "bash", arguments: { command: "git status" } })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Review arguments").closest("details")?.open).toBe(false);
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  });
+
+  it("states when the local request has no expiry", () => {
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "bash" })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("No expiry set")).toBeTruthy();
+  });
+
+  it("shows the expiry and counts it down when the request carries one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-29T01:00:30.000Z"));
+    try {
+      render(
+        <ApprovalCard
+          approval={approval({
+            toolName: "bash",
+            expiresAt: "2026-10-29T01:00:45.000Z",
+          })}
+          busy={false}
+          onRespond={vi.fn()}
+        />,
+      );
+      expect(screen.getByText(/Expires 2026-10-29T01:00:45.000Z/)).toBeTruthy();
+      expect(screen.getByText(/Expires 2026-10-29T01:00:45.000Z/).parentElement?.textContent).toContain(
+        "15s remaining",
+      );
+      expect(screen.queryByText("No expiry set")).toBeNull();
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(screen.getByText(/Expires 2026-10-29T01:00:45.000Z/).parentElement?.textContent).toContain(
+        "10s remaining",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("holds allow actions behind a paused plan, but never the deny", () => {

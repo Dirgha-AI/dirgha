@@ -105,6 +105,16 @@
   overflow-wrap: anywhere;
 }
 
+.inlineArguments {
+  max-height: none;
+}
+
+.expiry {
+  margin-top: 8px !important;
+  color: var(--text-tertiary) !important;
+  font-size: var(--text-2xs) !important;
+}
+
 .outcome {
   margin-top: 12px;
   font-weight: var(--weight-semibold);
