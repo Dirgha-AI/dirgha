@@ -3269,6 +3269,18 @@ describe("desktop command center", () => {
     });
   }, 30_000);
 
+  it("opens the folder picker when New Session is clicked with no folder open", async () => {
+    const runtime = new TestRuntime([], [], []);
+    const pick = vi.spyOn(runtime, "pickDirectory").mockResolvedValue(null);
+    render(<App runtime={runtime} />);
+
+    const button = await screen.findByRole("button", { name: /New Session/ });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+
+    await waitFor(() => expect(pick).toHaveBeenCalled());
+  });
+
   it("says provider connections ignore the project write scope", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
