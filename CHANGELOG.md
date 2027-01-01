@@ -45,6 +45,13 @@
   Test: `desktop/src/rpc/browserRuntime.test.ts` (diagnostics export naming);
   provenance: `app_server/_upstream/PROVENANCE.json`.
 
+- **Desktop: planning artifacts store and panel (Traycer parity).**
+  `desktop/src/features/plan/planningArtifactStore.ts` persists the typed
+  artifacts with shape validation and best-effort storage;
+  `PlanningArtifactsPanel.tsx` lists them with a status select, version
+  history with restore, and per-document / all-artifacts Markdown export.
+  Tests under `desktop/src/features/plan/`.
+
 - **Desktop: typed planning artifacts with version history and Markdown export.**
   `desktop/src/features/plan/planningArtifacts.ts` models Spec / Ticket / Story /
   Review documents with a status, optional parent nesting, provenance-labelled
