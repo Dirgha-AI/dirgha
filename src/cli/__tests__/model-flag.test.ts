@@ -61,4 +61,44 @@ describe("resolveModelFlag", () => {
       model: "deepseek/deepseek-v4-flash",
     });
   });
+
+  it("splits a #variant suffix off the model id", () => {
+    expect(resolveModelFlag("claude-sonnet-4-6#high")).toEqual({
+      model: "claude-sonnet-4-6",
+      variant: "high",
+    });
+  });
+
+  it("resolves an alias with a variant suffix", () => {
+    const res = resolveModelFlag("sonnet#low");
+    expect(res.error).toBeUndefined();
+    expect(res.model).toBe("claude-sonnet-4-6");
+    expect(res.variant).toBe("low");
+  });
+
+  it("expands a unique partial id with a variant suffix", () => {
+    const res = resolveModelFlag("sonnet-4#medium");
+    expect(res.error).toBeUndefined();
+    expect(res.model).toBe("claude-sonnet-4-6");
+    expect(res.variant).toBe("medium");
+  });
+
+  it("rejects a variant the model does not accept", () => {
+    const res = resolveModelFlag("claude-sonnet-4-6#turbo");
+    expect(res.model).toBe("claude-sonnet-4-6");
+    expect(res.error).toContain('Unknown variant "#turbo"');
+    expect(res.error).toContain("Available: off, low, medium, high");
+  });
+
+  it("rejects a variant on a model with no reasoning variants", () => {
+    const res = resolveModelFlag("gpt-5#high");
+    expect(res.error).toContain("has no reasoning variants");
+  });
+
+  it("accepts a variant on an unknown custom model id", () => {
+    expect(resolveModelFlag("my-provider/custom-model-xyz#high")).toEqual({
+      model: "my-provider/custom-model-xyz",
+      variant: "high",
+    });
+  });
 });

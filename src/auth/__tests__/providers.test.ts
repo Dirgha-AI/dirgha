@@ -125,4 +125,17 @@ describe("provider registry", () => {
       expect(findProviderById(id), id).toBeDefined();
     }
   });
+
+  it("includes cloud-hosted and plan sign-in entries", () => {
+    for (const id of ["github-copilot", "azure-openai", "aws-bedrock", "google-vertex"]) {
+      const provider = findProviderById(id);
+      expect(provider, id).toBeDefined();
+      expect(provider!.envVars.length, `${id} envVars`).toBeGreaterThan(0);
+    }
+    expect(findProviderById("github-copilot")?.authType).toBe("oauth_external");
+    expect(findProviderById("azure-openai")?.baseUrlEnv).toBe("AZURE_OPENAI_ENDPOINT");
+    expect(findProviderById("aws-bedrock")?.baseUrl).toBe(
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+    );
+  });
 });
