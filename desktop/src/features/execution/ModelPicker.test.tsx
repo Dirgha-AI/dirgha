@@ -217,7 +217,7 @@ it("reads No model selected when a usable provider exists but no model is chosen
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model selected"),
+      name.startsWith("Model for this chat:") && name.includes("No model selected"),
   });
   expect(trigger.textContent).toContain("No model selected");
   expect(trigger.textContent).not.toContain("Configured model");
@@ -319,7 +319,7 @@ it("labels the refresh control with a tooltip and names why it is unavailable", 
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   fireEvent.click(trigger);
 
@@ -353,7 +353,7 @@ it("tooltips the refresh control with its action when a model can be refreshed",
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   fireEvent.click(trigger);
 
