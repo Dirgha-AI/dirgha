@@ -22,7 +22,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { Theme } from './theme.js';
-import { darkTheme, lightTheme, listThemes, noColour, themes } from './theme.js';
+import { darkTheme, getTheme, lightTheme, listThemes, noColour, themes } from './theme.js';
 
 const BAKED_IN = new Set<string>(listThemes());
 
@@ -49,6 +49,7 @@ export function listAvailableThemes(home: string = homedir()): string[] {
  */
 export function resolveThemeByName(name: string | undefined, home: string = homedir()): Theme {
   if (!name) return darkTheme;
+  if (name === 'system') return getTheme('system');
   if (BAKED_IN.has(name)) {
     return themes[name as keyof typeof themes] ?? darkTheme;
   }

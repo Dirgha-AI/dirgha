@@ -3,6 +3,7 @@ import {
   PALETTES,
   darkTheme,
   defaultTheme,
+  effectiveThemeName,
   getTheme,
   lightTheme,
   listThemes,
@@ -10,6 +11,7 @@ import {
   paletteFor,
   style,
   styleDim,
+  terminalBackground,
   themes,
 } from "../theme.js";
 
@@ -210,6 +212,61 @@ describe("tui theme", () => {
       ] as const) {
         expect(contrastRatio(colour, bg), `${name} ${label}`).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+});
+
+describe("theme breadth and system mode", () => {
+  const BREADTH = [
+    "catppuccin-mocha",
+    "gruvbox-dark",
+    "rose-pine",
+    "everforest",
+    "kanagawa",
+  ] as const;
+
+  it("adds five palette-backed themes, bringing the built-in catalogue to 34", () => {
+    const names = listThemes();
+    expect(names).toContain("system");
+    expect(names.filter((name) => name !== "system")).toHaveLength(34);
+    for (const name of BREADTH) {
+      expect(names).toContain(name);
+      expect(PALETTES[name].background.primary).toMatch(HEX);
+      expect(themes[name].userPrompt).not.toBe("");
+    }
+  });
+
+  it("resolves system light/dark from the terminal background", () => {
+    expect(terminalBackground({ TERM_BACKGROUND: "light" })).toBe("light");
+    expect(terminalBackground({ COLORFGBG: "0;15" })).toBe("light");
+    expect(terminalBackground({ COLORFGBG: "0;8" })).toBe("dark");
+    expect(terminalBackground({})).toBe("dark");
+
+    expect(effectiveThemeName("system", { TERM: "xterm-256color", TERM_BACKGROUND: "light" }, true)).toBe(
+      "light",
+    );
+    expect(effectiveThemeName("system", { TERM: "xterm-256color", TERM_BACKGROUND: "dark" }, true)).toBe(
+      "dark",
+    );
+    expect(effectiveThemeName("system", { TERM: "xterm-256color", COLORFGBG: "0;15" }, true)).toBe(
+      "light",
+    );
+    expect(effectiveThemeName("system", { TERM: "dumb", TERM_BACKGROUND: "light" }, true)).toBe("none");
+    expect(effectiveThemeName("dracula", { TERM: "xterm-256color" }, true)).toBe("dracula");
+  });
+
+  it("resolves getTheme and paletteFor for system from the process environment", () => {
+    const previous = process.env.TERM_BACKGROUND;
+    try {
+      process.env.TERM_BACKGROUND = "light";
+      expect(getTheme("system")).toBe(lightTheme);
+      expect(paletteFor("system")).toBe(PALETTES.light);
+      process.env.TERM_BACKGROUND = "dark";
+      expect(getTheme("system")).toBe(darkTheme);
+      expect(paletteFor("system")).toBe(PALETTES.dark);
+    } finally {
+      if (previous === undefined) delete process.env.TERM_BACKGROUND;
+      else process.env.TERM_BACKGROUND = previous;
     }
   });
 });
