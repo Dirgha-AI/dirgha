@@ -14,7 +14,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync, statSync, type Dirent } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, type Dirent } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -69,13 +69,15 @@ interface VersionCheck {
 
 export async function checkLatestVersion(opts: {
   pkg?: string;
+  tag?: string;
   currentVersion: string;
   fetchImpl?: typeof fetch;
 }): Promise<VersionCheck> {
   const pkg = opts.pkg ?? PKG;
+  const tag = opts.tag && opts.tag.length > 0 ? opts.tag : 'latest';
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
-    const resp = await fetchImpl(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`);
+    const resp = await fetchImpl(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/${encodeURIComponent(tag)}`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json() as { version?: string };
     const latest = typeof data.version === 'string' ? data.version : null;
@@ -112,6 +114,20 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
     if (ap.pre > bp.pre) return 1;
   }
   return 0;
+}
+
+export const UPGRADE_TARGET_RE = /^(?:latest|next|beta|alpha|dev|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
+
+/** Normalize an upgrade target (`v1.2.3` → `1.2.3`); returns null when invalid. */
+export function normalizeUpgradeTarget(raw: string | undefined): string | null {
+  if (raw === undefined || raw.trim() === '') return 'latest';
+  const normalized = raw.trim().replace(/^v(?=\d)/, '');
+  return UPGRADE_TARGET_RE.test(normalized) ? normalized : null;
+}
+
+/** npm spec installed for a target (`@dirgha/code@1.2.3` or `@dirgha/code@latest`). */
+export function upgradeSpec(target: string): string {
+  return `${PKG}@${target}`;
 }
 
 export interface InstalledPack { name: string; path: string; version?: string }
@@ -201,15 +217,22 @@ async function runUpgradePackages(yes: boolean): Promise<number> {
   return 0;
 }
 
-async function runUpgradeSelf(yes: boolean): Promise<number> {
+async function runUpgradeSelf(yes: boolean, target?: string): Promise<number> {
   const current = readOwnVersion();
-  const check = await checkLatestVersion({ currentVersion: current });
+  const check = await checkLatestVersion({
+    currentVersion: current,
+    ...(target !== undefined ? { tag: target } : {}),
+  });
   if (check.error) {
     stderr.write(style(defaultTheme.danger, `✗ could not reach the npm registry: ${check.error}\n`));
     return 1;
   }
-  if (!check.outdated) {
+  if (target === undefined && !check.outdated) {
     stdout.write(style(defaultTheme.success, `✓ already on the latest (${current})\n`));
+    return 0;
+  }
+  if (target !== undefined && check.latest !== null && compareSemver(current, check.latest) === 0) {
+    stdout.write(style(defaultTheme.success, `✓ already on ${target} (${current})\n`));
     return 0;
   }
   stdout.write(style(defaultTheme.accent, `Update available: ${current} → ${check.latest}\n`));
@@ -219,11 +242,12 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     );
     return 0;
   }
-  if (!yes && !await confirm(`Run \`npm i -g ${PKG}@latest\`?`)) {
+  const spec = upgradeSpec(target ?? 'latest');
+  if (!yes && !await confirm(`Run \`npm i -g ${spec}\`?`)) {
     stdout.write(style(defaultTheme.muted, 'aborted.\n'));
     return 0;
   }
-  void appendAudit({ kind: 'update', summary: `self ${current} → ${check.latest}`, target: 'self', from: current, to: check.latest ?? '?' });
+  void appendAudit({ kind: 'update', summary: `self ${current} → ${check.latest}`, target: target ?? 'self', from: current, to: check.latest ?? '?' });
   try {
     // Clean up stale npm staging dirs (`.code-*`) left by previous failed
     // global installs. npm renames the live dir to a temp name before placing
@@ -247,7 +271,7 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     // child-process-shell-budget.test.ts.
     const isWin = process.platform === 'win32';
     const npmBin = isWin ? 'npm.cmd' : 'npm';
-    execFileSync(npmBin, ['i', '-g', `${PKG}@latest`], { stdio: 'inherit', shell: isWin });
+    execFileSync(npmBin, ['i', '-g', spec], { stdio: 'inherit', shell: isWin });
     stdout.write(style(defaultTheme.success, `✓ ${PKG} upgraded to ${check.latest}\n`));
     // Return (don't process.exit) so the caller drains async handles:
     // a forced exit here raced handle teardown and tripped the Windows
@@ -259,6 +283,147 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     return 1;
   }
 }
+
+export const upgradeSubcommand: Subcommand = {
+  name: 'upgrade',
+  description: 'Upgrade dirgha to the latest release or a specific version',
+  async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha upgrade [target] [--check] [--yes]\n');
+      return 0;
+    }
+    const yes = parseFlag(argv, 'yes');
+    const checkOnly = parseFlag(argv, 'check');
+    const positional = argv.filter((arg) => !arg.startsWith('-'));
+    const target = normalizeUpgradeTarget(positional[0]);
+    if (target === null) {
+      stderr.write(style(defaultTheme.danger, `error: invalid upgrade target "${positional[0] ?? ''}" (use latest or a semver version)\n`));
+      return 2;
+    }
+    if (checkOnly) {
+      const current = readOwnVersion();
+      const check = await checkLatestVersion({ currentVersion: current, ...(target !== 'latest' ? { tag: target } : {}) });
+      const status = check.error
+        ? style(defaultTheme.danger, `error: ${check.error}`)
+        : compareSemver(current, check.latest ?? current) === 0
+          ? style(defaultTheme.success, 'up to date')
+          : style(defaultTheme.accent, `upgrade available: ${check.latest}`);
+      stdout.write(`${PKG.padEnd(20)} ${current.padEnd(10)} ${status}\n`);
+      return check.error ? 1 : 0;
+    }
+    return runUpgradeSelf(yes, target);
+  },
+};
+
+export interface UninstallOptions {
+  homeDir?: string;
+  keepConfig?: boolean;
+  keepData?: boolean;
+}
+
+export interface UninstallPlan {
+  root: string;
+  exists: boolean;
+  removeRoot: boolean;
+  removeEntries: string[];
+  preserveEntries: string[];
+}
+
+const UNINSTALL_CONFIG_FILES = new Set(['config.json', 'config.jsonc']);
+
+export function planUninstall(opts: UninstallOptions = {}): UninstallPlan {
+  const root = join(opts.homeDir ?? homedir(), '.dirgha');
+  let entries: string[] = [];
+  try { entries = readdirSync(root); } catch { entries = []; }
+  const exists = existsSync(root);
+  if (opts.keepData) {
+    return { root, exists, removeRoot: false, removeEntries: [], preserveEntries: entries };
+  }
+  if (!opts.keepConfig) {
+    return { root, exists, removeRoot: true, removeEntries: entries, preserveEntries: [] };
+  }
+  const preserveEntries = entries.filter((name) => UNINSTALL_CONFIG_FILES.has(name));
+  const removeEntries = entries.filter((name) => !UNINSTALL_CONFIG_FILES.has(name));
+  return { root, exists, removeRoot: false, removeEntries, preserveEntries };
+}
+
+export function applyUninstallPlan(plan: UninstallPlan): void {
+  if (!plan.exists) return;
+  if (plan.removeRoot) {
+    rmSync(plan.root, { recursive: true, force: true });
+    return;
+  }
+  for (const name of plan.removeEntries) {
+    rmSync(join(plan.root, name), { recursive: true, force: true });
+  }
+}
+
+function parseUninstallArgs(argv: string[]): { dryRun: boolean; yes: boolean; keepConfig: boolean; keepData: boolean; error?: string } {
+  const known = new Set(['--dry-run', '--keep-config', '--keep-data', '--yes', '--force']);
+  const unknown = argv.find((arg) => arg.startsWith('-') && !known.has(arg));
+  return {
+    dryRun: parseFlag(argv, 'dry-run'),
+    yes: parseFlag(argv, 'yes') || parseFlag(argv, 'force'),
+    keepConfig: parseFlag(argv, 'keep-config'),
+    keepData: parseFlag(argv, 'keep-data'),
+    ...(unknown !== undefined ? { error: unknown } : {}),
+  };
+}
+
+export const uninstallSubcommand: Subcommand = {
+  name: 'uninstall',
+  description: 'Uninstall dirgha and remove local state',
+  async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha uninstall [--dry-run] [--keep-config] [--keep-data] [--yes]\n');
+      return 0;
+    }
+    const parsed = parseUninstallArgs(argv);
+    if (parsed.error) {
+      stderr.write(style(defaultTheme.danger, `error: unknown option ${parsed.error}\n`));
+      return 2;
+    }
+    const plan = planUninstall({ keepConfig: parsed.keepConfig, keepData: parsed.keepData });
+    const standalone = isStandaloneExecutable();
+    stdout.write(style(defaultTheme.accent, 'Uninstall plan:\n'));
+    stdout.write(standalone
+      ? '  - remove the standalone dirgha executable manually\n'
+      : `  - npm uninstall -g ${PKG}\n`);
+    if (!plan.exists) {
+      stdout.write(`  - ${plan.root} does not exist — nothing to remove\n`);
+    } else if (plan.removeRoot) {
+      stdout.write(`  - remove ${plan.root}\n`);
+    } else if (parsed.keepData) {
+      stdout.write(`  - keep ${plan.root} (--keep-data)\n`);
+    } else {
+      const preserved = plan.preserveEntries.length > 0 ? plan.preserveEntries.join(', ') : 'none present';
+      const removed = plan.removeEntries.length > 0 ? plan.removeEntries.join(', ') : 'none';
+      stdout.write(`  - keep config in ${plan.root}: ${preserved}\n`);
+      stdout.write(`  - remove: ${removed}\n`);
+    }
+    if (parsed.dryRun) {
+      stdout.write(style(defaultTheme.muted, 'dry run — nothing changed.\n'));
+      return 0;
+    }
+    if (!parsed.yes && !await confirm('Uninstall dirgha?')) {
+      stdout.write(style(defaultTheme.muted, 'aborted.\n'));
+      return 0;
+    }
+    if (!standalone) {
+      const isWin = process.platform === 'win32';
+      const npmBin = isWin ? 'npm.cmd' : 'npm';
+      try {
+        execFileSync(npmBin, ['uninstall', '-g', PKG], { stdio: 'inherit', shell: isWin });
+      } catch (err) {
+        stderr.write(style(defaultTheme.danger, `✗ npm uninstall failed: ${err instanceof Error ? err.message : String(err)}\n`));
+        return 1;
+      }
+    }
+    applyUninstallPlan(plan);
+    stdout.write(style(defaultTheme.success, `✓ uninstalled dirgha\n`));
+    return 0;
+  },
+};
 
 export const updateSubcommand: Subcommand = {
   name: 'update',
