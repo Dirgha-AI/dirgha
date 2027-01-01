@@ -52,6 +52,7 @@ import { TabStrip } from "./features/shell/TabStrip";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
+import { buildTranscript, downloadTranscript } from "./app/transcriptExport";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
 import { ONBOARDING_RESET_EVENT } from "./features/settings/sections/OnboardingResetCard";
@@ -555,6 +556,19 @@ export function App({
       await controller.selectThread(threadId);
     })();
   };
+  const exportTranscript = (format: "md" | "json") => {
+    if (!selectedThread) return;
+    downloadTranscript(
+      buildTranscript(
+        { threadId: selectedThread.id, title: selectedThread.title },
+        state.turns,
+        state.items,
+        new Date().toISOString(),
+      ),
+      format,
+    );
+  };
+
   const commandContext: CommandContext = {
     destination: ui.destination,
     narrow,
@@ -693,6 +707,7 @@ export function App({
       setCommandPaletteOpen(false);
       setHandoffOpen(true);
     },
+    exportTranscript,
     canOpenInNewWindow: openInNewWindow.multiWindow,
     openInNewWindowReason: openInNewWindow.disabledReason,
     openCurrentSessionInNewWindow: () => {
@@ -991,6 +1006,7 @@ export function App({
               }}
               onToggleInspector={() => void ui.toggleInspector()}
               onHandoff={() => setHandoffOpen(true)}
+              onExportTranscript={() => exportTranscript("md")}
               reviewButtonId={REVIEW_TOGGLE_ID}
             />
 

@@ -69,6 +69,8 @@ export interface CommandContext {
   openConfigFile(): void;
   /** Opens the "Continue on another device" handoff dialog. */
   openHandoff(): void;
+  /** Downloads the selected Session transcript as Markdown or JSON. */
+  exportTranscript?(format: "md" | "json"): void;
   canOpenInNewWindow: boolean;
   /** Stated reason the action is unavailable (web single-window build). */
   openInNewWindowReason: string | null;
@@ -477,6 +479,26 @@ export const COMMANDS: readonly CommandDefinition[] = [
     keywords: ["handoff", "another device", "export", "import", "transfer"],
     run: (context) => context.openHandoff(),
     when: (context) => Boolean(context.thread && !context.busy),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
+  },
+  {
+    id: "action.export-transcript-md",
+    title: "Export transcript as Markdown",
+    group: "actions",
+    keywords: ["export", "transcript", "download", "markdown", "save"],
+    run: (context) => context.exportTranscript?.("md"),
+    when: (context) => Boolean(context.thread),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
+  },
+  {
+    id: "action.export-transcript-json",
+    title: "Export transcript as JSON",
+    group: "actions",
+    keywords: ["export", "transcript", "download", "json", "save"],
+    run: (context) => context.exportTranscript?.("json"),
+    when: (context) => Boolean(context.thread),
     disabledReason: (context) =>
       context.busy ? busyReason() : sessionReason(),
   },
