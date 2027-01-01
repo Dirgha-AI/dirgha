@@ -158,6 +158,7 @@ import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
 import { useSessionTabs } from "./use-session-tabs.js";
 import type { SessionTab } from "../session-tabs.js";
+import { loadSessionPins, resolveQuickSlot } from "../../context/session-pins.js";
 import { useResizeReplay } from "./use-resize-replay.js";
 import { MotionProvider } from "./motion-context.js";
 import { resolveAnimations } from "../motion.js";
@@ -1539,6 +1540,15 @@ export function App(props: AppProps): React.JSX.Element {
     }
     if (key.tab && key.ctrl) {
       activateSessionTab(sessionTabs.cycle(key.shift ? -1 : 1));
+      return;
+    }
+    // Alt+1..9 jumps to the session pinned in that quick slot.
+    if (key.meta && /^[1-9]$/.test(ch)) {
+      const slot = Number.parseInt(ch, 10);
+      void loadSessionPins().then((pins) => {
+        const id = resolveQuickSlot(pins, slot);
+        if (id) activateSessionTab(sessionTabs.openSession(`slot ${slot}`, id));
+      });
     }
   });
 
