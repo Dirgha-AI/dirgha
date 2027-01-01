@@ -32,6 +32,8 @@ export interface RunModelPickerOptions extends PickerControllerOptions {
 export interface ModelPickerResult {
   id: string | null;
   cancelled: boolean;
+  /** Reasoning-effort variant cycled with Ctrl+T for the picked model, if any. */
+  variant?: string | null;
 }
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -78,9 +80,15 @@ const YELLOW = "33";
 
 function formatRow(
   match: ModelMatch,
-  opts: { isCursor: boolean; isCurrent: boolean; width: number; paint: Paint },
+  opts: {
+    isCursor: boolean;
+    isCurrent: boolean;
+    width: number;
+    paint: Paint;
+    variant?: string;
+  },
 ): string {
-  const { isCursor, isCurrent, width, paint } = opts;
+  const { isCursor, isCurrent, width, paint, variant } = opts;
   const m = match.model;
   const lead = isCursor ? "▸" : isCurrent ? "●" : " ";
   const leadStyled = isCursor
@@ -98,15 +106,24 @@ function formatRow(
   );
   const tag = m.free ? paint(GREEN, "free") : "    ";
   const idWidth = Math.max(12, width - 36);
-  const id = padEndVisible(truncate(m.id, idWidth), idWidth);
+  const displayId = variant ? `${m.id}#${variant}` : m.id;
+  const id = padEndVisible(truncate(displayId, idWidth), idWidth);
   const idStyled = isCursor ? paint(BOLD, id) : id;
   return `${leadStyled} ${badgeStyled} ${idStyled} ${paint(DIM, provider)} ${paint(DIM, price)} ${tag}`;
+}
+
+/** Variants a picked model accepts (from its catalogue metadata), if any. */
+function modelVariants(model: ModelChoice): readonly string[] {
+  const variants = (model as { variants?: unknown }).variants;
+  return Array.isArray(variants) ? (variants as string[]) : [];
 }
 
 export interface FrameOptions {
   currentModel?: string;
   width?: number;
   color?: boolean;
+  /** Reasoning-effort variant chosen per model id (Ctrl+T in the picker). */
+  variantByModel?: ReadonlyMap<string, string>;
 }
 
 /** Render the picker's visible lines (header, rows, footer). */
@@ -168,6 +185,7 @@ export function buildPickerLines(
           isCurrent: Boolean(opts.currentModel && match.model.id === opts.currentModel),
           width,
           paint,
+          variant: opts.variantByModel?.get(match.model.id),
         }),
       );
     }
@@ -175,7 +193,7 @@ export function buildPickerLines(
 
   lines.push(paint(DIM, "─".repeat(width)));
   const hints =
-    "↑↓/j k move · type to filter · enter pick · tab complete · esc clear/cancel · ^U clear";
+    "↑↓/j k move · type to filter · enter pick · ^T variant · tab complete · esc clear/cancel · ^U clear";
   lines.push(paint(DIM, truncate(hints, width)));
   return lines;
 }
@@ -210,12 +228,30 @@ export function runModelPicker(options: RunModelPickerOptions): Promise<ModelPic
 
     let lastLineCount = 0;
     let finished = false;
+    const variantByModel = new Map<string, string>();
+
+    /** Ctrl+T: cycle the highlighted model through its reasoning variants. */
+    const cycleVariant = (): boolean => {
+      const row = controller.selected;
+      if (!row) return false;
+      const variants = modelVariants(row.model);
+      if (variants.length === 0) return false;
+      const currentVariant = variantByModel.get(row.model.id);
+      const next =
+        currentVariant === undefined
+          ? variants[0]
+          : variants[variants.indexOf(currentVariant) + 1];
+      if (next === undefined) variantByModel.delete(row.model.id);
+      else variantByModel.set(row.model.id, next);
+      return true;
+    };
 
     const render = (): void => {
       const lines = buildPickerLines(controller, {
         currentModel: options.currentModel,
         width: termCols,
         color,
+        variantByModel,
       });
       let out = "";
       if (lastLineCount > 0) out += `\x1b[${lastLineCount - 1}A\r`;
@@ -245,11 +281,25 @@ export function runModelPicker(options: RunModelPickerOptions): Promise<ModelPic
       key: Record<string, unknown> | undefined,
     ): void => {
       if (finished) return;
+      const ctrlT =
+        key?.ctrl === true &&
+        (key["name"] === "t" || str === "\x14" || str === "t");
+      if (ctrlT) {
+        if (cycleVariant()) render();
+        return;
+      }
       const state = controller.handle(pickerInputFromReadline(str, key));
       if (state.done) {
         finished = true;
         cleanup();
-        resolve({ id: state.selectedId, cancelled: state.cancelled });
+        const variant = state.selectedId
+          ? variantByModel.get(state.selectedId)
+          : undefined;
+        resolve(
+          variant
+            ? { id: state.selectedId, cancelled: state.cancelled, variant }
+            : { id: state.selectedId, cancelled: state.cancelled },
+        );
         return;
       }
       render();

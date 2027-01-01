@@ -5,6 +5,11 @@
  * windows) with the price table (which carries models not described by a
  * provider catalogue), deduplicates by model id, and marks the default and
  * recently used models.
+ *
+ * Each entry also carries the metadata the pickers and `models info` surface:
+ * modalities (tools / vision), output limit, cached-input price, family,
+ * thinking mode and the reasoning-effort variants the model accepts
+ * (`--model <id>#<variant>`).
  */
 
 import { PRICES, listModelAliases } from "./prices.js";
@@ -41,17 +46,49 @@ const PROVIDER_CATALOGUES: Array<{
   { provider: "perplexity", models: PERPLEXITY_CATALOGUE },
 ];
 
+/** Reasoning-effort variants a model accepts via `--model <id>#<variant>`. */
+export type ModelVariant = "off" | "low" | "medium" | "high";
+
+export interface CatalogueModel extends ModelChoice {
+  /** Variants accepted as `#<variant>`; empty when the model has no effort knob. */
+  variants: ModelVariant[];
+  thinkingMode?: ModelDescriptor["thinkingMode"];
+  tools?: boolean;
+  vision?: boolean;
+  maxOutputTokens?: number;
+  cachedInputPerM?: number;
+  family?: string;
+  /** Marked when the id is in the caller's favourites list. */
+  favorite?: boolean;
+}
+
 export interface CatalogueOptions {
   defaultModel?: string;
   recentModels?: readonly string[];
+  favorites?: readonly string[];
 }
 
 function isFree(inputPerM: number, outputPerM: number): boolean {
   return inputPerM === 0 && outputPerM === 0;
 }
 
-export function buildModelCatalogue(opts: CatalogueOptions = {}): ModelChoice[] {
-  const byId = new Map<string, ModelChoice>();
+/**
+ * Effort variants for a model's thinking mode:
+ *   none        — no reasoning knob
+ *   opt-in      — reasoning can be turned off as well as dialled up
+ *   default-on  — reasoning on by default; dialled down/up only
+ *   always-on   — reasoning always on; dialled down/up only
+ */
+export function variantsForThinkingMode(
+  mode: ModelDescriptor["thinkingMode"] | undefined,
+): ModelVariant[] {
+  if (!mode || mode === "none") return [];
+  if (mode === "opt-in") return ["off", "low", "medium", "high"];
+  return ["low", "medium", "high"];
+}
+
+export function buildModelCatalogue(opts: CatalogueOptions = {}): CatalogueModel[] {
+  const byId = new Map<string, CatalogueModel>();
   for (const cat of PROVIDER_CATALOGUES) {
     for (const m of cat.models) {
       if (m.deprecated) continue;
@@ -69,6 +106,13 @@ export function buildModelCatalogue(opts: CatalogueOptions = {}): ModelChoice[] 
         outputPerM,
         contextWindow: m.contextWindow,
         free: isFree(inputPerM, outputPerM),
+        variants: variantsForThinkingMode(m.thinkingMode),
+        thinkingMode: m.thinkingMode,
+        tools: m.tools,
+        vision: m.vision,
+        maxOutputTokens: m.maxOutputTokens,
+        cachedInputPerM: m.cachedInputPerM,
+        family: m.family,
       });
     }
   }
@@ -81,13 +125,16 @@ export function buildModelCatalogue(opts: CatalogueOptions = {}): ModelChoice[] 
       outputPerM: p.outputPerM,
       contextWindow: p.contextWindow,
       free: isFree(p.inputPerM, p.outputPerM),
+      variants: [],
     });
   }
   const out = [...byId.values()];
   const recent = new Set(opts.recentModels ?? []);
+  const favorites = new Set(opts.favorites ?? []);
   for (const m of out) {
     if (opts.defaultModel && m.id === opts.defaultModel) m.default = true;
     if (recent.has(m.id)) m.recent = true;
+    if (favorites.has(m.id)) m.favorite = true;
   }
   return out;
 }

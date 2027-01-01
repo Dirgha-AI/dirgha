@@ -318,4 +318,58 @@ describe("buildPickerLines", () => {
     expect(row.length).toBeLessThanOrEqual(60);
     expect(row).toContain("…");
   });
+
+  it("cycles reasoning variants with Ctrl+T and returns the chosen variant", async () => {
+    const withVariants = [
+      { ...model("claude-sonnet-4-6", { provider: "anthropic", label: "Claude Sonnet 4.6" }), variants: ["low", "medium", "high"] },
+      model("gpt-5", { provider: "openai" }),
+    ];
+    const input = new FakeInput();
+    const output = new FakeOutput();
+    const promise = runModelPicker({
+      models: withVariants as unknown as ModelChoice[],
+      input: input as unknown as NodeJS.ReadStream,
+      output: output as unknown as NodeJS.WriteStream,
+      escapeCodeTimeout: 20,
+    });
+    await sleep(20);
+    // Cursor starts on the default (first) row; Ctrl+T cycles low → medium → high.
+    await press(input, "\x14");
+    expect(output.lastText()).toContain("claude-sonnet-4-6#low");
+    await press(input, "\x14");
+    expect(output.lastText()).toContain("claude-sonnet-4-6#medium");
+    // Move to a model with no variants: Ctrl+T is a no-op there.
+    await press(input, "\x1b[B");
+    await press(input, "\x14");
+    expect(output.lastText()).not.toContain("gpt-5#");
+    // Back up and pick: the medium variant comes back with the selection.
+    await press(input, "\x1b[A");
+    await press(input, "\r");
+    await expect(promise).resolves.toEqual({
+      id: "claude-sonnet-4-6",
+      cancelled: false,
+      variant: "medium",
+    });
+  });
+
+  it("clears the variant after the last one on another Ctrl+T", async () => {
+    const withVariants = [
+      { ...model("claude-sonnet-4-6", { provider: "anthropic" }), variants: ["low", "high"] },
+    ];
+    const input = new FakeInput();
+    const output = new FakeOutput();
+    const promise = runModelPicker({
+      models: withVariants as unknown as ModelChoice[],
+      input: input as unknown as NodeJS.ReadStream,
+      output: output as unknown as NodeJS.WriteStream,
+      escapeCodeTimeout: 20,
+    });
+    await sleep(20);
+    await press(input, "\x14"); // low
+    await press(input, "\x14"); // high
+    await press(input, "\x14"); // back to default (no suffix)
+    expect(output.lastText()).not.toContain("#high");
+    await press(input, "\r");
+    await expect(promise).resolves.toEqual({ id: "claude-sonnet-4-6", cancelled: false });
+  });
 });
