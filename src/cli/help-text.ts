@@ -144,6 +144,7 @@ Connect:
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
   plugin <install|list|enable|...>    Install and manage declarative plugins
   mcp serve                           Expose Dirgha tools as an MCP stdio server
+  acp                                 Serve Dirgha over the Agent Client Protocol (ACP) on stdio
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   register [--manifest <path>]        Register this agent from dirgha-agent.yaml

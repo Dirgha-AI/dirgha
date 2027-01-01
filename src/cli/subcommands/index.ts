@@ -142,6 +142,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
   entry("plugin", async () => (await import("./plugin.js")).pluginSubcommand),
   entry("mcp", async () => (await import("./mcp.js")).mcpSubcommand),
+  entry("acp", async () => (await import("./acp.js")).acpSubcommand),
   entry("computer", async () => (await import("./computer.js")).computerSubcommand),
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
   entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
