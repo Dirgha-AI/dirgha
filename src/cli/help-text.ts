@@ -103,6 +103,10 @@ Control:
                                       throwaway database, --copy a SQLite snapshot
   review <patch-file> [--json]        Review a patch (git apply --check, areas,
                                       required gates) without modifying the tree
+  comments <list|add|reply|set-status|send> <artifact> [id]
+                                      Anchored comment threads on an artifact
+                                      (.comments/<id>.md); send prints the
+                                      send-to-bot draft
 
 Automation:
   automations <list|add|remove|pause|resume|run|emit|tick|serve>
