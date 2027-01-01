@@ -157,6 +157,7 @@ import { useStartupHealth, type HealthResult } from "./use-startup-health.js";
 import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
 import { useSessionTabs } from "./use-session-tabs.js";
+import { SessionSidebar } from "./components/SessionSidebar.js";
 import type { SessionTab } from "../session-tabs.js";
 import { loadSessionPins, resolveQuickSlot } from "../../context/session-pins.js";
 import { useResizeReplay } from "./use-resize-replay.js";
@@ -299,6 +300,7 @@ export function App(props: AppProps): React.JSX.Element {
   // drain FIFO when the turn finishes (see useEffect below). Items marked
   // steer are injected at the next step boundary instead (see steer.ts).
   const [promptQueue, setPromptQueue] = React.useState<QueuedPrompt[]>([]);
+  const [sidebarOpen, setSidebarOpen] = React.useState(false);
   // Mirror promptQueue in a ref so callbacks can read the latest value
   // without capturing stale closures and without causing dependency cycles.
   const promptQueueRef = React.useRef<QueuedPrompt[]>([]);
@@ -1566,6 +1568,10 @@ export function App(props: AppProps): React.JSX.Element {
       activateSessionTab(sessionTabs.cycle(key.shift ? -1 : 1));
       return;
     }
+    if (key.ctrl && (ch === "b" || ch === "B")) {
+      setSidebarOpen((open) => !open);
+      return;
+    }
     // Alt+1..9 jumps to the session pinned in that quick slot.
     if (key.meta && /^[1-9]$/.test(ch)) {
       const slot = Number.parseInt(ch, 10);
@@ -1977,6 +1983,9 @@ export function App(props: AppProps): React.JSX.Element {
             )}
           </Static>
           <Box flexDirection="column" flexGrow={1}>{liveJsx}</Box>
+          {sidebarOpen ? (
+            <SessionSidebar tabs={sessionTabs.tabs} activeId={sessionTabs.activeId} />
+          ) : null}
           {busy && (
             <ActivityIndicator
               activeTools={activeTools}
