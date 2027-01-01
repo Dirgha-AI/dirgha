@@ -14,7 +14,12 @@
  */
 
 import * as React from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdin, useStdout } from 'ink';
+import {
+  DISABLE_MOUSE_TRACKING,
+  ENABLE_MOUSE_TRACKING,
+  parseSgrMouse,
+} from '../../mouse.js';
 import {
   renderDiffLines,
   resolveLayout,
@@ -55,6 +60,8 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
   const [hunkIndex, setHunkIndex] = React.useState(0);
   const [reviewed, setReviewed] = React.useState<ReadonlySet<string>>(() => new Set());
   const [layoutOverride, setLayoutOverride] = React.useState<'unified' | 'split' | null>(null);
+  const [scrollOffset, setScrollOffset] = React.useState(0);
+  const [menuOpen, setMenuOpen] = React.useState(false);
 
   const safeFileIndex = files.length === 0 ? -1 : Math.min(fileIndex, files.length - 1);
   const currentFile = safeFileIndex >= 0 ? files[safeFileIndex] : undefined;
@@ -62,6 +69,54 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
   const safeHunkIndex = hunkCount === 0 ? 0 : Math.min(hunkIndex, hunkCount - 1);
   const currentPath = currentFile?.path ?? '';
   const isReviewed = reviewed.has(currentPath);
+
+  React.useEffect(() => {
+    setScrollOffset(0);
+  }, [safeFileIndex, safeHunkIndex]);
+
+  const toggleReviewed = React.useCallback(() => {
+    if (currentPath.length === 0) return;
+    const next = new Set(reviewed);
+    const nowReviewed = !next.has(currentPath);
+    if (nowReviewed) next.add(currentPath);
+    else next.delete(currentPath);
+    setReviewed(next);
+    props.onReviewedChange?.(currentPath, nowReviewed, next);
+  }, [currentPath, reviewed, props.onReviewedChange]);
+
+  const { stdin } = useStdin();
+  const { stdout } = useStdout();
+
+  React.useEffect(() => {
+    if (!interactive) return;
+    stdout.write(ENABLE_MOUSE_TRACKING);
+    const onData = (chunk: Buffer | string) => {
+      const events = parseSgrMouse(chunk.toString());
+      if (events.length === 0) return;
+      for (const event of events) {
+        if (event.type === 'wheel-up') {
+          setScrollOffset((value) => value - 3);
+        } else if (event.type === 'wheel-down') {
+          setScrollOffset((value) => value + 3);
+        } else if (event.type === 'right-click') {
+          setMenuOpen((open) => !open);
+        } else if (event.type === 'left-click') {
+          if (menuOpen) {
+            toggleReviewed();
+            setMenuOpen(false);
+          } else if (event.y === 1 && files.length > 1) {
+            setFileIndex((index) => (index + 1) % files.length);
+            setHunkIndex(0);
+          }
+        }
+      }
+    };
+    stdin.on('data', onData);
+    return () => {
+      stdin.off('data', onData);
+      stdout.write(DISABLE_MOUSE_TRACKING);
+    };
+  }, [interactive, menuOpen, files.length, toggleReviewed, stdin, stdout]);
 
   useInput(
     (input, key) => {
@@ -85,14 +140,7 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
         return;
       }
       if (input === 'm' || input === ' ') {
-        const path = currentPath;
-        if (path.length === 0) return;
-        const next = new Set(reviewed);
-        const nowReviewed = !next.has(path);
-        if (nowReviewed) next.add(path);
-        else next.delete(path);
-        setReviewed(next);
-        props.onReviewedChange?.(path, nowReviewed, next);
+        toggleReviewed();
         return;
       }
       if (input === 's') {
@@ -150,8 +198,10 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
     if (isHunkHeader(line)) starts.push(index);
     return starts;
   }, []);
-  const scrollStart = hunkStarts[safeHunkIndex] ?? 0;
+  const hunkStart = hunkStarts[safeHunkIndex] ?? 0;
   const viewportHeight = Math.max(1, rows - 2);
+  const maxScrollStart = Math.max(0, rendered.lines.length - viewportHeight);
+  const scrollStart = Math.max(0, Math.min(maxScrollStart, hunkStart + scrollOffset));
   const body = rendered.lines.slice(scrollStart, scrollStart + viewportHeight);
   const status =
     `Review · file ${safeFileIndex + 1}/${files.length} · ${currentPath}` +
@@ -166,6 +216,11 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
           {line.length > 0 ? line : ' '}
         </Text>
       ))}
+      {menuOpen ? (
+        <Text wrap="truncate-end" color="yellow">
+          {'Context menu: [Mark reviewed] (click to apply)'}
+        </Text>
+      ) : null}
       <Text wrap="truncate-end" dimColor>
         {HINTS}
       </Text>

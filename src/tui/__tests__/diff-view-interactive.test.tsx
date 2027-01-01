@@ -206,4 +206,49 @@ describe('DiffView interactive review', () => {
     expect(m.onExit).toHaveBeenCalledTimes(1);
     await m.cleanup();
   });
+
+  it('cycles files with a left click on the header row', async () => {
+    const m = mountInteractive(100, 24);
+    await m.waitFor((f) => f.includes('Review · file 1/2 · src/app.ts'), 'initial file');
+    const next = await m.press(
+      '\x1b[<0;5;1M',
+      (f) => f.includes('Review · file 2/2 · src/other.ts'),
+      'clicked file',
+    );
+    expect(next).toContain('Review · file 2/2 · src/other.ts');
+    await m.cleanup();
+  });
+
+  it('scrolls the diff with the mouse wheel', async () => {
+    const m = mountInteractive(100, 8);
+    await m.waitFor((f) => f.includes('Review · file 1/2'), 'initial frame');
+    await m.press('n', (f) => f.includes('file 2/2'), 'second file');
+    const before = m.lastFrame();
+    const after = await m.press('\x1b[<65;10;5M', (f) => f !== before, 'wheel down');
+    const bodyBefore = before.split('\n').slice(1, -1);
+    const bodyAfter = after.split('\n').slice(1, -1);
+    expect(bodyAfter[0]).not.toBe(bodyBefore[0]);
+    expect(after).toContain('new 1');
+    await m.cleanup();
+  });
+
+  it('opens the context menu on right click and marks reviewed on left click', async () => {
+    const m = mountInteractive(100, 24);
+    await m.waitFor((f) => f.includes('unreviewed'), 'initial state');
+    await m.press(
+      '\x1b[<2;10;5M',
+      (f) => f.includes('Context menu: [Mark reviewed]'),
+      'context menu',
+    );
+    const marked = await m.press(
+      '\x1b[<0;10;5M',
+      (f) => f.includes('· reviewed'),
+      'menu applied',
+    );
+    expect(marked).not.toContain('Context menu:');
+    expect(m.onReviewedChange).toHaveBeenCalledTimes(1);
+    expect(m.onReviewedChange.mock.calls[0]?.[0]).toBe('src/app.ts');
+    expect(m.onReviewedChange.mock.calls[0]?.[1]).toBe(true);
+    await m.cleanup();
+  });
 });
