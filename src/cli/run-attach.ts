@@ -9,7 +9,6 @@
  */
 
 import { stdout, stderr } from "node:process";
-import type { EventNotification } from "../daemon/protocol.js";
 import { parseSseStream, readServiceDescriptor } from "./subcommands/server.js";
 
 export interface AttachTarget {
