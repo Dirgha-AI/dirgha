@@ -133,11 +133,24 @@ async function main(): Promise<void> {
   {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
-      const suggestion = suggestCommand(verb);
+      const knownVerb =
+        verb === "config" || findSubcommandManifest(verb) !== undefined;
+      const suggestion = knownVerb ? undefined : suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
           `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n` +
             `To send it as a prompt instead: dirgha ask "${verb}"\n\n`
+        );
+        exit(1);
+      }
+      const asksForHelp =
+        rawArgs.includes("--help") ||
+        rawArgs.includes("-h") ||
+        rawArgs[1] === "help";
+      if (!knownVerb && !suggestion && asksForHelp) {
+        process.stderr.write(
+          `dirgha: unknown command "${verb}" — no help is available for it.\n\n` +
+            `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
       }
@@ -450,6 +463,16 @@ if (flags.otel === true) {
       "./subcommands/completion.js"
     );
     exit(await completionSubcommand.run(tail, { cwd: cwd() }));
+  }
+
+  if (positionals[0] === "config") {
+    // Dispatched here (not via the barrel) so config edits never load the
+    // agent graph or run Stage-1 hydration.
+    const verbIdx = rawArgs.indexOf("config");
+    const tail =
+      verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    const { runConfigCommand } = await import("./config.js");
+    exit(await runConfigCommand(tail, { cwd: cwd() }));
   }
 
   // Generic subcommand dispatch. Covers: doctor, audit, stats, status,

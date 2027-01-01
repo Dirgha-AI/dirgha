@@ -184,6 +184,8 @@ Reference:
                                       and local presence (alias: --modules)
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
+  config <show|get|set> [...]         Read or write ~/.dirgha/config.json (JSONC,
+                                      {env:NAME} and {file:path} substitution)
   completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
 
 Options:
