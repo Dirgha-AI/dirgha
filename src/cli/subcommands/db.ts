@@ -43,10 +43,9 @@ import {
 
 const TOP_HELP = `Usage: dirgha db [query]
        dirgha db path
-       dirgha db migrate sqlite→postgres [options]
 
-Query the local session database (~/.dirgha/dirgha.db) read-only, print its
-path, or migrate it to PostgreSQL.
+Query the local session database (~/.dirgha/dirgha.db) read-only, or print
+its path.
 
 Options:
   --format <text|json|tsv>  Output format for a query (default: text)
@@ -55,7 +54,10 @@ Options:
 
 Exit codes: 0 ok, 1 query or database error, 2 usage error.
 
-Run \`dirgha db migrate --help\` for the migration options.
+Migrate:
+Usage: dirgha db migrate sqlite→postgres [options]
+  Move the SQLite store to PostgreSQL. Run \`dirgha db migrate --help\` for the
+  migration options.
 `;
 
 const HELP = `Usage: dirgha db migrate sqlite→postgres [options]
