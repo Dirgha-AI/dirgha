@@ -155,13 +155,6 @@
   PTY flag to `~/.dirgha/shell-history.jsonl` (mode 0600); `dirgha shell history
   [--limit <n>] [--json]` lists them newest first. `DIRGHA_SHELL_HISTORY=off`
   disables recording. Tests in `src/cli/__tests__/shell-history.test.ts`.
-- **`dirgha prompt` — save named prompts and run them by name (`src/cli/subcommands/prompt.ts`).**
-  `dirgha prompt save <name> <text...>` stores a named prompt (alias `prompts`),
-  `prompt list [--json]`, `prompt show <name>`, `prompt rm <name>`, and
-  `prompt run <name> [args...]` runs the saved text through `dirgha ask` with
-  any extra flags. Stored at `~/.dirgha/prompts.json` (mode 0600); manifest
-  entry in `src/cli/subcommands/index.ts`, help-text entry, and tests in
-  `src/cli/subcommands/__tests__/prompt.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration

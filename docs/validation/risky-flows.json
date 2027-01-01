@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 276,
-    "riskyFlows": 149,
+    "scannedFiles": 277,
+    "riskyFlows": 150,
     "dryRunCovered": 13,
-    "acceptedRisk": 136,
-    "acceptedRiskFromDefaults": 112,
+    "acceptedRisk": 137,
+    "acceptedRiskFromDefaults": 113,
     "unclassified": 0
   },
   "flows": [
@@ -634,6 +634,19 @@
         "mutation"
       ],
       "entryPoint": "pr.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:prompt",
+      "file": "src/cli/subcommands/prompt.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "prompt.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

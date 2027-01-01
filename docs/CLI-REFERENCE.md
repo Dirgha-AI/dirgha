@@ -197,6 +197,7 @@ Reference:
   config <show|get|set> [...]         Read or write ~/.dirgha/config.json (JSONC,
                                       {env:NAME} and {file:path} substitution)
   completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
+  prompt <save|list|show|rm|run> ...  Save named prompts and run one by name (alias: prompts)
 
 Options:
   -m, --model <id>                    Model id, alias, or unique partial id (default from config)
