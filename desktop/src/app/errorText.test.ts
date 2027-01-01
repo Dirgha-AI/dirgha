@@ -11,6 +11,16 @@ beforeEach(async () => {
 });
 
 describe("connectionErrorText", () => {
+  it("maps the server's no-model error to a sentence with a next step", () => {
+    expect(
+      connectionErrorText(
+        "ConfigError: No model configured for phase 'implementation'",
+        {},
+        t,
+      ),
+    ).toBe("No model is connected — connect one, then try again.");
+  });
+
   it("tells the user to start Ollama when a local endpoint refuses the connection", () => {
     const text = connectionErrorText(
       "ConnectError: [Errno 111] Connection refused",

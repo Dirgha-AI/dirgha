@@ -3876,6 +3876,28 @@ describe("desktop command center", () => {
     await waitFor(() => expect(runtime.calls).toContain("turn/start"));
   });
 
+  it("disables Send and says so when no model is connected", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    const composer = await screen.findByRole("textbox", {
+      name: "Task instruction",
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("Connect a model to send a message."),
+      ).toBeTruthy(),
+    );
+    fireEvent.change(composer, { target: { value: "Hello" } });
+    const send = screen.getByRole("button", { name: "Run turn" });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(runtime.calls).not.toContain("turn/start");
+  });
+
   it("asks before trusting a folder and names the access and hooks that apply", async () => {
     const untrusted: Project = { ...project, trustState: "untrusted" };
     const runtime = new TestRuntime([untrusted], [thread], []);

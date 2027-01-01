@@ -75,6 +75,13 @@ export function connectionErrorText(
   const label =
     context.label?.trim() || t("error.connection.provider", "The provider");
 
+  if (/No model configured for phase/i.test(message)) {
+    return t(
+      "error.connection.noModel",
+      "No model is connected — connect one, then try again.",
+    );
+  }
+
   const missing =
     /LLM connection ['"]([^'"]+)['"] is disabled or has no credential/i.exec(
       message,
