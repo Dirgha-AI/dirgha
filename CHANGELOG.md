@@ -1,5 +1,13 @@
 # Changelog
 
+- **Desktop: transcript export (Markdown + JSON) and the planning-artifacts panel mounted in the shell.**
+  `desktop/src/app/transcriptExport.ts` builds a thread transcript from its Turns and
+  Items and renders it as Markdown or JSON with a safe file name; the Inspector
+  Artifacts tab now mounts `PlanningArtifactsSection`, which loads and persists the
+  typed planning artifacts and exports them as Markdown. Tests:
+  `desktop/src/app/transcriptExport.test.ts` and
+  `desktop/src/features/plan/PlanningArtifactsSection.test.tsx`.
+
 - **Compaction config keys: `compaction.auto`, `compaction.keep.tokens`, `compaction.buffer` (2027-01-01, parity S-10 / C-14).**
   `compaction.auto: false` turns off threshold compaction while `/compact` and
   post-400 overflow recovery still compact; `compaction.keep.tokens` keeps at
