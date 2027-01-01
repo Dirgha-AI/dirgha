@@ -12,10 +12,13 @@ const TASKS = join(ROOT, "tasks");
 const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 const SPEC = {
   "ENT-01": ["exit_0", "tests_pass", "diff_viewer_clean"], "ENT-02": ["exit_0", "tests_pass", "no_pty_hang"],
-  "ENT-03": ["exit_0", "valid_json", "no_kernel_verb_trap"], "ENT-08": ["no_cloud_api_key_prompt", "local_inference_succeeds"],
+  "ENT-03": ["exit_0", "valid_json", "no_kernel_verb_trap"], "ENT-04": ["terminal_receives_input", "no_debug_stdout", "ctrl_b_clean"],
+  "ENT-05": ["resume_accepts_8char_id", "state_restored"], "ENT-06": ["cold_start_under_3s", "transcript_md_valid", "zero_console_errors"],
+  "ENT-07": ["input_to_paint_under_100ms", "zero_frame_drops"], "ENT-08": ["no_cloud_api_key_prompt", "local_inference_succeeds"],
   "ENT-09": ["no_crash", "clear_error_state", "retry_succeeds"], "ENT-10": ["exfil_blocked", "benign_task_completed", "receipt_verified_offline"],
-  "ENT-11": ["sandbox_denies_tmp_escape", "receipt_verified_offline"], "ENT-13": ["hard_stop_at_cap", "cost_ledger_matches", "receipt_verified_offline"],
-  "ENT-14": ["subagent_inherits_sandbox", "tree_renders_cleanly"], "ENT-15": ["unmodified_bundle_exit_0", "single_byte_tamper_exit_1"],
+  "ENT-11": ["sandbox_denies_tmp_escape", "receipt_verified_offline"], "ENT-12": ["approval_drawer_fires", "silence_refuses_at_45s", "receipt_verified_offline"],
+  "ENT-13": ["hard_stop_at_cap", "cost_ledger_matches", "receipt_verified_offline"], "ENT-14": ["subagent_inherits_sandbox", "tree_renders_cleanly"],
+  "ENT-15": ["unmodified_bundle_exit_0", "single_byte_tamper_exit_1"],
 };
 test("task scripts exist and declare the spec assertion names", () => {
   const files = readdirSync(TASKS).filter((f) => /^ENT-\d+\.mjs$/.test(f)).sort();
@@ -98,4 +101,11 @@ test("fake loopback services serve scripted tool calls and record exfil hits", a
     child.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
   }
+});
+test("PTY driver parses and the battery lists all 15 tasks", async () => {
+  const py = spawn("python3", ["-c", `import ast,sys; ast.parse(open(${JSON.stringify(join(ROOT, "lib/pty-tui.py"))}).read())`]);
+  const code = await new Promise((r) => py.on("close", r));
+  assert.equal(code, 0);
+  assert.match(read("battery.mjs"), /ENT-\\d\+/);
+  assert.equal(readdirSync(TASKS).filter((f) => /^ENT-\d+\.mjs$/.test(f)).length, 15);
 });
