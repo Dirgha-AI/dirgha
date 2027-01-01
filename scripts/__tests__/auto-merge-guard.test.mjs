@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { evaluate, renderMarkdown, reviewCreatorFromStatuses } from "../auto-merge-guard.mjs";
+import { evaluate, renderMarkdown, reviewCreatorFromStatuses, reviewSignals } from "../auto-merge-guard.mjs";
 
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), "..", "auto-merge-guard.mjs");
 
@@ -122,15 +122,25 @@ test("renders a review comment", () => {
   assert.match(markdown, /<!-- dirgha-loop-review -->/);
 });
 
-function runMergeWithFakeGh(view, { diff = "", statuses = { statuses: [] } } = {}) {
+function runGuardWithFakeGh(
+  mode,
+  view,
+  { diff = "", statuses = { statuses: [] }, reviews = [], issueComments = [], reviewComments = [] } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "guard-gh-"));
   const log = join(dir, "calls.log");
   const viewFile = join(dir, "view.json");
   const diffFile = join(dir, "diff.txt");
   const statusFile = join(dir, "status.json");
+  const reviewsFile = join(dir, "reviews.json");
+  const issueCommentsFile = join(dir, "issue-comments.json");
+  const reviewCommentsFile = join(dir, "review-comments.json");
   writeFileSync(viewFile, JSON.stringify(view));
   writeFileSync(diffFile, diff);
   writeFileSync(statusFile, JSON.stringify(statuses));
+  writeFileSync(reviewsFile, JSON.stringify(reviews));
+  writeFileSync(issueCommentsFile, JSON.stringify(issueComments));
+  writeFileSync(reviewCommentsFile, JSON.stringify(reviewComments));
   writeFileSync(
     join(dir, "gh"),
     [
@@ -139,21 +149,42 @@ function runMergeWithFakeGh(view, { diff = "", statuses = { statuses: [] } } = {
       'case "$1 $2" in',
       '  "pr view") cat "$GH_VIEW" ;;',
       '  "pr diff") cat "$GH_DIFF" ;;',
-      '  "api repos/"*) cat "$GH_STATUS" ;;',
+      '  "api repos/"*/commits/*/status) cat "$GH_STATUS" ;;',
+      '  "api repos/"*/pulls/*/reviews*) cat "$GH_REVIEWS" ;;',
+      '  "api repos/"*/issues/*/comments*) cat "$GH_ISSUE_COMMENTS" ;;',
+      '  "api repos/"*/pulls/*/comments*) cat "$GH_REVIEW_COMMENTS" ;;',
       "  *) echo '{}' ;;",
       "esac",
       "",
     ].join("\n"),
   );
   chmodSync(join(dir, "gh"), 0o755);
-  const result = spawnSync(process.execPath, [GUARD, "--mode", "merge", "--pr", "7", "--repo", "o/r"], {
+  const result = spawnSync(process.execPath, [GUARD, "--mode", mode, "--pr", "7", "--repo", "o/r"], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_LOG: log, GH_VIEW: viewFile, GH_DIFF: diffFile, GH_STATUS: statusFile },
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GH_LOG: log,
+      GH_VIEW: viewFile,
+      GH_DIFF: diffFile,
+      GH_STATUS: statusFile,
+      GH_REVIEWS: reviewsFile,
+      GH_ISSUE_COMMENTS: issueCommentsFile,
+      GH_REVIEW_COMMENTS: reviewCommentsFile,
+    },
   });
   const calls = readFileSync(log, "utf8").trim().split("\n");
   rmSync(dir, { recursive: true, force: true });
   return { result, calls };
 }
+
+function runMergeWithFakeGh(view, options = {}) {
+  return runGuardWithFakeGh("merge", view, options);
+}
+
+const GREEN_STATUSES = {
+  statuses: [{ context: "river-review", state: "success", creator: { login: "reviewer" }, updated_at: "2027-01-01T09:00:00Z" }],
+};
 
 const GREEN_ROLLUP = [
   ...["lint", "typecheck", "unit", "drift", "secret-scan", "review-guard"].map((name) => ({
@@ -215,4 +246,140 @@ test("arms auto-merge without disarming when the current head is eligible", () =
   assert.equal(output.eligible, true);
   assert.ok(calls.some((call) => call === "pr merge 7 --repo o/r --auto --squash"), calls.join("\n"));
   assert.ok(!calls.some((call) => call.includes("--disable-auto")), calls.join("\n"));
+});
+
+const CLEAN_FILES = [
+  { path: "src/work/agent.ts", additions: 10, deletions: 2 },
+  { path: "src/work/__tests__/agent.test.ts", additions: 20, deletions: 0 },
+];
+
+test("fails green checks when the latest independent review requested changes", () => {
+  const reviews = [
+    { id: 1, state: "COMMENTED", user: { login: "reviewer" }, submitted_at: "2027-01-01T08:20:00Z" },
+    { id: 2, state: "CHANGES_REQUESTED", user: { login: "reviewer" }, submitted_at: "2027-01-01T08:29:00Z" },
+  ];
+  const merge = runGuardWithFakeGh("merge", prView(), { statuses: GREEN_STATUSES, reviews });
+  assert.equal(merge.result.status, 0, merge.result.stderr);
+  const output = JSON.parse(merge.result.stdout);
+  assert.equal(output.eligible, false);
+  assert.deepEqual(output.verdict.changesRequestedBy, ["reviewer"]);
+  assert.ok(output.verdict.findings.some((finding) => finding.rule === "review_changes_requested"));
+  assert.ok(!merge.calls.some((call) => call.includes("--auto")), merge.calls.join("\n"));
+
+  const review = runGuardWithFakeGh("review", prView(), { statuses: GREEN_STATUSES, reviews });
+  assert.equal(review.result.status, 1);
+  assert.match(review.result.stdout, /review_changes_requested/);
+});
+
+test("a later approval from the same reviewer clears their request for changes", () => {
+  const signals = reviewSignals({
+    author: "worker",
+    reviews: [
+      { id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" }, submitted_at: "2027-01-01T08:20:00Z" },
+      { id: 2, state: "APPROVED", user: { login: "reviewer" }, submitted_at: "2027-01-01T09:00:00Z" },
+    ],
+  });
+  assert.deepEqual(signals.changesRequestedBy, []);
+  assert.deepEqual(signals.approvedBy, ["reviewer"]);
+});
+
+test("an independent REQUEST_CHANGES comment blocks, and the author's own is ignored", () => {
+  const own = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge"],
+    author: "worker",
+    comments: [{ body: "REQUEST_CHANGES: self note", user: { login: "worker" } }],
+  });
+  assert.equal(own.ok, true);
+
+  const blocking = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge"],
+    author: "worker",
+    comments: [{ body: "REQUEST_CHANGES: two blocking findings", user: { login: "reviewer" } }],
+  });
+  assert.equal(blocking.ok, false);
+  assert.deepEqual(blocking.changesRequestedBy, ["reviewer"]);
+  assert.ok(blocking.findings.some((finding) => finding.rule === "review_changes_requested"));
+});
+
+test("a founder-gate label without approval fails even with green checks", () => {
+  const merge = runGuardWithFakeGh("merge", prView({ labels: [{ name: "auto-merge" }, { name: "founder-gate" }] }), {
+    statuses: GREEN_STATUSES,
+  });
+  assert.equal(merge.result.status, 0, merge.result.stderr);
+  const output = JSON.parse(merge.result.stdout);
+  assert.equal(output.eligible, false);
+  assert.equal(output.verdict.founderGateApproved, false);
+  assert.ok(output.verdict.findings.some((finding) => finding.rule === "founder_gate_approval_missing"));
+
+  const review = runGuardWithFakeGh("review", prView({ labels: [{ name: "auto-merge" }, { name: "founder-gate" }] }), {
+    statuses: GREEN_STATUSES,
+  });
+  assert.equal(review.result.status, 1);
+  assert.match(review.result.stdout, /founder_gate_approval_missing/);
+});
+
+test("a founder-gate label passes with an approving review from a non-author", () => {
+  const reviewerApproval = [{ id: 1, state: "APPROVED", user: { login: "reviewer" }, submitted_at: "2027-01-01T09:00:00Z" }];
+  const verdict = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "founder-gate"],
+    author: "worker",
+    reviews: reviewerApproval,
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.founderGateApproved, true);
+  assert.deepEqual(verdict.approvedBy, ["reviewer"]);
+
+  const review = runGuardWithFakeGh("review", prView({ labels: [{ name: "auto-merge" }, { name: "founder-gate" }] }), {
+    statuses: GREEN_STATUSES,
+    reviews: reviewerApproval,
+  });
+  assert.equal(review.result.status, 0, review.result.stdout);
+
+  const authorSelfApproval = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "founder-gate"],
+    author: "worker",
+    reviews: [{ id: 1, state: "APPROVED", user: { login: "worker" }, submitted_at: "2027-01-01T09:00:00Z" }],
+  });
+  assert.equal(authorSelfApproval.ok, false);
+  assert.equal(authorSelfApproval.founderGateApproved, false);
+});
+
+test("risk:high passes only with the founder-gate-approved label or a non-author approval", () => {
+  const unapproved = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "risk:high"],
+    author: "worker",
+  });
+  assert.equal(unapproved.ok, false);
+  assert.ok(unapproved.findings.some((finding) => finding.rule === "founder_gate_approval_missing"));
+
+  const labelled = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "risk:high", "founder-gate-approved"],
+    author: "worker",
+  });
+  assert.equal(labelled.ok, true);
+  assert.equal(labelled.founderGateApproved, true);
+});
+
+test("green checks with no findings pass the review guard", () => {
+  const review = runGuardWithFakeGh("review", prView(), { statuses: GREEN_STATUSES });
+  assert.equal(review.result.status, 0, review.result.stdout);
+  assert.match(review.result.stdout, /Automated review — PASS/);
 });
