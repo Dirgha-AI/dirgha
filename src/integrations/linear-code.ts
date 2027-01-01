@@ -675,3 +675,228 @@ export async function allocateLinearCodeSession(
   await saveLinearCodeSessionState(allocation, input, scoped);
   return allocation;
 }
+export async function runLinearCodeSession(
+  config: LinearCodeConfiguration,
+  allocation: LinearCodeExecution,
+  input: LinearCodeInput,
+  options: LinearCodeRunOptions = {},
+): Promise<LinearCodeExecution> {
+  const scoped = await canonicalSessionOptions(options);
+  const issue = bindIssue(allocation.issue, input.issue);
+  const environment = selectLinearCodeEnvironment(config, issue, allocation.environmentId);
+  const inherited = options.env ?? process.env;
+  const timeoutMs = validateLinearCodeTimeout(options.timeoutMs ?? 30 * 60 * 1000);
+  const execute = options.runCommand ?? runLinearCodeArgv;
+  const prompt = buildLinearCodePrompt({ ...input, issue }, environment);
+  const mode = input.mode ?? (input.action === 'created' ? allocation.mode : 'investigate');
+  if (!LINEAR_CODE_MODES.includes(mode)) throw new LinearCodeError(`Unknown Linear Code mode ${JSON.stringify(String(mode))}.`);
+  if (input.action === 'prompted' && input.mode === undefined && allocation.status === 'ready') allocation.mode = 'investigate';
+  // Only an explicit test action needs a test command. Implementation may
+  // succeed with testExecuted=false, and investigation never runs tests.
+  if (mode === 'test' && !environment.commands.test) throw new LinearCodeError('An explicit test command is required.');
+  allocation.mode = mode;
+  allocation.status = 'running';
+  allocation.steps = [];
+  allocation.testExecuted = false;
+  delete allocation.lastError;
+  await saveLinearCodeSessionState(allocation, input, scoped);
+  const phases: Array<'prepare' | LinearCodeMode> = [...(allocation.prepared ? [] : ['prepare' as const]), mode];
+  if (mode === 'implement' && environment.commands.test) phases.push('test');
+  try {
+    for (const phase of phases) {
+      let hadCommand = false;
+      for await (const argv of commandsFor(environment, phase, prompt, issue)) {
+        const env = phase === 'prepare' ? prepareEnvironment(environment, inherited) : codingEnvironment(environment, inherited);
+        env.LINEAR_CODE_PHASE = phase;
+        env.LINEAR_CODE_ISSUE = issue?.identifier ?? '';
+        const runner = argv.length === 0 ? options.agent : execute;
+        if (!runner) throw new LinearCodeError(`Internal ${phase} requested without a Dirgha agent adapter.`);
+        const started = options.now?.() ?? Date.now();
+        let result: LinearCodeCommandOutput;
+        try {
+          result = await runner({ phase, sessionId: input.sessionId, argv: argv.length > 0 ? argv : ['dirgha-internal-agent', prompt], cwd: allocation.workspace, env, timeoutMs });
+        } catch (error) {
+          if (error instanceof LinearCodeCommandError) throw error;
+          throw new LinearCodeCommandError(`${phase} failed: ${error instanceof Error ? error.message : String(error)}`, phase, null, allocation.workspace);
+        }
+        hadCommand = true;
+        allocation.steps.push({
+          phase, executable: argv[0] ?? 'dirgha-internal-agent', exitCode: 0,
+          durationMs: Math.max(0, (options.now?.() ?? Date.now()) - started),
+          stdoutTail: tail(result.stdout), stderrTail: tail(result.stderr),
+        });
+        if (phase === 'test') allocation.testExecuted = true;
+        await saveLinearCodeSessionState(allocation, input, scoped);
+      }
+      if (!hadCommand && phase === 'test' && input.mode === 'test') throw new LinearCodeError('An explicit test command is required.');
+      if (phase === 'prepare') {
+        allocation.prepared = true;
+        await saveLinearCodeSessionState(allocation, input, scoped);
+      }
+    }
+    allocation.status = 'completed';
+    await saveLinearCodeSessionState(allocation, input, scoped);
+    return allocation;
+  } catch (error) {
+    allocation.status = 'failed';
+    if (error instanceof LinearCodeCommandError) {
+      allocation.lastError = { phase: error.phase, message: tail(error.message), exitCode: error.exitCode };
+    }
+    await saveLinearCodeSessionState(allocation, input, scoped);
+    throw error;
+  }
+}
+
+/** Resolve the configured source, then lock without creating an in-repository root. */
+export async function withLinearCodeSessionLock<T>(
+  config: LinearCodeConfiguration,
+  input: LinearCodeInput,
+  options: LinearCodeRunOptions,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const scoped = await canonicalSessionOptions(options);
+  // Loading is read-only. It lets an issue-less resume select its saved
+  // repository without guessing among otherwise ambiguous environments.
+  const resumed = await loadLinearCodeSessionState(config, input, scoped);
+  const selected = resumed
+    ? selectLinearCodeEnvironment(config, undefined, resumed.environmentId)
+    : selectLinearCodeEnvironment(config, input.issue, options.environmentId);
+  const repository = await canonicalRepositoryRoot(selected);
+  const filename = sessionStateFile(input, scoped);
+  const parent = dirname(filename);
+  // The metadata file may be overridden independently of the worktree root.
+  // Validate its actual directory both before and after a missing path is made.
+  assertSessionParentOutsideRepository(repository, parent);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  assertSessionParentOutsideRepository(repository, await realpath(parent));
+  let handle: Awaited<ReturnType<typeof open>>;
+  try { handle = await open(`${filename}.lock`, 'wx', 0o600); }
+  catch (error) {
+    throw new LinearCodeError(`Cannot lock Linear Code session ${input.sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const lock = `${filename}.lock`;
+  try { return await operation(); }
+  finally {
+    // Never mask an agent/test failure with an incidental lock-close error.
+    await handle.close().catch(() => undefined);
+    try { await unlink(lock); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        stderr.write(`Cannot release Linear Code session lock ${lock}: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+  }
+}
+
+/** Resolve direct executable argv without invoking a command interpreter. */
+export function linearCodeLaunch(
+  argv: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  nodePath = process.execPath,
+): { executable: string; args: string[] } {
+  const [executable = '', ...args] = argv;
+  if (platform === 'win32') {
+    const basename = executable.toLowerCase().replaceAll('\\', '/').split('/').at(-1);
+    // npm ships a .cmd shim beside the standard Windows Node installation.
+    // Node deliberately rejects .cmd with shell:false; running its JS CLI
+    // directly preserves argument boundaries without enabling shell syntax.
+    if (basename === 'npm' || basename === 'npm.cmd') {
+      return { executable: nodePath, args: [win32.join(win32.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...args] };
+    }
+    if (basename?.endsWith('.cmd') || basename?.endsWith('.bat')) {
+      throw new LinearCodeError(`Command ${JSON.stringify(executable)} is a Windows batch shim, not a directly executable argv program. Invoke its executable or JavaScript entrypoint instead; Linear Code does not run an implicit shell.`);
+    }
+  }
+  return { executable, args };
+}
+
+export async function runLinearCodeArgv(input: LinearCodeCommandInput): Promise<LinearCodeCommandOutput> {
+  const timeoutMs = validateLinearCodeTimeout(input.timeoutMs);
+  return new Promise((resolveCommand, rejectCommand) => {
+    let stdout = '';
+    let stderr = '';
+    let outputBytes = 0;
+    let outputExceeded = false;
+    let timedOut = false;
+    let settled = false;
+    let terminationTimer: NodeJS.Timeout | undefined;
+    // Use spawn rather than execFile here: execFile does not forward detached
+    // to its own spawn call, so it cannot establish the promised process group.
+    const { executable, args } = linearCodeLaunch(input.argv);
+    const child = spawn(executable, args, {
+      cwd: input.cwd, env: input.env, shell: false, windowsHide: true,
+      detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const fail = (code: number | null, signal: NodeJS.Signals | null, cause?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      if (terminationTimer) clearTimeout(terminationTimer);
+      const suffix = timedOut ? ` (timed out after ${timeoutMs}ms)` : '';
+      const reason = outputExceeded ? ' exceeded the output limit' : suffix;
+      const failure = code ?? signal;
+      rejectCommand(new LinearCodeCommandError(
+        `${input.phase} command ${JSON.stringify(executable)} exited ${String(failure)}${reason}: ${tail(cause?.message || stderr || stdout)}`,
+        input.phase, code, input.cwd,
+      ));
+    };
+    const killGroup = (signal: NodeJS.Signals): void => {
+      const pid = child.pid;
+      if (process.platform === 'win32' && pid !== undefined) {
+        try {
+          // Windows has no process-group signal; taskkill /T terminates the
+          // whole tree without interpolating any user-controlled command text.
+          const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore', shell: false, windowsHide: true,
+          });
+          killer.once('error', () => { try { child.kill(signal); } catch { /* already gone */ } });
+          killer.unref();
+        } catch {
+          try { child.kill(signal); } catch { /* already gone */ }
+        }
+      } else if (pid !== undefined) {
+        try { process.kill(-pid, signal); }
+        catch { try { child.kill(signal); } catch { /* already gone */ } }
+      } else {
+        try { child.kill(signal); } catch { /* already gone */ }
+      }
+      // Descendants that inherited pipes must not hold a rejected command open
+      // indefinitely. A deliberate daemon can still outlive its process group;
+      // retain and supervise that case explicitly rather than claim quiescence.
+      if (terminationTimer) clearTimeout(terminationTimer);
+      terminationTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        fail(null, signal);
+      }, TERMINATION_GRACE_MS);
+    };
+    const collect = (chunk: Buffer, isStderr: boolean): void => {
+      const remaining = Math.max(0, MAX_OUTPUT_BYTES - outputBytes);
+      outputBytes += chunk.length;
+      const value = chunk.subarray(0, remaining).toString('utf8');
+      if (isStderr) stderr += value;
+      else stdout += value;
+      if (outputBytes > MAX_OUTPUT_BYTES && !outputExceeded) {
+        outputExceeded = true;
+        killGroup(process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL');
+      }
+    };
+    child.stdout.on('data', (chunk: Buffer) => collect(chunk, false));
+    child.stderr.on('data', (chunk: Buffer) => collect(chunk, true));
+    child.once('error', error => fail(null, null, error));
+    child.once('close', (code, signal) => {
+      if (settled) return;
+      clearTimeout(killTimer);
+      if (terminationTimer) clearTimeout(terminationTimer);
+      if (code === 0 && signal === null && !timedOut && !outputExceeded) {
+        settled = true;
+        resolveCommand({ stdout, stderr });
+      } else fail(code, signal);
+    });
+    const killTimer = setTimeout(() => {
+      timedOut = true;
+      killGroup(process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL');
+    }, timeoutMs);
+    killTimer.unref();
+  });
+}
