@@ -23,7 +23,6 @@
  */
 
 import { dirname, posix, resolve, sep } from "node:path";
-import { tmpdir } from "node:os";
 import type { ToolCall } from "../kernel/types.js";
 import type {
   PermissionCheck,
@@ -106,23 +105,6 @@ const AGENT_CONFIG_SEGMENT_RE = /(?:^|[^a-z0-9])\.dirg/i;
 /** `cd` with no operand, `cd ~`, `cd $HOME` or `cd -` leaves the workspace. */
 const SHELL_HOME_ESCAPE_RE = /\bcd(?:\s*(?:$|[;&|\n]))|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)(?:\s|$|[;&|\n])/;
 
-/** Scratch directories a headless command may write to (temp + CI temp). */
-function headlessScratchPrefixes(): string[] {
-  const prefixes: string[] = [];
-  for (const dir of [
-    tmpdir(),
-    process.env.TMPDIR,
-    process.env.TEMP,
-    process.env.TMP,
-    process.env.RUNNER_TEMP,
-  ]) {
-    if (!dir) continue;
-    const resolved = canonicalizePath(dir);
-    prefixes.push(resolved.endsWith(sep) ? resolved : resolved + sep);
-  }
-  return prefixes;
-}
-
 /** True when the path names a read-only system binary directory. */
 function isAllowedSystemBinary(normalizedAbs: string, resolvedAbs: string): boolean {
   return SHELL_ALLOWED_ABSOLUTE_PREFIXES.some(
@@ -204,7 +186,6 @@ export function headlessShellViolation(
       const runtimePrefix = runtimeBin.endsWith(sep) ? runtimeBin : runtimeBin + sep;
       if (
         resolvedAbs.startsWith(runtimePrefix) ||
-        headlessScratchPrefixes().some((prefix) => resolvedAbs.startsWith(prefix)) ||
         isAllowedSystemBinary(normalizedAbs, resolvedAbs)
       ) {
         continue;

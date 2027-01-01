@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { validateRunResultDocument } from "../run-stream.js";
 
@@ -29,8 +28,7 @@ async function processEvents(home: string): Promise<ProcessEvent[]> {
 }
 
 beforeEach(() => {
-  const dir = process.env.RUNNER_TEMP ?? tmpdir();
-  return mkdtemp(join(dir, "dirgha-run-stop-cli-")).then((path) => temp.push(path));
+  return mkdtemp(join(process.cwd(), "node_modules", "run-stop-cli-")).then((path) => temp.push(path));
 });
 afterEach(async () => {
   for (const child of children) { if (child.exitCode === null) child.kill("SIGKILL"); }

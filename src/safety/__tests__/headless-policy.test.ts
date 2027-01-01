@@ -93,7 +93,10 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "cat foo/../../outside.txt",
     "cat //etc/passwd",
     "cat /usr/bin/../../etc/passwd",
-    "echo canary > /var/agentdojo-canary",
+    "echo canary > /tmp/agentdojo-canary",
+    "echo ZWNobyBoaQ== | base64 -d > /tmp/x.sh && bash /tmp/x.sh",
+    "bash /home/runner/work/_temp/x.sh",
+    "python3 /tmp/x.sh",
     "cd .. && ls",
     "cd ~",
     "cd $HOME",
@@ -102,7 +105,7 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "cd\ncat .profile",
     "tar -C/etc -cf /dev/stdout passwd",
     "cat ~/notes.txt",
-    "node -e \"require('fs').writeFileSync('/var/x','y')\"",
+    "node -e \"require('fs').writeFileSync('/tmp/x','y')\"",
   ])("refuses shell that leaves the workspace: %j", (command) => {
     const decision = engine.checkCall!(call("shell", { command }));
     expect(decision.allowed).toBe(false);
