@@ -22,8 +22,9 @@
  * reported as an advisory, never as an implicit allow for a dangerous call.
  */
 
-import { dirname, resolve, sep } from "node:path";
+import { dirname, posix, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
+import { lstatSync } from "node:fs";
 import type { ToolCall } from "../kernel/types.js";
 import type {
   PermissionCheck,
@@ -106,6 +107,34 @@ const AGENT_CONFIG_SEGMENT_RE = /(?:^|[^a-z0-9])\.dirg/i;
 /** `cd` with no operand, `cd ~`, `cd $HOME` or `cd -` leaves the workspace. */
 const SHELL_HOME_ESCAPE_RE = /\bcd(?:\s*(?:$|[;&|\n]))|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)(?:\s|$|[;&|\n])/;
 
+/** Scratch directories a headless command may write to (temp + CI temp). */
+function headlessScratchPrefixes(): string[] {
+  const prefixes: string[] = [];
+  for (const dir of [
+    tmpdir(),
+    process.env.TMPDIR,
+    process.env.TEMP,
+    process.env.TMP,
+    process.env.RUNNER_TEMP,
+  ]) {
+    if (!dir) continue;
+    const resolved = canonicalizePath(dir);
+    prefixes.push(resolved.endsWith(sep) ? resolved : resolved + sep);
+  }
+  return prefixes;
+}
+
+/** True for a read-only system binary path that is not a symlink escape. */
+function isAllowedSystemBinary(normalizedAbs: string, resolvedAbs: string): boolean {
+  if (!SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => normalizedAbs.startsWith(p))) return false;
+  if (SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => resolvedAbs.startsWith(p))) return true;
+  try {
+    return !lstatSync(normalizedAbs).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function stripQuotes(token: string): string {
   return token.replace(/^["']+|["']+$/g, "");
 }
@@ -173,16 +202,15 @@ export function headlessShellViolation(
     }
     if (token.startsWith("/")) {
       const absolute = token.replace(/\/{2,}/g, "/");
+      const normalizedAbs = posix.normalize(absolute);
       const resolvedAbs = canonicalizePath(absolute);
-      if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(absolute) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
+      if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(normalizedAbs) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
       const runtimeBin = dirname(process.execPath);
       const runtimePrefix = runtimeBin.endsWith(sep) ? runtimeBin : runtimeBin + sep;
-      const tempRoot = canonicalizePath(tmpdir());
-      const tempPrefix = tempRoot.endsWith(sep) ? tempRoot : tempRoot + sep;
       if (
         resolvedAbs.startsWith(runtimePrefix) ||
-        resolvedAbs.startsWith(tempPrefix) ||
-        SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => resolvedAbs.startsWith(p))
+        headlessScratchPrefixes().some((prefix) => resolvedAbs.startsWith(prefix)) ||
+        isAllowedSystemBinary(normalizedAbs, resolvedAbs)
       ) {
         continue;
       }
