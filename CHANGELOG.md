@@ -66,6 +66,13 @@
 ## [Unreleased]
 
 ### Added
+- **Session transcript search: `dirgha sessions search <query>` and `dirgha resume --search <query>`.**
+  `src/context/session-search.ts` scans the newest saved session transcripts (bounded:
+  500 sessions, 2 MiB per session, 50 results), ranks matches by token count and recency,
+  and returns session id, title and a snippet. `sessions search` prints text or `--json`;
+  `dirgha resume --search <query>` filters the resume picker through the same search.
+  Tests: `src/context/__tests__/session-search.test.ts`, `src/cli/subcommands/__tests__/sessions.test.ts`,
+  `src/cli/slash/__tests__/session-commands.test.ts`.
 - **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
   is now in the coverage gate with thresholds set just under the measured
   baseline, so a regression in receipt signing or chain verification fails CI.

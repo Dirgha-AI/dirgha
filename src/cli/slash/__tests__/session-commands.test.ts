@@ -260,4 +260,24 @@ describe("dirgha resume picker + crash tolerance", () => {
     expect(inspect.out).toContain("2 messages on disk");
     expect(inspect.out).toContain("valid answer");
   });
+
+  it("filters the resume picker by transcript text with --search", async () => {
+    const store = createSessionStore();
+    const id = `resume-search-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const session = await store.create(id);
+    await session.append({
+      type: "message",
+      ts: "2026-12-19T00:00:03.000Z",
+      message: { role: "user", content: "reconcile the ledger totals" },
+    });
+
+    const hit = await capture(() => resumeSubcommand.run(["--search", "ledger totals"]));
+    expect(hit.code).toBe(0);
+    expect(hit.out).toContain(`[${id}]`);
+    expect(hit.out).toContain("ledger totals");
+
+    const none = await capture(() => resumeSubcommand.run(["--search", "no-such-phrase-xyz"]));
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("No saved sessions match");
+  });
 });

@@ -37,11 +37,13 @@ import {
   type SessionSelectionKind,
 } from "../../context/session-export.js";
 import { style, defaultTheme } from "../../tui/theme.js";
+import { searchSessionTranscripts } from "../../context/session-search.js";
 import type { Subcommand } from "./index.js";
 
 const USAGE = [
-  "usage: dirgha sessions <tree|jump|export|share|verify> ...",
+  "usage: dirgha sessions <tree|jump|search|export|share|verify> ...",
   "  sessions tree [--json]                     Session lineage tree",
+  "  sessions search <query> [--json] [--limit n]  Transcript search across saved sessions",
   "  sessions jump <#n|id|prefix> [--json]       Inspect a tree entry",
   "  sessions export [id] [--selection single|subtree|all] [--out <dir>]",
   "                  [--stdout --format html|jsonl|json]",
@@ -140,6 +142,37 @@ export const sessionsSubcommand: Subcommand = {
       stdout.write(
         style(defaultTheme.muted, "  jump in the REPL with /session jump <#n|id>\n"),
       );
+      return 0;
+    }
+
+    if (op === "search") {
+      const { positionals, flags } = parseArgs(rest, ["limit"]);
+      const query = positionals.join(" ").trim();
+      if (!query) {
+        stderr.write(`a search query is required\n${USAGE}\n`);
+        return 1;
+      }
+      const limitArg = typeof flags.limit === "string" ? Number(flags.limit) : undefined;
+      if (flags.limit !== undefined && (limitArg === undefined || !Number.isFinite(limitArg))) {
+        stderr.write(`invalid --limit: ${String(flags.limit)}\n`);
+        return 1;
+      }
+      const hits = await searchSessionTranscripts(query, { directory: store.directory, limit: limitArg });
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify({ query, results: hits }, null, 2)}\n`);
+        return 0;
+      }
+      if (hits.length === 0) {
+        stdout.write(`No sessions match "${query}".\n`);
+        return 0;
+      }
+      stdout.write(`\n${style(defaultTheme.accent, `${hits.length} session(s) match "${query}"`)}\n\n`);
+      for (const hit of hits) {
+        const name = hit.title?.trim() ? hit.title.trim() : "(unnamed)";
+        stdout.write(`  ${name}  [${hit.id}]  ${hit.messageCount} msg  score ${hit.score}\n`);
+        stdout.write(`    ${hit.snippet}\n`);
+        stdout.write(`    continue: dirgha resume ${hit.id}\n\n`);
+      }
       return 0;
     }
 
