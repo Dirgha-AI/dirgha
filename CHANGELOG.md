@@ -100,6 +100,13 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha desktop` serves the built workbench from the npm package (desktop parity G3).**
+  `package.json` `files` now ships `desktop/dist/`, a `build:desktop` script
+  builds the web bundle and `prepublishOnly` runs it before publish. The
+  missing-dist message no longer claims the package never ships a bundle.
+  `docs/desktop/RELEASE.md` records the checked-in updater key/endpoint (not
+  a placeholder) and lists the proof still missing for a signed production
+  installer. Contract test: `scripts/__tests__/desktop-npm-dist-contract.test.mjs`.
 - **Session transcript search: `dirgha sessions search <query>` and `dirgha resume --search <query>`.**
   `src/context/session-search.ts` scans the newest saved session transcripts (bounded:
   500 sessions, 2 MiB per session, 50 results), ranks matches by token count and recency,
@@ -129,6 +136,17 @@
 - **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
   `task_list`, `task_delete` and `task_summary` are registered in the CLI's
   built-in tool set so the agent can keep a live task list.
+- **`dirgha shell` — PTY shell mode (`src/cli/pty.ts`, `src/cli/subcommands/shell.ts`).**
+  Runs an interactive shell, or one command with `-c`, inside a real
+  pseudo-terminal (`script` on POSIX; honest `pty: false` with a `reason` on
+  Windows or when no wrapper is on `PATH`). Alias `pty`, `--json` envelope,
+  child exit code propagated. Docs in `docs/CLI-SHELL.md`; tests in
+  `src/cli/__tests__/pty.test.ts`.
+- **`dirgha shell -c` records command history (`src/cli/shell-history.ts`).**
+  Each one-shot command appends timestamp, cwd, command, exit code, duration and
+  PTY flag to `~/.dirgha/shell-history.jsonl` (mode 0600); `dirgha shell history
+  [--limit <n>] [--json]` lists them newest first. `DIRGHA_SHELL_HISTORY=off`
+  disables recording. Tests in `src/cli/__tests__/shell-history.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
@@ -756,6 +774,11 @@
   (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
   refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
   with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
+- **Desktop keeps the open Session visible while the local service restarts.**
+  The startup skeleton now shows only on first connect (no Session on screen yet);
+  a restart leaves the Session body in place instead of replacing it with the grey
+  skeleton until the App Server fails. Test: `desktop/src/App.test.tsx`.
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

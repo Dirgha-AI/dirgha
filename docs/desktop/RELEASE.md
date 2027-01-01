@@ -81,13 +81,15 @@ is enforced (stable sees stable only; beta sees beta and stable), then the
 existing SemVer precedence, staged-rollout and consent-gated `installUpdate`
 path runs unchanged.
 
-The checked-in `plugins.updater` block in `tauri.conf.json` carries the
-public signing key and the GitHub release endpoint
-(`https://github.com/Dirgha-AI/dirgha/releases/latest/download/latest.json`).
-A release build overlays the public key and HTTPS endpoint through
-`desktop/scripts/create-release-config.py`, which reads
-`TAURI_UPDATER_PUBLIC_KEY` and either `TAURI_UPDATER_ENDPOINT` or
-`GITHUB_REPOSITORY` (`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`).
+The checked-in `plugins.updater` block in `tauri.conf.json` carries the real
+minisign public key and the GitHub `latest.json` endpoint
+(`https://github.com/Dirgha-AI/dirgha/releases/latest/download/latest.json`);
+it is not an empty placeholder. A release build can still overlay a different
+public key and HTTPS endpoint through `desktop/scripts/create-release-config.py`,
+which reads `TAURI_UPDATER_PUBLIC_KEY` and either `TAURI_UPDATER_ENDPOINT` or
+`GITHUB_REPOSITORY`. Until a human promotes a release, that endpoint serves
+nothing; local/dev builds still report "This build does not configure a signed
+update channel."
 
 ## Webview security and capabilities
 
@@ -241,6 +243,25 @@ Not proven here (requires a real macOS/Windows/Linux runner and credentials):
 - Publishing a real `release-manifest.json` instance and hosting the update
   feed at the configured endpoint.
 
+## Proof still missing for a signed production installer
+
+A production `desktop-v*` tag has not been run with real credentials, so none
+of the following has been demonstrated end to end yet:
+
+- A credentialed `desktop-v*` workflow run that builds DMG + app, AppImage and
+  NSIS installers on macOS, Windows and Linux runners.
+- macOS Developer ID signing, hardened-runtime/entitlements audit and
+  notarization stapling on the produced `.app` and `.dmg`.
+- Windows Authenticode signing (PFX import, SHA-256 timestamp, certificate
+  chain) on the `.exe` installer.
+- Linux GPG signing of the AppImage / AppImage signature verification with the
+  released public key.
+- `desktop/scripts/verify-release-bundle.py` passing against the real signed
+  bundles on each platform.
+- A published `release-manifest.json`, `latest.json` and `.sig` files verified
+  by the in-app updater against the shipped public key after the draft
+  release is promoted.
+
 ## Honest gap list
 
 1. No signed/notarized desktop installer has been produced yet; a credentialed
@@ -256,10 +277,10 @@ Not proven here (requires a real macOS/Windows/Linux runner and credentials):
 5. Linux `deb` is excluded until Debian signing/verification is wired.
 6. SBOM covers the locked desktop npm dependencies; Rust crate SBOMs are not
    generated (no `cargo-cyclonedx` on the runner).
-7. The in-app Tauri updater endpoint in the checked-in config points at the
-   GitHub release feed (`latest.json`), which answers only once a release is
-   promoted; local/dev builds report "This build does not configure a signed
-   update channel."
+7. The checked-in `tauri.conf.json` carries the real minisign public key and
+   GitHub `latest.json` endpoint; there is no live feed until a human promotes
+   a draft release, and local/dev builds report "This build does not configure
+   a signed update channel."
 8. `scripts/desktop-release-dry-run.mjs` mirrors the manifest schema rules in
    plain JS (it does not import the TypeScript validator); the vitest suite is
    the authoritative contract for validator behavior.

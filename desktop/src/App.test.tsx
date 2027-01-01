@@ -2826,6 +2826,22 @@ describe("desktop command center", () => {
     expect(screen.queryByText("Local service unavailable")).toBeNull();
   });
 
+  it("keeps the open Session visible while the service restarts", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+
+    act(() =>
+      runtime.statuses.forEach((receive) =>
+        receive({ ...readyStatus, phase: "starting" }),
+      ),
+    );
+
+    expect(screen.queryByText("Connecting to the local App Server…")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recovered task" })).toBeTruthy();
+  });
+
   it("keeps the workspace region labelled on thread and management destinations", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

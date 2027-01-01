@@ -379,8 +379,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // instead of flashing the empty/onboarding shell. An error keeps the real
   // shell so RuntimeNotice stays visible; stopped/crashed are offline states,
   // never the skeleton.
+  // A restart of an already-open Session keeps its view instead of replacing it
+  // with the startup skeleton; only the first connect (no Session on screen yet)
+  // shows the skeleton.
   const startupConnecting =
-    state.runtime.phase === "starting" && state.error === null;
+    state.runtime.phase === "starting" &&
+    state.error === null &&
+    selectedThread === null;
   // Pane chrome (T-235): expanding the thread pane takes the whole shell row,
   // and a collapsed sidebar unmounts the same way. On a narrow window the
   // sidebar is a drawer, never collapsed, so its menu button keeps working.
