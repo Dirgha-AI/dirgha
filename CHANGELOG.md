@@ -134,6 +134,8 @@
   transcripts: each finished clip restarts the recorder until the user toggles
   hands-free off, cancels, or a transcription error ends the loop. Strings are
   in zh-CN too (`composer.dictation.handsFree`).
+- **`swarm.yaml` v0 — declarative team file for the DAG plane (`packages/orchestrator/src/dag_ctl/swarm_yaml.py`, `schemas/swarm-yaml-v0.schema.json`).**
+  One YAML file names the agents (role, model, prompt, per-agent budget, who they may message, what paths they may write), the swarm budget (tokens, cost, wall minutes, in-flight), shared named prompts and write/send policies. `load_swarm_yaml` / `parse_swarm_yaml` validate it and default the unset fields; tests in `tests/dag/test_swarm_yaml.py` (D-20).
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by

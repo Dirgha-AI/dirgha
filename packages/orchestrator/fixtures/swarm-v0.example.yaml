@@ -1,0 +1,22 @@
+schema: dirgha.swarm-yaml/v0
+name: fix-queue-team
+description: "Three agents draining a fix queue: one fixes, one reviews, one merges."
+budget: { max_tokens: 2000000, max_cost_usd: 5, max_minutes: 20, max_in_flight: 3 }
+prompts:
+  fixer: |
+    Take the next open row, write a test that fails before your change and
+    passes after it, then commit on fix/<id>.
+  reviewer: |
+    Read the diff and the test. Approve or reject; abstain counts as reject.
+  lead: |
+    Claim the row, dispatch it to the fixer, and land only green reviews.
+agents:
+  - { name: fixer, role: maker, model: deepseek/deepseek-v4.1-flash-1214, prompt: fixer,
+      budget: { max_tokens: 500000, max_cost_usd: 1 }, can_send_to: [reviewer, lead],
+      write_paths: ["src/**", "packages/**", "tests/**"] }
+  - { name: reviewer, role: checker, model: subquadratic/subq-savant-1.4, prompt: reviewer, can_send_to: [lead] }
+  - { name: lead, role: orchestrator, model: deepseek/deepseek-v4.1-flash-1214, prompt: lead, can_send_to: ["*"] }
+policies:
+  default_send: deny
+  write_paths: ["src/**", "tests/**"]
+  deny_paths: ["**/.env", "**/.env.*", "**/secrets*", ".git/**", "changelog/**"]
