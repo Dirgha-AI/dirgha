@@ -220,7 +220,7 @@ describe('DiffView interactive review', () => {
   });
 
   it('scrolls the diff with the mouse wheel', async () => {
-    const m = mountInteractive(100, 8);
+    const m = mountInteractive(100, 5);
     await m.waitFor((f) => f.includes('Review · file 1/2'), 'initial frame');
     await m.press('n', (f) => f.includes('file 2/2'), 'second file');
     const before = m.lastFrame();
@@ -228,7 +228,7 @@ describe('DiffView interactive review', () => {
     const bodyBefore = before.split('\n').slice(1, -1);
     const bodyAfter = after.split('\n').slice(1, -1);
     expect(bodyAfter[0]).not.toBe(bodyBefore[0]);
-    expect(after).toContain('new 1');
+    expect(after).toContain('@@ -40,3 +40,3 @@');
     await m.cleanup();
   });
 

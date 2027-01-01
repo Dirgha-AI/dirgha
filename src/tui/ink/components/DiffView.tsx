@@ -200,8 +200,8 @@ export function DiffView(props: DiffViewProps): React.JSX.Element {
   }, []);
   const hunkStart = hunkStarts[safeHunkIndex] ?? 0;
   const viewportHeight = Math.max(1, rows - 2);
-  const maxScrollStart = Math.max(0, rendered.lines.length - viewportHeight);
-  const scrollStart = Math.max(0, Math.min(maxScrollStart, hunkStart + scrollOffset));
+  const lastScrollStart = Math.max(0, rendered.lines.length - 1);
+  const scrollStart = Math.max(0, Math.min(lastScrollStart, hunkStart + scrollOffset));
   const body = rendered.lines.slice(scrollStart, scrollStart + viewportHeight);
   const status =
     `Review · file ${safeFileIndex + 1}/${files.length} · ${currentPath}` +
