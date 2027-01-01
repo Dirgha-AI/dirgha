@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -110,7 +111,7 @@ describe("signed audit tips", () => {
 
   it("locates the append-intent file inside the workspace data directory", async () => {
     const cwd = await tempWorkspace();
-    expect(auditAppendIntentPath(cwd)).toBe(path.join(cwd, "data", "gateway_audit.intent"));
+    expect(auditAppendIntentPath(cwd)).toBe(path.join(realpathSync(cwd), "data", "gateway_audit.intent"));
   });
 });
 

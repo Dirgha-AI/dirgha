@@ -373,11 +373,14 @@ export class DefaultMcpClient implements McpClient {
       ? Promise.race([operation, expiry])
       : operation;
     try {
+      // Carry the configured startup deadline, not a recomputed remainder:
+      // the expiry timer is the authority, and a 1 ms-shortened remainder let
+      // the request timer win the race with a different timeout in its message.
       const result = await bounded(this.request<InitializeResult>("initialize", {
         protocolVersion: PROBE_PROTOCOL_VERSION,
         capabilities: { tools: {}, elicitation: {}, roots: { listChanged: false } },
         clientInfo: this.clientInfo,
-      }, timeoutMs === undefined ? undefined : remaining()));
+      }, timeoutMs));
       if (this.discovery) {
         const init = result as unknown;
         if (!isRecord(init) || typeof init.protocolVersion !== "string"
