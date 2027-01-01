@@ -47,7 +47,7 @@ jobs:
           ! grep -q 'DIRGHA_DATABASE_URL' /tmp/rendered-enterprise.yaml
           ! grep -q 'kind: HorizontalPodAutoscaler' /tmp/rendered-enterprise.yaml
           ! grep -q 'kind: PodDisruptionBudget' /tmp/rendered-enterprise.yaml
-      - name: Chart guards Postgres secret wiring and single-writer replica guards
+      - name: Chart rejects Postgres secret wiring and single-writer replica guards
         run: |
           if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then  # must fail: DSN Secret missing
             echo "expected database.type=postgres without existingSecret to fail"; exit 1
