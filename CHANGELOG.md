@@ -94,6 +94,13 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha desktop` serves the built workbench from the npm package (desktop parity G3).**
+  `package.json` `files` now ships `desktop/dist/`, a `build:desktop` script
+  builds the web bundle and `prepublishOnly` runs it before publish. The
+  missing-dist message no longer claims the package never ships a bundle.
+  `docs/desktop/RELEASE.md` records the checked-in updater key/endpoint (not
+  a placeholder) and lists the proof still missing for a signed production
+  installer. Contract test: `scripts/__tests__/desktop-npm-dist-contract.test.mjs`.
 - **Session transcript search: `dirgha sessions search <query>` and `dirgha resume --search <query>`.**
   `src/context/session-search.ts` scans the newest saved session transcripts (bounded:
   500 sessions, 2 MiB per session, 50 results), ranks matches by token count and recency,
