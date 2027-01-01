@@ -8,6 +8,7 @@ import type {
   WorkflowRun,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { PlanningArtifactsSection } from "../plan/PlanningArtifactsSection";
 import { InspectorEmpty } from "./InspectorEmpty";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { BrowserProofPanel } from "./BrowserProofPanel";
@@ -232,6 +233,7 @@ export function ArtifactsPanel({
         />
       ) : null}
       <BrowserProofPanel runtime={runtime} />
+      <PlanningArtifactsSection />
     </div>
   );
 }
