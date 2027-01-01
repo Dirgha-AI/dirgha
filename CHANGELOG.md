@@ -31,6 +31,13 @@
   phase changes, without repeating on turn-count updates. Tests:
   `desktop/src/features/shell/StatusBar.live.test.tsx`.
 
+- **Desktop: one focus policy for the pending queue (KBD-02).**
+  Saving or cancelling an edit returns focus to the edited row's Edit button,
+  a reorder keeps focus on the moved row's equivalent action (or its Edit
+  button when that action is disabled at the list edge), and removal still
+  moves to the next/previous row's primary action. Tests:
+  `desktop/src/features/execution/queue/PendingQueue.test.tsx`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,

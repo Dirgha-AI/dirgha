@@ -60,17 +60,27 @@ export function PendingQueue(props: PendingQueueProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [announcement, setAnnouncement] = useState("");
-  const rowRefs = useRef(new Map<string, HTMLButtonElement | null>());
-  const focusAfterRender = useRef<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement | null>());
+  const focusAfterRender = useRef<{ id: string; action: string } | null>(null);
 
-  // Removing or saving a row must leave focus somewhere useful, not on
-  // <body>, so the next row's primary action takes it.
+  // One focus policy for every change: the edited row's Edit button, the
+  // moved row's equivalent action (or its Edit button when that action was
+  // disabled at the list edge), the next/previous row's primary action on
+  // removal. Focus never falls back to <body> while a row is still there.
   useEffect(() => {
     const target = focusAfterRender.current;
     if (!target) return;
     focusAfterRender.current = null;
-    rowRefs.current.get(target)?.focus();
-  }, [items]);
+    const row = rowRefs.current.get(target.id);
+    if (!row) return;
+    const preferred = row.querySelector<HTMLButtonElement>(
+      `[data-queue-action="${target.action}"]:not(:disabled)`,
+    );
+    const fallback = row.querySelector<HTMLButtonElement>(
+      '[data-queue-action="edit"]:not(:disabled)',
+    );
+    (preferred ?? fallback)?.focus();
+  }, [items, editingId]);
 
   // An edited message that disappeared (removed elsewhere) closes its editor.
   useEffect(() => {
@@ -84,8 +94,8 @@ export function PendingQueue(props: PendingQueueProps) {
 
   const focusNext = (id: string) => {
     const index = items.findIndex((item) => item.id === id);
-    focusAfterRender.current =
-      (items[index + 1] ?? items[index - 1])?.id ?? null;
+    const next = (items[index + 1] ?? items[index - 1])?.id;
+    focusAfterRender.current = next ? { id: next, action: "primary" } : null;
   };
 
   const handleSave = (item: QueuedMessage) => {
@@ -100,13 +110,13 @@ export function PendingQueue(props: PendingQueueProps) {
         number,
       }),
     );
-    focusAfterRender.current = item.id;
+    focusAfterRender.current = { id: item.id, action: "edit" };
   };
 
   const handleCancel = (item: QueuedMessage) => {
     setEditingId(null);
     setDraft("");
-    focusAfterRender.current = item.id;
+    focusAfterRender.current = { id: item.id, action: "edit" };
   };
 
   const editKeys = (
@@ -140,6 +150,10 @@ export function PendingQueue(props: PendingQueueProps) {
     const to = index + delta;
     if (index < 0 || to < 0 || to >= items.length) return;
     event.preventDefault();
+    focusAfterRender.current = {
+      id: item.id,
+      action: delta < 0 ? "earlier" : "later",
+    };
     onMove(item.id, delta);
     setAnnouncement(
       t(
@@ -152,6 +166,10 @@ export function PendingQueue(props: PendingQueueProps) {
 
   const handleMove = (item: QueuedMessage, delta: number) => {
     const index = items.findIndex((candidate) => candidate.id === item.id);
+    focusAfterRender.current = {
+      id: item.id,
+      action: delta < 0 ? "earlier" : "later",
+    };
     onMove(item.id, delta);
     setAnnouncement(
       t(
@@ -227,7 +245,7 @@ export function PendingQueue(props: PendingQueueProps) {
             reasonId={reasonId}
             editing={editingId === item.id}
             draft={draft}
-            registerPrimary={(id, node) => {
+            registerRow={(id, node) => {
               if (node) rowRefs.current.set(id, node);
               else rowRefs.current.delete(id);
             }}
