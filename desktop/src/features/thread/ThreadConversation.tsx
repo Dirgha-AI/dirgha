@@ -16,6 +16,7 @@ import type {
   Artifact,
   GoalOutcome,
   Item,
+  Thread,
   Turn,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
@@ -25,6 +26,7 @@ import { turnGovernance } from "../governance/verdict";
 import { buildConversationTurns, historyBatchStart } from "./conversationModel";
 import { PlanProgress } from "./PlanProgress";
 import styles from "./ThreadConversation.module.css";
+import { SubagentTree } from "./SubagentTree";
 import { TurnBlock } from "./TurnBlock";
 import type { TranscriptMode } from "./transcriptMode";
 
@@ -49,6 +51,10 @@ interface ThreadConversationProps {
   /** RPC runtime + thread artifacts, so artifact chips can render in place. */
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
+  /** The Session being shown and the project's Sessions, for the subagent tree. */
+  threadId?: string;
+  threads?: readonly Thread[];
+  onOpenThread?(threadId: string): void;
 }
 
 // How near the end still counts as at the end: room for a small nudge and for
@@ -77,6 +83,9 @@ export function ThreadConversation({
   onConfigureModel,
   runtime,
   artifacts,
+  threadId,
+  threads,
+  onOpenThread,
 }: ThreadConversationProps) {
   const { t } = useTranslation();
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -280,6 +289,13 @@ export function ThreadConversation({
           ref={contentRef}
           onClick={handleContentClick}
         >
+          {threadId && threads && onOpenThread ? (
+            <SubagentTree
+              threads={threads}
+              parentId={threadId}
+              onOpenThread={onOpenThread}
+            />
+          ) : null}
           {firstShown > 0 ? (
             <button
               type="button"

@@ -1093,6 +1093,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       void controller.interruptTurn(turnId)
                     }
                     onConfigureModel={() => ui.openSettings("agent-config")}
+                    threadId={selectedThread.id}
+                    threads={state.threads}
+                    onOpenThread={selectThreadWithGuard}
                   />
                 </SessionFolderContext.Provider>
               )}
