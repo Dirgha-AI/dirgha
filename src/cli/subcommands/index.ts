@@ -164,6 +164,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
   entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
+  entry("comments", async () => (await import("./comments.js")).commentsSubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */
