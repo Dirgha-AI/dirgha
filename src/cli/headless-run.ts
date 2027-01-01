@@ -116,6 +116,8 @@ export interface HeadlessRunOptions {
   title?: string;
   /** Reasoning effort for thinking models (`--reasoning`). */
   thinking?: "off" | "low" | "medium" | "high";
+  /** Emit the model's thinking blocks (`--thinking`). */
+  showThinking?: boolean;
   /** Require the final assistant text to be JSON matching this schema. */
   jsonSchema?: Record<string, unknown>;
   /** Named agent profile (`--agent`): tool policy and system prompt. */
@@ -156,6 +158,8 @@ class RunStreamEmitter {
     } else if (this.format === "text") {
       if (checked.value.type === "text_delta") {
         this.out(checked.value.data.delta);
+      } else if (checked.value.type === "thinking_delta") {
+        this.err(checked.value.data.delta);
       } else if (checked.value.type === "error") {
         this.err(`error: ${checked.value.data.message}\n`);
       }
@@ -728,6 +732,11 @@ async function runHeadlessWithStop(
         break;
       case "text_end":
         emitter.emit("text_end", {});
+        break;
+      case "thinking_delta":
+        if (opts.showThinking === true && ev.delta.length > 0) {
+          emitter.emit("thinking_delta", { delta: ev.delta });
+        }
         break;
       case "tool_exec_start":
         emitter.emit("tool_start", {

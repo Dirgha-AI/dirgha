@@ -108,6 +108,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "animations",
   "no-animations",
   "debug-timing",
+  "thinking",
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
   "no-self-test",
