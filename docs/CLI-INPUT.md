@@ -15,6 +15,14 @@ The command goes through the same PTY plan as `dirgha shell`
 (`src/cli/pty.ts`), is recorded in the shell history like a `dirgha shell -c`
 run, and prints `(exit N)` when it fails.
 
+## Terminal pane (`/terminal`)
+
+`/terminal` (alias `/term`) opens a small terminal pane inside the TUI: type a
+command and press Enter, and the output appears below the prompt line; Esc
+closes the pane. It runs through the same `runBangCommand` path as `!` mode, so
+commands land in the shell history too. The pane is rendered by
+`src/tui/ink/components/TerminalPane.tsx`.
+
 ## Configurable keymap
 
 Shortcuts live under the top-level `keymap` field in `~/.dirgha/config.json`
