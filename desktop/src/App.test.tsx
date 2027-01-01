@@ -1953,8 +1953,8 @@ describe("desktop command center", () => {
       await screen.findByRole("heading", { name: "Start a local coding Session" }),
     ).toBeTruthy();
     expect(
-      await screen.findAllByRole("button", { name: "Open project folder" }),
-    ).toHaveLength(2);
+      await screen.findByRole("button", { name: "Open project folder" }),
+    ).toBeTruthy();
     await waitFor(() =>
       expect(screen.getByText("Local agent ready")).toBeTruthy(),
     );
@@ -2045,10 +2045,10 @@ describe("desktop command center", () => {
     }));
     render(<App runtime={runtime} />);
 
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
@@ -2066,7 +2066,7 @@ describe("desktop command center", () => {
       }),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
   });
 
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {

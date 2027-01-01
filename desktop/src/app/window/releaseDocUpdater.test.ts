@@ -31,7 +31,10 @@ describe("the release doc's updater description", () => {
       updater.pubkey.length > 0 &&
       Array.isArray(updater.endpoints) &&
       updater.endpoints.length > 0;
-    const claimsEmpty = /empty\s+placeholder|intentionally unset/i.test(doc);
+    // "it is not an empty placeholder" is the opposite claim, so strip the
+    // negated phrase before looking for a doc that says the block is a stub.
+    const claims = doc.replace(/not\s+an?\s+empty\s+placeholder/gi, "");
+    const claimsEmpty = /empty\s+placeholder|intentionally unset/i.test(claims);
     expect(claimsEmpty && configured).toBe(false);
   });
 });
