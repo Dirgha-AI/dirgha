@@ -286,7 +286,7 @@ it("labels the refresh control with a tooltip and names why it is unavailable", 
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   fireEvent.click(trigger);
 
@@ -320,7 +320,7 @@ it("tooltips the refresh control with its action when a model can be refreshed",
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   fireEvent.click(trigger);
 
@@ -329,4 +329,33 @@ it("tooltips the refresh control with its action when a model can be refreshed",
   await waitFor(() =>
     expect((refresh as HTMLButtonElement).disabled).toBe(false),
   );
+});
+
+it("words a blocked connection plainly and hides the empty search box", async () => {
+  // A local template (Ollama) is usable, so the picker opens the connection
+  // dialog while the Session's own OpenAI connection still lacks a key.
+  render(
+    <ModelPicker
+      runtime={catalogRuntime()}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: (name) => name.startsWith("Model for this chat:"),
+    }),
+  );
+
+  const option = await screen.findByRole("option", {
+    name: "OpenAI · needs an API key",
+  });
+  expect((option as HTMLOptionElement).disabled).toBe(true);
+  // Nothing can be searched while the connection has no key: the picker
+  // does not show an empty, focused search field in that state.
+  expect(screen.queryByPlaceholderText("Search model IDs")).toBeNull();
 });

@@ -326,7 +326,10 @@ export function ModelPicker({
                 <option
                   key={connection.id}
                   value={connection.id}
-                  disabled={!connection.enabled}
+                  disabled={
+                    !connection.enabled ||
+                    connection.credentialSource === "missing"
+                  }
                 >
                   {connection.label}
                   {connection.configured
@@ -354,16 +357,21 @@ export function ModelPicker({
             </div>
           ) : null}
 
-          <label className={styles.search}>
-            <Search size={14} />
-            <span>{t("composer.model.search", "Search models")}</span>
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("composer.model.searchPlaceholder", "Search model IDs")}
-              autoFocus
-            />
-          </label>
+          {selectedConnectionBlocked ? null : (
+            <label className={styles.search}>
+              <Search size={14} />
+              <span>{t("composer.model.search", "Search models")}</span>
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t(
+                  "composer.model.searchPlaceholder",
+                  "Search model IDs",
+                )}
+                autoFocus
+              />
+            </label>
+          )}
 
           <div className={styles.models} role="listbox">
             {models.map((model) => {
