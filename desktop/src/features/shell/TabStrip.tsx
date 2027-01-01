@@ -1,8 +1,9 @@
 import { Plus } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { parseChord } from "../../app/settings/chords";
+import { nextTabIndex } from "../../components/rovingTabs";
 import { effectiveChord } from "../../app/settings/keybindings";
 import { isMacPlatform } from "../../platform/modKey";
 import type { Thread } from "../../generated/app-server";
@@ -57,6 +58,16 @@ export function TabStrip({
         .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     [threads],
   );
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextTabIndex(event.key, index, visible.length);
+    if (next === null) return;
+    event.preventDefault();
+    const target = visible[next];
+    if (!target) return;
+    onSelectThread(target.id);
+    tabRefs.current[next]?.focus();
+  };
   if (visible.length === 0) return null;
 
   return (
@@ -67,19 +78,24 @@ export function TabStrip({
         aria-label={t("shell.tabs.label", "Open Sessions")}
         aria-busy={busy}
       >
-        {visible.map((thread) => {
+        {visible.map((thread, index) => {
           const active = thread.id === selectedThreadId;
           return (
             <button
               key={thread.id}
+              ref={(node) => {
+                tabRefs.current[index] = node;
+              }}
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
               data-active={active || undefined}
               className={styles.tab}
               title={`${thread.title}\n${thread.workspacePath}`}
               disabled={busy}
               onClick={() => onSelectThread(thread.id)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
             >
               <span
                 className={styles.dot}

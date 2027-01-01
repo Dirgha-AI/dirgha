@@ -630,16 +630,27 @@ class ThreadService:
 
         self._workspace_overrides.pop(thread_id, None)
 
-    def fork(self, thread_id: str, *, title: str | None = None) -> Thread:
+    def fork(
+        self,
+        thread_id: str,
+        *,
+        title: str | None = None,
+        from_message_index: int | None = None,
+    ) -> Thread:
         source = self.session_store.get_session(thread_id)
         if source is None:
             raise ThreadNotFoundError(f"thread not found: {thread_id}")
         fork_title = title.strip() if title is not None else f"Fork of {source.title}"
         if not fork_title:
             raise InvalidArgumentError("thread title must not be empty")
+        cutoff = (
+            len(source.messages)
+            if from_message_index is None
+            else max(0, min(from_message_index, len(source.messages)))
+        )
         forked = self.session_store.branch_session(
             source.session_id,
-            from_message_index=len(source.messages),
+            from_message_index=cutoff,
             title=fork_title,
         )
         if forked is None:  # pragma: no cover - source was read under the same store
@@ -649,7 +660,7 @@ class ThreadService:
             "kind": _DESKTOP_KIND,
             "parent_session_id": source.session_id,
             "branched_from": source.session_id,
-            "branched_at_message": len(source.messages),
+            "branched_at_message": cutoff,
             "archived": False,
             "archived_at": None,
             # A fork is a new Session. Never carry an access grant, especially

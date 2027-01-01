@@ -26,9 +26,10 @@
  */
 
 import { Pause, Play, RefreshCw, Save, Trash2, Users } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { nextTabIndex } from "../../components/rovingTabs";
 import {
   AgentCliMissingError,
   TERMINAL_TASK_STATES,
@@ -581,6 +582,17 @@ function ConnectedAvatarsView({
     { key: "local", label: t("avatars.view.local", "Local sessions") },
   ];
 
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextTabIndex(event.key, index, tabs.length);
+    if (next === null) return;
+    const target = tabs[next];
+    if (!target) return;
+    event.preventDefault();
+    setTab(target.key);
+    tabRefs.current[next]?.focus();
+  };
+
   return (
     <>
       <div
@@ -588,16 +600,21 @@ function ConnectedAvatarsView({
         role="tablist"
         aria-label={t("avatars.view.label", "Avatar views")}
       >
-        {tabs.map((entry) => (
+        {tabs.map((entry, index) => (
           <button
             key={entry.key}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
             id={`avatars-tab-${entry.key}`}
             type="button"
             role="tab"
             aria-selected={tab === entry.key}
             aria-controls={`avatars-panel-${entry.key}`}
+            tabIndex={tab === entry.key ? 0 : -1}
             className={styles.viewTab}
             onClick={() => setTab(entry.key)}
+            onKeyDown={(event) => onTabKeyDown(event, index)}
           >
             {entry.label}
           </button>

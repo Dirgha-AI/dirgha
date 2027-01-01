@@ -1,6 +1,6 @@
 import json, re, uuid
 
-from . import paths, sandbox
+from . import identity, paths, sandbox
 from .db import DagError, fail, now_ms, write_tx
 from .models import node_from_row, validate_labels
 
@@ -58,6 +58,7 @@ def sweep_expired(conn, now):
     rows = conn.execute("SELECT lease_id, node_id, fence_token FROM leases WHERE status='active' AND expires_at_ms <= ?", (now,)).fetchall()
     for row in rows:
         conn.execute("UPDATE leases SET status='expired' WHERE lease_id=? AND status='active'", (row["lease_id"],))
+        conn.execute("DELETE FROM owner_file_locks WHERE lease_id=? AND fence_token=?", (row["lease_id"], row["fence_token"]))
         conn.execute("UPDATE gpu_leases SET status='expired', released_at_ms=? WHERE lease_id=? AND status='active'", (now, row["lease_id"]))
         conn.execute("INSERT INTO reclaim_events(lease_id,previous_status,resulting_status,reason,actor,created_at_ms) VALUES (?,?,?,?,?,?)", (row["lease_id"], "active", "expired", "expired", "system:expire", now))
         sandbox.destroy_lease_sandbox(conn, row["lease_id"], "system:expire", now, "lease_expired")
@@ -153,8 +154,9 @@ def claim(conn, *, owner_kind, worker_id, claim_class="execution", node_id=None,
             row = conn.execute("UPDATE fence_counter SET next_value = next_value + 1 WHERE singleton=1 RETURNING next_value - 1").fetchone()
             if row is None or int(row[0]) <= 0: fail("fence_invalid", "fence_counter did not yield a positive fencing token")
             fence_token, lease_id, expires_at_ms = int(row[0]), "lease-" + uuid.uuid4().hex, now + ttl_s * 1000
+            worker_did = identity.new_did()
             sandbox_id = sandbox.new_sandbox_id()
-            conn.execute("INSERT INTO leases(lease_id,node_id,paths_json,owner,ttl_s,heartbeat_at_ms,status,fence_token,acquired_at_ms,expires_at_ms,sandbox_id,box_id,sandbox_policy_sha256,preflight_id,sandbox_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (lease_id, candidate["id"], json.dumps(candidate["lease_scope_paths"]), owner, ttl_s, now, "active", fence_token, now, expires_at_ms, sandbox_id, box_id, policy_sha, preflight["preflight_id"], "active"))
+            conn.execute("INSERT INTO leases(lease_id,node_id,paths_json,owner,ttl_s,heartbeat_at_ms,status,fence_token,acquired_at_ms,expires_at_ms,sandbox_id,box_id,sandbox_policy_sha256,preflight_id,sandbox_state,worker_did) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (lease_id, candidate["id"], json.dumps(candidate["lease_scope_paths"]), owner, ttl_s, now, "active", fence_token, now, expires_at_ms, sandbox_id, box_id, policy_sha, preflight["preflight_id"], "active", worker_did))
             for ordinal, scope in enumerate(candidate["lease_scope_paths"]):
                 conn.execute("INSERT INTO lease_paths(lease_id,ordinal,repo_id,path,is_dir) VALUES (?,?,?,?,?)", (lease_id, ordinal, scope["repo_id"], scope["path"], 1 if scope["path"].endswith("/") else 0))
             gpu = None
@@ -165,7 +167,7 @@ def claim(conn, *, owner_kind, worker_id, claim_class="execution", node_id=None,
             updated = conn.execute("UPDATE nodes SET state='leased', updated_at_ms=? WHERE id=? AND state='queued'", (now, candidate["id"]))
             if updated.rowcount != 1: fail("claim_race", f"node {candidate['id']} was claimed concurrently")
             conn.execute("INSERT INTO node_events(node_id,event_type,actor,from_state,to_state,fence_token,detail_json,created_at_ms) VALUES (?,?,?,?,?,?,?,?)", (candidate["id"], "leased", owner, "queued", "leased", fence_token, json.dumps({"lease_id": lease_id, "ttl_s": ttl_s, "sandbox_id": sandbox_id}), now))
-            result = {"lease_id": lease_id, "node_id": candidate["id"], "owner": owner, "fence_token": fence_token, "expires_at_ms": expires_at_ms, "acquired_at_ms": now, "ttl_s": ttl_s, "paths": candidate["lease_scope_paths"], "sandbox": {"sandbox_id": sandbox_id, "box_id": box_id, "sandbox_policy_sha256": policy_sha, "preflight_id": preflight["preflight_id"], "sandbox_state": "active", "destroyed_before_lease": [s for s in destroyed if s is not None]}}
+            result = {"lease_id": lease_id, "node_id": candidate["id"], "owner": owner, "worker_did": worker_did, "fence_token": fence_token, "expires_at_ms": expires_at_ms, "acquired_at_ms": now, "ttl_s": ttl_s, "paths": candidate["lease_scope_paths"], "sandbox": {"sandbox_id": sandbox_id, "box_id": box_id, "sandbox_policy_sha256": policy_sha, "preflight_id": preflight["preflight_id"], "sandbox_state": "active", "destroyed_before_lease": [s for s in destroyed if s is not None]}}
             if gpu is not None: result["gpu"] = gpu
             conn.execute("RELEASE claim")
         except DagError as exc:
