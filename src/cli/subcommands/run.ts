@@ -47,6 +47,7 @@ import {
 import type { Message } from "../../kernel/types.js";
 import type { AgentProfile } from "../../agents/definitions.js";
 import { loadFileAttachments, withAttachments } from "../run-attachments.js";
+import { reportAttachFailure, resolveAttachTarget, runAttached } from "../run-attach.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -73,6 +74,11 @@ export const RUN_USAGE = [
   "  --fork                                   Continue in a new session seeded from that history",
   "  --title <text>                           Name the saved session for later resume",
   "  -f, --file <path>                        Attach a text file to the prompt (repeatable)",
+  "  --attach <url|host:port>                 Send the prompt to a running `dirgha server` instead of running locally",
+  "  --port <n>                               With --attach or alone: control-plane port (default host 127.0.0.1)",
+  "  --token <t>                              Bearer token for --attach (default: local service descriptor)",
+  "  -u, --username <name>                    Basic-auth user for --attach",
+  "  -p, --password <pass>                    Basic-auth password for --attach",
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
   "  --agent <name>                           Run as a named agent (tools, prompt, model)",
   "  -i, --interactive                        Keep a footer prompt open: each line continues the session",
@@ -176,6 +182,55 @@ export const runSubcommand: Subcommand = {
       return RUN_EXIT_USAGE;
     }
     const attachmentBlock = attachmentResult.block;
+    if (flags.attach !== undefined || flags.port !== undefined) {
+      if (flags.attach === true) {
+        stderr.write(`dirgha run: --attach requires a URL or host:port\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      if (inputFormat === "stream-json") {
+        stderr.write(`dirgha run: --attach cannot be combined with --input-format stream-json\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      const resolvedTarget = resolveAttachTarget(flags);
+      if (!resolvedTarget.target) {
+        stderr.write(`dirgha run: ${resolvedTarget.error ?? "invalid attach target"}\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      const stop = new AbortController();
+      const onInterrupt = (): void => stop.abort();
+      process.once("SIGINT", onInterrupt);
+      process.once("SIGTERM", onInterrupt);
+      try {
+        const explicitModel =
+          typeof flags.model === "string"
+            ? flags.model
+            : typeof flags.m === "string"
+              ? flags.m
+              : undefined;
+        const system =
+          typeof flags.system === "string"
+            ? flags.system
+            : typeof flags.s === "string"
+              ? flags.s
+              : undefined;
+        const result = await runAttached({
+          target: resolvedTarget.target,
+          prompt: withAttachments(prompt, attachmentBlock),
+          ...(explicitModel !== undefined ? { model: explicitModel } : {}),
+          ...(system !== undefined ? { system } : {}),
+          format,
+          signal: stop.signal,
+        });
+        if (result.code !== 0) return reportAttachFailure(result, format !== "text");
+        return 0;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return reportAttachFailure({ code: 3, text: "", error: message }, format !== "text");
+      } finally {
+        process.off("SIGINT", onInterrupt);
+        process.off("SIGTERM", onInterrupt);
+      }
+    }
     let maxTurns: number | undefined;
     if (flags["max-turns"] !== undefined) {
       const parsed =

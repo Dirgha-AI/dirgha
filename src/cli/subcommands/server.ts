@@ -31,7 +31,7 @@ import type {
   EventNotification,
 } from "../../daemon/protocol.js";
 
-const HELP_SERVE = `Usage: dirgha server [--host 127.0.0.1] [--port <n>] [--token <t>] [--json]
+const HELP_SERVE = `Usage: dirgha server [--host 127.0.0.1] [--port <n>] [--token <t>] [-u <user> -p <password>] [--json]
 
 Serve the session control plane over loopback HTTP/SSE. One shared service per
 user: a second \`dirgha server\` prints the running URL and exits instead of
@@ -47,10 +47,11 @@ starting another writer.
 
 Auth: Authorization: Bearer <token> on every route. The token is generated on
 start and stored in ~/.dirgha/serve.json (mode 0600) unless --token is given.
+Pass -u/--username and -p/--password together to also accept HTTP Basic auth.
 Loopback only: a non-loopback --host is refused.
 `;
 
-const HELP_ATTACH = `Usage: dirgha attach <session-id> [--url <url>] [--token <t>] [--json] [--timeout-ms <n>]
+const HELP_ATTACH = `Usage: dirgha attach <session-id> [--url <url>] [--token <t>] [-u <user> -p <password>] [--json] [--timeout-ms <n>]
 
 Follow a running session's events from the shared \`dirgha server\` control plane
 and print them until the turn ends (agent_end) or Ctrl-C. Without --url the
@@ -145,6 +146,16 @@ export const serverSubcommand: Subcommand = {
       stderr.write("dirgha server: another server is starting (lock held)\n");
       return 1;
     }
+    const username = typeof flags.username === "string" ? flags.username : typeof flags.u === "string" ? flags.u : undefined;
+    const password = typeof flags.password === "string" ? flags.password : typeof flags.p === "string" ? flags.p : undefined;
+    if ((username === undefined) !== (password === undefined)) {
+      stderr.write("dirgha server: --username and --password must be given together\n");
+      return 2;
+    }
+    if (username === "" || password === "") {
+      stderr.write("dirgha server: --username and --password must not be empty\n");
+      return 2;
+    }
     let control: Awaited<ReturnType<typeof startControlPlaneServer>> | undefined;
     try {
       const host = typeof flags.host === "string" ? flags.host : "127.0.0.1";
@@ -170,6 +181,9 @@ export const serverSubcommand: Subcommand = {
         host,
         port,
         ...(typeof flags.token === "string" ? { token: flags.token } : {}),
+        ...(username !== undefined && password !== undefined
+          ? { basicAuth: { username, password } }
+          : {}),
         cwd: ctx.cwd,
         descriptorPath,
       });
@@ -254,9 +268,18 @@ export const attachSubcommand: Subcommand = {
     const descriptor = readServiceDescriptor();
     const url = typeof flags.url === "string" ? flags.url : descriptor?.url;
     const token = typeof flags.token === "string" ? flags.token : descriptor?.token;
-    if (!url || !token) {
+    const username = typeof flags.username === "string" ? flags.username : typeof flags.u === "string" ? flags.u : undefined;
+    const password = typeof flags.password === "string" ? flags.password : typeof flags.p === "string" ? flags.p : undefined;
+    if ((username === undefined) !== (password === undefined)) {
+      stderr.write("dirgha attach: --username and --password must be given together\n");
+      return 2;
+    }
+    const basic = username !== undefined && password !== undefined
+      ? `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`
+      : undefined;
+    if (!url || (!token && !basic)) {
       stderr.write(
-        "dirgha attach: no running dirgha server found — start one with `dirgha server` or pass --url and --token\n",
+        "dirgha attach: no running dirgha server found — start one with `dirgha server` or pass --url and --token (or --username/--password)\n",
       );
       return 1;
     }
@@ -271,7 +294,10 @@ export const attachSubcommand: Subcommand = {
     process.once("SIGINT", onSigint);
     try {
       const res = await fetch(`${url}/sessions/${encodeURIComponent(sessionId)}/events`, {
-        headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
+        headers: {
+          authorization: basic ?? `Bearer ${token ?? ""}`,
+          accept: "text/event-stream",
+        },
         signal: abort.signal,
       });
       if (!res.ok || !res.body) {
