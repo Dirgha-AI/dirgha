@@ -42,6 +42,7 @@ export const KEYBOARD_SHORTCUTS: ReadonlyArray<{ key: string; desc: string }> = 
   { key: 'Ctrl+U',        desc: 'self-upgrade' },
   { key: 'Ctrl+Y',        desc: 'toggle yolo mode' },
   { key: 'Ctrl+T',        desc: 'toggle steer / queue' },
+  { key: 'Ctrl+B',        desc: 'session sidebar' },
   { key: 'Ctrl+E',        desc: 'expand / collapse pasted block' },
   { key: 'Alt+M',         desc: 'toggle render metrics' },
   { key: 'Alt+↑/↓',       desc: 'reorder queued message' },

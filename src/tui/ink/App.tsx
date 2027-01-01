@@ -72,7 +72,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
 } from "./components/ApprovalPrompt.js";
-import type { SessionStore, Session } from "../../context/session.js";
+import type { SessionStore, Session, SessionSummary } from "../../context/session.js";
 import type { DirghaConfig } from "../../cli/config.js";
 import type { SlashRegistry, SlashContext } from "../../cli/slash.js";
 import type { Mode } from "../../context/mode.js";
@@ -136,6 +136,7 @@ import { getUpdateBannerVersion } from "../../cli/update-check.js";
 import { AtFileComplete } from "./components/AtFileComplete.js";
 import { SlashComplete } from "./components/SlashComplete.js";
 import { ThemePicker } from "./components/ThemePicker.js";
+import { SessionSidebar } from "./components/SessionSidebar.js";
 import { SandboxPicker } from "./components/SandboxPicker.js";
 import { ThemeProvider, useTheme } from "./theme-context.js";
 import { SpinnerContext } from "./spinner-context.js";
@@ -228,6 +229,8 @@ export function App(props: AppProps): React.JSX.Element {
   );
   const sessionIdRef = React.useRef<string>(randomUUID());
   const sessionTabs = useSessionTabs(sessionIdRef.current);
+  const [sidebarSessions, setSidebarSessions] =
+    React.useState<SessionSummary[] | null>(null);
   const historyRef = React.useRef<Message[]>(initialHistory(props));
   const abortRef = React.useRef<AbortController | null>(null);
   // Stores the user-facing cancellation message so the finally block can
@@ -1554,6 +1557,17 @@ export function App(props: AppProps): React.JSX.Element {
   );
 
   useInput((ch, key) => {
+    if (key.ctrl && (ch === "b" || ch === "B")) {
+      if (sidebarSessions !== null) {
+        setSidebarSessions(null);
+      } else {
+        void props.sessions
+          .listSummaries(30)
+          .then((summaries) => setSidebarSessions(summaries))
+          .catch(() => setSidebarSessions([]));
+      }
+      return;
+    }
     if (key.ctrl && (ch === "t" || ch === "T")) {
       activateSessionTab(sessionTabs.openNew());
       return;
@@ -2180,6 +2194,18 @@ export function App(props: AppProps): React.JSX.Element {
               recentModels={recentModels}
               onPick={onPickModel}
               onCancel={onCancelModel}
+            />
+          )}
+          {sidebarSessions !== null && (
+            <SessionSidebar
+              sessions={sidebarSessions}
+              activeSessionId={sessionIdRef.current}
+              onPick={(summary) => {
+                setSidebarSessions(null);
+                const name = summary.title?.trim() || summary.id.slice(0, 8);
+                activateSessionTab(sessionTabs.openSession(name, summary.id));
+              }}
+              onCancel={() => setSidebarSessions(null)}
             />
           )}
           {overlays.active === "help" && (
