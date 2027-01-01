@@ -1,7 +1,7 @@
 /**
  * `dirgha server` and `dirgha attach` — phase-1 server control plane.
  *
- *   dirgha serve  [--host 127.0.0.1] [--port <n>] [--token <t>] [--json]
+ *   dirgha server [--host 127.0.0.1] [--port <n>] [--token <t>] [--json]
  *   dirgha attach <session-id> [--url <url>] [--token <t>] [--json] [--timeout-ms <n>]
  *
  * `serve` starts the loopback-only HTTP/SSE control plane over the existing
@@ -256,7 +256,7 @@ export const attachSubcommand: Subcommand = {
     const token = typeof flags.token === "string" ? flags.token : descriptor?.token;
     if (!url || !token) {
       stderr.write(
-        "dirgha attach: no running dirgha serve found — start one with `dirgha server` or pass --url and --token\n",
+        "dirgha attach: no running dirgha server found — start one with `dirgha server` or pass --url and --token\n",
       );
       return 1;
     }
