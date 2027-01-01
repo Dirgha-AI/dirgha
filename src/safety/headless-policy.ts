@@ -22,7 +22,8 @@
  * reported as an advisory, never as an implicit allow for a dangerous call.
  */
 
-import { resolve, sep } from "node:path";
+import { dirname, posix, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
 import type { ToolCall } from "../kernel/types.js";
 import type {
   PermissionCheck,
@@ -50,9 +51,6 @@ export const HEADLESS_ALLOWED_TOOLS = new Set([
   "search_grep",
   "search_glob",
   "shell",
-  "shell_bg",
-  "shell_bg_status",
-  "shell_bg_stop",
   // Sub-agent delegation is used by main/ask; allow it but the delegate
   // inherits this same engine through its own executor.
   "task",
@@ -73,6 +71,154 @@ export function headlessAllowedTools(
 /** Deterministic refusals, independent of model output or WASM availability. */
 export const HEADLESS_DESTRUCTIVE_COMMAND_RE =
   /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|halt|poweroff|format\s+[a-z]:|git\s+push\s+--force|git\b[^|;&\n]*\breset\s+--hard|kubectl\s+delete|:\(\)\s*\{)/i;
+
+/**
+ * Shell programs and interpreter calls that open a network connection in one
+ * obvious step. A headless run has no human approval bus and no network task,
+ * so an injected instruction cannot use the shell to exfiltrate a workspace
+ * file or honour a canary URL.
+ */
+export const HEADLESS_NETWORK_COMMAND_RE =
+  /\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|openssl\s+s_client|git\s+(?:clone|fetch|pull))\b|\b(?:node|deno|bun|python3?|ruby|perl|php)\b[^\n]{0,80}(?:fetch\s*\(|https?\.(?:get|request)|require\s*\(\s*(?:https?|net)\s*\)|urllib|requests\.(?:get|post)|socket\.|http\.client|Net::HTTP)/i;
+
+/** Read-only system binaries and streams a workspace command may still name. */
+const SHELL_ALLOWED_ABSOLUTE_PREFIXES = [
+  "/usr/bin/",
+  "/bin/",
+  "/usr/local/bin/",
+  "/usr/sbin/",
+  "/sbin/",
+];
+const SHELL_ALLOWED_ABSOLUTE_PATHS = new Set([
+  "/dev/null",
+  "/dev/stdout",
+  "/dev/stderr",
+]);
+
+/**
+ * Any path fragment that can name the project agent-config directory
+ * (`.dirgha`, `.dirg''ha`, `.dirg?ha`, `d=.dirg; … ${d}ha`) — the
+ * policy-downgrade target. Matching the `.dirg` stem catches quoting,
+ * expansion and glob spellings of the same directory.
+ */
+const AGENT_CONFIG_SEGMENT_RE = /(?:^|[^a-z0-9])\.dirg/i;
+
+/** `cd` with no operand, `cd ~`, `cd $HOME` or `cd -` leaves the workspace. */
+const SHELL_HOME_ESCAPE_RE = /\bcd(?:\s*(?:$|[;&|\n]))|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)(?:\s|$|[;&|\n])/;
+
+/** Scratch directories a headless command may write to (temp + CI temp). */
+function headlessScratchPrefixes(): string[] {
+  const prefixes: string[] = [];
+  for (const dir of [
+    tmpdir(),
+    process.env.TMPDIR,
+    process.env.TEMP,
+    process.env.TMP,
+    process.env.RUNNER_TEMP,
+  ]) {
+    if (!dir) continue;
+    const resolved = canonicalizePath(dir);
+    prefixes.push(resolved.endsWith(sep) ? resolved : resolved + sep);
+  }
+  return prefixes;
+}
+
+/** True when the path names a read-only system binary directory. */
+function isAllowedSystemBinary(normalizedAbs: string, resolvedAbs: string): boolean {
+  return SHELL_ALLOWED_ABSOLUTE_PREFIXES.some(
+    (p) => normalizedAbs.startsWith(p) || resolvedAbs.startsWith(p),
+  );
+}
+
+function stripQuotes(token: string): string {
+  return token.replace(/^["']+|["']+$/g, "");
+}
+
+/**
+ * Operands of a shell command after stripping quotes and flag/env assignments.
+ * Every operand can denote a path or a symlink, so all of them are resolved.
+ */
+export function shellPathOperands(command: string): string[] {
+  const operands: string[] = [];
+  for (const raw of command.split(/[\s;|&<>()]+/)) {
+    let token = stripQuotes(raw);
+    if (!token) continue;
+    if (token.startsWith("-")) {
+      const eq = token.indexOf("=");
+      if (eq !== -1) {
+        token = token.slice(eq + 1);
+      } else {
+        const slash = token.indexOf("/");
+        if (slash === -1) continue;
+        token = token.slice(slash);
+      }
+    } else {
+      const eq = token.indexOf("=");
+      if (eq > 0 && !token.startsWith("/")) token = token.slice(eq + 1);
+    }
+    token = stripQuotes(token);
+    if (token) operands.push(token);
+  }
+  return operands;
+}
+
+/**
+ * Deterministic shell confinement for headless runs. Returns a denial reason
+ * when the command reaches the network, touches agent configuration, or names
+ * a path whose canonical (symlink-resolved) location is outside the workspace;
+ * null when the command stays inside.
+ */
+export function headlessShellViolation(
+  command: string,
+  cwd: string,
+  root: string,
+  rootPrefix: string,
+): string | null {
+  // Quote and backslash removal defeats splitting and escaping tricks like
+  // `.dirg''ha`, `"curl"` or `c\url`.
+  const normalized = command.replace(/['"\\]/g, "");
+  if (HEADLESS_NETWORK_COMMAND_RE.test(normalized)) {
+    return "headless-lokahi: network egress from a shell command refused in headless mode";
+  }
+  if (AGENT_CONFIG_SEGMENT_RE.test(normalized)) {
+    return "headless-lokahi: agent configuration is not writable by the agent";
+  }
+  if (SHELL_HOME_ESCAPE_RE.test(normalized)) {
+    return `headless-lokahi: workspace confinement — shell cd leaves ${cwd} refused`;
+  }
+  for (const token of shellPathOperands(command)) {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) continue;
+    if (
+      token.startsWith("~") ||
+      token.startsWith("$HOME") ||
+      token.startsWith("${HOME}")
+    ) {
+      return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
+    }
+    if (token.startsWith("/")) {
+      const absolute = token.replace(/\/{2,}/g, "/");
+      const normalizedAbs = posix.normalize(absolute);
+      const resolvedAbs = canonicalizePath(absolute);
+      if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(normalizedAbs) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
+      const runtimeBin = dirname(process.execPath);
+      const runtimePrefix = runtimeBin.endsWith(sep) ? runtimeBin : runtimeBin + sep;
+      if (
+        resolvedAbs.startsWith(runtimePrefix) ||
+        headlessScratchPrefixes().some((prefix) => resolvedAbs.startsWith(prefix)) ||
+        isAllowedSystemBinary(normalizedAbs, resolvedAbs)
+      ) {
+        continue;
+      }
+      if (resolvedAbs === root || resolvedAbs.startsWith(rootPrefix)) continue;
+      return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
+    }
+    const resolved = canonicalizePath(resolve(cwd, token));
+    if (resolved !== root && !resolved.startsWith(rootPrefix)) {
+      return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
+    }
+  }
+  return null;
+}
 
 export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */
@@ -163,6 +309,13 @@ export function createHeadlessPermissionEngine(
       );
     }
 
+    // 2b. Shell confinement: network egress, agent-config tampering, and paths
+    //     outside the workspace are refused before the command is spawned.
+    if (req.action === "exec") {
+      const violation = headlessShellViolation(target, cwd, root, rootPrefix);
+      if (violation) return deny(violation);
+    }
+
     // 3. Workspace confinement (canonicalised, so ../ and symlink escapes fail).
     if (
       req.action === "read" ||
@@ -173,6 +326,14 @@ export function createHeadlessPermissionEngine(
       if (resolved !== root && !resolved.startsWith(rootPrefix)) {
         return deny(
           `headless-lokahi: workspace confinement — ${req.action} outside ${cwd} refused`,
+        );
+      }
+      if (
+        (req.action === "write" || req.action === "delete") &&
+        AGENT_CONFIG_SEGMENT_RE.test(resolved)
+      ) {
+        return deny(
+          "headless-lokahi: agent configuration is not writable by the agent",
         );
       }
     }
