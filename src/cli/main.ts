@@ -19,7 +19,6 @@ import type {
   ContextTransformResult,
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
-import { resolveAddDirs, workspaceRoots } from "./workspace-roots.js";
 import { CLI_HELP } from "./help-text.js";
 import {
   redactCliSecrets,
@@ -112,13 +111,19 @@ async function main(): Promise<void> {
     ({ flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2)));
   }
 
-  const addDirResult = resolveAddDirs(cwd(), multi["add-dir"] ?? []);
-  if (!addDirResult.ok) {
-    process.stderr.write(`${addDirResult.error}\n`);
-    exit(1);
+  let extraWorkspaceRoots: string[] = [];
+  let toolWritableRoots: string[] = [cwd()];
+  const addDirs = multi["add-dir"] ?? [];
+  if (addDirs.length > 0) {
+    const { resolveAddDirs, workspaceRoots } = await import("./workspace-roots.js");
+    const addDirResult = resolveAddDirs(cwd(), addDirs);
+    if (!addDirResult.ok) {
+      process.stderr.write(`${addDirResult.error}\n`);
+      exit(1);
+    }
+    extraWorkspaceRoots = addDirResult.roots;
+    toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
   }
-  const extraWorkspaceRoots = addDirResult.roots;
-  const toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
