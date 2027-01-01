@@ -352,6 +352,31 @@ describe("buildPickerLines", () => {
     });
   });
 
+  it("cycles user-defined variant names from the model metadata", async () => {
+    const withVariants = [
+      { ...model("claude-sonnet-4-6", { provider: "anthropic" }), variants: ["fast", "deep"] },
+    ];
+    const input = new FakeInput();
+    const output = new FakeOutput();
+    const promise = runModelPicker({
+      models: withVariants as unknown as ModelChoice[],
+      input: input as unknown as NodeJS.ReadStream,
+      output: output as unknown as NodeJS.WriteStream,
+      escapeCodeTimeout: 20,
+    });
+    await sleep(20);
+    await press(input, "\x14");
+    expect(output.lastText()).toContain("claude-sonnet-4-6#fast");
+    await press(input, "\x14");
+    expect(output.lastText()).toContain("claude-sonnet-4-6#deep");
+    await press(input, "\r");
+    await expect(promise).resolves.toEqual({
+      id: "claude-sonnet-4-6",
+      cancelled: false,
+      variant: "deep",
+    });
+  });
+
   it("clears the variant after the last one on another Ctrl+T", async () => {
     const withVariants = [
       { ...model("claude-sonnet-4-6", { provider: "anthropic" }), variants: ["low", "high"] },

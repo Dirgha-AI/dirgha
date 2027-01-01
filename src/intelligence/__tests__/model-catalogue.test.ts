@@ -83,3 +83,30 @@ describe("modelIdsForCompletion", () => {
     }
   });
 });
+
+describe("custom model variants", () => {
+  it("merges user-defined variants after the built-in ones", () => {
+    const catalogue = buildModelCatalogue({
+      customVariants: { "claude-sonnet-4-6": ["turbo", "Turbo", "1bad"] },
+    });
+    expect(catalogue.find((m) => m.id === "claude-sonnet-4-6")?.variants).toEqual([
+      "off",
+      "low",
+      "medium",
+      "high",
+      "turbo",
+    ]);
+  });
+
+  it("adds custom variants to a model that has no built-in variants", () => {
+    const catalogue = buildModelCatalogue({ customVariants: { "gpt-5": ["deep"] } });
+    expect(catalogue.find((m) => m.id === "gpt-5")?.variants).toEqual(["deep"]);
+  });
+
+  it("accepts a provider/id key as well as the bare model id", () => {
+    const catalogue = buildModelCatalogue({
+      customVariants: { "anthropic/claude-opus-4-7": ["think-hard"] },
+    });
+    expect(catalogue.find((m) => m.id === "claude-opus-4-7")?.variants).toContain("think-hard");
+  });
+});
