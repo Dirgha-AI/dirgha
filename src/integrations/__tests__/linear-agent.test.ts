@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import { createShellSessionHandler } from '../../cli/subcommands/linear-agent.js';
 import {
   buildLinearAgentSessionCreate,
   buildLinearAppManifest,
@@ -746,6 +748,73 @@ describe('createLinearAgentWebhookHandler', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ ok: true, ignored: true, type: 'Issue' });
     expect(response.result).toBeUndefined();
+  });
+});
+
+describe('C4 externalUrls session delivery', () => {
+  it('publishes command-discovered PR links through a signed HTTP webhook', async () => {
+    const mutations: Array<{
+      query: string;
+      variables: { id?: string; input?: { externalUrls?: Array<{ label: string; url: string }> } };
+    }> = [];
+    const api = createServer(async (request, response) => {
+      let rawBody = '';
+      for await (const chunk of request) rawBody += String(chunk);
+      const payload = JSON.parse(rawBody) as (typeof mutations)[number];
+      mutations.push(payload);
+      const field = payload.query.includes('agentActivityCreate') ? 'agentActivityCreate' : 'agentSessionUpdate';
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ data: { [field]: { success: true } } }));
+    });
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+    const apiAddress = api.address() as AddressInfo;
+    const onSession = createShellSessionHandler(
+      'printf "Review https://github.com/Dirgha-AI/dirgha/pull/17 and https://github.com/Dirgha-AI/dirgha/pull/18"',
+      { env: { PATH: process.env.PATH ?? '' } },
+    );
+    const client = createLinearAgentClient({
+      accessToken: 'local-test-token',
+      endpoint: `http://127.0.0.1:${apiAddress.port}/graphql`,
+    });
+    const receiver = createLinearAgentServer({
+      secret: SECRET,
+      client,
+      onSession,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const address = await receiver.listen().catch(async (error: unknown) => {
+      await new Promise<void>((resolve, reject) => api.close((closeError) => (closeError ? reject(closeError) : resolve())));
+      throw error;
+    });
+    try {
+      const body = JSON.stringify(sessionEvent({ webhookTimestamp: Date.now() }));
+      const accepted = await fetch(`http://127.0.0.1:${address.port}/webhook`, {
+        method: 'POST',
+        headers: { 'linear-signature': signLinearWebhook(body, SECRET) },
+        body,
+      });
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toEqual({ ok: true, accepted: true });
+      await vi.waitFor(() => expect(mutations).toHaveLength(3));
+      expect(mutations[0].query).toContain('agentActivityCreate');
+      expect(mutations[1].query).toContain('agentActivityCreate');
+      expect(mutations[2]).toMatchObject({
+        query: expect.stringContaining('agentSessionUpdate'),
+        variables: {
+          id: 'session-1',
+          input: {
+            externalUrls: [
+              { label: 'Pull request', url: 'https://github.com/Dirgha-AI/dirgha/pull/17' },
+              { label: 'Pull request', url: 'https://github.com/Dirgha-AI/dirgha/pull/18' },
+            ],
+          },
+        },
+      });
+    } finally {
+      await receiver.close();
+      await new Promise<void>((resolve, reject) => api.close((error) => (error ? reject(error) : resolve())));
+    }
   });
 });
 
