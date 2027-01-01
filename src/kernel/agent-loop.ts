@@ -131,6 +131,8 @@ export interface AgentLoopConfig {
    * doesn't send the first event within this window, the turn is retried
    * (up to the per-reason retry cap for "timeout"). Set to 0 for no limit.
    */
+  /** Reasoning effort passed to the provider (`--reasoning`). */
+  thinking?: "off" | "low" | "medium" | "high";
   streamTtfbTimeoutMs?: number;
   /**
    * Maximum milliseconds for the entire model stream per turn, from first
@@ -1310,6 +1312,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             messages: attemptMessages,
             tools: cfg.tools,
             signal: streamSignal,
+            ...(cfg.thinking !== undefined ? { thinking: cfg.thinking } : {}),
           })) {
             firstStreamEvent = true;
             streamEvents.push(ev);

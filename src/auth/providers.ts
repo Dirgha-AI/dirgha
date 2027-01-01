@@ -29,6 +29,26 @@ export interface ProviderInfo {
   baseUrlEnv?: string;
   homepage: string;            // for the "where do I get a key" hint
   authType: 'api_key' | 'oauth_external' | 'gateway';
+  /** Explicit sign-in flow for plan/OAuth providers; see `providerSignIn()`. */
+  signIn?: Partial<ProviderSignIn>;
+}
+
+/** How a user authenticates for a provider. */
+export type SignInFlow = 'api_key' | 'device_code' | 'oauth_browser';
+
+export interface ProviderSignIn {
+  providerId: string;
+  flow: SignInFlow;
+  /** One-line instruction shown by sign-in surfaces. */
+  instruction: string;
+  /** Device-authorisation endpoint (device_code flow). */
+  deviceCodeUrl?: string;
+  /** Token endpoint the device flow polls for the access token. */
+  tokenUrl?: string;
+  /** Public OAuth client id (device_code / oauth_browser flows). */
+  clientId?: string;
+  /** OAuth scopes requested. */
+  scopes?: readonly string[];
 }
 
 export const PROVIDERS: readonly ProviderInfo[] = [
@@ -63,7 +83,15 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   // Cloud-hosted and plan sign-ins (P-05): entries a user can pick in
   // `dirgha keys set --provider=<id>` / `dirgha login --provider=<id>`.
   // `baseUrlEnv` points at the resource endpoint for the cloud-hosted ones.
-  { id: 'github-copilot', displayName: 'GitHub Copilot',  envVars: ['GITHUB_COPILOT_TOKEN'], homepage: 'https://github.com/settings/copilot',            authType: 'oauth_external' },
+  { id: 'github-copilot', displayName: 'GitHub Copilot',  envVars: ['GITHUB_COPILOT_TOKEN'], homepage: 'https://github.com/settings/copilot',            authType: 'oauth_external',
+    signIn: {
+      flow: 'device_code',
+      instruction: 'Run dirgha login --provider=github-copilot, then enter the one-time code at github.com/login/device.',
+      deviceCodeUrl: 'https://github.com/login/device/code',
+      tokenUrl: 'https://github.com/login/oauth/access_token',
+      clientId: 'Iv1.b507a08c87ecfe98',
+      scopes: ['read:user'],
+    } },
   { id: 'azure-openai',   displayName: 'Azure OpenAI',     envVars: ['AZURE_OPENAI_API_KEY'], baseUrl: 'https://example.openai.azure.com', baseUrlEnv: 'AZURE_OPENAI_ENDPOINT', homepage: 'https://portal.azure.com/#view/Microsoft_Azure_AI_Services', authType: 'api_key' },
   { id: 'aws-bedrock',    displayName: 'AWS Bedrock',      envVars: ['AWS_BEARER_TOKEN_BEDROCK'], baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com', homepage: 'https://console.aws.amazon.com/bedrock', authType: 'api_key' },
   { id: 'google-vertex',  displayName: 'Google Vertex AI', envVars: ['GOOGLE_VERTEX_API_KEY'], baseUrl: 'https://us-central1-aiplatform.googleapis.com', homepage: 'https://console.cloud.google.com/vertex-ai', authType: 'api_key' },
@@ -90,4 +118,35 @@ export function listProviders(): readonly ProviderInfo[] {
 
 export function listEnvVars(): readonly string[] {
   return PROVIDERS.flatMap(p => p.envVars);
+}
+
+/**
+ * Sign-in descriptor for a provider. Explicit `signIn` metadata wins (the
+ * device-code plan providers); otherwise the flow follows `authType`:
+ * `api_key` / `gateway` → paste a key, `oauth_external` → browser OAuth.
+ */
+export function providerSignIn(id: string): ProviderSignIn | undefined {
+  const provider = findProviderById(id);
+  if (!provider) return undefined;
+  if (provider.signIn) {
+    return { providerId: provider.id, flow: 'device_code', instruction: '', ...provider.signIn };
+  }
+  const canonical = provider.envVars[0] ?? '';
+  if (provider.authType === 'oauth_external') {
+    return {
+      providerId: provider.id,
+      flow: 'oauth_browser',
+      instruction: `Sign in to ${provider.displayName} in the browser (${provider.homepage}).`,
+    };
+  }
+  return {
+    providerId: provider.id,
+    flow: 'api_key',
+    instruction: `Set ${canonical} (dirgha keys set ${canonical}) — key from ${provider.homepage}.`,
+  };
+}
+
+/** Every provider's sign-in descriptor, in registry order. */
+export function listSignInFlows(): ProviderSignIn[] {
+  return PROVIDERS.map((p) => providerSignIn(p.id)).filter((s): s is ProviderSignIn => s !== undefined);
 }

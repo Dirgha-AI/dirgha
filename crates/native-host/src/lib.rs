@@ -3046,6 +3046,23 @@ impl NativeHostDaemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn repo_root() -> PathBuf {
+        // Resolve at runtime: a shared target directory caches binaries whose
+        // compile-time manifest path may point at a deleted checkout.
+        let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+            .map(PathBuf::from)
+            .filter(|candidate| candidate.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .expect("repository root resolves from the crate directory");
+        loop {
+            if dir.join("crates").join("lokahi-gate").join("Cargo.toml").is_file() {
+                return dir;
+            }
+            if !dir.pop() {
+                panic!("repository root resolves from the crate directory");
+            }
+        }
+    }
     use std::ops::{Deref, DerefMut};
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -3739,7 +3756,7 @@ mod tests {
         fs::create_dir_all(&keys_dir).unwrap();
         let workspace_id = fs::read_to_string(keys_dir.join("audit_workspace_id")).unwrap();
         let contract_raw = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json"),
+            repo_root().join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json"),
         )
         .unwrap();
         let contract: Value = serde_json::from_str(&contract_raw).unwrap();

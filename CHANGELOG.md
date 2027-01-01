@@ -1,5 +1,13 @@
 # Changelog
 
+- **Desktop: transcript export (Markdown + JSON) and the planning-artifacts panel mounted in the shell.**
+  `desktop/src/app/transcriptExport.ts` builds a thread transcript from its Turns and
+  Items and renders it as Markdown or JSON with a safe file name; the Inspector
+  Artifacts tab now mounts `PlanningArtifactsSection`, which loads and persists the
+  typed planning artifacts and exports them as Markdown. Tests:
+  `desktop/src/app/transcriptExport.test.ts` and
+  `desktop/src/features/plan/PlanningArtifactsSection.test.tsx`.
+
 - **Compaction config keys: `compaction.auto`, `compaction.keep.tokens`, `compaction.buffer` (2027-01-01, parity S-10 / C-14).**
   `compaction.auto: false` turns off threshold compaction while `/compact` and
   post-400 overflow recovery still compact; `compaction.keep.tokens` keeps at
@@ -79,6 +87,12 @@
   API key" (was " · credential needed"), and the picker no longer shows an
   empty auto-focused search field while nothing can be searched. Tests:
   `desktop/src/features/execution/ModelPicker.test.tsx`.
+- **Audit row 126: validate `SessionEntry` shapes at the JSON.parse boundary (2027-01-01).**
+  `src/context/session.ts` adds `isValidSessionEntry`/`parseSessionEntry` and
+  routes `replayTrusted`, `parseSessionEntries`, `streamJsonl` and
+  `listSummaries` through them: a JSONL record with a missing/non-finite `ts`,
+  an unknown `type` or a malformed payload is rejected instead of being cast to
+  a `SessionEntry`. Tests: `src/context/__tests__/session-entry-validation.test.ts`.
 
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
@@ -94,6 +108,13 @@
 ## [Unreleased]
 
 ### Added
+- **`dirgha desktop` serves the built workbench from the npm package (desktop parity G3).**
+  `package.json` `files` now ships `desktop/dist/`, a `build:desktop` script
+  builds the web bundle and `prepublishOnly` runs it before publish. The
+  missing-dist message no longer claims the package never ships a bundle.
+  `docs/desktop/RELEASE.md` records the checked-in updater key/endpoint (not
+  a placeholder) and lists the proof still missing for a signed production
+  installer. Contract test: `scripts/__tests__/desktop-npm-dist-contract.test.mjs`.
 - **Session transcript search: `dirgha sessions search <query>` and `dirgha resume --search <query>`.**
   `src/context/session-search.ts` scans the newest saved session transcripts (bounded:
   500 sessions, 2 MiB per session, 50 results), ranks matches by token count and recency,
@@ -123,6 +144,17 @@
 - **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
   `task_list`, `task_delete` and `task_summary` are registered in the CLI's
   built-in tool set so the agent can keep a live task list.
+- **`dirgha shell` — PTY shell mode (`src/cli/pty.ts`, `src/cli/subcommands/shell.ts`).**
+  Runs an interactive shell, or one command with `-c`, inside a real
+  pseudo-terminal (`script` on POSIX; honest `pty: false` with a `reason` on
+  Windows or when no wrapper is on `PATH`). Alias `pty`, `--json` envelope,
+  child exit code propagated. Docs in `docs/CLI-SHELL.md`; tests in
+  `src/cli/__tests__/pty.test.ts`.
+- **`dirgha shell -c` records command history (`src/cli/shell-history.ts`).**
+  Each one-shot command appends timestamp, cwd, command, exit code, duration and
+  PTY flag to `~/.dirgha/shell-history.jsonl` (mode 0600); `dirgha shell history
+  [--limit <n>] [--json]` lists them newest first. `DIRGHA_SHELL_HISTORY=off`
+  disables recording. Tests in `src/cli/__tests__/shell-history.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
@@ -191,6 +223,13 @@
   in zh-CN too (`composer.dictation.handsFree`).
 - **`swarm.yaml` v0 — declarative team file for the DAG plane (`packages/orchestrator/src/dag_ctl/swarm_yaml.py`, `schemas/swarm-yaml-v0.schema.json`).**
   One YAML file names the agents (role, model, prompt, per-agent budget, who they may message, what paths they may write), the swarm budget (tokens, cost, wall minutes, in-flight), shared named prompts and write/send policies. `load_swarm_yaml` / `parse_swarm_yaml` validate it and default the unset fields; tests in `tests/dag/test_swarm_yaml.py` (D-20).
+- **`dirgha acp` — Agent Client Protocol verb (2027-01-01, D-21).**
+  `src/cli/subcommands/acp.ts` wires the `acp` subcommand to the existing
+  `src/acp/server.ts`: any ACP-speaking agent or IDE spawns `dirgha acp` and
+  drives `initialize`, `session/new`, `session/prompt`, `session/cancel` and
+  `shutdown` over newline-delimited JSON-RPC 2.0 on stdio. Listed in the CLI
+  help and `docs/CLI-REFERENCE.md`; tests in
+  `src/cli/subcommands/__tests__/acp.test.ts`.
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
@@ -695,6 +734,16 @@
   `ModelPicker` shows "Checking model…" while the connection catalog is
   still unknown and "No model selected" when a usable provider exists but no
   model is chosen, instead of the "Configured model" fallback.
+- **CLI: top-level help now names every subcommand alias, with a guard test for manifest → help coverage (audit row 206).**
+  `CLI_HELP` gains an `Aliases:` block listing the 14 aliases the manifest
+  declares but the overview never named (`hardware: sysinfo, system`,
+  `history: h`, `gpu: gpus`, `register: reg`, `scan: arniko`,
+  `policy: lokahi`, `science: sci`, `lab: wetlab`, `cluster: cl,
+  swarm-infer`, `optimize: perf`, `digest: chief-of-staff`,
+  `codemap: repomap`, plus the session/hunk/desktop/modules aliases).
+  Every manifest verb was already named. New
+  `src/cli/subcommands/__tests__/help-manifest-coverage.test.ts` fails if a
+  manifest verb or alias stops being named in `CLI_HELP`.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
@@ -733,6 +782,11 @@
   (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
   refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
   with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
+- **Desktop keeps the open Session visible while the local service restarts.**
+  The startup skeleton now shows only on first connect (no Session on screen yet);
+  a restart leaves the Session body in place instead of replacing it with the grey
+  skeleton until the App Server fails. Test: `desktop/src/App.test.tsx`.
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the

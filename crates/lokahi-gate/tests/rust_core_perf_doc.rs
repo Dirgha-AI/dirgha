@@ -8,11 +8,22 @@ use std::fs;
 use std::path::PathBuf;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|crates| crates.parent())
-        .expect("crates/lokahi-gate has a workspace root")
-        .to_path_buf()
+    // Cargo sets CARGO_MANIFEST_DIR when it runs the test binary, so resolve
+    // the checkout at runtime: a cached target directory must not pin tests
+    // to a compile-time path that no longer exists.
+    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|candidate| candidate.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .expect("crates/lokahi-gate has a workspace root");
+    loop {
+        if dir.join("crates").join("lokahi-gate").join("Cargo.toml").is_file() {
+            return dir.canonicalize().expect("crates/lokahi-gate has a workspace root");
+        }
+        if !dir.pop() {
+            panic!("crates/lokahi-gate has a workspace root");
+        }
+    }
 }
 
 #[test]

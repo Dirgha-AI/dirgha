@@ -50,8 +50,8 @@ const PROVIDER_CATALOGUES: Array<{
 export type ModelVariant = "off" | "low" | "medium" | "high";
 
 export interface CatalogueModel extends ModelChoice {
-  /** Variants accepted as `#<variant>`; empty when the model has no effort knob. */
-  variants: ModelVariant[];
+  /** Variants accepted as `#<variant>` (built-in plus user-defined); empty when none. */
+  variants: string[];
   thinkingMode?: ModelDescriptor["thinkingMode"];
   tools?: boolean;
   vision?: boolean;
@@ -66,6 +66,30 @@ export interface CatalogueOptions {
   defaultModel?: string;
   recentModels?: readonly string[];
   favorites?: readonly string[];
+  /**
+   * User-defined variant names per model id (or `provider/id`), merged after
+   * the built-in variants from `thinkingMode`. Invalid names are ignored.
+   */
+  customVariants?: Readonly<Record<string, readonly string[]>>;
+}
+
+const VARIANT_NAME = /^[a-z][a-z0-9_-]*$/i;
+
+/** Built-in variants followed by any user-defined ones, lower-cased and unique. */
+export function mergeVariantNames(
+  base: readonly string[],
+  custom: readonly string[] | undefined,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...base, ...(custom ?? [])]) {
+    if (typeof raw !== "string") continue;
+    const name = raw.trim().toLowerCase();
+    if (!name || !VARIANT_NAME.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
 }
 
 function isFree(inputPerM: number, outputPerM: number): boolean {
@@ -131,7 +155,12 @@ export function buildModelCatalogue(opts: CatalogueOptions = {}): CatalogueModel
   const out = [...byId.values()];
   const recent = new Set(opts.recentModels ?? []);
   const favorites = new Set(opts.favorites ?? []);
+  const customVariants = opts.customVariants ?? {};
   for (const m of out) {
+    const custom = customVariants[m.id] ?? customVariants[`${m.provider}/${m.id}`];
+    if (custom && custom.length > 0) {
+      m.variants = mergeVariantNames(m.variants, custom);
+    }
     if (opts.defaultModel && m.id === opts.defaultModel) m.default = true;
     if (recent.has(m.id)) m.recent = true;
     if (favorites.has(m.id)) m.favorite = true;

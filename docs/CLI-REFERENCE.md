@@ -112,6 +112,9 @@ Automation:
                                       Durable cron/event workflows for commands
                                       and headless agents (foreground scheduler)
 
+  shell [-c "<command>"] [--json]      Run an interactive shell or one command in
+                                      a PTY (alias: pty)
+
   codemap [--json] [--out <file>] [--dry-run]
                                       Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and
@@ -149,6 +152,7 @@ Connect:
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
   plugin <install|list|enable|...>    Install and manage declarative plugins
   mcp serve                           Expose Dirgha tools as an MCP stdio server
+  acp                                 Serve Dirgha over the Agent Client Protocol (ACP) on stdio
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   register [--manifest <path>]        Register this agent from dirgha-agent.yaml
@@ -259,4 +263,12 @@ Environment:
   NO_COLOR, TERM, DIRGHA_THEME, DIRGHA_PLAIN, DIRGHA_REDUCED_MOTION
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
+
+Aliases:
+  hardware: sysinfo, system           history: h            gpu: gpus
+  register: reg                       scan: arniko          policy: lokahi
+  science: sci                        lab: wetlab           cluster: cl, swarm-infer
+  optimize: perf                      digest: chief-of-staff  codemap: repomap
+  export-session: export              import-session: import  hunks: hunk
+  desktop: ui, workbench              modules: module
 ```

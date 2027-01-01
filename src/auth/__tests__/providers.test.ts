@@ -14,6 +14,8 @@ import {
   findProviderByEnv,
   listEnvVars,
   listProviders,
+  listSignInFlows,
+  providerSignIn,
 } from "../providers.js";
 
 const AUTH_TYPES = ["api_key", "oauth_external", "gateway"];
@@ -137,5 +139,30 @@ describe("provider registry", () => {
     expect(findProviderById("aws-bedrock")?.baseUrl).toBe(
       "https://bedrock-runtime.us-east-1.amazonaws.com",
     );
+  });
+
+  it("describes the device-code sign-in flow for GitHub Copilot", () => {
+    const signIn = providerSignIn("github-copilot");
+    expect(signIn?.flow).toBe("device_code");
+    expect(signIn?.deviceCodeUrl).toBe("https://github.com/login/device/code");
+    expect(signIn?.tokenUrl).toBe("https://github.com/login/oauth/access_token");
+    expect(signIn?.clientId).toBeTruthy();
+    expect(signIn?.instruction).toContain("dirgha login --provider=github-copilot");
+  });
+
+  it("derives an api_key sign-in flow with the canonical env var for key providers", () => {
+    const signIn = providerSignIn("anthropic");
+    expect(signIn?.flow).toBe("api_key");
+    expect(signIn?.instruction).toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("returns undefined for an unknown provider sign-in", () => {
+    expect(providerSignIn("not-a-provider")).toBeUndefined();
+  });
+
+  it("lists a sign-in flow for every provider", () => {
+    const flows = listSignInFlows();
+    expect(flows).toHaveLength(PROVIDERS.length);
+    for (const f of flows) expect(["api_key", "device_code", "oauth_browser"]).toContain(f.flow);
   });
 });

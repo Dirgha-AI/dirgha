@@ -132,7 +132,17 @@ const freshCatalog: ConnectionCatalogResult = {
       explicit: false,
     },
   ],
-  templates: [],
+  templates: [
+    {
+      name: "openai",
+      label: "OpenAI",
+      adapter: "openai_compat",
+      defaultApiBase: "https://api.openai.com/v1",
+      apiKeyEnv: "OPENAI_API_KEY",
+      requiresApiBase: false,
+      local: false,
+    },
+  ],
   configPath: "/home/dirgha/.dirgha/config.json",
   credentialPath: "/home/dirgha/.dirgha/credentials.json",
 };
@@ -165,13 +175,18 @@ function catalogRuntime(
         if (options.modelError) throw new Error(options.modelError);
         return openAiModels;
       }
+      if (method === "provider/discover") {
+        return { models: openAiModels.models, error: null };
+      }
+      if (method === "provider/upsert") return options.catalog ?? freshCatalog;
+      if (method === "settings/update") return { settings: {} };
       throw new Error(`unexpected method ${method}`);
     }),
     onNotification: vi.fn(async () => () => undefined),
   } as unknown as ClientRuntime;
 }
 
-it("shows No model connected in the chip when no provider is usable", async () => {
+it("offers Set up a model in the chip when no provider is usable", async () => {
   render(
     <ModelPicker
       runtime={catalogRuntime()}
@@ -185,9 +200,10 @@ it("shows No model connected in the chip when no provider is usable", async () =
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Model for this chat:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("Set up a model"),
   });
-  expect(trigger.textContent).toContain("No model connected");
+  expect(trigger.textContent).toContain("Set up a model");
+  expect(trigger.textContent).not.toContain("Configured model");
   expect(trigger.textContent).not.toContain("gpt-5");
 });
 
@@ -241,8 +257,8 @@ it("shows the model name once the Session selects a local template", async () =>
   expect(trigger.textContent).not.toContain("No model connected");
 });
 
-it("disables models for a connection with no credential and links to Settings", async () => {
-  const onConfigureModel = vi.fn();
+it("walks provider → key → test → pick → save when the Session connection has no credential", async () => {
+  const onChange = vi.fn();
   render(
     <ModelPicker
       runtime={catalogRuntime()}
@@ -250,26 +266,30 @@ it("disables models for a connection with no credential and links to Settings", 
       thread={{ ...thread, connectionId: "openai" }}
       settings={null}
       disabled={false}
-      onConfigureModel={onConfigureModel}
-      onChange={vi.fn()}
+      onChange={onChange}
     />,
   );
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Model for this chat:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("Set up a model"),
   });
   fireEvent.click(trigger);
 
-  const notice = await screen.findByRole("note");
-  expect(notice.textContent).toContain("OpenAI needs an API key");
-  const connect = screen.getByRole("button", { name: "Connect OpenAI" });
-  fireEvent.click(connect);
-  expect(onConfigureModel).toHaveBeenCalledTimes(1);
+  const provider = (await screen.findByLabelText("Provider")) as HTMLSelectElement;
+  expect(provider.value).toBe("openai");
+  fireEvent.change(screen.getByLabelText("API key"), {
+    target: { value: "sk-test-not-a-real-key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
 
-  const option = await screen.findByRole("option", { name: /GPT-5/ });
-  expect((option as HTMLButtonElement).disabled).toBe(true);
-  expect(option.getAttribute("aria-disabled")).toBe("true");
+  const model = (await screen.findByLabelText("Model")) as HTMLSelectElement;
+  fireEvent.change(model, { target: { value: "gpt-5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model" }));
+
+  await waitFor(() =>
+    expect(onChange).toHaveBeenCalledWith("openai", "gpt-5", "auto", null),
+  );
 });
 
 it("maps a raw connection error to a sentence with a next step", async () => {
@@ -306,11 +326,17 @@ it("maps a raw connection error to a sentence with a next step", async () => {
 });
 
 it("labels the refresh control with a tooltip and names why it is unavailable", async () => {
+  const localCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: freshCatalog.connections.map((connection) =>
+      connection.id === "ollama" ? { ...connection, explicit: true } : connection,
+    ),
+  };
   render(
     <ModelPicker
-      runtime={catalogRuntime()}
+      runtime={catalogRuntime({ catalog: localCatalog })}
       project={null}
-      thread={{ ...thread, connectionId: "openai" }}
+      thread={{ ...thread, connectionId: "ollama" }}
       settings={null}
       disabled={false}
       onChange={vi.fn()}
@@ -318,10 +344,13 @@ it("labels the refresh control with a tooltip and names why it is unavailable", 
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) =>
-      name.startsWith("Model for this chat:") && name.includes("No model connected"),
+    name: (name) => name.startsWith("Model for this chat:"),
   });
   fireEvent.click(trigger);
+
+  fireEvent.change(await screen.findByLabelText("Connection"), {
+    target: { value: "openai" },
+  });
 
   const blockedRefresh = await screen.findByRole("button", {
     name: "Refresh model catalog",
@@ -365,11 +394,17 @@ it("tooltips the refresh control with its action when a model can be refreshed",
 });
 
 it("words a blocked connection plainly and hides the empty search box", async () => {
-  // A local template (Ollama) is usable, so the picker opens the connection
-  // dialog while the Session's own OpenAI connection still lacks a key.
+  // A saved local connection (Ollama) is usable, so the picker opens the
+  // connection dialog while the Session's own OpenAI connection lacks a key.
+  const localCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: freshCatalog.connections.map((connection) =>
+      connection.id === "ollama" ? { ...connection, explicit: true } : connection,
+    ),
+  };
   render(
     <ModelPicker
-      runtime={catalogRuntime()}
+      runtime={catalogRuntime({ catalog: localCatalog })}
       project={null}
       thread={{ ...thread, connectionId: "openai" }}
       settings={null}

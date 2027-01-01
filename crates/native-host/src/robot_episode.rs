@@ -373,6 +373,23 @@ pub fn verify_receipt_bytes(raw: &[u8], trusted_key: Option<&VerifyingKey>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn repo_root() -> PathBuf {
+        // Resolve at runtime: a shared target directory caches binaries whose
+        // compile-time manifest path may point at a deleted checkout.
+        let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+            .map(PathBuf::from)
+            .filter(|candidate| candidate.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .expect("repository root resolves from the crate directory");
+        loop {
+            if dir.join("crates").join("lokahi-gate").join("Cargo.toml").is_file() {
+                return dir;
+            }
+            if !dir.pop() {
+                panic!("repository root resolves from the crate directory");
+            }
+        }
+    }
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -380,11 +397,11 @@ mod tests {
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
     fn fixture_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("receipts").join("robot_episode_v1.fixture.json")
+        repo_root().join("data").join("robots").join("receipts").join("robot_episode_v1.fixture.json")
     }
 
     fn contract_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json")
+        repo_root().join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json")
     }
 
     fn temp_directory_nonce() -> String {
