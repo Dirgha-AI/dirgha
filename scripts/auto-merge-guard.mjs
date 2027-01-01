@@ -82,6 +82,8 @@ const TEST_PATTERNS = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "tests/*
 const LOGIC_ROOTS = ["src/", "scripts/", "bin/", "crates/", "packages/", "desktop/"];
 const REQUIRED_CHECKS = ["lint", "typecheck", "unit", "sdk", "integrations", "drift", "secret-scan", "review-guard"];
 const REVIEW_CONTEXT = "river-review";
+export const FOUNDER_GATE_APPROVED_LABEL = "founder-gate-approved";
+const BLOCKING_RULES = new Set(["review_changes_requested", "founder_gate_approval_missing", "review_signal_unavailable"]);
 const MAX_FILES = 15;
 const MAX_LOC = 800;
 const MAX_ATTEMPTS = 3;
@@ -248,9 +250,81 @@ export function classifyChanges(files, options = {}) {
   };
 }
 
-export function evaluate({ files, diffText, body, labels, maxFiles, maxLoc }) {
+/**
+ * Independent review signals from the forge: each non-author reviewer's latest
+ * review state, non-author comments (issue, inline and review bodies) whose
+ * body starts with REQUEST_CHANGES, and approvals pinned to the current head.
+ * Author reviews and comments never count as independent. An approval only
+ * counts when its commit_id equals headSha; a newer approval on the current
+ * head clears an earlier REQUEST_CHANGES from the same reviewer.
+ */
+export function reviewSignals({ reviews = [], comments = [], author = null, headSha = null } = {}) {
+  const authorLogin = author ? String(author).toLowerCase() : null;
+  const isIndependent = (login) => !authorLogin || !login || String(login).toLowerCase() !== authorLogin;
+  const head = headSha ? String(headSha).toLowerCase() : null;
+  const latestByReviewer = new Map();
+  const requests = [];
+  for (const review of reviews ?? []) {
+    if (!review || typeof review !== "object") continue;
+    const state = String(review.state ?? "").toUpperCase();
+    const login = review.user?.login ?? review.author?.login ?? null;
+    const at = String(review.submitted_at ?? review.created_at ?? "");
+    const commit = review.commit_id ? String(review.commit_id).toLowerCase() : null;
+    if (!isIndependent(login)) continue;
+    if (state && state !== "PENDING") {
+      const key = login ?? "(unknown)";
+      const id = Number(review.id ?? 0);
+      const prev = latestByReviewer.get(key);
+      if (!prev || at > prev.at || (at === prev.at && id >= prev.id)) {
+        latestByReviewer.set(key, { reviewer: login, state, at, id, commit });
+      }
+    }
+    if (state !== "PENDING" && /^\s*REQUEST_CHANGES\b/.test(String(review.body ?? ""))) {
+      requests.push({ reviewer: login ?? "(unknown)", at });
+    }
+  }
+  const states = [...latestByReviewer.values()];
+  const latestStateByReviewer = new Map(states.map((entry) => [entry.reviewer ?? "(unknown)", entry.state]));
+  const approvals = new Map();
+  for (const review of reviews ?? []) {
+    if (!review || typeof review !== "object") continue;
+    if (String(review.state ?? "").toUpperCase() !== "APPROVED") continue;
+    const login = review.user?.login ?? review.author?.login ?? null;
+    if (!isIndependent(login)) continue;
+    const key = login ?? "(unknown)";
+    if (latestStateByReviewer.get(key) === "CHANGES_REQUESTED") continue;
+    const commit = review.commit_id ? String(review.commit_id).toLowerCase() : null;
+    if (!head || !commit || commit !== head) continue;
+    const at = String(review.submitted_at ?? review.created_at ?? "");
+    const prev = approvals.get(key);
+    if (!prev || at > prev.at) approvals.set(key, { reviewer: key, at });
+  }
+  const approvalList = [...approvals.values()];
+  for (const comment of comments ?? []) {
+    if (!comment || typeof comment !== "object") continue;
+    const login = comment.user?.login ?? comment.author?.login ?? null;
+    if (!isIndependent(login)) continue;
+    if (/^\s*REQUEST_CHANGES\b/.test(String(comment.body ?? ""))) {
+      requests.push({ reviewer: login ?? "(unknown)", at: String(comment.created_at ?? comment.submitted_at ?? "") });
+    }
+  }
+  const commentRequestedBy = [];
+  for (const request of requests) {
+    const approval = approvals.get(request.reviewer);
+    if (approval && approval.at > request.at) continue;
+    if (!commentRequestedBy.includes(request.reviewer)) commentRequestedBy.push(request.reviewer);
+  }
+  const reviewChangesRequested = states.filter((entry) => entry.state === "CHANGES_REQUESTED").map((entry) => entry.reviewer ?? "(unknown)");
+  return {
+    changesRequestedBy: [...new Set([...reviewChangesRequested, ...commentRequestedBy])],
+    approvedBy: approvalList.map((entry) => entry.reviewer),
+  };
+}
+
+export function evaluate({ files, diffText, body, labels, reviews, comments, author, headSha, reviewSignalError, maxFiles, maxLoc }) {
   const normalizedLabels = (labels ?? []).map((label) => label.toLowerCase());
   const classification = classifyChanges(files, { diffText, maxFiles, maxLoc });
+  const signals = reviewSignals({ reviews, comments, author, headSha });
   const declared = [...new Set([...parseScopeFromText(body), ...scopeFromLabels(normalizedLabels)])];
   const scopeDeclared = declared.length > 0;
   const outOfScope = scopeDeclared
@@ -279,15 +353,43 @@ export function evaluate({ files, diffText, body, labels, maxFiles, maxLoc }) {
       findings.push({ severity: "high", rule: "founder_gate", message: reason });
     }
   }
+  if (signals.changesRequestedBy.length > 0) {
+    findings.push({
+      severity: "high",
+      rule: "review_changes_requested",
+      message: `Independent review requested changes (REQUEST_CHANGES) from: ${signals.changesRequestedBy.join(", ")}`,
+    });
+  }
+  const founderGateLabel = normalizedLabels.includes("founder-gate");
+  const founderGate = classification.founderGate || founderGateLabel;
+  const highRiskLabel = parseRiskFromLabels(normalizedLabels) === "high";
+  const founderGateApproved =
+    normalizedLabels.includes(FOUNDER_GATE_APPROVED_LABEL) || signals.approvedBy.length > 0;
+  if ((founderGate || highRiskLabel) && !founderGateApproved) {
+    findings.push({
+      severity: "high",
+      rule: "founder_gate_approval_missing",
+      message: `${founderGate ? "founder-gate" : "risk:high"} PR needs an approving review from a non-author or the ${FOUNDER_GATE_APPROVED_LABEL} label.`,
+    });
+  }
+  if (reviewSignalError) {
+    findings.push({
+      severity: "high",
+      rule: "review_signal_unavailable",
+      message: `Could not read independent review state: ${reviewSignalError}`,
+    });
+  }
   const high = findings.filter((finding) => finding.severity === "high" || finding.severity === "critical");
   const ok = high.length === 0;
   const autoMergeLabel = normalizedLabels.includes("auto-merge");
-  const founderGateLabel = normalizedLabels.includes("founder-gate");
-  const autoMergeEligible = ok && scopeDeclared && !classification.founderGate && !founderGateLabel && autoMergeLabel;
+  const autoMergeEligible = ok && scopeDeclared && !founderGate && autoMergeLabel;
   return {
     ok,
     autoMergeEligible,
-    founderGate: classification.founderGate || founderGateLabel,
+    founderGate,
+    founderGateApproved,
+    changesRequestedBy: signals.changesRequestedBy,
+    approvedBy: signals.approvedBy,
     risk: classification.risk,
     scopeDeclared,
     outOfScope,
@@ -311,6 +413,8 @@ export function renderMarkdown(verdict, meta = {}) {
   lines.push(`- Changed files: ${verdict.changedPaths.length} (blast radius ${verdict.blastRadius.files} files / ${verdict.blastRadius.loc} LOC)`);
   lines.push(`- Declared scope: ${verdict.scopeDeclared ? "yes" : "no"}`);
   lines.push(`- Auto-merge eligible: ${verdict.autoMergeEligible ? "yes" : "no"}`);
+  if (verdict.changesRequestedBy?.length) lines.push(`- Changes requested by: ${verdict.changesRequestedBy.join(", ")}`);
+  if (verdict.founderGate) lines.push(`- Founder gate approved: ${verdict.founderGateApproved ? "yes" : "no"}`);
   lines.push("");
   if (verdict.findings.length === 0) {
     lines.push("No findings.");
@@ -414,7 +518,27 @@ function fetchPr(repo, pr) {
       reviewStatus.creator = null;
     }
   }
-  return { view, diff, labels, files, checks, reviewStatus, author: view.author?.login ?? null };
+  let reviewSignalError = null;
+  let reviews = [];
+  let comments = [];
+  try {
+    reviews = fetchApiList([`repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
+    comments = [
+      ...fetchApiList([`repos/${repo}/issues/${pr}/comments?per_page=100`]),
+      ...fetchApiList([`repos/${repo}/pulls/${pr}/comments?per_page=100`]),
+    ];
+  } catch (error) {
+    reviewSignalError = error instanceof Error ? error.message.slice(0, 300) : String(error);
+  }
+  return { view, diff, labels, files, checks, reviewStatus, reviews, comments, reviewSignalError, author: view.author?.login ?? null };
+}
+
+function fetchApiList(args) {
+  const out = gh(["api", "--paginate", ...args]).trim();
+  if (!out) return [];
+  const parsed = JSON.parse(out.replace(/\]\s*\[/g, ","));
+  if (!Array.isArray(parsed)) throw new Error("forge review endpoint did not return a JSON array");
+  return parsed;
 }
 
 /** The login that set the newest river-review status in a REST combined status. */
@@ -465,6 +589,9 @@ function loadInputs(args) {
     view: pr.view,
     checks: pr.checks,
     reviewStatus: pr.reviewStatus,
+    reviews: pr.reviews,
+    comments: pr.comments,
+    reviewSignalError: pr.reviewSignalError,
     author: pr.author,
   };
 }
@@ -480,9 +607,13 @@ function runReview(args) {
     process.stdout.write(markdown);
   }
   const autoMerge = input.labels.map((label) => label.toLowerCase()).includes("auto-merge");
-  if (autoMerge && !verdict.ok) process.exitCode = 1;
+  const blocking = verdict.findings.some((finding) => BLOCKING_RULES.has(finding.rule));
+  if ((autoMerge && !verdict.ok) || blocking) process.exitCode = 1;
 }
 
+// The merge-mode run from auto-merge.yml checks out the default branch, so the
+// guard code that gates a merge cannot be changed by the pull request under
+// review. The review-guard check runs the head's copy for early signal only.
 function runMerge(args) {
   const input = loadInputs(args);
   const verdict = evaluate(input);
