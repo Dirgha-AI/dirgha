@@ -149,6 +149,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   // Incremented whenever value is set externally (history recall, dequeue).
   // Passed as `key` to TextInput so it remounts and cursor resets to end.
   const [textInputKey, setTextInputKey] = React.useState(0);
+  const [chordPending, setChordPending] = React.useState(false);
 
   const focus = props.inputFocus ?? !props.busy;
   // NORMAL and VISUAL both take keys directly; only INSERT hands off to
@@ -462,9 +463,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
           : ["insert", "global"];
       const shot = engineRef.current.press({ input: inputCh, key }, modes);
       if (shot.consumed) {
+        setChordPending(shot.pending);
         if (shot.command !== null) runCommand(shot.command);
         return;
       }
+      if (chordPending) setChordPending(false);
       if (!focus) return;
 
       // Ctrl+X then E hands the draft to the external editor (parent-owned).
@@ -480,6 +483,10 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         // Ctrl+X then A opens the agent picker (T-13).
         if (inputCh.toLowerCase() === "a" && !key.ctrl) {
           props.onRequestOverlay?.("agents");
+          setTimeout(() => {
+            props.onChange(draft);
+            setTextInputKey((k) => k + 1);
+          }, 0);
           return;
         }
         if (inputCh.toLowerCase() === "e" && !key.ctrl) {
@@ -632,7 +639,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
               onSubmit={submit}
               placeholder={props.placeholder ?? "Ask dirgha anything…"}
               showCursor={!props.busy}
-              focus={focus && !vimActive}
+              focus={focus && !vimActive && !chordPending}
             />
           )}
         </Box>

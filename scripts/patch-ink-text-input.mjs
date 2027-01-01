@@ -13,6 +13,10 @@
  *    placeholder[0], which on the default dark terminal hid the first
  *    character ("Ask dirgha anything…" rendered as "sk dirgha anything…").
  *    Render the cursor block separately, before the full placeholder.
+ *
+ * 3. Ignore ctrl/meta-modified keys. ink-text-input inserted the character of
+ *    every non-arrow key it received, so app-level chords like Ctrl+B (session
+ *    sidebar) or Ctrl+X (leader) leaked their letters into the draft.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,6 +50,23 @@ const newPlaceholderCode = `        renderedPlaceholder =
                 ? chalk.inverse(' ') + chalk.grey(placeholder)
                 : chalk.inverse(' ');`;
 
+const oldCtrlCode = `        if (key.upArrow ||
+            key.downArrow ||
+            (key.ctrl && input === 'c') ||
+            key.tab ||
+            (key.shift && key.tab)) {
+            return;
+        }`;
+
+const newCtrlCode = `        if (key.upArrow ||
+            key.downArrow ||
+            key.ctrl ||
+            key.meta ||
+            key.tab ||
+            (key.shift && key.tab)) {
+            return;
+        }`;
+
 try {
   let src = readFileSync(target, "utf8");
   let changed = false;
@@ -65,6 +86,15 @@ try {
       process.exit(1);
     }
     src = src.replace(oldPlaceholderCode, newPlaceholderCode);
+    changed = true;
+  }
+
+  if (!src.includes("key.ctrl ||\n            key.meta ||")) {
+    if (!src.includes(oldCtrlCode)) {
+      console.error("[patch-ink-text-input] unexpected key-handler source — aborting");
+      process.exit(1);
+    }
+    src = src.replace(oldCtrlCode, newCtrlCode);
     changed = true;
   }
 

@@ -23,6 +23,16 @@ const CURSOR_FIXTURE = `            if (previousState.cursorOffset > newValue.le
                 };
 `;
 
+const USE_INPUT_FIXTURE = `    useInput((input, key) => {
+        if (key.upArrow ||
+            key.downArrow ||
+            (key.ctrl && input === 'c') ||
+            key.tab ||
+            (key.shift && key.tab)) {
+            return;
+        }
+`;
+
 const roots: string[] = [];
 
 afterEach(() => {
@@ -43,7 +53,7 @@ describe("patch-ink-text-input", () => {
     const dir = mkdtempSync(join(tmpdir(), "ink-text-input-patch-"));
     roots.push(dir);
     const target = join(dir, "index.js");
-    writeFileSync(target, CURSOR_FIXTURE + FIXTURE, "utf8");
+    writeFileSync(target, CURSOR_FIXTURE + FIXTURE + USE_INPUT_FIXTURE, "utf8");
 
     runPatch(target);
     const patched = readFileSync(target, "utf8");
@@ -56,6 +66,21 @@ describe("patch-ink-text-input", () => {
     );
 
     // Idempotent: a second build does not fail or double-apply.
+    runPatch(target);
+    expect(readFileSync(target, "utf8")).toBe(patched);
+  });
+
+  it("ignores ctrl/meta chords so they never type into the draft", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ink-text-input-patch-"));
+    roots.push(dir);
+    const target = join(dir, "index.js");
+    writeFileSync(target, CURSOR_FIXTURE + FIXTURE + USE_INPUT_FIXTURE, "utf8");
+
+    runPatch(target);
+    const patched = readFileSync(target, "utf8");
+    expect(patched).toContain("key.ctrl ||\n            key.meta ||");
+    expect(patched).not.toContain("(key.ctrl && input === 'c')");
+
     runPatch(target);
     expect(readFileSync(target, "utf8")).toBe(patched);
   });
