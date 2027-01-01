@@ -74,8 +74,8 @@ Commands:
         [--head=<pin.json>] [--trust-store=<store.json>] [--json]
         Verify a decision-log hash chain. --head pins a signed head (count +
         head hash, so a truncated prefix fails) and --trust-store resolves
-        its Ed25519 key. Exit 0 valid, 1 tamper/invalid, 2 missing/unreadable
-        input.
+         its Ed25519 key. Exit 0 valid and pinned, 1 tamper/invalid, 2 missing/
+         unreadable input, 3 valid but truncation_unchecked (no pin supplied).
   pin-head <log> [--out=<pin.json>] [--identity-dir=<dir>] [--json]
         Verify the chain, sign a dirgha.guard.decision-log.head.v1 pin and
         write it atomically (0600). Exit 0 written, 1 no key/signing or log
@@ -417,14 +417,14 @@ export const guardSubcommand: Subcommand = {
           stdout.write(JSON.stringify(result, null, 2) + "\n");
         } else if (result.valid) {
           stdout.write(
-            `Guard decision log: VALID (${result.count} record${result.count === 1 ? "" : "s"}, head ${result.head})\n`,
+            `Guard decision log: VALID (${result.count} record${result.count === 1 ? "" : "s"}, head ${result.head}${result.truncation_unchecked ? ", truncation_unchecked" : ""})\n`,
           );
         } else {
           stdout.write(
             `Guard decision log: INVALID (${result.reason ?? "invalid"}${result.brokenAtSeq !== undefined ? ` at seq ${result.brokenAtSeq}` : ""})\n`,
           );
         }
-        return result.valid ? 0 : 1;
+        return result.valid ? (result.truncation_unchecked ? 3 : 0) : 1;
       } catch (err) {
         stderr.write(
           `Cannot read guard decision log: ${err instanceof Error ? err.message : String(err)}\n`,

@@ -75,8 +75,9 @@ function makeScope(
 function sign(
   scope: RedTeamScope = makeScope(),
   key: CryptoKeyInput = privateKey,
+  nonce = NONCE,
 ): SignedRedTeamScope {
-  return signRedTeamScope(scope, key, { keyId: KEY_ID, nonce: NONCE, issuedAt: ISSUED_AT });
+  return signRedTeamScope(scope, key, { keyId: KEY_ID, nonce, issuedAt: ISSUED_AT });
 }
 
 describe("scope targets", () => {
@@ -296,7 +297,7 @@ describe("scope ledger", () => {
     });
     const second = await appendScopeLedgerEntry({
       ledgerPath,
-      signedScope: sign(secondScope),
+      signedScope: sign(secondScope, privateKey, "fedcba9876543210fedcba9876543210"),
       publicKey,
     });
     expect(first.seq).toBe(0);

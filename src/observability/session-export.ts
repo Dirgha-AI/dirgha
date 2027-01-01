@@ -12,6 +12,7 @@
  * lossless archive.
  */
 
+import { homedir } from 'node:os';
 import type { SessionEntry } from '../context/session.js';
 
 export interface SessionExportMeta {
@@ -56,10 +57,25 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b(Basic\s+)[A-Za-z0-9+/=]{16,}/gi,
   // key=value / key: value pairs with a secret-looking name.
   /((?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization)\s*[:=]\s*["']?)[^\s"',;]{8,}/gi,
+  /(\b(?:secret|password|passwd|token|key|credential|credentials)\b\s*(?:[:=]|->|→)?\s+(?:is\s+|was\s+)?["']?)[^\s"',;]{8,}/gi,
 ];
 
+const OPAQUE_TOKEN = /[A-Za-z0-9+/_=-]{32,}/g;
+const MIN_OPAQUE_ENTROPY = 3.5;
+
+function shannonEntropy(token: string): number {
+  const counts = new Map<string, number>();
+  for (const char of token) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const probability = count / token.length;
+    entropy -= probability * Math.log2(probability);
+  }
+  return entropy;
+}
+
 const SECRET_KEY =
-  /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization|auth|cookie|set-cookie|private[_-]?key|session[_-]?token|bearer)$/i;
+  /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization|auth|cookie|set-cookie|private[_-]?key|session[_-]?token|bearer|token|key|credential|credentials)$/i;
 
 /** Scrub secret-looking substrings from a piece of text. */
 export function redactSecrets(text: string): string {
@@ -71,7 +87,18 @@ export function redactSecrets(text: string): string {
         : REDACTED,
     );
   }
-  return out;
+  return out.replace(OPAQUE_TOKEN, (token: string, offset: number, source: string) => {
+    if (offset > 0 && source[offset - 1] === '/') return token;
+    return shannonEntropy(token) >= MIN_OPAQUE_ENTROPY ? REDACTED : token;
+  });
+}
+
+export function redactHomePath(text: string): string {
+  return text.split(homedir()).join('~');
+}
+
+export function redactExportText(text: string): string {
+  return redactSecrets(redactHomePath(text));
 }
 
 /**
@@ -80,7 +107,7 @@ export function redactSecrets(text: string): string {
  * wholesale (covers opaque credentials no pattern would recognise).
  */
 export function redactValue(value: unknown): unknown {
-  if (typeof value === 'string') return redactSecrets(value);
+  if (typeof value === 'string') return redactExportText(value);
   if (Array.isArray(value)) return value.map((item) => redactValue(item));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -183,7 +210,7 @@ export function exportSessionHtml(
 ): string {
   const exportedAt = meta.exportedAt ?? new Date().toISOString();
   const title = meta.sessionId
-    ? `Dirgha Session Export — ${escapeHtml(meta.sessionId)}`
+    ? `Dirgha Session Export — ${escapeHtml(redactExportText(meta.sessionId))}`
     : 'Dirgha Session Export';
 
   const blocks: string[] = [];
@@ -191,7 +218,7 @@ export function exportSessionHtml(
     if (entry.type === 'message') {
       const role = String(entry.message.role ?? 'unknown');
       const cls = role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'system';
-      const text = escapeHtml(redactSecrets(messageText(entry.message.content)));
+      const text = escapeHtml(redactExportText(messageText(entry.message.content)));
       blocks.push(
         `<div class="msg ${cls}"><span class="role">${escapeHtml(role)}</span><div class="body">${text.replace(/\n/g, '<br>')}</div></div>`,
       );
@@ -201,10 +228,10 @@ export function exportSessionHtml(
         `<div class="usage">usage · in=${u.inputTokens} out=${u.outputTokens} cached=${u.cachedTokens} · ${escapeHtml(entry.ts)}</div>`,
       );
     } else if (entry.type === 'title') {
-      blocks.push(`<div class="event">title · ${escapeHtml(redactSecrets(entry.title))}</div>`);
+      blocks.push(`<div class="event">title · ${escapeHtml(redactExportText(entry.title))}</div>`);
     } else if (entry.type === 'model_change') {
       blocks.push(
-        `<div class="event">model · ${escapeHtml(redactSecrets(entry.from))} → ${escapeHtml(redactSecrets(entry.to))}</div>`,
+        `<div class="event">model · ${escapeHtml(redactExportText(entry.from))} → ${escapeHtml(redactExportText(entry.to))}</div>`,
       );
     }
   }
@@ -231,7 +258,7 @@ h1{color:#58a6ff;font-size:1.3em;border-bottom:1px solid #21262d;padding-bottom:
 </head>
 <body>
 <h1>${title}</h1>
-<div class="meta">model: ${escapeHtml(meta.model ?? 'unknown')} · exported: ${escapeHtml(exportedAt)} · entries: ${entries.length}</div>
+<div class="meta">model: ${escapeHtml(redactExportText(meta.model ?? 'unknown'))} · exported: ${escapeHtml(exportedAt)} · entries: ${entries.length}</div>
 ${blocks.join('\n')}
 </body>
 </html>

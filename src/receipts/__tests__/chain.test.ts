@@ -139,9 +139,14 @@ describe("receipt hash chain and Merkle checkpoints", () => {
     expect(result.errors.join(" ")).toContain("truncated: checkpoint covers 3 entries");
   });
 
-  it("allows a crash-window tail beyond the checkpoint while binding the covered prefix", () => {
+  it("F-1: rejects entries appended past the signed checkpoint tree size", () => {
     const { entries, checkpoint } = makeLedger(3);
-    const extra = makeReceipts(1)[0]!;
+    const extra = signReceipt({ action_id: "act-extra" }, privateKey, {
+      keyId: "ledger-2026-01",
+      kind: "decision",
+      nonce: "nonce-extra-0000000001",
+      issuedAt,
+    });
     const rebuilt = createReceiptChain([
       ...entries.map((entry) => entry.receipt),
       extra,
@@ -150,9 +155,44 @@ describe("receipt hash chain and Merkle checkpoints", () => {
       keyResolver: trust().resolver(),
       checkpoint,
     });
-    expect(result.ok).toBe(true);
-    expect(result.verified).toBe(4);
+    expect(result.ok).toBe(false);
+    expect(result.state).toBe("failed");
     expect(result.truncated).toBe(false);
+    expect(result.errors.join(" ")).toContain("total_exceeds_tree_size");
+  });
+
+  it("F-1: rejects a replayed receipt nonce in a chain", () => {
+    const { receipts } = makeLedger(3);
+    const replayed = createReceiptChain([...receipts, receipts[0]!]);
+    const result = verifyChain(replayed, { keyResolver: trust().resolver() });
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(" ")).toContain("duplicate_receipt");
+    expect(result.errors.join(" ")).toContain("nonce");
+  });
+
+  it("F-1: rejects a duplicate chain sequence number as duplicate_receipt", () => {
+    const { entries } = makeLedger(2);
+    const result = verifyChain([entries[0]!, entries[0]!], {
+      keyResolver: trust().resolver(),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(" ")).toContain("duplicate_receipt");
+    expect(result.errors.join(" ")).toContain("sequence");
+  });
+
+  it("F-2: reports truncation_unchecked when no checkpoint covers the ledger", () => {
+    const { entries, checkpoint } = makeLedger(3);
+    const options = { keyResolver: trust().resolver() };
+
+    const unchecked = verifyLedger(entries.slice(0, 2), options);
+    expect(unchecked).toMatchObject({
+      ok: true,
+      state: "verified",
+      truncation_unchecked: true,
+    });
+
+    const checked = verifyLedger(entries, { ...options, checkpoint });
+    expect(checked).toMatchObject({ ok: true, truncation_unchecked: false });
   });
 
   it("rejects checkpoint tampering, revocation, bad roots and broken checkpoint chains", () => {

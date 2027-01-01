@@ -141,6 +141,8 @@ describe("dirgha receipts CLI", () => {
       receiptPath,
       "--trust-store",
       trustPath,
+      "--now",
+      "2026-12-27T10:06:00Z",
       "--json",
     ]);
     expect(alias.code, JSON.stringify(alias.env)).toBe(0);
@@ -163,6 +165,8 @@ describe("dirgha receipts CLI", () => {
       receiptPath,
       "--trust-store",
       trustPath,
+      "--now",
+      "2026-12-27T10:06:00Z",
       "--json",
     ]);
     expect(singular.code).toBe(0);

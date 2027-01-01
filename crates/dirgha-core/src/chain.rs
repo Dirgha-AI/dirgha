@@ -24,10 +24,11 @@
 //!
 //! # Scope
 //!
-//! This slice covers the canonical chain, Merkle roots/checkpoints and
-//! inclusion/consistency proofs. The opt-in `expected` payload binding and the
-//! in-memory replay guard remain TS-only; they are receipt-verification
-//! options, not ledger semantics.
+//! This slice covers the canonical chain, Merkle roots/checkpoints,
+//! inclusion/consistency proofs, duplicate-receipt rejection and the
+//! fail-closed tail check against a smaller signed checkpoint. The opt-in
+//! `expected` payload binding remains TS-only; it is a receipt-verification
+//! option, not ledger semantics.
 
 use crate::jcs::{canonicalize, canonical_sha256_hex, JcsError};
 use crate::merkle::{
@@ -197,6 +198,7 @@ pub struct LedgerVerificationResult {
     pub verified: usize,
     pub total: usize,
     pub truncated: bool,
+    pub truncation_unchecked: bool,
     pub state: &'static str,
     pub chain: ChainVerificationResult,
     pub checkpoint: Option<CheckpointVerification>,
@@ -338,6 +340,8 @@ pub fn verify_chain_at(
     let mut errors = Vec::new();
     let mut verified = 0usize;
     let mut prev_hash: Option<String> = None;
+    let mut sequences: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let mut nonces: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
 
     for (index, raw) in entries.iter().enumerate() {
         let Some(object) = raw.as_object() else {
@@ -356,6 +360,16 @@ pub fn verify_chain_at(
             .unwrap_or(false);
         if !seq_is_index {
             errors.push(format!("entry[{index}]: sequence mismatch (expected {index})"));
+        }
+        if let Some(sequence) = seq.and_then(js_safe_u64) {
+            match sequences.get(&sequence) {
+                Some(first) => errors.push(format!(
+                    "entry[{index}]: duplicate_receipt (sequence {sequence} already used at entry[{first}])"
+                )),
+                None => {
+                    sequences.insert(sequence, index);
+                }
+            }
         }
         let expected_prev = if index == 0 { None } else { prev_hash.clone() };
         let raw_prev = match object.get("prev_hash") {
@@ -398,6 +412,20 @@ pub fn verify_chain_at(
             match verify_canonical_receipt_at(&receipt, keys, clock_micros, None) {
                 Ok(_) => verified += 1,
                 Err(error) => errors.push(format!("entry[{index}]: receipt {}", error.reason())),
+            }
+            if let Some(nonce) = receipt
+                .get("nonce")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                match nonces.get(nonce) {
+                    Some(first) => errors.push(format!(
+                        "entry[{index}]: duplicate_receipt (receipt nonce already used at entry[{first}])"
+                    )),
+                    None => {
+                        nonces.insert(nonce.to_owned(), index);
+                    }
+                }
             }
         }
         prev_hash = entry_hash
@@ -814,6 +842,11 @@ pub fn verify_ledger_with_anchor(
                     "truncated: checkpoint covers {tree_size} entries but only {total} are present"
                 ));
             } else {
+                if total > tree_size {
+                    errors.push(format!(
+                        "total_exceeds_tree_size: checkpoint covers {tree_size} entries but {total} are present"
+                    ));
+                }
                 let leaves = entries[..tree_size]
                     .iter()
                     .map(entry_leaf_bytes)
@@ -861,6 +894,7 @@ pub fn verify_ledger_with_anchor(
         verified: chain.verified,
         total,
         truncated,
+        truncation_unchecked: checkpoint.is_none(),
         state: if ok { "verified" } else { "failed" },
         chain,
         checkpoint: checkpoint_result,

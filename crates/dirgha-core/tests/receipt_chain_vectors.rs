@@ -130,7 +130,7 @@ fn checkpoint_chain_links_match() {
 }
 
 #[test]
-fn ledger_truncation_and_crash_window_match() {
+fn ledger_truncation_and_tail_beyond_checkpoint_match() {
     let fixture = fixture();
     let keys = trusted_keys(&fixture);
     let clock = parse_timestamp_micros(fixture["clock"].as_str().unwrap()).unwrap();
@@ -156,6 +156,11 @@ fn ledger_truncation_and_crash_window_match() {
             result.truncated,
             expected["truncated"].as_bool().unwrap(),
             "{name}: truncated"
+        );
+        assert_eq!(
+            result.truncation_unchecked,
+            expected["truncation_unchecked"].as_bool().unwrap(),
+            "{name}: truncation_unchecked"
         );
         assert_eq!(result.state, expected["state"].as_str().unwrap(), "{name}: state");
         let expected_errors: Vec<String> = expected["errors"]

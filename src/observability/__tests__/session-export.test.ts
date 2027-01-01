@@ -111,6 +111,31 @@ describe('redaction', () => {
     expect(out.list[0]).toBe('[REDACTED]');
   });
 
+  it('redacts labelled and high-entropy secrets without a provider prefix', () => {
+    const labelledSecret = 'dummy-secret-value';
+    const opaqueSecret = 'DUMMYawssecretkey1234567890abcdefXXXX';
+    const entries: SessionEntry[] = [
+      {
+        type: 'message',
+        ts: '2026-12-19T10:00:00.000Z',
+        message: {
+          role: 'user',
+          content: `AWS secret ${labelledSecret}\nopaque ${opaqueSecret}`,
+        },
+      },
+    ];
+    for (const output of [
+      redactSecrets(`AWS secret ${labelledSecret}`),
+      redactSecrets(`opaque ${opaqueSecret}`),
+      exportSessionJsonl(entries),
+      exportSessionHtml(entries, { sessionId: 's-1' }),
+    ]) {
+      expect(output).not.toContain(labelledSecret);
+      expect(output).not.toContain(opaqueSecret);
+      expect(output).toContain('[REDACTED]');
+    }
+  });
+
   it('leaves ordinary text alone', () => {
     expect(redactSecrets('the token budget is 4000')).toBe('the token budget is 4000');
   });

@@ -71,6 +71,56 @@ describe("dirgha export-session", () => {
     expect(content.trim().split("\n")).toHaveLength(2);
   });
 
+  it("redacts a non-pattern dummy secret in json, jsonl and html exports", async () => {
+    const secret = "dummy-secret-value";
+    await mkdir(sessionsDir(), { recursive: true });
+    await writeFile(
+      join(sessionsDir(), "exp-secret.jsonl"),
+      JSON.stringify({
+        type: "message",
+        ts: "2026-12-27T10:00:00Z",
+        message: { role: "user", content: `AWS secret ${secret}` },
+      }) + "\n",
+      "utf8",
+    );
+
+    for (const format of ["json", "jsonl", "html"]) {
+      const { code, out } = await capture(() =>
+        exportSessionSubcommand.run(["exp-secret", "-", `--format=${format}`], {
+          cwd: process.cwd(),
+        }),
+      );
+      expect(code, format).toBe(0);
+      expect(out, format).not.toContain(secret);
+      expect(out, format).toContain("[REDACTED]");
+    }
+  });
+
+  it("redacts the home path in json, jsonl and html exports", async () => {
+    const homeFile = join(homedir(), "notes", "todo.txt");
+    await mkdir(sessionsDir(), { recursive: true });
+    await writeFile(
+      join(sessionsDir(), "exp-home.jsonl"),
+      JSON.stringify({
+        type: "message",
+        ts: "2026-12-27T10:00:00Z",
+        message: { role: "user", content: `read ${homeFile}` },
+      }) + "\n",
+      "utf8",
+    );
+
+    for (const format of ["json", "jsonl", "html"]) {
+      const { code, out } = await capture(() =>
+        exportSessionSubcommand.run(["exp-home", "-", `--format=${format}`], {
+          cwd: process.cwd(),
+        }),
+      );
+      expect(code, format).toBe(0);
+      expect(out, format).not.toContain(homedir());
+      expect(out, format).toContain("~/notes/todo.txt");
+    }
+  });
+
   it("rejects an unknown format, a missing id and an unknown session", async () => {
     const badFormat = await capture(() =>
       exportSessionSubcommand.run(["exp-1", "--format=xml"], { cwd: process.cwd() }),

@@ -74,6 +74,10 @@ export interface ReceiptVerification {
   };
   state: VerificationState;
   legacy_unchecked?: boolean;
+  receipt_age_seconds?: number | null;
+  replay_window_applied?: boolean;
+  max_age_seconds?: number;
+  freshness_unchecked?: boolean;
   errors?: string[];
 }
 

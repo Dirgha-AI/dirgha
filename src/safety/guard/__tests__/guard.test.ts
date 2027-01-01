@@ -579,6 +579,7 @@ describe("Guard decision log", () => {
     expect(verifyDecisionLogText(lines.slice(0, 2).join("\n"))).toMatchObject({
       valid: true,
       count: 2,
+      truncation_unchecked: true,
     });
     expect(
       verifyDecisionLogText(lines.slice(0, 2).join("\n"), {

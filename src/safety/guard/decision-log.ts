@@ -193,6 +193,7 @@ export interface GuardLogVerifyResult {
   head: string;
   brokenAtSeq?: number;
   reason?: string;
+  truncation_unchecked?: boolean;
 }
 
 export interface GuardDecisionLog {
@@ -515,7 +516,13 @@ export function verifyDecisionLogRecords(
   if (expectedCount !== undefined && expectedCount !== records.length) {
     return pinMismatch("count_mismatch");
   }
-  return { valid: true, schema, count: records.length, head };
+  return {
+    valid: true,
+    schema,
+    count: records.length,
+    head,
+    truncation_unchecked: expectedHead === undefined && expectedCount === undefined,
+  };
 }
 
 export function verifyDecisionLogText(

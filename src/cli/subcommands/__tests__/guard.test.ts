@@ -371,14 +371,23 @@ describe("dirgha guard CLI", () => {
       "--log=log.jsonl",
     ]);
     const valid = await run(["verify-log", "log.jsonl", "--json"]);
-    expect(valid.code).toBe(0);
+    expect(valid.code).toBe(3);
     const validJson = JSON.parse(valid.out);
-    expect(validJson).toMatchObject({ valid: true, count: 1 });
+    expect(validJson).toMatchObject({ valid: true, count: 1, truncation_unchecked: true });
     const head = validJson.head;
 
+    const pinned = await run(["verify-log", "log.jsonl", `--expected-head=${head}`, "--json"]);
+    expect(pinned.code).toBe(0);
+    expect(JSON.parse(pinned.out)).toMatchObject({
+      valid: true,
+      count: 1,
+      truncation_unchecked: false,
+    });
+
     const human = await run(["verify-log", "log.jsonl"]);
-    expect(human.code).toBe(0);
+    expect(human.code).toBe(3);
     expect(human.out).toContain("Guard decision log: VALID");
+    expect(human.out).toContain("truncation_unchecked");
 
     const headMismatch = await run([
       "verify-log",

@@ -713,7 +713,9 @@
           "state": "failed",
           "errors": [
             "entry[1]: sequence mismatch (expected 1)",
-            "entry[1]: prev_hash mismatch"
+            "entry[1]: duplicate_receipt (sequence 0 already used at entry[0])",
+            "entry[1]: prev_hash mismatch",
+            "entry[1]: duplicate_receipt (receipt nonce already used at entry[0])"
           ]
         }
       },
@@ -1441,6 +1443,7 @@
           "verified": 3,
           "total": 3,
           "truncated": false,
+          "truncation_unchecked": false,
           "state": "verified",
           "errors": [],
           "anchor": {
@@ -1510,6 +1513,7 @@
           "verified": 2,
           "total": 2,
           "truncated": true,
+          "truncation_unchecked": false,
           "state": "failed",
           "errors": [
             "truncated: checkpoint covers 3 entries but only 2 are present"
@@ -1520,7 +1524,7 @@
         }
       },
       {
-        "name": "crash_window_tail",
+        "name": "tail_beyond_checkpoint",
         "entries": [
           {
             "schema": "dirgha.receipt-chain-entry/v1",
@@ -1619,12 +1623,16 @@
           "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
         },
         "expected": {
-          "ok": true,
+          "ok": false,
           "verified": 4,
           "total": 4,
           "truncated": false,
-          "state": "verified",
-          "errors": [],
+          "truncation_unchecked": false,
+          "state": "failed",
+          "errors": [
+            "entry[3]: duplicate_receipt (receipt nonce already used at entry[0])",
+            "total_exceeds_tree_size: checkpoint covers 3 entries but 4 are present"
+          ],
           "anchor": {
             "present": false
           }
@@ -1713,6 +1721,7 @@
           "verified": 3,
           "total": 3,
           "truncated": false,
+          "truncation_unchecked": false,
           "state": "failed",
           "errors": [
             "checkpoint merkle_root mismatch"
@@ -1809,6 +1818,7 @@
           "verified": 3,
           "total": 3,
           "truncated": false,
+          "truncation_unchecked": false,
           "state": "verified",
           "errors": [],
           "anchor": {
@@ -1888,6 +1898,7 @@
           "verified": 3,
           "total": 3,
           "truncated": false,
+          "truncation_unchecked": true,
           "state": "verified",
           "errors": []
         }
