@@ -191,6 +191,29 @@ export function sessionTitleInstruction(): string {
  *
  * Empty sections drop out — no leading/trailing blank lines.
  */
+/**
+ * Render MCP server instructions (the `instructions` string from each server's
+ * initialize reply) as one system-prompt section. Empty when no server sent any.
+ */
+export function formatMcpInstructionsSection(
+  instructions: Record<string, string>,
+): string {
+  const entries = Object.entries(instructions)
+    .filter(([, text]) => typeof text === "string" && text.trim().length > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return "";
+  const lines: string[] = [
+    "<mcp_server_instructions>",
+    "Instructions from connected MCP servers. Follow them when using those servers' tools.",
+    "",
+  ];
+  for (const [name, text] of entries) {
+    lines.push(`## ${name}`, text.trim(), "");
+  }
+  lines.push("</mcp_server_instructions>");
+  return lines.join("\n");
+}
+
 export function composeSystemPrompt(parts: {
   soul?: string;
   modePreamble: string;
@@ -199,6 +222,7 @@ export function composeSystemPrompt(parts: {
   ledgerContext?: string;
   kbContext?: string;
   lspContext?: string;
+  mcpInstructions?: Record<string, string>;
   gitState?: string;
   /** Workflow guidance; defaults to the built-in prompt (env can disable). */
   workflowPrompt?: string | false;
@@ -229,6 +253,10 @@ export function composeSystemPrompt(parts: {
   }
   if (parts.lspContext && parts.lspContext.trim()) {
     sections.push(parts.lspContext.trim());
+  }
+  if (parts.mcpInstructions) {
+    const mcpSection = formatMcpInstructionsSection(parts.mcpInstructions);
+    if (mcpSection) sections.push(mcpSection);
   }
   if (parts.gitState && parts.gitState.trim()) {
     sections.push(parts.gitState.trim());

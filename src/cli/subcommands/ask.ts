@@ -43,7 +43,7 @@ import type { AgentResult, Message } from "../../kernel/types.js";
 import { MODES, modePreamble, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import { loadSoul } from "../../context/soul.js";
-import { loadProjectPrimer, composeSystemPrompt } from "../../context/primer.js";
+import { loadProjectPrimer, composeSystemPrompt, formatMcpInstructionsSection } from "../../context/primer.js";
 import {
   loadAutoMemoryContext,
   makeTurnMemoryNote,
@@ -360,6 +360,7 @@ export const askSubcommand: Subcommand = {
     // the headless permission engine and the Guard decision log.
     let mcpShutdown: () => Promise<void> = async () => {};
     const mcpToolNames: string[] = [];
+    let mcpInstructions: Record<string, string> = {};
     if (mcpEnabled) {
       try {
         const mcp = await loadHeadlessMcpTools({
@@ -368,6 +369,7 @@ export const askSubcommand: Subcommand = {
           onWarn: (msg) => stderr.write(`warning: ${msg}\n`),
         });
         mcpShutdown = mcp.shutdown;
+        mcpInstructions = mcp.instructions;
         for (const tool of mcp.tools) {
           try {
             registry.register(tool);
@@ -403,7 +405,10 @@ export const askSubcommand: Subcommand = {
       allowlist: headlessAllowedTools(mcpToolNames),
     });
     const messages: Message[] = [];
-    if (system) messages.push({ role: "system", content: system });
+    const systemParts = [system, formatMcpInstructionsSection(mcpInstructions)].filter(
+      (part): part is string => typeof part === "string" && part.trim().length > 0,
+    );
+    if (systemParts.length > 0) messages.push({ role: "system", content: systemParts.join("\n\n") });
     messages.push({ role: "user", content: prompt });
 
     let resolvedProvider: ReturnType<typeof providers.forModel>;
