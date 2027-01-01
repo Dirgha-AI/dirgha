@@ -551,6 +551,11 @@
   touched. Test: `src/cli/__tests__/global-help-before-verb.test.ts` (through
   the real launcher).
 
+- **Desktop: the first window clamps to the monitor work area (audit row 118, S2).**
+  On setup the main window shrinks to the current monitor's work area minus a
+  small edge margin and taskbar allowance, then centres, so a 1440x900 default
+  no longer opens clipped on a 1366x768 screen. Rust test
+  `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
