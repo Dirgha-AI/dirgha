@@ -28,6 +28,23 @@ describe("shell environment allowlist", () => {
     expect(resolved).toEqual({ env: { PATH: "/base", HOME: "/home/tester" } });
   });
 
+  it("forwards host API_KEY variables by default and keeps other credentials scrubbed", () => {
+    const resolved = resolveShellEnv({ PATH: "/base" }, undefined, {
+      PATH: "/host",
+      API_KEY: "key-value",
+      FIRECRAWL_API_KEY: "fc-value",
+      API_TOKEN: "token-value",
+      SECRET_THING: "secret-value",
+    });
+    expect(resolved).toEqual({
+      env: {
+        PATH: "/base",
+        API_KEY: "key-value",
+        FIRECRAWL_API_KEY: "fc-value",
+      },
+    });
+  });
+
   it("merges per-call variables, overriding the base env", () => {
     const resolved = resolveShellEnv(
       { PATH: "/base", KEEP: "yes" },
@@ -89,6 +106,25 @@ describe("shell environment allowlist", () => {
         delete process.env.DIRGHA_SHELL_ENV_ALLOW_TEST;
         if (previousAllow === undefined) delete process.env[SHELL_ENV_ALLOWLIST_ENV];
         else process.env[SHELL_ENV_ALLOWLIST_ENV] = previousAllow;
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "leaves a host *_API_KEY variable readable inside the command",
+    async () => {
+      const previous = process.env.FIRECRAWL_API_KEY;
+      process.env.FIRECRAWL_API_KEY = "fc-bench-key";
+      try {
+        const result = await shellTool.execute(
+          { command: "printf '%s' \"${FIRECRAWL_API_KEY-unset}\"" },
+          ctx(process.cwd(), { PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+        );
+        expect(result.isError).toBe(false);
+        expect(result.content).toContain("fc-bench-key");
+      } finally {
+        if (previous === undefined) delete process.env.FIRECRAWL_API_KEY;
+        else process.env.FIRECRAWL_API_KEY = previous;
       }
     },
   );
