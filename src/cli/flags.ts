@@ -342,6 +342,7 @@ const VALUE_FLAGS = new Set<string>([
   "token",
   "username",
   "password",
+  "attach",
   "tool",
   "avatar",
   "role",
