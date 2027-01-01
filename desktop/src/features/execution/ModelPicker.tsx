@@ -169,6 +169,13 @@ export function ModelPicker({
       )
       .slice(0, 120);
   }, [catalog, query, selectedConnectionId]);
+  const typedModel = manualModel.trim();
+  const typedNotInCatalog =
+    typedModel !== "" &&
+    !(
+      catalog?.connectionId === selectedConnectionId &&
+      catalog.models.some((model) => model.id === typedModel)
+    );
   const errorContext = {
     label: selectedConnection?.label ?? null,
     apiBase: selectedConnection?.apiBase ?? null,
@@ -390,6 +397,7 @@ export function ModelPicker({
                   onClick={() => {
                     if (selectedConnectionBlocked) return;
                     setModelId(model.id);
+                    setManualModel("");
                     setReasoningEffort("auto");
                     setContextWindow(null);
                   }}
@@ -503,26 +511,16 @@ export function ModelPicker({
           <footer>
             <input
               value={manualModel}
-              onChange={(event) => setManualModel(event.target.value)}
+              onChange={(event) => {
+                setManualModel(event.target.value);
+                setModelId(event.target.value.trim());
+                setReasoningEffort("auto");
+                setContextWindow(null);
+              }}
               placeholder={t("composer.model.exactId", "Model ID")}
               aria-label={t("composer.model.exactId", "Model ID")}
               disabled={selectedConnectionBlocked}
             />
-            <button
-              type="button"
-              onClick={() => {
-                setModelId(manualModel.trim());
-                setReasoningEffort("auto");
-                setContextWindow(null);
-              }}
-              disabled={
-                !selectedConnectionId ||
-                selectedConnectionBlocked ||
-                !manualModel.trim()
-              }
-            >
-              {t("composer.model.select", "Select")}
-            </button>
             <button
               type="button"
               className={styles.apply}
@@ -543,6 +541,14 @@ export function ModelPicker({
             >
               {t("composer.model.useDefaults", "Use defaults")}
             </button>
+            {typedNotInCatalog ? (
+              <p className={styles.exactNote} role="note">
+                {t(
+                  "composer.model.notInCatalog",
+                  "Not in catalog — use anyway",
+                )}
+              </p>
+            ) : null}
           </footer>
         </Dialog>
       ) : null}
