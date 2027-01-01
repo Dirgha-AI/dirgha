@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTuiApprovalBus } from "../approval.js";
@@ -84,6 +87,44 @@ describe("TUI approval input", () => {
 
     input.emit("close");
 
+    await expect(pending).resolves.toBe("deny");
+  });
+
+  it("'A' saves a durable allow-always rule and a new session auto-approves it", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "dirgha-tui-approval-")), "approval-rules.json");
+    const durableApprovals = { file, scope: "project" as const };
+    const first = createTuiApprovalBus(new Set(), { durableApprovals });
+    const pending = first.request({ id: "a1", tool: "fs_write", summary: "write a file" });
+    input.end("A\n");
+    await expect(pending).resolves.toBe("approve_session");
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, "utf8")).toContain('"source": "project"');
+
+    const second = createTuiApprovalBus(new Set(), { durableApprovals });
+    expect(second.requiresApproval("fs_write")).toBe(false);
+    await expect(second.request({ id: "a2", tool: "fs_write", summary: "write a file" })).resolves.toBe(
+      "approve",
+    );
+  });
+
+  it("lower-case 'a' stays session-only and never writes the durable store", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "dirgha-tui-approval-")), "approval-rules.json");
+    const first = createTuiApprovalBus(new Set(), { durableApprovals: { file, scope: "project" } });
+    const pending = first.request({ id: "a1", tool: "fs_write", summary: "write a file" });
+    input.end("a\n");
+    await expect(pending).resolves.toBe("approve_session");
+    expect(() => statSync(file)).toThrow();
+
+    const second = createTuiApprovalBus(new Set(), { durableApprovals: { file, scope: "project" } });
+    expect(second.requiresApproval("fs_write")).toBe(true);
+  });
+
+  it("fails closed when the durable store is malformed", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "dirgha-tui-approval-")), "approval-rules.json");
+    writeFileSync(file, "{broken");
+    const bus = createTuiApprovalBus(new Set(), { durableApprovals: { file, scope: "project" } });
+    const pending = bus.request({ id: "a1", tool: "fs_write", summary: "write a file" });
+    input.end("A\n");
     await expect(pending).resolves.toBe("deny");
   });
 });

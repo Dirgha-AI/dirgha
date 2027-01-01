@@ -10,10 +10,34 @@
  *   - `deny_always` adds the tool to the session deny set; deny wins over
  *     any later session allow.
  *   - timeout / thrown subscriber / unrecognised response resolves deny.
- * Nothing is persisted to disk.
+ *
+ * Durable allow-always rules live in a private JSON file (mode 0600):
+ * project scope by default at `<cwd>/.dirgha/approval-rules.json`, or user
+ * scope at `~/.dirgha/approval-rules.json`. Every grant records its scope
+ * and expiry and appends one audit line to the matching `.audit.jsonl`
+ * file. Unreadable, malformed or invalid rule files fail closed: no rule
+ * in them is ever treated as an allow.
  */
 
-import type { ApprovalBus, ApprovalDecision } from '../kernel/types.js';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import type { ApprovalBus, ApprovalDecision } from "../kernel/types.js";
+import {
+  evaluatePermissionRules,
+  isPermissionRuleExpired,
+  validatePermissionRule,
+  type PermissionRule,
+} from "./permission-rules.js";
 
 export interface ApprovalRequest {
   id: string;
@@ -34,6 +58,32 @@ export interface ConfigurableApprovalBus extends ApprovalBus {
   denyToolAlways(toolName: string): void;
 }
 
+export type ApprovalRuleScope = "project" | "user";
+
+export const DEFAULT_APPROVAL_RULE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface DurableApprovalStoreOptions {
+  /** Project cwd for the default project-scoped store. */
+  cwd?: string;
+  homeDir?: string;
+  scope?: ApprovalRuleScope;
+  /** Override the rule file path. */
+  file?: string;
+  /** Lifetime of a saved allow-always rule (default 24 h). */
+  ttlMs?: number;
+  now?: () => number;
+}
+
+export interface DurableApprovalStore {
+  readonly file: string;
+  readonly auditFile: string;
+  readonly scope: ApprovalRuleScope;
+  readonly loadError?: string;
+  rules(): PermissionRule[];
+  allows(tool: string): boolean;
+  saveAllow(tool: string, reason?: string): PermissionRule | undefined;
+}
+
 const VALID_RESPONSES = new Set<string>([
   'approve',
   'deny',
@@ -43,8 +93,159 @@ const VALID_RESPONSES = new Set<string>([
   'deny_always',
 ]);
 
-export function createApprovalBus(options: { alwaysApprove?: string[]; requestTimeoutMs?: number } = {}): ConfigurableApprovalBus {
-  const { alwaysApprove = [], requestTimeoutMs = 60000 } = options;
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+export function durableApprovalRulesFile(options: DurableApprovalStoreOptions = {}): string {
+  if (options.file) return options.file;
+  const scope = options.scope ?? "project";
+  const base = scope === "user" ? (options.homeDir ?? homedir()) : (options.cwd ?? process.cwd());
+  return join(base, ".dirgha", "approval-rules.json");
+}
+
+function auditFileFor(file: string): string {
+  return file.endsWith(".json") ? `${file.slice(0, -5)}.audit.jsonl` : `${file}.audit.jsonl`;
+}
+
+function parseApprovalRulesFile(
+  file: string,
+  scope: ApprovalRuleScope,
+): { rules: PermissionRule[]; error?: string } {
+  if (!existsSync(file)) return { rules: [] };
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    return { rules: [], error: `unreadable approval rules file: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return { rules: [], error: `malformed approval rules JSON: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  let rawRules: unknown[];
+  if (Array.isArray(parsed)) rawRules = parsed;
+  else if (isRecord(parsed) && Array.isArray(parsed.rules)) rawRules = parsed.rules;
+  else return { rules: [], error: "approval rules file must be an array or an object with a rules array" };
+
+  const rules: PermissionRule[] = [];
+  for (let i = 0; i < rawRules.length; i++) {
+    const raw = rawRules[i];
+    if (isRecord(raw) && raw.effect !== "allow") {
+      return { rules: [], error: `rule[${i}]: approval rules must have effect allow` };
+    }
+    const validated = validatePermissionRule(raw, scope, file);
+    if (!validated.ok) return { rules: [], error: `rule[${i}]: ${validated.error}` };
+    if (!validated.rule.expiresAt) {
+      return { rules: [], error: `rule[${i}]: approval rule needs expiresAt` };
+    }
+    rules.push(validated.rule);
+  }
+  return { rules };
+}
+
+export function createDurableApprovalStore(
+  options: DurableApprovalStoreOptions = {},
+): DurableApprovalStore {
+  const scope = options.scope ?? "project";
+  const cwd = options.cwd ?? process.cwd();
+  const file = durableApprovalRulesFile({
+    ...options,
+    scope,
+    cwd,
+    homeDir: options.homeDir ?? homedir(),
+  });
+  const auditFile = auditFileFor(file);
+  const now = options.now ?? (() => Date.now());
+  const ttlMs = options.ttlMs ?? DEFAULT_APPROVAL_RULE_TTL_MS;
+  let state = parseApprovalRulesFile(file, scope);
+
+  const activeRules = (): PermissionRule[] =>
+    state.rules.filter((rule) => !isPermissionRuleExpired(rule, now()));
+
+  return {
+    file,
+    auditFile,
+    scope,
+    get loadError() {
+      return state.error;
+    },
+    rules: activeRules,
+    allows(tool: string): boolean {
+      if (state.error) return false;
+      const rules = activeRules();
+      if (rules.length === 0) return false;
+      return evaluatePermissionRules(rules, { tool, action: "read", target: "" }, { cwd, nowMs: now() }).allowed;
+    },
+    saveAllow(tool: string, reason?: string): PermissionRule | undefined {
+      if (state.error) return undefined;
+      const current = parseApprovalRulesFile(file, scope);
+      if (current.error) {
+        state = current;
+        return undefined;
+      }
+      const nowMs = now();
+      const validated = validatePermissionRule(
+        {
+          id: `approval-${randomUUID()}`,
+          action: "*",
+          resource: tool,
+          effect: "allow",
+          reason: reason ?? `allow ${tool} always from the TUI approval prompt`,
+          source: scope,
+          expiresAt: new Date(nowMs + ttlMs).toISOString(),
+        },
+        scope,
+        file,
+      );
+      if (!validated.ok) return undefined;
+      const rule = validated.rule;
+      const nextRules = [...current.rules, rule];
+      let tmp: string | undefined;
+      try {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+        writeFileSync(
+          tmp,
+          `${JSON.stringify({ version: 1, rules: nextRules }, null, 2)}\n`,
+          { encoding: "utf8", mode: 0o600 },
+        );
+        chmodSync(tmp, 0o600);
+        renameSync(tmp, file);
+        chmodSync(file, 0o600);
+        appendFileSync(
+          auditFile,
+          `${JSON.stringify({
+            at: new Date(nowMs).toISOString(),
+            event: "grant",
+            id: rule.id,
+            tool,
+            scope,
+            expiresAt: rule.expiresAt,
+            reason: rule.reason,
+          })}\n`,
+          { encoding: "utf8", mode: 0o600 },
+        );
+        chmodSync(auditFile, 0o600);
+      } catch {
+        return undefined;
+      }
+      state = { rules: nextRules };
+      return rule;
+    },
+  };
+}
+
+export interface CreateApprovalBusOptions {
+  alwaysApprove?: string[];
+  requestTimeoutMs?: number;
+  durableApprovals?: DurableApprovalStore;
+}
+
+export function createApprovalBus(options: CreateApprovalBusOptions = {}): ConfigurableApprovalBus {
+  const { alwaysApprove = [], requestTimeoutMs = 60000, durableApprovals } = options;
   const subscribers = new Set<ApprovalSubscriber>();
   const approve = new Set(alwaysApprove);
   const deny = new Set<string>();
@@ -55,6 +256,7 @@ export function createApprovalBus(options: { alwaysApprove?: string[]; requestTi
       // Deny always wins over any session allow or predicate.
       if (deny.has(toolName)) return true;
       if (approve.has(toolName)) return false;
+      if (durableApprovals?.allows(toolName)) return false;
       return requiresApproval(toolName, _input);
     },
     canPrompt() {
@@ -62,7 +264,7 @@ export function createApprovalBus(options: { alwaysApprove?: string[]; requestTi
     },
     async request(req) {
       if (deny.has(req.tool)) return 'deny_always';
-      if (approve.has(req.tool)) return 'approve';
+      if (approve.has(req.tool) || durableApprovals?.allows(req.tool)) return 'approve';
 
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<ApprovalResponse>((resolve) => {

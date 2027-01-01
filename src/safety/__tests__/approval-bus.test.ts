@@ -1,5 +1,12 @@
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
-import { createApprovalBus, type ApprovalRequest } from "../approval-bus.js";
+import {
+  createApprovalBus,
+  createDurableApprovalStore,
+  type ApprovalRequest,
+} from "../approval-bus.js";
 
 const req = (tool: string): ApprovalRequest => ({
   id: `id-${tool}`,
@@ -134,5 +141,90 @@ describe("createApprovalBus stickiness", () => {
     expect(bus.requiresApproval("gpu", {})).toBe(true);
     expect(bus.requiresApproval("fs_read", {})).toBe(false);
     expect(predicate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("durable allow-always approval rules", () => {
+  const tempFile = () =>
+    join(mkdtempSync(join(tmpdir(), "dirgha-approval-")), "approval-rules.json");
+
+  it("persists scope, expiry and an audit line, then reloads the allow", () => {
+    const file = tempFile();
+    const now = Date.parse("2027-01-01T00:00:00.000Z");
+    const store = createDurableApprovalStore({
+      file,
+      scope: "project",
+      ttlMs: 60 * 60 * 1000,
+      now: () => now,
+    });
+
+    const saved = store.saveAllow("exec");
+    expect(saved).toBeDefined();
+    expect(store.allows("exec")).toBe(true);
+    expect(store.allows("fs_write")).toBe(false);
+
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    expect(raw.rules[0]).toMatchObject({
+      resource: "exec",
+      effect: "allow",
+      source: "project",
+      expiresAt: "2027-01-01T01:00:00.000Z",
+    });
+    if (process.platform !== "win32") {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
+    const auditPath = file.replace(/\.json$/, ".audit.jsonl");
+    const audit = readFileSync(auditPath, "utf8").trim().split("\n");
+    expect(audit).toHaveLength(1);
+    expect(JSON.parse(audit[0]!)).toMatchObject({
+      event: "grant",
+      tool: "exec",
+      scope: "project",
+      expiresAt: "2027-01-01T01:00:00.000Z",
+    });
+
+    const reloaded = createDurableApprovalStore({ file, scope: "project", now: () => now });
+    expect(reloaded.loadError).toBeUndefined();
+    expect(reloaded.allows("exec")).toBe(true);
+  });
+
+  it("expires a saved rule and does not auto-approve after expiry", async () => {
+    const file = tempFile();
+    const now = Date.parse("2027-01-01T00:00:00.000Z");
+    createDurableApprovalStore({ file, ttlMs: 1_000, now: () => now }).saveAllow("exec");
+
+    const expired = createDurableApprovalStore({ file, now: () => now + 2_000 });
+    expect(expired.allows("exec")).toBe(false);
+    const bus = createApprovalBus({ durableApprovals: expired });
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("deny");
+  });
+
+  it("uses a durable allow unless a session deny wins", async () => {
+    const file = tempFile();
+    const store = createDurableApprovalStore({ file });
+    store.saveAllow("exec");
+
+    const bus = createApprovalBus({ durableApprovals: store });
+    expect(bus.requiresApproval("exec", {})).toBe(false);
+    expect(bus.requiresApproval("fs_write", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("approve");
+
+    bus.denyToolAlways("exec");
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("deny_always");
+  });
+
+  it("fails closed on a malformed or invalid store and never overwrites it", async () => {
+    const file = tempFile();
+    writeFileSync(file, "{not-json");
+    const store = createDurableApprovalStore({ file });
+    expect(store.loadError).toMatch(/malformed/);
+    expect(store.allows("exec")).toBe(false);
+    expect(store.saveAllow("exec")).toBeUndefined();
+
+    const bus = createApprovalBus({ durableApprovals: store });
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("deny");
   });
 });

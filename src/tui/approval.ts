@@ -3,8 +3,9 @@
  * stdin; falls back to a line-based prompt when stdin is not a TTY
  * (e.g., piped invocations).
  *
- * Keys: y approve once · a approve for this session · n deny once ·
- * d deny all. Default (empty, EOF, unrecognised, timeout, abort) is deny.
+ * Keys: y approve once · a approve for this session · A approve always
+ * (saves a durable rule for the project) · n deny once · d deny all.
+ * Default (empty, EOF, unrecognised, timeout, abort) is deny.
  *
  * Optional quorum-backed approvals (`opts.approvals`): the prompt is backed
  * by a canonical approval record and this terminal can only deny (n/d,
@@ -21,6 +22,11 @@ import {
   type TuiApprovalOutcome,
   type TuiQuorumApprovalsOptions,
 } from "./approval-quorum.js";
+import {
+  createDurableApprovalStore,
+  type DurableApprovalStore,
+  type DurableApprovalStoreOptions,
+} from "../safety/approval-bus.js";
 
 export interface TuiApprovalOptions {
   /** Bounded wait for a keypress; resolves deny on timeout. */
@@ -32,6 +38,13 @@ export interface TuiApprovalOptions {
    * persisted record is the only source of an approval.
    */
   approvals?: TuiQuorumApprovalsOptions;
+  /**
+   * Durable allow-always rules. Defaults to the project store at
+   * <cwd>/.dirgha/approval-rules.json; pass false to disable, a custom
+   * options object for another path/scope/expiry, or an existing store.
+   * Quorum-backed approvals do not use the durable allow store.
+   */
+  durableApprovals?: DurableApprovalStore | DurableApprovalStoreOptions | false;
 }
 
 export function createTuiApprovalBus(
@@ -41,6 +54,12 @@ export function createTuiApprovalBus(
   const timeoutMs = opts.timeoutMs ?? 45_000;
   const sound = opts.sound;
   const approvals = opts.approvals;
+  const durable =
+    approvals !== undefined || opts.durableApprovals === false
+      ? undefined
+      : isDurableApprovalStore(opts.durableApprovals)
+        ? opts.durableApprovals
+        : createDurableApprovalStore(opts.durableApprovals ?? {});
   let denyAll = false;
 
   const requestWithApprovals = async (
@@ -150,7 +169,8 @@ export function createTuiApprovalBus(
       // A deny-all decision must still route through request() so the
       // kernel sees an explicit refusal instead of skipping the gate.
       if (denyAll) return true;
-      return !autoApproveTools.has(toolName);
+      if (autoApproveTools.has(toolName)) return false;
+      return !durable?.allows(toolName);
     },
     canPrompt(): boolean {
       return process.stdin.isTTY === true;
@@ -160,14 +180,24 @@ export function createTuiApprovalBus(
         sound?.notify("approval_denied");
         return "deny";
       }
+      if (durable?.allows(req.tool)) {
+        sound?.notify("approval_granted");
+        return "approve";
+      }
       if (approvals) return requestWithApprovals(req, approvals);
       sound?.notify("approval_requested");
+      const durableOption = durable ? "/A=always(save)" : "";
       const banner = style(
         defaultTheme.warning,
-        `\n⚠ Approve ${req.tool}? (y=once/a=session/n=deny/d=deny-all) [n]`,
+        `\n⚠ Approve ${req.tool}? (y=once/a=session${durableOption}/n=deny/d=deny-all) [n]`,
       );
       process.stdout.write(`${banner}\n`);
       process.stdout.write(style(defaultTheme.muted, `  ${req.summary}\n`));
+      if (durable?.loadError) {
+        process.stdout.write(
+          style(defaultTheme.muted, `  saved allow rules unavailable: ${durable.loadError}\n`),
+        );
+      }
       if (req.diff) {
         const preview = truncate(req.diff, 1200);
         process.stdout.write(`${preview}\n`);
@@ -179,12 +209,28 @@ export function createTuiApprovalBus(
       } catch {
         return "deny";
       }
-      const trimmed = answer.trim().toLowerCase();
+      const rawTrimmed = answer.trim();
+      const trimmed = rawTrimmed.toLowerCase();
+      if (trimmed === "a" && rawTrimmed === "A") {
+        const saved = durable?.saveAllow(req.tool);
+        if (!saved) {
+          sound?.notify("approval_denied");
+          return "deny";
+        }
+        autoApproveTools.add(req.tool);
+        process.stdout.write(
+          style(
+            defaultTheme.muted,
+            `  allow-always saved for ${req.tool} (${saved.source}, until ${saved.expiresAt})\n`,
+          ),
+        );
+        sound?.notify("approval_granted");
+        return "approve_session";
+      }
       const granted = trimmed === "a" || trimmed === "y";
       sound?.notify(granted ? "approval_granted" : "approval_denied");
       switch (trimmed) {
         case "a":
-          // Session-only allowlist; never persisted.
           autoApproveTools.add(req.tool);
           return "approve_session";
         case "d":
@@ -324,6 +370,14 @@ function readOneChar(timeoutMs: number, signal?: AbortSignal): Promise<string> {
     process.stdin.once("end", onEnd);
     process.stdin.once("close", onEnd);
   });
+}
+
+function isDurableApprovalStore(value: unknown): value is DurableApprovalStore {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as DurableApprovalStore).allows === "function"
+  );
 }
 
 function truncate(s: string, max: number): string {

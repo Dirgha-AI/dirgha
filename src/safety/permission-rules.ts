@@ -73,6 +73,8 @@ export interface PermissionRule {
   tools?: string[];
   /** Legacy condition compatibility for PolicyRule adapters. */
   conditions?: PermissionConditions;
+  /** Optional ISO-8601 expiry; an expired rule no longer matches. */
+  expiresAt?: string;
 }
 
 export interface RuleLoadError {
@@ -587,7 +589,20 @@ export function normalizePermissionRule(
     const cond = validateConditions(raw.conditions as PermissionConditions);
     if (cond) out.conditions = cond;
   }
+  if (raw.expiresAt !== undefined) {
+    if (typeof raw.expiresAt !== "string" || Number.isNaN(Date.parse(raw.expiresAt))) {
+      throw new Error("rule.expiresAt must be an ISO-8601 date string");
+    }
+    out.expiresAt = raw.expiresAt;
+  }
   return out;
+}
+
+export function isPermissionRuleExpired(
+  rule: PermissionRule,
+  nowMs: number = Date.now(),
+): boolean {
+  return rule.expiresAt !== undefined && Date.parse(rule.expiresAt) <= nowMs;
 }
 
 export function validatePermissionRule(
@@ -929,7 +944,7 @@ export interface DetailedRuleDecision {
 export function evaluatePermissionRulesDetailed(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[]; nowMs?: number },
 ): DetailedRuleDecision {
   if (opts.errors && opts.errors.length > 0) {
     const first = opts.errors[0]!;
@@ -968,22 +983,19 @@ export function evaluatePermissionRulesDetailed(
     req.action === "exec"
       ? [...new Set([req.target, ...shellCommandSegments(req.target)])]
       : [req.target];
+  const nowMs = opts.nowMs ?? Date.now();
   for (let index = 0; index < rules.length; index++) {
     const rule = rules[index]!;
-    let matched = false;
-    for (const target of evalTargets) {
-      if (
+    const matched =
+      !isPermissionRuleExpired(rule, nowMs) &&
+      evalTargets.some((target) =>
         ruleMatches(
           rule,
           target === req.target ? req : { ...req, target },
           opts.cwd,
           opts.extraRoots ?? [],
-        )
-      ) {
-        matched = true;
-        break;
-      }
-    }
+        ),
+      );
     steps.push({ rule, index, matched });
     if (!matched) continue;
     if (rule.effect === "deny") denies.push({ rule, index });
@@ -1036,7 +1048,7 @@ export function evaluatePermissionRulesDetailed(
 export function evaluatePermissionRules(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[]; nowMs?: number },
 ): RuleDecision {
   return evaluatePermissionRulesDetailed(rules, req, opts).decision;
 }
