@@ -432,7 +432,14 @@ export function workspaceReducer(
 ): WorkspaceState {
   switch (action.type) {
     case "runtime":
-      return { ...state, runtime: action.status };
+      return {
+        ...state,
+        runtime: action.status,
+        // A ready sidecar supersedes the transport error raised while it was
+        // down, so the restart the supervisor performed clears the banner and
+        // the composer is usable again.
+        error: action.status.phase === "ready" ? null : state.error,
+      };
     case "projects":
       return {
         ...state,

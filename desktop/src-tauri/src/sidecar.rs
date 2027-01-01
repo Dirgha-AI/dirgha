@@ -290,7 +290,7 @@ impl RpcBridge {
         }
     }
 
-    pub fn request(&self, method: &str, params: Value) -> PendingResult {
+    pub fn request(self: &Arc<Self>, method: &str, params: Value) -> PendingResult {
         let timeout = request_timeout(self.lock_status().server_info.as_ref(), method);
         self.request_with_timeout(method, params, timeout)
     }
@@ -301,7 +301,7 @@ impl RpcBridge {
         self.start()
     }
 
-    pub fn shutdown(&self) {
+    pub fn shutdown(self: &Arc<Self>) {
         if self.lock_process().is_none() {
             self.update_phase(SidecarPhase::Stopped, None);
             return;
@@ -376,7 +376,7 @@ impl RpcBridge {
     }
 
     fn request_with_timeout(
-        &self,
+        self: &Arc<Self>,
         method: &str,
         params: Value,
         timeout: Duration,
@@ -443,11 +443,19 @@ impl RpcBridge {
         };
         if let Err(error) = write_result {
             self.lock_pending().remove(&request_id);
-            return Err(BridgeError::new(
-                "SIDECAR_WRITE_FAILED",
+            let _ = self.app.emit(
+                "deepcode://sidecar-log",
                 format!("could not write to the App Server: {error}"),
-                true,
-            ));
+            );
+            // The pipe is gone: the sidecar cannot answer any more, so hand it
+            // to the crash supervisor instead of leaving the bridge Ready.
+            if matches!(
+                self.status().phase,
+                SidecarPhase::Starting | SidecarPhase::Ready
+            ) {
+                self.mark_crashed("the App Server pipe closed".into());
+            }
+            return Err(pipe_closed_error());
         }
 
         match receiver.recv_timeout(timeout) {
@@ -761,6 +769,17 @@ fn startup_timeout_error() -> BridgeError {
             "The local app server did not start within {} seconds.",
             STARTUP_TIMEOUT.as_secs()
         ),
+        true,
+    )
+}
+
+/// The one sentence for a request that found the App Server's stdin closed.
+/// The OS error text (for example Windows "pipe is being closed (os error
+/// 232)") goes to the sidecar log; the supervisor restarts the service.
+fn pipe_closed_error() -> BridgeError {
+    BridgeError::new(
+        "SIDECAR_WRITE_FAILED",
+        "The local App Server stopped answering; Dirgha is restarting it.",
         true,
     )
 }
@@ -1439,6 +1458,15 @@ mod tests {
         assert_eq!(auto_restart_delay(5), Duration::from_millis(8_000));
         assert_eq!(auto_restart_delay(6), AUTO_RESTART_MAX_DELAY);
         assert_eq!(auto_restart_delay(50), AUTO_RESTART_MAX_DELAY);
+    }
+
+    #[test]
+    fn closed_pipe_reports_a_restart_not_the_os_error() {
+        let error = pipe_closed_error();
+        assert_eq!(error.code, "SIDECAR_WRITE_FAILED");
+        assert!(error.retryable);
+        assert!(error.message.contains("restarting"));
+        assert!(!error.message.to_lowercase().contains("os error"));
     }
 
     #[test]
