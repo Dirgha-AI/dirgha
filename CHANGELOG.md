@@ -525,6 +525,12 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **Browser QA journey tests survive a slow Chromium launch on busy CI runners (`src/browser-qa/cdp.ts`, `src/browser-qa/__tests__/browser-qa.test.ts`).**
+  The launch budget goes from 30 s to 45 s and honours
+  `DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS`; the two journey tests retry once when
+  the run reports `unavailable` with `chromium_launch_failed` and allow 180 s
+  instead of 60 s, so a saturated runner no longer fails the `unit` job with
+  `expected 'unavailable' to be 'failed'`.
 - **Disabled desktop composer looks disabled and stops inviting typing (visual UX review #7 / audit row 116).**
   `Composer.tsx` marks the composer `data-disabled` when it cannot send and
   replaces the "Ask Dirgha to build…" invitation with the disabled reason (or

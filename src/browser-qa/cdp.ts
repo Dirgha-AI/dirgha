@@ -67,9 +67,20 @@ export function chromiumCandidatesForPlatform(
   return LINUX_CHROMIUM_CANDIDATES;
 }
 
-const LAUNCH_TIMEOUT_MS = 30_000;
+const DEFAULT_LAUNCH_TIMEOUT_MS = 45_000;
+const LAUNCH_TIMEOUT_ENV = "DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS";
 const COMMAND_TIMEOUT_MS = 15_000;
 const NAVIGATION_TIMEOUT_MS = 15_000;
+
+/**
+ * Budget for headless Chromium to expose its DevTools port. Busy CI runners
+ * take noticeably longer than a warm laptop, so the default leaves headroom
+ * and `DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS` overrides it per environment.
+ */
+export function chromiumLaunchTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number.parseInt(env[LAUNCH_TIMEOUT_ENV] ?? "", 10);
+  return Number.isFinite(override) && override > 0 ? override : DEFAULT_LAUNCH_TIMEOUT_MS;
+}
 
 function isExecutable(path: string): boolean {
   try {
@@ -428,7 +439,7 @@ export async function launchChromium(options: LaunchOptions): Promise<BrowserHan
     await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   };
 
-  const launchTimeout = options.timeoutMs ?? LAUNCH_TIMEOUT_MS;
+  const launchTimeout = options.timeoutMs ?? chromiumLaunchTimeoutMs();
   const deadline = Date.now() + launchTimeout;
   const portFile = join(userDataDir, "DevToolsActivePort");
   let port: number | undefined;

@@ -20,6 +20,7 @@ import {
   assertLoopbackUrl,
   chromiumCandidatesForPlatform,
   chromiumLaunchArgs,
+  chromiumLaunchTimeoutMs,
   createApprovalRecord,
   findChromium,
   pickPageTarget,
@@ -78,6 +79,23 @@ function countMatchingProcesses(pattern: string): Promise<number> {
   });
 }
 
+/**
+ * A busy CI runner can miss Chromium's launch budget, which the runner reports
+ * as `unavailable` (`chromium_launch_failed`) rather than a journey result.
+ * That is an environment hiccup, not the behaviour under test, so retry the
+ * journey once on that specific reason; a genuinely broken launch still fails
+ * the assertions below.
+ */
+async function runJourneyWithLaunchRetry(
+  options: Parameters<typeof runJourney>[0],
+): Promise<Awaited<ReturnType<typeof runJourney>>> {
+  const first = await runJourney(options);
+  if (first.status === "unavailable" && (first.browser.reason ?? "").startsWith("chromium_launch_failed")) {
+    return await runJourney(options);
+  }
+  return first;
+}
+
 describe("browser QA journey loop", () => {
   it("fails the seeded step, writes evidence + regression test + draft fix, and gates apply on approval", async () => {
     const repo = await makeTempRepo();
@@ -85,7 +103,7 @@ describe("browser QA journey loop", () => {
     const outDir = join(await tempDir("dirgha-bqa-out-"), "run");
     const auditFile = join(outDir, "audit.jsonl");
 
-    const run = await runJourney({
+    const run = await runJourneyWithLaunchRetry({
       fixture: true,
       fixtureDir: join(repo, "fixtures", "browser-qa"),
       outDir,
@@ -223,7 +241,7 @@ describe("browser QA journey loop", () => {
 
     // No orphan chromium processes survive the run.
     expect(await countMatchingProcesses("dirgha-bqa-chrome-")).toBe(0);
-  }, 60_000);
+  }, 180_000);
 
   it("passes on the fixed fixture and writes no evidence, regression test, or fix", async () => {
     const rule = BROWSER_QA_FIX_RULES[0];
@@ -234,7 +252,7 @@ describe("browser QA journey loop", () => {
     const fixture = await startFixtureApp({ cartJs: fixedCart });
     const outDir = join(await tempDir("dirgha-bqa-pass-"), "run");
     try {
-      const run = await runJourney({ url: fixture.url, fixtureDir: FIXTURE_DIR, outDir });
+      const run = await runJourneyWithLaunchRetry({ url: fixture.url, fixtureDir: FIXTURE_DIR, outDir });
       expect(run.status).toBe("passed");
       expect(run.failedStepId).toBeUndefined();
       expect(run.steps.length).toBe(DEFAULT_JOURNEY.steps.length);
@@ -256,7 +274,7 @@ describe("browser QA journey loop", () => {
       await fixture.close();
     }
     expect(await countMatchingProcesses("dirgha-bqa-chrome-")).toBe(0);
-  }, 60_000);
+  }, 180_000);
 
   it("reports an honest unavailable state when Chromium is missing", async () => {
     const outDir = join(await tempDir("dirgha-bqa-unavailable-"), "run");
@@ -383,5 +401,13 @@ describe("browser QA journey loop", () => {
     expect(() => assertLoopbackUrl("file:///tmp/x.html")).toThrow(/http/);
     expect(assertLoopbackUrl("http://127.0.0.1:4321/login")).toBe("http://127.0.0.1:4321/login");
     expect(assertLoopbackUrl("http://localhost:3000/")).toBe("http://localhost:3000/");
+  });
+});
+
+describe("chromium launch timeout", () => {
+  it("defaults to 45s and honours the environment override", () => {
+    expect(chromiumLaunchTimeoutMs({})).toBe(45_000);
+    expect(chromiumLaunchTimeoutMs({ DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS: "120000" })).toBe(120_000);
+    expect(chromiumLaunchTimeoutMs({ DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS: "nope" })).toBe(45_000);
   });
 });
