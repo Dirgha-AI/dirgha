@@ -1,7 +1,8 @@
 /**
  * work/linear-provider.ts — Linear issues as work items over the GraphQL API.
  *
- * The provider is read/write: list, get, create, update status and comment.
+ * The provider is read/write for work items; custom views are read-only references
+ * evaluated by Linear, whose saved filters and layout remain authoritative.
  * It never stores the API key; the caller passes it in (CLI reads
  * `LINEAR_API_KEY` or `DIRGHA_LINEAR_API_KEY`). `fetchImpl` is injectable so
  * offline tests exercise the exact queries and variables without a network.
@@ -18,6 +19,7 @@ import {
   type WorkItemProvider,
   type WorkItemStatus,
   type WorkItemUpdateInput,
+  type WorkViewReference,
 } from './types.js';
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
@@ -48,6 +50,23 @@ interface LinearIssueNode {
   labels?: { nodes?: Array<{ name?: string | null }> } | null;
 }
 
+interface LinearCustomViewNode {
+  id: string;
+  slugId: string;
+  name: string;
+  description?: string | null;
+  modelName: string;
+  shared: boolean;
+  updatedAt?: string | null;
+  filterData: Record<string, unknown>;
+  viewPreferencesValues?: { layout?: string | null; issueGrouping?: string | null } | null;
+}
+
+interface LinearConnection<T> {
+  nodes: T[];
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null;
+}
+
 const ISSUE_FIELDS = `
   id
   identifier
@@ -69,6 +88,26 @@ const LIST_QUERY = `query WorkItems($first: Int!) {
   }
 }`;
 
+const CUSTOM_VIEW_FIELDS = `id slugId name description modelName shared updatedAt filterData
+  viewPreferencesValues { layout issueGrouping }`;
+const CUSTOM_VIEWS_QUERY = `query WorkCustomViews($first: Int!, $after: String) {
+  customViews(first: $first, after: $after) {
+    nodes { ${CUSTOM_VIEW_FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const CUSTOM_VIEW_QUERY = `query WorkCustomView($id: String!) {
+  customView(id: $id) { ${CUSTOM_VIEW_FIELDS} }
+}`;
+const CUSTOM_VIEW_ISSUES_QUERY = `query WorkCustomViewIssues($id: String!, $first: Int!, $after: String) {
+  customView(id: $id) {
+    modelName
+    issues(first: $first, after: $after) {
+      nodes { ${ISSUE_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 const GET_QUERY = `query WorkItem($id: String!) {
   issue(id: $id) { ${ISSUE_FIELDS} }
 }`;
@@ -159,6 +198,30 @@ function toWorkItem(node: LinearIssueNode): WorkItem {
   };
 }
 
+function toViewReference(node: LinearCustomViewNode): WorkViewReference {
+  return {
+    source: 'linear',
+    id: node.id,
+    slugId: node.slugId,
+    name: node.name,
+    ...(node.description ? { description: node.description } : {}),
+    modelName: node.modelName,
+    shared: node.shared,
+    ...(node.modelName === 'Issue' && node.filterData ? { filterData: node.filterData } : {}),
+    ...(node.viewPreferencesValues
+      ? {
+          preferences: {
+            ...(node.viewPreferencesValues.layout ? { layout: node.viewPreferencesValues.layout } : {}),
+            ...(node.viewPreferencesValues.issueGrouping
+              ? { grouping: node.viewPreferencesValues.issueGrouping }
+              : {}),
+          },
+        }
+      : {}),
+    ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
+  };
+}
+
 export function createLinearProvider(options: LinearProviderOptions): WorkItemProvider {
   const endpoint = options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -201,6 +264,36 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
     }
     if (!parsed.data) throw new WorkItemError('Linear API returned no data.');
     return parsed.data;
+  }
+
+  async function* paginate<Data, Node>(
+    query: string,
+    variables: Record<string, unknown>,
+    connection: (data: Data) => LinearConnection<Node> | null | undefined,
+  ): AsyncGenerator<LinearConnection<Node>> {
+    let after: string | undefined;
+    const seen = new Set<string>();
+    do {
+      const data = await graphql<Data>(query, { first: 100, ...variables, ...(after ? { after } : {}) });
+      const page = connection(data);
+      if (!page) throw new WorkItemError('Linear custom-view query returned no data.');
+      yield page;
+      if (!page.pageInfo?.hasNextPage) return;
+      const cursor = page.pageInfo.endCursor;
+      if (!cursor || seen.has(cursor)) {
+        throw new WorkItemError('Linear custom-view pagination returned an invalid cursor.');
+      }
+      seen.add(cursor);
+      after = cursor;
+    } while (true);
+  }
+
+  async function getViewReference(idOrSlug: string): Promise<WorkViewReference> {
+    const reference = idOrSlug.trim();
+    if (!reference) throw new WorkItemError('Linear custom view requires a non-empty id or slug.');
+    const data = await graphql<{ customView: LinearCustomViewNode | null }>(CUSTOM_VIEW_QUERY, { id: reference });
+    if (!data.customView) throw new WorkItemError(`Linear custom view '${reference}' not found.`);
+    return toViewReference(data.customView);
   }
 
   async function resolveTeamId(teamKeyOrId: string): Promise<string> {
@@ -252,6 +345,41 @@ export function createLinearProvider(options: LinearProviderOptions): WorkItemPr
 
   return {
     source: 'linear',
+
+    async listViewReferences(): Promise<WorkViewReference[]> {
+      const views: WorkViewReference[] = [];
+      const pages = paginate(CUSTOM_VIEWS_QUERY, {}, (data: { customViews?: { nodes: LinearCustomViewNode[] } }) =>
+        data.customViews,
+      );
+      for await (const page of pages) views.push(...page.nodes.map(toViewReference));
+      return views;
+    },
+
+    getViewReference,
+
+    async runView(idOrSlug: string, options: { limit?: number } = {}): Promise<WorkItem[]> {
+      const reference = idOrSlug.trim();
+      const view = await getViewReference(reference);
+      if (view.modelName !== 'Issue') {
+        throw new WorkItemError(
+          `Linear custom view '${view.name}' selects ${view.modelName}, not issues. ` +
+            'Dirgha consumes only issue custom views; other models stay in Linear.',
+        );
+      }
+      const limit = options.limit === undefined ? undefined : Math.max(0, options.limit);
+      const items: WorkItem[] = [];
+      if (limit === 0) return items;
+      const pages = paginate(
+        CUSTOM_VIEW_ISSUES_QUERY,
+        { id: reference },
+        (data: { customView?: { issues?: { nodes: LinearIssueNode[] } } }) => data.customView?.issues,
+      );
+      for await (const page of pages) {
+        items.push(...page.nodes.map(toWorkItem));
+        if (limit !== undefined && items.length >= limit) break;
+      }
+      return limit === undefined ? items : items.slice(0, limit);
+    },
 
     async list(listOptions: WorkItemListOptions = {}): Promise<WorkItem[]> {
       const first = Math.min(Math.max(listOptions.limit ?? 25, 1), 100);

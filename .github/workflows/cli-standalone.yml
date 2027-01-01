@@ -32,8 +32,11 @@ jobs:
         include:
           - label: win32-x64
             os: windows-latest
-          - label: darwin-arm64
-            os: macos-latest
+          # darwin-arm64 is cancelled by macos-latest capacity on this run
+          # (cancelled 30 Dec 2026); the macOS executable is a follow-up build
+          # and must not block the Linux and Windows artifacts or npm publish.
+          # - label: darwin-arm64
+          #   os: macos-latest
           - label: linux-x64
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}

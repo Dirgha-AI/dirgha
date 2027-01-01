@@ -57,6 +57,9 @@ export function createApprovalBus(options: { alwaysApprove?: string[]; requestTi
       if (approve.has(toolName)) return false;
       return requiresApproval(toolName, _input);
     },
+    canPrompt() {
+      return subscribers.size > 0;
+    },
     async request(req) {
       if (deny.has(req.tool)) return 'deny_always';
       if (approve.has(req.tool)) return 'approve';

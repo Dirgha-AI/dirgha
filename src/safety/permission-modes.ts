@@ -122,6 +122,10 @@ const EXEC_TOOLS = new Set<string>(["shell", "git", "host_exec", "rtk"]);
 const NETWORK_TOOLS = new Set<string>([
   "browser",
   "github",
+  "webfetch",
+  "websearch",
+  "list_mcp_resources",
+  "read_mcp_resource",
   "agent_server",
   "gpu_compute",
   "image_generate",
@@ -457,6 +461,9 @@ export function createModeAwareApprovalBus(
     requiresApproval(toolName, input) {
       const record = controller.decide(requestFromToolInput(toolName, input, opts.cwd));
       return record.decision !== "allow";
+    },
+    canPrompt() {
+      return opts.inner.canPrompt?.() ?? true;
     },
     async request(req) {
       const record = controller.decide(requestFromApproval(req));

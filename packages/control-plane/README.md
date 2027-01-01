@@ -58,14 +58,54 @@ fails the suite if any test skips for a reason outside that allow-list. A
 release run should therefore report the exact pass/fail/skip counts from the
 summary — skips are counted separately, never silently absorbed into passes.
 
+## Postgres store (opt-in)
+
+SQLite is the default and needs no configuration. To use Postgres instead, set
+`DIRGHA_DATABASE_URL` to a `postgres://` DSN and start the server as usual:
+
+```bash
+DIRGHA_DATABASE_URL=postgres://dirgha:password@db.internal:5432/dirgha \
+  npm start
+```
+
+- The same forward-only migrations in `src/db/schema.ts` run at startup, tracked
+  in `dirgha_schema_migrations`; the Postgres schema is translated from the same
+  array, not maintained as a second copy.
+- An unreachable database is a named startup error (exit `78`). There is no
+  silent fallback to SQLite. Migrations run at startup under an advisory lock;
+  a single dispatch is capped by the connect timeout, attempts and
+  `DIRGHA_POSTGRES_STATEMENT_TIMEOUT_MS` (plus 5 s), so raise the statement
+  timeout on a populated database before a long backfill migration.
+- One pg connection per process, synchronous facade over the existing
+  repository. Process-local coordination (rate limits, SSE fan-out, schedulers)
+  is unchanged, so this is a single-replica store, not HA. The Helm chart still
+  rejects `replicaCount > 1`.
+- SQLite-only maintenance tooling (backup/restore drills on the SQLite file)
+  does not manage Postgres; back up Postgres with the operator's own backup and
+  PITR setup. Workspace files still live on the local `/data` volume.
+- `DIRGHA_TEST_POSTGRES_URL=postgres://...` runs the Postgres smoke test
+  (`test/postgres-smoke.test.ts`) against a disposable database; without it the
+  test skips and SQLite tests are unaffected.
+
 ## Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `4100` | Listen port. |
 | `HOST` | `127.0.0.1` | Bind address. Keep it loopback for a local install. |
-| `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file. WAL mode, foreign keys on. |
+| `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file (default store). WAL mode, foreign keys on. |
+| `DIRGHA_DATABASE_URL` | *(none)* | Opt-in Postgres DSN (`postgres://` or `postgresql://`). When set, SQLite is bypassed. The server fails closed at startup if the database is unreachable; it never falls back to SQLite. One connection per process, no HA. |
+| `DIRGHA_POSTGRES_CONNECT_TIMEOUT_MS` / `DIRGHA_POSTGRES_CONNECT_ATTEMPTS` | `5000` / `3` | Postgres startup connect timeout and retry count before refusing to start. |
+| `DIRGHA_POSTGRES_STATEMENT_TIMEOUT_MS` | `15000` | `statement_timeout` for the Postgres session. |
 | `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that seals workspace Ed25519 private keys, SIEM sink secrets, TOTP secrets, OAuth tokens, automation webhook signing secrets and MCP env values at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
+| `DIRGHA_KMS_PROVIDER` | *(none)* | Set to `aws-kms` to unwrap the master key through a KMS/HSM instead of reading it in plaintext. Any other value is a startup refusal. |
+| `DIRGHA_KMS_ENDPOINT` | *(required with KMS)* | KMS API endpoint (`https://kms.<region>.amazonaws.com` or a local proxy). |
+| `DIRGHA_KMS_KEY_ID` | *(required with KMS)* | Symmetric CMK id, key id or ARN that wraps the master key. |
+| `DIRGHA_KMS_REGION` | `us-east-1` | Region used for SigV4 signing. |
+| `DIRGHA_MASTER_KEY_CIPHERTEXT` | *(none)* | Base64 KMS ciphertext blob of the wrapped master key; unwrapped once at startup. A KMS outage refuses startup (no plaintext fallback). |
+| `DIRGHA_KMS_ALLOW_PLAINTEXT` | *(none)* | Set to `1` to allow `DIRGHA_KMS_PROVIDER=aws-kms` to run on the plaintext `DIRGHA_MASTER_KEY` when no wrapped ciphertext is set. Without it that combination is a startup refusal; the banner reports plaintext env custody, never KMS envelope. |
+| `DIRGHA_KMS_ACCESS_KEY_ID` / `DIRGHA_KMS_SECRET_ACCESS_KEY` / `DIRGHA_KMS_SESSION_TOKEN` | *(none)* | Optional SigV4 credentials (set id + secret together). Omit when the endpoint needs no credentials (local proxy). |
+| `DIRGHA_KMS_TIMEOUT_MS` | `5000` | Per-request KMS timeout (100–60000 ms). |
 | `DIRGHA_SIEM_INTERVAL_MS` | `60000` | SIEM flush period; `0` disables the timer (manual flush still works). |
 | `DIRGHA_SIEM_BATCH_SIZE` | `100` | Default events per batch when a workspace sink omits `batchSize`. |
 | `DIRGHA_SIEM_MAX_ATTEMPTS` | `5` | Consecutive retryable failures before a batch is dead-lettered. |
@@ -354,6 +394,9 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/v1/receipts:append` | approver | Sign a canonical `dirgha.receipt/v1` with the workspace key and append it to the per-root hash chain (idempotent on `eventId`). |
 | GET | `/v1/receipts:verify?workspaceId=&root_dag_id=` | viewer | Re-verify the stored receipt chain for one root; `include=receipts` returns the chain. |
 | GET | `/api/v1/traces/export?workspaceId=` | admin | Audit bundle in JSON or NDJSON, with `x-dirgha-bundle-digest`. |
+| GET | `/api/v1/workspaces/:id/keys` | viewer | Active signing key plus every key version (public material only). |
+| POST | `/api/v1/workspaces/:id/keys/rotate` | admin | Retire the active key and mint a new version; old receipts keep verifying. |
+| POST | `/api/v1/workspaces/:id/keys/:keyId/revoke` | admin | Revoke a retired key version so its receipts fail closed. |
 | GET | `/api/v1/workspaces/:id/siem` | viewer | SIEM sink config (secret redacted) and export status. |
 | PUT | `/api/v1/workspaces/:id/siem` | admin | Configure the webhook or syslog sink (JSON or CEF). |
 | DELETE | `/api/v1/workspaces/:id/siem` | admin | Remove the SIEM sink. |
@@ -368,6 +411,9 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/workspaces/:id/retention/purge` | admin | Run the TTL purge and write a signed deletion receipt (`vacuum: true` reclaims pages after commit). |
 | GET | `/api/v1/workspaces/:id/retention/receipts` | viewer | Deletion receipts with verification status and the receipt-chain check. |
 | GET | `/api/v1/workspaces/:id/retention/receipts/:receiptId` | viewer | One deletion receipt with verification status. |
+| POST | `/api/v1/auth/webauthn/login/options` | — | Start a passkey sign-in (optional `email` to bind the challenge). |
+| POST | `/api/v1/auth/webauthn/login/verify` | — | Verify a passkey assertion and issue the session cookie + CSRF token. |
+| DELETE | `/api/v1/auth/webauthn/credentials` | session | Revoke every passkey on the account (recovery). |
 | GET | `/api/v1/traces/:id` | viewer | One bundle with entries and public key. |
 | POST | `/api/v1/scans/ingest` | approver | SARIF / CycloneDX / arniko JSON / OpenVEX / CSAF. |
 | GET | `/api/v1/scans?workspaceId=` | viewer | Findings grouped by the six evidence states. |
@@ -479,7 +525,9 @@ Each workspace can set its own TTL policy (`GET/PUT /api/v1/workspaces/:id/reten
 must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days. The
 defaults are display-only until a policy is stored: `GET …/retention` and an
 explicit purge use them, but the scheduler only purges workspaces with a stored
-policy, so nothing is deleted automatically until an admin saves one.
+policy, so nothing is deleted automatically until an admin saves one. A policy
+update must name at least one known field: an unknown field or an empty body
+is a `400` and stores nothing.
 
 - **Legal hold.** `POST …/retention/legal-hold` with `{ active: true, reason }`
   blocks every purge for the workspace with `409 legal_hold_active` until an
@@ -513,7 +561,16 @@ policy, so nothing is deleted automatically until an admin saves one.
   when a receipt was removed or rewritten); `GET …/retention/receipts/:id`
   returns one receipt with its verification. A tampered row fails with
   `digest_mismatch`, and a missing or rewritten link fails the chain with
-  `chain_break` or `receipt_invalid:*`.
+  `chain_break` or `receipt_invalid:*`. An unsigned receipt is refused with
+  `signature_missing` when a workspace signing key already existed at purge
+  time (stripping the signature from a signed receipt is tampering); a receipt
+  that was legitimately digest-only because no key existed then stays valid
+  after a key is minted. A workspace with a signing key therefore never
+  commits an unsigned receipt: if the purge cannot sign (missing
+  `DIRGHA_MASTER_KEY` → `503 master_key_unconfigured`, or an unreadable /
+  mismatched key → `500 workspace_key_unreadable`), the transaction rolls back
+  and nothing is deleted. Receipts are listed and chained in append order, so
+  a backwards clock step does not break the chain.
 - **Restored backups.** Running the same purge against a restored database copy
   with `{ source: "restored_backup" }` removes the resurrected rows and records
   a second receipt marked `restored_backup`. `source` is supplied by the caller
@@ -557,8 +614,17 @@ One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
   sink is saved and again before every delivery, where the hostname is resolved
   and every answer is checked — a DNS record that changes to an internal
   address after configuration is refused (`siem_destination_not_allowed`) and
-  the checkpoint is held. Public destinations with plain HTTP/TCP/UDP are
-  refused with `400 siem_destination_insecure`.
+  the checkpoint is held. Delivery then connects only to those validated
+  addresses (a pinned socket `lookup`; UDP uses the matching `udp4`/`udp6`
+  family and prefers an IPv4 answer when both families were validated), so a
+  second DNS answer cannot rebind the connection; a delivery with no validated
+  address list is refused rather than falling back to an OS lookup. Webhook
+  redirects are never followed: a 3xx response is a permanent refusal
+  (`HTTP <status>; redirects are not followed`) and the batch is dead-lettered
+  for admin replay. Syslog hosts are normalized on save and on read (`[::1]`
+  → `::1`).
+  Public destinations with plain HTTP/TCP/UDP are refused with `400
+  siem_destination_insecure`.
 
 Every event is a `dirgha.siem.event.v1` envelope: `id`, per-workspace
 `sequence`, `type`, `category`, `action`, `outcome`, `severity` (0–10),
@@ -571,17 +637,20 @@ one, so a receiver can detect a dropped, reordered or edited event.
 Classification covers approval requested/approved/denied/expired/cancelled/
 applied, trace ingest and tamper detection (`trace.ingested` with
 `valid: false` → `trace.tamper_detected`, outcome `deny`, severity 8), evidence
-and scan ingest, policy signing, auth lockout unlock, retention
-purge/policy/legal hold and SIEM configuration. Unknown types export as
-`category: "other"`.
+and scan ingest, policy signing, auth lockout unlock, passkey login/revocation,
+key rotation/revocation, retention purge/policy/legal hold and SIEM
+configuration. Unknown types export as `category: "other"`.
 
 Redaction is part of the schema: secret-shaped keys (`password`, `secret`,
 `token`, `authorization`, `cookie`, `csrf`, `apiKey`, `privateKey`,
+`accessKeyId`, `signingKey`, `encryptionKey`, `masterKey`, `jwt`, `bearer`,
 `credential`, `sessionId`, `totp`, `recoveryCode`, …) and raw restricted inputs
 (`input`, `inputJson`, `prompt`, `transcript`, `content`, `messages`, `env`,
-`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …) are replaced
-with `[redacted]` and named in `fieldsRedacted`; strings over 512 characters
-are truncated; depth, array length and key count are bounded.
+`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …; matched
+case-insensitively) are replaced with `[redacted]` and named in
+`fieldsRedacted`; strings over 512 characters are truncated; depth, array
+length and key count are bounded. RFC 5424 SD-PARAM values strip control
+characters and escape `\`, `"` and `]`.
 
 Delivery is replay-safe: the checkpoint is the monotonic per-workspace `seq`
 of the last acknowledged event plus the last envelope sequence and chain
@@ -604,6 +673,78 @@ and `prevDigest: null` without moving the checkpoint. The scheduler flushes
 every enabled sink every `DIRGHA_SIEM_INTERVAL_MS` (default 60 s; `0` disables
 the timer). Delivery is at-least-once: receivers should deduplicate on
 `id`/`sequence`.
+
+### Signing-key rotation and KMS/HSM custody
+
+`workspace_keys` remains the active-key pointer; `workspace_key_versions`
+keeps every key ever minted (`active` → `retired` → `revoked`).
+
+- `POST /api/v1/workspaces/:id/keys/rotate` retires the active version and
+  mints a new Ed25519 keypair. Receipts signed before the rotation still verify
+  against the retired public key (`verifyWithWorkspaceKeys` tries the active key
+  first, then retired keys, and resolves a named fingerprint to its version);
+  new writes use the new fingerprint.
+- `POST /api/v1/workspaces/:id/keys/:keyId/revoke` revokes a retired version so
+  its receipts fail closed with `signer_key_revoked`. The active key cannot be
+  revoked directly (`409 active_key_not_revocable`): rotate first.
+- **KMS/HSM envelope custody.** With `DIRGHA_KMS_PROVIDER=aws-kms` the master
+  key is stored wrapped by a KMS CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and
+  unwrapped through KMS `Decrypt` at startup; workspace keys and every other
+  sealed secret stay sealed under it. Requests use the AWS KMS JSON 1.1
+  protocol with SigV4 when credentials are configured. A KMS outage or an
+  unknown ciphertext refuses startup — there is no plaintext fallback. Setting
+  the provider with a plaintext `DIRGHA_MASTER_KEY` and no wrapped ciphertext is
+  also a startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set; the
+  startup banner reports the resolved source (`KMS envelope` only when the key
+  was actually unwrapped through KMS, otherwise `plaintext env; KMS configured
+  but unwrapped`). `rotateMasterKey` (see `docs/security/KEY-CUSTODY.md`)
+  re-wraps every sealed secret under a new master key in one transaction —
+  `workspace_keys`, `workspace_key_versions`, `siem_configs.secret_ciphertext`,
+  `user_mfa.secret_encrypted`, `oauth_tokens.token_ciphertext`,
+  `automation_event_triggers.signing_secret_ciphertext` and
+  `mcp_servers.env_sealed` — and wraps the new master key under the CMK; the
+  old master key stops decrypting immediately while every existing signature
+  still verifies.
+
+### Passkey sign-in (WebAuthn)
+
+With `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1` (plus `DIRGHA_WEBAUTHN_RP_ID` and
+`DIRGHA_WEBAUTHN_ORIGINS`) the same ES256 verifier serves enrolment, passkey
+sign-in and approval step-up:
+
+1. `POST /api/v1/auth/webauthn/login/options` with an optional `{ email }`.
+   With an email the challenge is bound to that account and `allowCredentials`
+   names its passkeys; without one the challenge is unbound for a discoverable
+   credential. An unknown email returns the same shape with an empty list, so
+   the response reveals whether an email has passkeys (rate-limited to 60
+   requests per minute per IP, persisted in `rate_limit_hits`).
+2. `POST /api/v1/auth/webauthn/login/verify` with the assertion
+   (`credentialId`, `clientDataJSON`, `authenticatorData`, `signature`). On
+   success it issues the same `dirgha_session` cookie + CSRF token as password
+   login, marks the user's last login, clears the email lockout bucket and
+   appends `auth.passkey.login` to each workspace the user belongs to. Every
+   refusal is `401 passkey_login_failed` with a named `details.reason`
+   (`webauthn_origin_not_allowed`, `webauthn_signature_invalid`,
+   `webauthn_challenge_unknown`, `webauthn_challenge_expired`,
+   `webauthn_credential_unknown`, `webauthn_counter_regressed`,
+   `webauthn_type_invalid`, `webauthn_user_presence_missing`,
+   `webauthn_user_verification_missing`, `webauthn_rp_id_mismatch`).
+3. Failed sign-ins count toward the same login lockout buckets as password
+   login: the IP bucket always, and the email bucket when the challenge was
+   bound to an account. A locked bucket returns `429 account_locked` before the
+   signature is checked.
+4. **Recovery and revocation.** Password (+ TOTP) login remains available; a
+   user can hold up to 10 passkeys (backup keys), delete one with
+   `DELETE /api/v1/auth/webauthn/credentials/:id` or all with
+   `DELETE /api/v1/auth/webauthn/credentials`, then enrol a replacement. Both
+   revocations append `auth.passkey.revoked` to the user's workspaces.
+
+Limits: ES256 (P-256) only; attestation is accepted only as `fmt: "none"` and
+never validated; user verification is required unless
+`DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION=0`; passkey sign-in is treated as a
+complete authentication when user verification is required (it does not also
+ask for TOTP); there is no cross-browser CI test — the suite drives real P-256
+assertions in-process.
 
 ### Failed-login lockout and approval step-up
 
@@ -950,10 +1091,13 @@ the claim/heartbeat/checkpoint/complete/events API contract.
 - **CSRF**: double-submit. The readable `dirgha_csrf` cookie and the
   `x-dirgha-csrf` header must match each other *and* the hash stored on the
   session row. Bearer-token callers are exempt (no ambient credential).
-- **Signing keys**: one Ed25519 keypair per workspace, private key encrypted
-  with AES-256-GCM under `DIRGHA_MASTER_KEY`. Signatures use the same wire
-  format as `dirgha policy sign`: `ed25519:<base64>` over RFC 8785 canonical
-  JSON, plus `signer_key_fingerprint`.
+- **Signing keys**: one active Ed25519 keypair per workspace, private key
+  encrypted with AES-256-GCM under `DIRGHA_MASTER_KEY` (which a KMS/HSM can
+  hold wrapped). Every key ever minted is kept in `workspace_key_versions` so
+  rotation preserves old-receipt verification and revocation fails closed.
+  Signatures use the same wire format as `dirgha policy sign`:
+  `ed25519:<base64>` over RFC 8785 canonical JSON, plus
+  `signer_key_fingerprint`.
 - **Traces**: SHA-256 hash chain over canonical entries, Ed25519 signature over
   the chain head. Editing an entry breaks the chain; recomputing the chain
   cannot forge the signature. Bundles produced offline by the CLI verify here,

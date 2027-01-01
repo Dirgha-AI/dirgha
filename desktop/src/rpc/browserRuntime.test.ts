@@ -97,6 +97,36 @@ afterEach(async () => {
 });
 
 describe("BrowserRuntime connection and retry contract", () => {
+  it("ignores an implausible advertised frame cap and keeps the 4 MiB default", async () => {
+    const tinyHandshake = {
+      ...handshake,
+      capabilities: { ...handshake.capabilities, maxMessageBytes: 16 },
+    };
+    handle = (socket, frame) =>
+      socket.result(
+        frame,
+        frame.method === "initialize" ? tinyHandshake : { text: "y".repeat(1024 * 1024) },
+      );
+    expect((await runtime.status()).phase).toBe("ready");
+    const result = await runtime.request("project/list" as never, {} as never);
+    expect((result as { text: string }).text).toHaveLength(1024 * 1024);
+  });
+
+  it("accepts a large tool-result frame when the service sends no frame cap", async () => {
+    const bareHandshake = {
+      ...handshake,
+      capabilities: { ...handshake.capabilities, maxMessageBytes: undefined },
+    };
+    handle = (socket, frame) =>
+      socket.result(
+        frame,
+        frame.method === "initialize" ? bareHandshake : { text: "x".repeat(2 * 1024 * 1024) },
+      );
+    expect((await runtime.status()).phase).toBe("ready");
+    const result = await runtime.request("project/list" as never, {} as never);
+    expect((result as { text: string }).text).toHaveLength(2 * 1024 * 1024);
+  });
+
   it("exchanges a fragment ticket once and removes it before fetching", async () => {
     runtime.dispose();
     history.replaceState(null, "", "/#ticket=one-time");
@@ -276,6 +306,42 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(await runtime.status()).toMatchObject({ phase: "ready", errorCode: null });
   });
 
+  it("names the local service when a browser fetch fails", async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await runtime.status()).toMatchObject({
+      phase: "stopped",
+      errorCode: "CONNECTION_LOST",
+      message: expect.stringContaining("Could not reach the local service"),
+    });
+  });
+
+  it("reports a timed-out browser fetch distinctly", async () => {
+    const timeout = Object.assign(new Error("signal timed out"), {
+      name: "TimeoutError",
+    });
+    vi.mocked(fetch).mockRejectedValueOnce(timeout);
+    expect(await runtime.status()).toMatchObject({
+      phase: "stopped",
+      errorCode: "CONNECTION_LOST",
+      message: expect.stringContaining("did not answer in time"),
+    });
+  });
+
+  it("rejects a read request with a typed connection error while the service is unreachable", async () => {
+    await runtime.status();
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    sockets.at(-1)!.close();
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = runtime.request("project/list", {});
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: "CONNECTION_LOST",
+      retryable: true,
+      message: expect.stringContaining("Could not reach the local service"),
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await rejected;
+  });
+
   it("reports sign-out as browser authorization rather than a stopped service", async () => {
     await runtime.status();
     await runtime.logout();
@@ -355,5 +421,30 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(
       requests.filter((frame) => frame.method === "terminal/create"),
     ).toHaveLength(1);
+  });
+});
+
+describe("BrowserRuntime diagnostics export naming", () => {
+  it("downloads the diagnostics report under a Dirgha filename", async () => {
+    const urlApi = URL as unknown as {
+      createObjectURL?: (blob: Blob) => string;
+      revokeObjectURL?: (url: string) => void;
+    };
+    const originalCreate = urlApi.createObjectURL;
+    const originalRevoke = urlApi.revokeObjectURL;
+    const createObjectURL = vi.fn(() => "blob:dirgha-diagnostics");
+    const revokeObjectURL = vi.fn();
+    urlApi.createObjectURL = createObjectURL;
+    urlApi.revokeObjectURL = revokeObjectURL;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const name = await runtime.exportDiagnostics({} as never);
+      expect(name).toBe("dirgha-diagnostics.json");
+      expect(createObjectURL).toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+      urlApi.createObjectURL = originalCreate;
+      urlApi.revokeObjectURL = originalRevoke;
+    }
   });
 });

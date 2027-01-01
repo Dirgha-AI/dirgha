@@ -1,0 +1,81 @@
+name: Dirgha issue-to-PR
+description: >-
+  Draft (dry-run by default) or apply `dirgha pr from-issue` for one issue.
+  Inputs are validated and a delivery receipt is written before any command
+  runs. Fork pull requests, closed issues, missing auth and duplicate
+  deliveries are refused or skipped. See docs/github-action.md for the least
+  privilege token scopes this action needs.
+inputs:
+  issue-number:
+    description: Issue number to draft the branch and PR body from.
+    required: true
+  repo:
+    description: "Target repository (owner/name). Defaults to GITHUB_REPOSITORY."
+    required: false
+  base:
+    description: Base branch for the drafted PR.
+    required: false
+    default: main
+  dry-run:
+    description: "true (default) writes the receipt and prints the command only; false runs `dirgha pr from-issue --apply`."
+    required: false
+    default: "true"
+  delivery-id:
+    description: "Idempotency id for this delivery. Defaults to GITHUB_RUN_ID."
+    required: false
+  dirgha-version:
+    description: Pinned @dirgha/code version used when dry-run is false.
+    required: false
+    default: 2.2.10
+  issue-title:
+    description: Optional issue title, validated for size and control characters.
+    required: false
+  issue-body:
+    description: Optional issue body, validated for size and control characters.
+    required: false
+  issue-state:
+    description: Issue state (open or closed); closed issues are refused.
+    required: false
+outputs:
+  receipt:
+    description: Path to the JSON delivery receipt.
+    value: ${{ steps.validate.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs and write delivery receipt
+      id: validate
+      shell: bash
+      env:
+        INPUT_ISSUE_NUMBER: ${{ inputs.issue-number }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_DELIVERY_ID: ${{ inputs.delivery-id }}
+        INPUT_ISSUE_TITLE: ${{ inputs.issue-title }}
+        INPUT_ISSUE_BODY: ${{ inputs.issue-body }}
+        INPUT_ISSUE_STATE: ${{ inputs.issue-state }}
+      run: |
+        set -euo pipefail
+        receipt="$GITHUB_WORKSPACE/dirgha-action-receipt.json"
+        node "$GITHUB_ACTION_PATH/../../../scripts/ci/issue-to-pr-action.mjs" --receipt "$receipt"
+        echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
+    - name: Draft issue-to-PR (dry-run)
+      if: ${{ inputs.dry-run == 'true' }}
+      shell: bash
+      env:
+        INPUT_ISSUE_NUMBER: ${{ inputs.issue-number }}
+        INPUT_BASE: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        echo "Dry run: dirgha pr from-issue \"$INPUT_ISSUE_NUMBER\" --base \"$INPUT_BASE\" (no repository change)"
+    - name: Apply issue-to-PR
+      if: ${{ inputs.dry-run == 'false' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        INPUT_ISSUE_NUMBER: ${{ inputs.issue-number }}
+        INPUT_BASE: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        npx --yes "@dirgha/code@${{ inputs.dirgha-version }}" pr from-issue "$INPUT_ISSUE_NUMBER" --base "$INPUT_BASE" --apply

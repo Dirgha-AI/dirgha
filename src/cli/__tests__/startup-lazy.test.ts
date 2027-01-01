@@ -107,8 +107,13 @@ describe("CLI startup path stays lazy", () => {
   describe("src/cli/main.ts", () => {
     const main = read("src/cli/main.ts");
 
-    it("statically imports only builtins, flag parsing, help text and the manifest barrel", () => {
-      const allowed = new Set(["./flags.js", "./help-text.js", "./subcommands/index.js"]);
+    it("statically imports only builtins, flag parsing, help text, the error boundary and the manifest barrel", () => {
+      const allowed = new Set([
+        "./flags.js",
+        "./help-text.js",
+        "./error-boundary.js",
+        "./subcommands/index.js",
+      ]);
       for (const { typeOnly, spec } of staticImports(main)) {
         if (isBuiltin(spec) || typeOnly) continue;
         expect(allowed.has(spec), `main.ts statically imports ${spec}`).toBe(true);

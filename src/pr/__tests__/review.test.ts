@@ -168,11 +168,16 @@ describe('review artifact', () => {
 });
 
 describe('collectReviewDiff', () => {
-  it('uses the three-dot diff and resolves the current branch', async () => {
+  it('resolves both endpoints and uses their SHAs for the three-dot diff', async () => {
     const calls: string[][] = [];
+    const headSha = 'a'.repeat(40);
+    const baseSha = 'c'.repeat(40);
     const runner: CommandRunner = async (command, args): Promise<CommandResult> => {
       calls.push([command, ...args]);
       if (args[0] === 'branch') return { stdout: 'feat/x\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-parse') {
+        return { stdout: `${args[3] === 'main^{commit}' ? baseSha : headSha}\n`, stderr: '', exitCode: 0 };
+      }
       return { stdout: SAMPLE_DIFF, stderr: '', exitCode: 0 };
     };
     const result = await collectReviewDiff({
@@ -180,10 +185,43 @@ describe('collectReviewDiff', () => {
       cwd: '/repo',
       base: 'main',
     });
-    expect(result).toMatchObject({ base: 'main', head: 'feat/x', diffText: SAMPLE_DIFF });
+    expect(result).toMatchObject({ base: 'main', head: 'feat/x', baseSha, headSha, diffText: SAMPLE_DIFF });
     expect(calls).toEqual([
       ['git', 'branch', '--show-current'],
-      ['git', 'diff', '--no-color', '--unified=3', 'main...feat/x'],
+      ['git', 'rev-parse', '--verify', '--end-of-options', 'feat/x^{commit}'],
+      ['git', 'rev-parse', '--verify', '--end-of-options', 'main^{commit}'],
+      ['git', 'diff', '--no-color', '--unified=3', '--end-of-options', `${baseSha}...${headSha}`],
     ]);
+  });
+
+  it('resolves an explicitly named head without reading the checked-out branch', async () => {
+    const headSha = 'b'.repeat(40);
+    const baseSha = 'd'.repeat(40);
+    let diffRange = '';
+    const runner: CommandRunner = async (_command, args): Promise<CommandResult> => {
+      if (args[0] === 'branch') throw new Error('Unexpected branch lookup');
+      if (args[0] === 'rev-parse') {
+        const sha = args[3] === 'old-topic^{commit}' ? headSha : baseSha;
+        return { stdout: `${sha}\n`, stderr: '', exitCode: 0 };
+      }
+      diffRange = args.at(-1)!;
+      return { stdout: SAMPLE_DIFF, stderr: '', exitCode: 0 };
+    };
+    const result = await collectReviewDiff({ gitRunner: runner, cwd: '/repo', base: 'main', head: 'old-topic' });
+    expect(result).toMatchObject({ baseSha, headSha });
+    expect(diffRange).toBe(`${baseSha}...${headSha}`);
+  });
+
+  it('fails closed when either endpoint cannot be resolved to a full commit', async () => {
+    for (const [ref, role] of [['topic', 'head'], ['main', 'base']] as const) {
+      const runner: CommandRunner = async (_command, args): Promise<CommandResult> => ({
+        stdout: args[3] === `${ref}^{commit}` ? 'not-a-commit\n' : `${'a'.repeat(40)}\n`,
+        stderr: '',
+        exitCode: 0,
+      });
+      await expect(collectReviewDiff({
+        gitRunner: runner, cwd: '/repo', base: 'main', head: 'topic',
+      })).rejects.toThrow(`Could not resolve review ${role} '${ref}' to a full commit SHA`);
+    }
   });
 });

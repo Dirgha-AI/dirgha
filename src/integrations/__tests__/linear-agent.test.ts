@@ -1,10 +1,17 @@
+import { createServer } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildLinearAgentSessionCreate,
+  buildLinearAppManifest,
+  buildLinearAuthorizeUrl,
   createLinearAgentClient,
   createLinearAgentServer,
   createLinearAgentWebhookHandler,
+  createLinearOAuthState,
+  exchangeLinearCode,
   handleAgentSessionEvent,
   signLinearWebhook,
+  verifyLinearOAuthState,
   verifyLinearSignature,
   verifyLinearTimestamp,
   type LinearActivityContent,
@@ -40,17 +47,28 @@ function sessionEvent(overrides: Partial<LinearAgentSessionEvent> = {}): LinearA
 function recordingClient(): LinearAgentClient & {
   activities: Array<{ agentSessionId: string; content: LinearActivityContent }>;
   sessions: Array<{ agentSessionId: string; externalUrls: Array<{ label: string; url: string }> }>;
+  created: Array<{ target: 'issue' | 'comment'; id: string }>;
 } {
   const activities: Array<{ agentSessionId: string; content: LinearActivityContent }> = [];
   const sessions: Array<{ agentSessionId: string; externalUrls: Array<{ label: string; url: string }> }> = [];
+  const created: Array<{ target: 'issue' | 'comment'; id: string }> = [];
   return {
     activities,
     sessions,
+    created,
     async createActivity(input) {
       activities.push(input);
     },
     async updateSession(input) {
       sessions.push(input);
+    },
+    async createSessionOnIssue(issueId) {
+      created.push({ target: 'issue', id: issueId });
+      return { sessionId: `session-issue-${issueId}` };
+    },
+    async createSessionOnComment(commentId) {
+      created.push({ target: 'comment', id: commentId });
+      return { sessionId: `session-comment-${commentId}` };
     },
   };
 }
@@ -105,7 +123,7 @@ describe('createLinearAgentClient', () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://api.linear.app/graphql');
-    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('tok-1');
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer tok-1');
     const payload = JSON.parse(String(calls[0].init.body)) as {
       query: string;
       variables: { input: { agentSessionId: string; content: LinearActivityContent } };
@@ -129,6 +147,7 @@ describe('createLinearAgentClient', () => {
       externalUrls: [{ label: 'Pull request', url: 'https://github.com/acme/repo/pull/7' }],
     });
     expect(calls).toHaveLength(1);
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('key-1');
     const payload = JSON.parse(String(calls[0].init.body)) as {
       query: string;
       variables: { id: string; input: { externalUrls: Array<{ label: string; url: string }> } };
@@ -164,6 +183,358 @@ describe('createLinearAgentClient', () => {
     ).rejects.toThrow(/HTTP 503/);
 
     expect(() => createLinearAgentClient({})).toThrow(/requires an API key/);
+  });
+
+  it('creates an agent session on an issue and returns the session id', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: 'session-new' } } },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok-1', fetchImpl });
+    const created = await client.createSessionOnIssue('issue-1');
+    expect(created).toEqual({ sessionId: 'session-new' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://api.linear.app/graphql');
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer tok-1');
+    const payload = JSON.parse(String(calls[0].init.body)) as {
+      query: string;
+      variables: { input: Record<string, unknown> };
+    };
+    expect(payload.query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(payload.query).toContain('agentSessionCreateOnIssue(input: $input)');
+    expect(payload.query).toContain('agentSession { id }');
+    expect(payload.variables).toEqual({ input: { issueId: 'issue-1' } });
+  });
+
+  it('creates an agent session on a comment and trims the id', async () => {
+    const calls: Array<{ init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          data: { agentSessionCreateOnComment: { success: true, agentSession: { id: 'session-comment' } } },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ apiKey: 'key-1', fetchImpl });
+    const created = await client.createSessionOnComment(' comment-1 ');
+    expect(created).toEqual({ sessionId: 'session-comment' });
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('key-1');
+    const payload = JSON.parse(String(calls[0].init.body)) as {
+      query: string;
+      variables: { input: Record<string, unknown> };
+    };
+    expect(payload.query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(payload.query).toContain('agentSessionCreateOnComment(input: $input)');
+    expect(payload.variables).toEqual({ input: { commentId: 'comment-1' } });
+  });
+
+  it('sends optional externalUrls in the session create input', async () => {
+    const calls: Array<{ init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: 'session-urls' } } },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok-2', fetchImpl });
+    const created = await client.createSessionOnIssue('issue-2', {
+      externalUrls: [{ label: 'Pull request', url: 'https://github.com/acme/repo/pull/11' }],
+    });
+    expect(created).toEqual({ sessionId: 'session-urls' });
+    const payload = JSON.parse(String(calls[0].init.body)) as {
+      variables: { input: Record<string, unknown> };
+    };
+    expect(payload.variables).toEqual({
+      input: {
+        issueId: 'issue-2',
+        externalUrls: [{ label: 'Pull request', url: 'https://github.com/acme/repo/pull/11' }],
+      },
+    });
+  });
+
+  it('uses Bearer for OAuth access tokens and the raw value for API keys', async () => {
+    const headers: Array<Record<string, string>> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      headers.push(init?.headers as Record<string, string>);
+      return new Response(JSON.stringify({ data: { agentSessionUpdate: { success: true } } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await createLinearAgentClient({ accessToken: 'oauth-token', fetchImpl }).updateSession({
+      agentSessionId: 's',
+      externalUrls: [],
+    });
+    await createLinearAgentClient({ apiKey: 'api-key', fetchImpl }).updateSession({
+      agentSessionId: 's',
+      externalUrls: [],
+    });
+    expect(headers[0].authorization).toBe('Bearer oauth-token');
+    expect(headers[1].authorization).toBe('api-key');
+  });
+
+  it('posts both proactive session operations through a real loopback HTTP request', async () => {
+    const requests: Array<{ authorization?: string; query: string; variables: Record<string, unknown> }> = [];
+    const accessToken = ['fake', 'loopback', 'token'].join('-');
+    const server = createServer((request, response) => {
+      if (request.method !== 'POST' || request.url !== '/graphql') {
+        response.writeHead(404).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          query: string;
+          variables: Record<string, unknown>;
+        };
+        requests.push({
+          authorization: request.headers.authorization,
+          query: payload.query,
+          variables: payload.variables,
+        });
+        const input = payload.variables.input as { issueId?: string; commentId?: string } | undefined;
+        if (input?.issueId === 'issue-server-rejected' || input?.commentId === 'comment-server-rejected') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ errors: [{ message: 'Loopback server rejected the session target.' }] }));
+          return;
+        }
+        const operation = payload.query.includes('agentSessionCreateOnIssue(input: $input)')
+          ? 'agentSessionCreateOnIssue'
+          : 'agentSessionCreateOnComment';
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            data: {
+              [operation]: {
+                success: true,
+                agentSession: { id: operation === 'agentSessionCreateOnIssue' ? 'session-issue-http' : 'session-comment-http' },
+              },
+            },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Loopback test server has no TCP port.');
+
+    try {
+      const client = createLinearAgentClient({
+        accessToken,
+        endpoint: `http://127.0.0.1:${address.port}/graphql`,
+      });
+      await expect(
+        client.createSessionOnIssue('ENG-123', {
+          externalUrls: [{ label: ' Dashboard ', url: ' https://dirgha.example/sessions/current ' }],
+        }),
+      ).resolves.toEqual({ sessionId: 'session-issue-http' });
+      await expect(client.createSessionOnComment('comment-uuid')).resolves.toEqual({ sessionId: 'session-comment-http' });
+      await expect(
+        client.createSessionOnIssue('issue-server-rejected', {
+          externalUrls: [{ url: 'https://dirgha.example/rejected' }],
+        }),
+      ).rejects.toThrow('Loopback server rejected the session target.');
+      await expect(
+        client.createSessionOnComment('comment-server-rejected', {
+          externalUrls: [{ url: 'https://dirgha.example/rejected' }],
+        }),
+      ).rejects.toThrow('Loopback server rejected the session target.');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+
+    expect(requests).toHaveLength(4);
+    expect(requests.map((entry) => entry.authorization)).toEqual(
+      Array.from({ length: 4 }, () => `Bearer ${accessToken}`),
+    );
+    expect(requests[0].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(requests[0].variables).toEqual({
+      input: {
+        issueId: 'ENG-123',
+        externalUrls: [{ label: 'Dashboard', url: 'https://dirgha.example/sessions/current' }],
+      },
+    });
+    expect(requests[1].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(requests[1].variables).toEqual({ input: { commentId: 'comment-uuid' } });
+    expect(requests[2].query).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(requests[2].variables).toEqual({
+      input: {
+        issueId: 'issue-server-rejected',
+        externalUrls: [{ label: 'Link', url: 'https://dirgha.example/rejected' }],
+      },
+    });
+    expect(requests[3].query).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(requests[3].variables).toEqual({
+      input: {
+        commentId: 'comment-server-rejected',
+        externalUrls: [{ label: 'Link', url: 'https://dirgha.example/rejected' }],
+      },
+    });
+  });
+
+  it('rejects invalid and duplicate URLs without a network call', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('Invalid metadata must not be sent.');
+    }) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: [{ url: 'ftp://example.com/report' }] }),
+    ).rejects.toThrow(/absolute HTTP\(S\) URL/);
+    await expect(
+      client.createSessionOnComment('comment-1', { externalUrls: [{ url: 'not-an-absolute-url' }] }),
+    ).rejects.toThrow(/absolute HTTP\(S\) URL/);
+    await expect(
+      client.createSessionOnIssue('issue-1', {
+        externalUrls: [{ url: 'https://dirgha.example/report' }, { url: 'https://dirgha.example/report' }],
+      }),
+    ).rejects.toThrow(/must be unique/);
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: null as never }),
+    ).rejects.toThrow(/externalUrls must be an array/);
+    await expect(
+      client.createSessionOnIssue('issue-1', { externalUrls: Array(1) }),
+    ).rejects.toThrow(/non-empty url/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('normalizes surrounding whitespace in a returned session id', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: ' session-1 ' } } } }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(client.createSessionOnIssue('issue-1')).resolves.toEqual({ sessionId: 'session-1' });
+  });
+
+  it('rejects a whitespace-only session id returned by Linear', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ data: { agentSessionCreateOnIssue: { success: true, agentSession: { id: ' \n ' } } } }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl });
+    await expect(client.createSessionOnIssue('issue-1')).rejects.toThrow(/did not return an agent session id/);
+  });
+
+  it('validates session ids and surfaces GraphQL errors for session creation', async () => {
+    const unused = vi.fn(async () => new Response(JSON.stringify({ data: {} }), { status: 200 }));
+    const client = createLinearAgentClient({ accessToken: 'tok', fetchImpl: unused as unknown as typeof fetch });
+    await expect(client.createSessionOnIssue('')).rejects.toThrow(/issueId or commentId is required/);
+    await expect(client.createSessionOnIssue('   ')).rejects.toThrow(/issueId or commentId is required/);
+    await expect(client.createSessionOnComment('')).rejects.toThrow(/issueId or commentId is required/);
+    expect(unused).not.toHaveBeenCalled();
+
+    const graphqlError = vi.fn(async () =>
+      new Response(JSON.stringify({ errors: [{ message: 'App is not assignable' }] }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    await expect(
+      createLinearAgentClient({ accessToken: 'tok', fetchImpl: graphqlError }).createSessionOnIssue('issue-1'),
+    ).rejects.toThrow(/App is not assignable/);
+
+    const unsuccessful = vi.fn(async () =>
+      new Response(JSON.stringify({ data: { agentSessionCreateOnComment: { success: false } } }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    await expect(
+      createLinearAgentClient({ accessToken: 'tok', fetchImpl: unsuccessful }).createSessionOnComment('comment-1'),
+    ).rejects.toThrow(/did not succeed/);
+
+    const noSession = vi.fn(async () =>
+      new Response(JSON.stringify({ data: { agentSessionCreateOnIssue: { success: true } } }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    await expect(
+      createLinearAgentClient({ accessToken: 'tok', fetchImpl: noSession }).createSessionOnIssue('issue-1'),
+    ).rejects.toThrow(/did not return an agent session id/);
+  });
+});
+
+describe('buildLinearAgentSessionCreate', () => {
+  it('builds the issue and comment mutations with the input wrapper', () => {
+    const issue = buildLinearAgentSessionCreate({ issueId: ' issue-1 ' });
+    expect(issue.operation).toBe('agentSessionCreateOnIssue');
+    expect(issue.variables).toEqual({ input: { issueId: 'issue-1' } });
+    expect(issue.mutation).toContain('mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!)');
+    expect(issue.mutation).toContain('agentSessionCreateOnIssue(input: $input)');
+    expect(issue.mutation).toContain('agentSession { id }');
+
+    const comment = buildLinearAgentSessionCreate({ commentId: 'comment-1' });
+    expect(comment.operation).toBe('agentSessionCreateOnComment');
+    expect(comment.variables).toEqual({ input: { commentId: 'comment-1' } });
+    expect(comment.mutation).toContain('mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!)');
+    expect(comment.mutation).toContain('agentSessionCreateOnComment(input: $input)');
+  });
+
+  it('includes externalUrls in the input when provided', () => {
+    const request = buildLinearAgentSessionCreate({
+      commentId: 'comment-1',
+      externalUrls: [{ label: 'PR', url: 'https://github.com/acme/repo/pull/7' }],
+    });
+    expect(request.variables).toEqual({
+      input: {
+        commentId: 'comment-1',
+        externalUrls: [{ label: 'PR', url: 'https://github.com/acme/repo/pull/7' }],
+      },
+    });
+    expect(buildLinearAgentSessionCreate({ issueId: 'issue-1', externalUrls: [] }).variables).toEqual({
+      input: { issueId: 'issue-1' },
+    });
+    expect(() =>
+      buildLinearAgentSessionCreate({ issueId: 'issue-1', externalUrls: [{ label: 'PR', url: ' ' }] }),
+    ).toThrow(/non-empty url/);
+    expect(() =>
+      buildLinearAgentSessionCreate({
+        issueId: 'issue-1',
+        externalUrls: [{ label: 42 as unknown as string, url: 'https://github.com/acme/repo/pull/7' }],
+      }),
+    ).toThrow(/string label/);
+    expect(
+      buildLinearAgentSessionCreate({
+        commentId: 'comment-1',
+        externalUrls: [{ label: ' ', url: ' https://github.com/acme/repo/pull/7 ' }],
+      }).variables,
+    ).toEqual({
+      input: {
+        commentId: 'comment-1',
+        externalUrls: [{ label: 'Link', url: 'https://github.com/acme/repo/pull/7' }],
+      },
+    });
+  });
+
+  it('requires exactly one target', () => {
+    expect(() => buildLinearAgentSessionCreate({})).toThrow(/issueId or commentId is required/);
+    expect(() => buildLinearAgentSessionCreate({ issueId: ' ', commentId: ' ' })).toThrow(
+      /issueId or commentId is required/,
+    );
+    expect(() => buildLinearAgentSessionCreate({ issueId: 'issue-1', commentId: 'comment-1' })).toThrow(
+      /not both/,
+    );
+  });
+});
+
+describe('Linear OAuth re-exports', () => {
+  it('re-exports the OAuth helpers from linear-agent.ts', () => {
+    const state = createLinearOAuthState();
+    expect(verifyLinearOAuthState(state, state)).toBe(true);
+    expect(
+      buildLinearAuthorizeUrl({ clientId: 'client-1', redirectUri: 'http://127.0.0.1/cb', state }),
+    ).toContain('actor=app');
+    expect(
+      buildLinearAppManifest({ name: 'Dirgha Agent', redirectUris: ['http://127.0.0.1/cb'] }).scopes,
+    ).toEqual(['read', 'write', 'app:assignable', 'app:mentionable']);
+    expect(typeof exchangeLinearCode).toBe('function');
   });
 });
 

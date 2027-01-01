@@ -9,6 +9,7 @@
  */
 
 import { stdout, stderr } from 'node:process';
+import { drainBackgroundShellNotifications } from "../../tools/shell-bg.js";
 import { runAgentLoop } from '../../kernel/agent-loop.js';
 import { createEventStream } from '../../kernel/event-stream.js';
 import type { Message } from '../../kernel/types.js';
@@ -16,34 +17,98 @@ import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
 import { renderStreamingEvents } from '../../tui/renderer.js';
 import { createSessionStore, formatSessionPicker } from '../../context/session.js';
+import { searchHitsAsSummaries, searchSessionTranscripts } from '../../context/session-search.js';
 import { contextWindowFor, resolveModelAlias } from '../../intelligence/prices.js';
 import { resolveRoleModel } from '../../intelligence/role-models.js';
 import { appendStepCost } from '../../intelligence/cost-ledger.js';
 import { lastSessionModel } from '../../context/model-switch.js';
-import { maybeCompact } from '../../context/compaction.js';
+import {
+  compactionConfigFields,
+  maybeCompact,
+} from '../../context/compaction.js';
 import { ProgressLedgerTracker, messageText } from '../../context/progress-ledger.js';
 import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
+import { createErrorClassifier } from '../../intelligence/error-classifier.js';
 import { parseFlags } from '../flags.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
 import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
 import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
+import {
+  continuityFlagError,
+  resolveContinuity,
+  type ContinuityFlags,
+} from '../session-continuity.js';
 
 export const resumeSubcommand: Subcommand = {
   name: 'resume',
   description: 'Reopen a saved session and continue (dirgha resume <id> [prompt])',
   async run(argv): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write('usage: dirgha resume [<session-id>] [new prompt]\n');
+      stdout.write('       dirgha resume --continue [new prompt]        Continue the most recent session\n');
+      stdout.write('       dirgha resume --session <id> [new prompt]    Continue a session by id\n');
+      stdout.write('       dirgha resume <id> --fork [new prompt]       Continue in a new session\n');
       stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
+      stdout.write('       dirgha resume --search <query>               Filter the resume picker by transcript text\n');
       return 0;
     }
-    const sessionId = positionals[0];
+    if (flags.session === true) {
+      stderr.write('dirgha resume: --session requires a session id\n');
+      return 2;
+    }
+    const continuity: ContinuityFlags = {
+      continue: flags.continue === true,
+      session: typeof flags.session === 'string' ? flags.session : undefined,
+      fork: flags.fork === true,
+    };
+    const positionalId = positionals[0];
+    if (positionalId && continuity.session) {
+      stderr.write('dirgha resume: give the session id once (positional or --session)\n');
+      return 2;
+    }
+    if (positionalId && continuity.continue) {
+      stderr.write('dirgha resume: use --continue or a session id, not both\n');
+      return 2;
+    }
+    if (positionalId && !continuity.session) continuity.session = positionalId;
+    let sessionId = continuity.session;
+    if (continuity.continue || continuity.fork) {
+      const flagError = continuityFlagError(continuity);
+      if (flagError) {
+        stderr.write(`dirgha resume: ${flagError}\n`);
+        return 2;
+      }
+      const resolved = await resolveContinuity(continuity);
+      if (!resolved.ok) {
+        stderr.write(`dirgha resume: ${resolved.error}\n`);
+        return 1;
+      }
+      sessionId = resolved.sessionId;
+    }
     if (!sessionId) {
       const store = createSessionStore();
+      const search = typeof flags.search === 'string' ? flags.search.trim() : '';
+      if (search) {
+        const hits = await searchSessionTranscripts(search, { directory: store.directory, limit: 20 });
+        if (flags.json === true) {
+          stdout.write(`${JSON.stringify({ query: search, sessions: searchHitsAsSummaries(hits) })}\n`);
+        } else if (hits.length === 0) {
+          stdout.write(`No saved sessions match "${search}".\n`);
+        } else {
+          stdout.write(`Resume picker — matches for "${search}" (${hits.length}):\n`);
+          for (const hit of hits) {
+            const name = hit.title?.trim() ? hit.title.trim() : '(unnamed)';
+            const updated = hit.updatedAt.slice(0, 16).replace('T', ' ');
+            stdout.write(`  ${updated}  ${name}  [${hit.id}]  ${hit.messageCount} msg\n    ${hit.snippet}\n`);
+          }
+          stdout.write('\nContinue with: dirgha resume <session-id> [prompt]\n');
+        }
+        return 0;
+      }
       const summaries = await store.listSummaries();
       if (flags.json === true) {
         stdout.write(`${JSON.stringify({ sessions: summaries })}\n`);
@@ -56,7 +121,9 @@ export const resumeSubcommand: Subcommand = {
       }
       return 0;
     }
-    const newPrompt = positionals.slice(1).join(' ').trim();
+    const newPrompt = (positionalId !== undefined ? positionals.slice(1) : positionals)
+      .join(' ')
+      .trim();
     const json = flags.json === true;
 
     const sessions = createSessionStore();
@@ -190,6 +257,7 @@ export const resumeSubcommand: Subcommand = {
     const messages: Message[] = [...history];
     const result = await runAgentLoop({
       sessionId,
+      drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
       model,
       messages,
       tools: sanitized.definitions,
@@ -201,11 +269,13 @@ export const resumeSubcommand: Subcommand = {
       toolExecutor: executor,
       autoApprove,
       events,
+      errorClassifier: createErrorClassifier(),
       session,
       progressLedger,
       contextTransform: async (msgs, callOpts) => {
         const result = await maybeCompact(msgs, {
           triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
+          ...compactionConfigFields(config.compaction),
           preserveLastTurns: config.compaction.preserveLastTurns,
           summarizer: plannerProvider,
           summaryModel: plannerResolution.model,
@@ -222,10 +292,6 @@ export const resumeSubcommand: Subcommand = {
       },
     });
 
-    // Persist the new turn's outputs (everything past the prior history).
-    for (const msg of result.messages.slice(history.length)) {
-      try { await session.append({ type: 'message', ts: new Date().toISOString(), message: msg }); } catch { /* swallow */ }
-    }
     if (!json) stdout.write('\n');
     return result.stopReason === 'error' ? 2 : 0;
   },

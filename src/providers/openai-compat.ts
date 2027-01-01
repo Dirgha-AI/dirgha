@@ -189,7 +189,12 @@ class StreamState {
    * turn, so it must never be changed mid-stream.
    */
   private toolOpen = new Map<number, { id: string; name: string; nameAtStart: string; bufferedJson: string }>();
-  private usageEmitted = false;
+  // Some OpenAI-compatible servers (StepFun's plan endpoint, for one) attach a
+  // `usage` object to every chunk: the first one carries completion_tokens=0
+  // and the counters grow as the stream proceeds. Locking onto the first usage
+  // recorded zero output tokens for every turn. Merge monotonically instead
+  // and emit one usage event at the end of the stream.
+  private usage: { inputTokens: number; outputTokens: number; cachedTokens: number } | null = null;
   private stopReasonEmitted = false;
   // Buffer for inline <think>...</think> blocks that split across
   // chunks. Once we see the open tag, accumulate until the close tag
@@ -238,11 +243,9 @@ class StreamState {
   }
 
   *ingest(chunk: ChatCompletionChunk): Generator<AgentEvent> {
+    this.recordUsage(chunk);
     const choice = chunk.choices?.[0];
-    if (!choice) {
-      yield* this.maybeEmitUsage(chunk);
-      return;
-    }
+    if (!choice) return;
     const delta = choice.delta ?? {};
 
     // Reasoning channel: DeepSeek's native API uses `reasoning_content`,
@@ -350,11 +353,13 @@ class StreamState {
         }
       }
     }
-    yield* this.maybeEmitUsage(chunk);
   }
 
   *finalise(): Generator<AgentEvent> {
     yield* this.closeOpen();
+    if (this.usage !== null) {
+      yield { type: "usage", ...this.usage };
+    }
   }
 
   private *closeOpen(): Generator<AgentEvent> {
@@ -380,16 +385,16 @@ class StreamState {
     this.toolOpen.clear();
   }
 
-  private *maybeEmitUsage(chunk: ChatCompletionChunk): Generator<AgentEvent> {
-    if (this.usageEmitted) return;
+  private recordUsage(chunk: ChatCompletionChunk): void {
     const usage = chunk.usage;
     if (!usage) return;
-    this.usageEmitted = true;
-    yield {
-      type: "usage",
-      inputTokens: usage.prompt_tokens ?? 0,
-      outputTokens: usage.completion_tokens ?? 0,
-      cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+    const inputTokens = usage.prompt_tokens ?? 0;
+    const outputTokens = usage.completion_tokens ?? 0;
+    const cachedTokens = usage.prompt_tokens_details?.cached_tokens ?? 0;
+    this.usage = {
+      inputTokens: Math.max(this.usage?.inputTokens ?? 0, inputTokens),
+      outputTokens: Math.max(this.usage?.outputTokens ?? 0, outputTokens),
+      cachedTokens: Math.max(this.usage?.cachedTokens ?? 0, cachedTokens),
     };
   }
 }

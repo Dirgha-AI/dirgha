@@ -16,8 +16,8 @@ import type { StopReason, UsageTotal } from "../kernel/types.js";
 
 export const RUN_STREAM_VERSION = 1 as const;
 
-export type RunStatus = "ok" | "error" | "max_turns" | "hook_blocked";
-export type RunStopReason = StopReason | "hook_blocked";
+export type RunStatus = "ok" | "error" | "max_turns" | "interrupted" | "hook_blocked";
+export type RunStopReason = StopReason | "interrupted" | "timeout" | "hook_blocked";
 export type RunOutputFormat = "text" | "json" | "stream-json";
 
 export type RunStreamEventType =
@@ -89,16 +89,18 @@ const STOP_REASONS: ReadonlySet<string> = new Set([
   "stop_sequence",
   "error",
   "aborted",
+  "budget",
+  "interrupted",
+  "timeout",
+  "hook_blocked",
   "loop",
 ]);
-const RUN_STOP_REASONS: ReadonlySet<string> = new Set([
-  ...STOP_REASONS,
-  "hook_blocked",
-]);
+const RUN_STOP_REASONS: ReadonlySet<string> = new Set(STOP_REASONS);
 const RUN_STATUSES: ReadonlySet<string> = new Set([
   "ok",
   "error",
   "max_turns",
+  "interrupted",
   "hook_blocked",
 ]);
 const EVENT_TYPES: ReadonlySet<string> = new Set<RunStreamEventType>([
@@ -221,7 +223,7 @@ function checkData(
       if (!isString(data.sessionId)) errors.push("data.sessionId must be a string");
       if (!isString(data.model)) errors.push("data.model must be a string");
       if (!isString(data.status) || !RUN_STATUSES.has(data.status)) {
-        errors.push("data.status must be ok|error|max_turns|hook_blocked");
+        errors.push("data.status must be ok|error|max_turns|interrupted|hook_blocked");
       }
       if (
         !isString(data.stopReason) ||

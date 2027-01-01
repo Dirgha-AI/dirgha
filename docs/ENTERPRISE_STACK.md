@@ -10,7 +10,7 @@ Dirgha 2.0 is designed around **progressive governance**: solo developers get a 
 
 | Layer | Component | Default in `developer` | Purpose |
 |---|---|---|---|
-| **Run** | **Dirgha 2.0** (`@dirgha/code`) | Always On | Coding CLI/TUI, 29 built-in tools, fleet/DAG worktrees, 24-tool Rust MCP kernel, MuJoCo robotics harness |
+| **Run** | **Dirgha 2.0** (`@dirgha/code`) | Always On | Coding CLI/TUI, built-in tools, fleet/DAG worktrees, 24-tool Rust MCP kernel, MuJoCo robotics harness |
 | **Compute** | **Open GPU Cloud Market** (`src/gpu/`) | On | Multi-cloud GPU routing (RunPod, Modal, Lambda, Vast.ai + custom manifests via `specs/GPU_PROVIDER_SCHEMA.json`) with spend caps, jurisdiction filters, and provider-declared compliance metadata |
 | **Enforce** | **Lokahi** (`lokahi_gate.wasm` + manifest policy) | Off (Opt-in) | Fail-closed capability firewall (`off` / `advisory` / `enforce`), S2 Ed25519 human approvals, signed hash-chained evidence |
 | **Scan** | **Arniko Bridge** (`dirgha scan`) | Off (Opt-in) | Secret, SAST, and SBOM/CVE scanning (`gitleaks`, `semgrep`, `trivy`) with OASIS SARIF v2.1.0 output |
@@ -123,7 +123,7 @@ The table identifies controls that may support an assessment; it does not assert
 
 | Tier | Licensing & Delivery | Included Capabilities |
 |---|---|---|
-| **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 40 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
+| **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, built-in tools, subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
 | **Team** | Commercial Support & Rule Packs | Curated Lokahi policy packs, Arniko pre-commit hooks & CI SARIF templates, multi-provider GPU budget & chargeback CSVs |
 | **Enterprise Sovereign** | Private Stack (public Helm chart + per-environment values on request) | Org Policy Lock rollout via the Helm chart's read-only policy mount, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports |
 | **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, simulation S2 approval workflows, Control Plane mobile approvals; physical actuator deployment and custom hardware adapters are not shipped |
@@ -155,8 +155,11 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-The chart runs one replica on SQLite and rejects `replicaCount > 1` and
-`database.type: postgres` at render time; HA/Postgres is roadmap only
+The chart runs one replica. SQLite is the default store; `database.type:
+postgres` with `database.existingSecret` points the control plane at an
+external Postgres database (injected as `DIRGHA_DATABASE_URL`; startup fails
+closed if it is unreachable). Postgres is a single-connection store — the
+chart still rejects `replicaCount > 1` and HA remains roadmap
 (`docs/design/store-ha-design.md`). See `deploy/README.md` and
 `deploy/helm/dirgha/README.md` for the values contract. The single-host Docker Compose bundle (with optional local LLM +
 scanner profiles) ships with the Enterprise Sovereign tier because it encodes

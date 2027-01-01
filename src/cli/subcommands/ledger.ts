@@ -31,11 +31,27 @@ const HELP = [
   '  dirgha ledger tail [N] [--scope <name>]    Last N entries',
   '  dirgha ledger add <kind> <text...>         Append (kind: goal|decision|observation|experiment|metric|note)',
   '  dirgha ledger show [--scope <name>]        Print full digest + tail',
-  '  dirgha ledger search <query>               Substring search across the ledger',
+  '  dirgha ledger search <query> [--exact]     Ranked search (--exact: substring match)',
   '  dirgha ledger digest <markdown...>         Rewrite the digest (replaces the .md)',
   '',
   '  Files: ~/.dirgha/ledger/<scope>.{jsonl,md}',
 ].join('\n');
+
+/**
+ * `--exact` is a search switch, not a query word: pull it out of the query
+ * (and let a bare `--` end option parsing so `--exact` can be searched for).
+ */
+export function splitLedgerSearch(rest: string[]): { query: string; exact: boolean } {
+  const words: string[] = [];
+  let exact = false;
+  let literal = false;
+  for (const arg of rest.slice(1)) {
+    if (!literal && arg === '--') { literal = true; continue; }
+    if (!literal && arg === '--exact') { exact = true; continue; }
+    words.push(arg);
+  }
+  return { query: words.join(' '), exact };
+}
 
 function pickScope(argv: string[]): { scope: string; rest: string[] } {
   const i = argv.indexOf('--scope');
@@ -89,10 +105,9 @@ export const ledgerSubcommand: Subcommand = {
     }
 
     if (op === 'search') {
-      const q = rest.slice(1).join(' ');
-      if (!q) { stderr.write('Missing query.\n' + HELP + '\n'); return 2; }
       // Default: TF-IDF cosine ranking. Pass `--exact` for old substring search.
-      const exact = argv.includes('--exact');
+      const { query: q, exact } = splitLedgerSearch(rest);
+      if (!q) { stderr.write('Missing query.\n' + HELP + '\n'); return 2; }
       if (exact) {
         const hits = await searchLedgerTrusted(scope, q);
         if (hits.length === 0) { stdout.write(`No entries match "${q}" in scope ${scopeName}.\n`); return 0; }

@@ -229,6 +229,24 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Resolve the tested base for offline source verification
+        # The PR checkout is a depth-one merge ref and has no origin/main.
+        # Do not invent a base override: fetch real history, derive ancestry
+        # with Git, and keep the existing source/digest checks fail-closed.
+        working-directory: ${{ github.workspace }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            test "$BASE_REF" = "main"
+          else
+            test "$EVENT_NAME" = "push"
+          fi
+          test "$(git rev-parse --is-shallow-repository)" = "true"
+          git fetch --no-tags --unshallow origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse --is-shallow-repository)" = "false"
+          git cat-file -e "$(git merge-base HEAD origin/main)^{commit}"
       - name: Use npm 11 (the lock file is written by npm 11)
         run: npm install -g npm@11
       - name: Install dependencies
@@ -237,12 +255,12 @@ jobs:
         run: npm --prefix "${{ github.workspace }}" run protocol:check
       - name: Typecheck
         run: npm run typecheck
+      - name: Build the ordinary web bundle before the offline tests
+        run: npm run build:web
       - name: Test
         run: npm test
       - name: Memory budget gate logic
         run: npm run test:memory-gate
-      - name: Build (web)
-        run: npm run build:web
       - name: Bundle budget gate
         run: node scripts/check-bundle-budget.mjs check
 
@@ -285,22 +303,11 @@ jobs:
           mkdir -p build/sidecar/dist
           printf '#!/bin/sh\nexit 0\n' > build/sidecar/dist/deepcode-app-server
           chmod +x build/sidecar/dist/deepcode-app-server
-      # Targeted: the fixture-parity test added with the shared exec-env scrub
-      # fixture. Paths are relative to desktop/ (job working directory).
-      - name: Sidecar launcher-scrub parity test
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib scrub_matches_shared_parity_fixture
-      # The bundled `dirgha` CLI resolution order for the agent panel and the
-      # science inspector: explicit override, then the packaged copy beside the
-      # app-server resource, then PATH.
-      - name: Agent CLI resolution tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib agent_mailbox
-      # Linux memory env defaults: glibc arena cap and the GL-probe skip on
-      # X11 hosts without a DRM render node.
-      - name: Linux memory env default tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib linux_
-      # The 15 s startup handshake timeout and its actionable error code.
-      - name: Sidecar startup timeout test
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
+      # Run the whole sidecar test suite, not a list of named filters: every
+      # inline and integration test under src-tauri/ is part of the gate, so
+      # a new test cannot silently escape by not matching a substring.
+      - name: Sidecar Rust tests (unfiltered)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
@@ -398,6 +405,40 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Security-critical suites (approvals, lockout, retention)
         run: npm run test:security
+
+  control-plane-postgres-smoke:
+    name: Control-plane Postgres store smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dirgha
+          POSTGRES_PASSWORD: dirgha_test_pw
+          POSTGRES_DB: dirgha
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dirgha"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Postgres translation tests and live store smoke
+        env:
+          DIRGHA_TEST_POSTGRES_URL: postgres://dirgha:dirgha_test_pw@127.0.0.1:5432/dirgha
+        run: node --test --test-reporter=spec test/postgres-sql.test.ts test/postgres-smoke.test.ts
 
   # Every dirgha.receipt/v1 the control-plane receipt tests emit is recorded
   # and verified (JSON Schema, Ed25519 signature, hash chain) in this run.

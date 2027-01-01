@@ -64,6 +64,29 @@
   color: var(--text-tertiary);
 }
 
+/* A composer that cannot send looks inert: no focus ring, dimmed border and
+   a not-allowed cursor, so it never invites typing. */
+.composer[data-disabled="true"] {
+  border-color: var(--border-subtle);
+  border-style: dashed;
+  opacity: 0.72;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.composer[data-disabled="true"]:focus-within {
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+
+.composer[data-disabled="true"] textarea {
+  cursor: not-allowed;
+}
+
+.composer[data-disabled="true"] textarea::placeholder {
+  font-style: italic;
+}
+
 .toolbar {
   display: flex;
   min-height: 44px;
@@ -465,11 +488,19 @@
 
 /* Recording is a state, not a hover: it has to stay visible while the user
    speaks, including when the cursor moved away. */
-.dictationButton[data-recording="true"],
-.dictationButton[data-recording="true"]:hover:not(:disabled) {
+.dictationButton[data-state="listening"],
+.dictationButton[data-state="listening"]:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
   animation: dictation-pulse 1.6s ease-in-out infinite;
+}
+
+/* Hands-free is a sticky mode: it stays lit between clips while the mic
+   keeps reopening after each transcript. */
+.dictationButton[data-hands-free="true"],
+.dictationButton[data-hands-free="true"]:hover:not(:disabled) {
+  background: var(--signal-soft);
+  color: var(--signal-strong);
 }
 
 @keyframes dictation-pulse {
@@ -479,8 +510,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dictationButton[data-recording="true"],
-  .dictationButton[data-recording="true"]:hover:not(:disabled) {
+  .dictationButton[data-state="listening"],
+  .dictationButton[data-state="listening"]:hover:not(:disabled) {
     animation: none;
   }
 }

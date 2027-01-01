@@ -13,7 +13,7 @@
 
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import type { Theme, ThemeName } from "./theme.js";
+import { terminalBackground, type Theme, type ThemeName } from "./theme.js";
 
 export interface TerminalCapabilities {
   /** Whether stdout is a terminal (colour only makes sense when it is). */
@@ -56,17 +56,7 @@ export function detectTerminalCapabilities(
   else if (term.includes("256color") || term.includes("truecolor")) colorDepth = 8;
   else if (term.includes("color") || term.includes("xterm") || term.includes("screen") || term.includes("tmux")) colorDepth = 4;
 
-  let background: TerminalCapabilities["background"] = "dark";
-  const declared = (env["TERM_BACKGROUND"] ?? "").toLowerCase();
-  if (declared === "light" || declared === "dark") {
-    background = declared;
-  } else if (env["COLORFGBG"]) {
-    const fields = env["COLORFGBG"].split(";");
-    const bg = Number.parseInt(fields[fields.length - 1] ?? "", 10);
-    // 7 (white) and 9-15 (bright colours) are light backgrounds on the
-    // common xterm palettes; 8 is bright black, i.e. dark grey.
-    if (Number.isFinite(bg) && (bg === 7 || (bg >= 9 && bg <= 15))) background = "light";
-  }
+  const background: TerminalCapabilities["background"] = terminalBackground(env);
 
   const reason = noColor
     ? !tty

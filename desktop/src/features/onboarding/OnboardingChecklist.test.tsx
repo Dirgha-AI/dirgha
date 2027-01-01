@@ -45,10 +45,10 @@ describe("OnboardingChecklist", () => {
     await __setLocaleForTests("zh-CN");
     try {
       render(<OnboardingChecklist storage={memoryStorage()} />);
-      expect(screen.getByRole("button", { name: "配置提供方: 连接模型提供方" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "设置模型: 选择模型" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "打开文件夹: 打开工作区" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "编写消息: 发送你的第一条消息" })).toBeTruthy();
-      expect(screen.getByText("添加 API 密钥，或连接本地模型服务器。")).toBeTruthy();
+      expect(screen.getByText("添加 API 密钥，或使用这台电脑上运行的模型。")).toBeTruthy();
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
     } finally {
       await __setLocaleForTests("en");
@@ -119,7 +119,7 @@ describe("OnboardingChecklist", () => {
       render(<OnboardingChecklist storage={memoryStorage()} signals={{ "provider-key": false }} />);
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
       expect(screen.queryByText("已完成")).toBeNull();
-      expect(screen.getByRole("button", { name: "配置提供方: 连接模型提供方" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "设置模型: 选择模型" })).toBeTruthy();
     } finally {
       await __setLocaleForTests("en");
     }

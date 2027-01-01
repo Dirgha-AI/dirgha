@@ -283,6 +283,22 @@ class KernelResolutionTest(unittest.TestCase):
             )
             client.close()
 
+    def test_workspace_creates_the_audit_ledger_directory_on_first_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            state_dir = Path(temporary) / "state"
+            with mock.patch.object(
+                kernel_module.subprocess, "Popen"
+            ) as popen, mock.patch.dict(
+                kernel_module.os.environ, {"DIRGHA_INSTALL_ROOT": ""}
+            ):
+                popen.return_value = mock.MagicMock()
+                client = KernelClient(
+                    binary="/explicit/dirgha-native-host",
+                    workspace=state_dir / "kernel",
+                )
+            client.close()
+            self.assertTrue((state_dir / "kernel" / "data").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

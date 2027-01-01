@@ -8,7 +8,7 @@
  * the production `node_modules`). On first run the launcher extracts that
  * payload into `~/.dirgha/cli/<version>` and imports `bin/dirgha.mjs` from
  * there, so the CLI runs on the real Node runtime with its normal filesystem
- * layout — `node:sqlite`, the `lokahi_gate.wasm` gate, MCP and the 29 built-in
+ * layout — `node:sqlite`, the `lokahi_gate.wasm` gate, MCP and the built-in
  * tools all behave exactly as they do under an npm install.
  *
  * Usage:

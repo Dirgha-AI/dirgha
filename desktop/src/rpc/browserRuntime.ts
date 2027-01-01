@@ -118,13 +118,28 @@ export class BrowserRuntime implements ClientRuntime {
   private async http(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.session) headers.set("Authorization", `Bearer ${this.session}`);
-    const response = await fetch(path, {
-      ...init,
-      headers,
-      credentials: "omit",
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    });
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...init,
+        headers,
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (error) {
+      if (error instanceof BrowserRuntimeError) throw error;
+      const name = (error as { name?: unknown } | null)?.name;
+      const timedOut = name === "TimeoutError" || name === "AbortError";
+      throw new BrowserRuntimeError(
+        "CONNECTION_LOST",
+        timedOut
+          ? "The local service did not answer in time. Check that `dirgha web` is running, then reconnect."
+          : "Could not reach the local service. Check that `dirgha web` is running, then reconnect.",
+        true,
+        { cause: error instanceof Error ? error.message : String(error) },
+      );
+    }
     if (!response.ok) {
       if (response.status === 401)
         throw new BrowserRuntimeError(
@@ -224,7 +239,7 @@ export class BrowserRuntime implements ClientRuntime {
         try {
           if (
             typeof message.data !== "string" ||
-            new TextEncoder().encode(message.data).length > 1024 * 1024
+            new TextEncoder().encode(message.data).length > this.frameLimit()
           )
             throw new Error("Invalid service frame");
           const value = JSON.parse(message.data);
@@ -347,6 +362,23 @@ export class BrowserRuntime implements ClientRuntime {
     }, delays[this.reconnectAttempt++]);
   }
 
+  /**
+   * The frame cap negotiated in `initialize`, aligned with the App Server's
+   * own 4 MiB limit so a large tool result can cross the bridge.
+   */
+  private frameLimit(): number {
+    const advertised = this.state.serverInfo?.capabilities.maxMessageBytes;
+    if (
+      typeof advertised === "number" &&
+      Number.isFinite(advertised) &&
+      advertised >= 64 * 1024 &&
+      advertised <= 64 * 1024 * 1024
+    ) {
+      return Math.floor(advertised);
+    }
+    return 4 * 1024 * 1024;
+  }
+
   /** The service's budget for the method; an older service sends none. */
   private timeoutFor(method: RpcMethod): number {
     const budgets = this.state.serverInfo?.capabilities.requestTimeouts;
@@ -372,10 +404,7 @@ export class BrowserRuntime implements ClientRuntime {
       );
     const id = ++this.serial;
     const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    if (
-      new TextEncoder().encode(frame).length >
-      (this.state.serverInfo?.capabilities.maxMessageBytes ?? 1024 * 1024)
-    )
+    if (new TextEncoder().encode(frame).length > this.frameLimit())
       return Promise.reject(requestTooLargeError());
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -567,9 +596,9 @@ export class BrowserRuntime implements ClientRuntime {
       new Blob([JSON.stringify(snapshot, null, 2)], {
         type: "application/json",
       }),
-      "deepcode-diagnostics.json",
+      "dirgha-diagnostics.json",
     );
-    return "deepcode-diagnostics.json";
+    return "dirgha-diagnostics.json";
   }
   async openPath(path: string): Promise<void> {
     await navigator.clipboard.writeText(path);

@@ -1,8 +1,1409 @@
 # Changelog
 
+- **Compaction config keys: `compaction.auto`, `compaction.keep.tokens`, `compaction.buffer` (2027-01-01, parity S-10 / C-14).**
+  `compaction.auto: false` turns off threshold compaction while `/compact` and
+  post-400 overflow recovery still compact; `compaction.keep.tokens` keeps at
+  least that many recent tokens (whole turns) verbatim across a compaction;
+  `compaction.buffer` holds back headroom tokens below the model window so
+  the threshold fires earlier. Wired into the interactive, resume and headless
+  compaction paths. `src/context/compaction.ts`, `src/cli/config.ts`; test
+  `src/context/__tests__/compaction-config-keys.test.ts`.
+
+- **Desktop: a closed App Server pipe reads as a sentence, not a raw OS error.**
+  `runtimeNoticeText` maps pipe and OS transport errors (for example "The pipe
+  is being closed (os error 232)") in the outage banner to "The local service
+  stopped answering. Restart the service to reconnect.", leaving the technical
+  detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
+- **Audit row 100: direct tests for the approval-email notifier (2027-01-01).**
+  `packages/control-plane/test/approval-email-notify.test.ts` stubs `fetch`
+  and asserts `sendApprovalEmail` directly: one `/emails` POST with the
+  bearer key in the header, every recipient, action/target/expiry text and
+  `sent`; `skipped`/`no_recipients` with no provider call; `timeout`,
+  `network_error` and `http_<status>` with the provider body suppressed.
+
+- **Desktop: the session row's action button appears on keyboard focus (KBD-01).**
+  `SessionRow.module.css` reveals the ellipsis action button on `.row:focus-within`
+  and `.moreButton:focus-visible`, so Tab no longer lands on a control that is
+  still at `opacity: 0`. Test: `desktop/src/features/navigation/SessionRow.test.tsx`.
+
+- **Desktop: 3D artifact viewer for glTF and GLB models.**
+  The artifact preview now classifies `model/gltf-binary` and `model/gltf+json`
+  (and `.glb`/`.gltf` served as generic bytes) through a renderer registry
+  keyed by media type and renders them in a Three.js viewer loaded on demand,
+  with an honest fallback when WebGL or the glTF parse fails. `artifact/read`
+  now base64-encodes `model/` payloads so a GLB reaches the viewer intact.
+  Tests: `desktop/src/features/inspector/Model3DViewer.test.tsx`.
+
+- **Desktop: status bar announces runtime phase changes (LIVE-06).**
+  `StatusBar` keeps a visually hidden `role="status" aria-live="polite"` region
+  that says "Runtime ready.", "Runtime starting…" and so on when the runtime
+  phase changes, without repeating on turn-count updates. Tests:
+  `desktop/src/features/shell/StatusBar.live.test.tsx`.
+
+- **Desktop: one focus policy for the pending queue (KBD-02).**
+  Saving or cancelling an edit returns focus to the edited row's Edit button,
+  a reorder keeps focus on the moved row's equivalent action (or its Edit
+  button when that action is disabled at the list edge), and removal still
+  moves to the next/previous row's primary action. Tests:
+  `desktop/src/features/execution/queue/PendingQueue.test.tsx`.
+- **Compound-command shell analysis: exec permission rules match each subcommand (2027-01-01).**
+  `shellCommandSegments` splits a command line on `&&`, `||`, `;`, `|`, `&`,
+  newlines, and the commands inside `$(...)` and backticks, and
+  `evaluatePermissionRulesDetailed` matches exec rules against each segment as
+  well as the raw line — a chained command can no longer bypass a rule that
+  only matches a simple command. Test: `src/safety/__tests__/shell-scanner-compound.test.ts`.
+
+- **Audit row 208: user-visible diagnostics and config-error copy use the Dirgha name (2027-01-01).**
+  The desktop diagnostics export is named `dirgha-diagnostics.json` (web) and
+  `dirgha-diagnostics-<unix>.json` with the "Export Dirgha diagnostics" dialog
+  title (Tauri), and the upstream config-error copy says "Dirgha is not
+  configured yet ... dirgha init" instead of the internal `deepcode` codename.
+  Test: `desktop/src/rpc/browserRuntime.test.ts` (diagnostics export naming);
+  provenance: `app_server/_upstream/PROVENANCE.json`.
+
+- **Desktop: planning artifacts store and panel (Traycer parity).**
+  `desktop/src/features/plan/planningArtifactStore.ts` persists the typed
+  artifacts with shape validation and best-effort storage;
+  `PlanningArtifactsPanel.tsx` lists them with a status select, version
+  history with restore, and per-document / all-artifacts Markdown export.
+  Tests under `desktop/src/features/plan/`.
+
+- **Desktop: typed planning artifacts with version history and Markdown export.**
+  `desktop/src/features/plan/planningArtifacts.ts` models Spec / Ticket / Story /
+  Review documents with a status, optional parent nesting, provenance-labelled
+  versions (agent · several agents · your edit · external edit · restored),
+  restore-by-append and per-document / nested-bundle Markdown export. Tests:
+  `desktop/src/features/plan/planningArtifacts.test.ts`.
+- **Desktop: the model picker's first-run blocked state reads plainly.**
+  A connection without a key is a disabled option labelled "OpenAI · needs an
+  API key" (was " · credential needed"), and the picker no longer shows an
+  empty auto-focused search field while nothing can be searched. Tests:
+  `desktop/src/features/execution/ModelPicker.test.tsx`.
+
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
+
+- **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
+  `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
+  and covers key creation, 0600 load-or-create, public-key derivation,
+  malformed key files and offline public-key reading.
+
 ## [Unreleased]
 
 ### Added
+- **Session transcript search: `dirgha sessions search <query>` and `dirgha resume --search <query>`.**
+  `src/context/session-search.ts` scans the newest saved session transcripts (bounded:
+  500 sessions, 2 MiB per session, 50 results), ranks matches by token count and recency,
+  and returns session id, title and a snippet. `sessions search` prints text or `--json`;
+  `dirgha resume --search <query>` filters the resume picker through the same search.
+  Tests: `src/context/__tests__/session-search.test.ts`, `src/cli/subcommands/__tests__/sessions.test.ts`,
+  `src/cli/slash/__tests__/session-commands.test.ts`.
+- **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
+  is now in the coverage gate with thresholds set just under the measured
+  baseline, so a regression in receipt signing or chain verification fails CI.
+- **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
+  first run writes that model to `~/.dirgha/config.json` and launches
+  straight into the prompt instead of waiting for a wizard choice.
+- **Settings docs: availability table matches the code (1 Jan 2027).**
+  `docs/experience/SCREENS-AND-FLOWS.md` no longer calls Policy, Members,
+  Billing, Activity and Audit log unavailable placeholders; a test compares
+  the table with `settingsSectionMeta.ts`.
+- **Docs: built-in tool counts removed (1 Jan 2027).** `docs/ENTERPRISE_STACK.md`,
+  `docs/windows-installation.md` and the standalone build comment no longer
+  hard-code a built-in tool count; a test guards the docs against the registry.
+- **First-run CTA names unified (1 Jan 2027, D8).** The launchpad and the
+  first-run checklist now use one name for the model step ("Set up a model")
+  and one for the folder step ("Open a folder") instead of three variants.
+- **Setup checklist can be restored (1 Jan 2027, D9).** Settings → General now
+  has "Show setup checklist again", which clears the skipped checklist state
+  and remounts the first-run checklist.
+- **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
+  `task_list`, `task_delete` and `task_summary` are registered in the CLI's
+  built-in tool set so the agent can keep a live task list.
+- **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
+  A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
+  or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
+  errors keep their own message, a non-EventEmitter server return is reported as a boot failure
+  instead of a silent exit 0, and the post-listen `/v1/health` probe turns 401/403 into
+  authentication guidance and 5xx into provider-config guidance with credential-shaped text
+  redacted. Tests: the gateway cases in `bin/dirgha.test.mjs`.
+- **CLI startup import-floor guard (`src/cli/__tests__/startup-imports.test.ts`).**
+  Locks the lazy subcommand dispatch introduced by T-395: the static import graph
+  from `src/cli/main.ts` may reach builtins, the flag parser, the help text and the
+  manifest-only barrel, but no subcommand implementation module; the barrel stays
+  free of static imports, and `help-text.ts` stays dependency-free. Reintroducing an
+  eager subcommand import fails the suite.
+- **Tests: continuous `dirgha connect` session coverage (`src/connect/__tests__/bridge.test.mjs`, `bin/dirgha.test.mjs`).**
+  `runConnect` is now exercised directly: registration, heartbeat and task polling
+  over the injected transport (Bearer credentials, signed task result, verifiable
+  trace), legacy servers without heartbeat/task endpoints, and a single clean
+  SIGINT/SIGTERM stop with listeners restored. `bin/dirgha.test.mjs` also checks the
+  packaged `connect --help` entry.
+
+  `receipt` with the content sha256 and its provenance (artifact, thread,
+  version, name, media type, byte size, storage path, recorded time),
+  persisted once per version in `receipts.jsonl`, and the artifact preview
+  shows the digest and provenance under the preview bar.
+>>>>>>> 72eed0f3 (fix(artifacts): record sha256 read receipts and show them in the preview panel)
+- **Durable background-job event log: O(1) appends via a checkpoint byte offset (`src/agents/durable.ts`).**
+  Manifests now record `checkpointOffset`, the byte position just past `checkpointSeq`, so
+  `loadManifest` reads only the unapplied tail and `appendJobEvent` no longer replays the whole
+  event history twice per append. Legacy manifests fall back to a full scan once and pick up
+  the offset on the next append. Test: `durable.test.ts` — 50 appends drop from 2,550 re-read
+  events to under 200, with a contiguous event sequence.
+- **Desktop: "Set a Goal" explains why it is disabled (`desktop/src/features/goal/GoalRail.tsx`).**
+  The empty Goal row now uses the composer's `disabledReason` (for example "Trust this folder
+  before agent execution.") or the busy message as its tooltip, so a greyed row tells the user
+  how to enable it.
+- **CLI: `--add-dir <dir>` multi-root workspace support (`src/cli/workspace-roots.ts`, `src/cli/flags.ts`, `src/cli/main.ts`).**
+  The repeatable `--add-dir` flag resolves and validates extra directories (missing paths and
+  files fail before tools run) and adds them to the filesystem-tool and permission roots: paths
+  inside an added root count as inside the workspace for write rules, while traversal outside
+  every root is still refused. Wired through one-shot and interactive executors.
+  Tests: `workspace-roots.test.ts`, `workspace-roots-containment.test.ts`, `flags.test.ts`,
+  `policy.test.ts`.
+- **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
+  `azure` is now a module target: the plan lists the AKS resources and
+  `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
+  with `provider "azurerm"`; `release/` reads the applied cluster with
+  `data "azurerm_kubernetes_cluster"`, reads the master key from Key Vault
+  (`data "azurerm_key_vault_secret"`) unless `--master-key-secret` names a
+  pre-created Kubernetes Secret, and calls `dirgha-release` with
+  `disk.csi.azure.com` and `<cluster>-azure-disk`. New `--subscription-id`
+  flag (azure only; empty uses the provider default). `--master-key-env`
+  writes the key to `cluster/terraform.tfvars` with mode 0600 (stored in Key
+  Vault; never echoed). `cerebrium` remains spec-only. Docs:
+  `docs/deploy/multi-cloud.md` §5/§7, `deploy/README.md`, `deploy/terraform/README.md`.
+- **Report index over a drive (`scripts/report-index.mjs`).** Walks a folder of
+  Markdown reports and writes `INDEX.md` with a taxonomy (status, benchmark,
+  audit, fix, release, plan, research, general) and a current flag per report
+  (dated within `--current-days`, default 7, of the newest report, or declared
+  in front matter); `--check` fails when the index is stale. Tests:
+  `scripts/report-index.test.mjs`.
+- **Desktop: hands-free voice input with explicit mic states (D-13).**
+  The composer microphone now exposes `idle`, `listening` and `transcribing`
+  states on its button, and a hands-free toggle keeps listening across
+  transcripts: each finished clip restarts the recorder until the user toggles
+  hands-free off, cancels, or a transcription error ends the loop. Strings are
+  in zh-CN too (`composer.dictation.handsFree`).
+- **`swarm.yaml` v0 — declarative team file for the DAG plane (`packages/orchestrator/src/dag_ctl/swarm_yaml.py`, `schemas/swarm-yaml-v0.schema.json`).**
+  One YAML file names the agents (role, model, prompt, per-agent budget, who they may message, what paths they may write), the swarm budget (tokens, cost, wall minutes, in-flight), shared named prompts and write/send policies. `load_swarm_yaml` / `parse_swarm_yaml` validate it and default the unset fields; tests in `tests/dag/test_swarm_yaml.py` (D-20).
+- **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
+  Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
+  AKS cluster (system-assigned identity, Azure CNI, private API server by
+  default, OIDC issuer + workload identity, Key Vault secrets provider add-on,
+  one autoscaling `Standard_D2s_v5` ×1–4 node pool), an RBAC-authorized Key
+  Vault (`<first 20 chars of cluster-without-dashes>-kv` by default, purge
+  protection on, public network access toggleable) with Secrets Officer for
+  the applying principal and Secrets User for the kubelet identity, and the
+  master key secret `<cluster>-dirgha-master-key` when
+  `create_master_key_secret = true` (written after a 30 s `time_sleep` so RBAC
+  assignments propagate). Plan-time guards mirror `aws-eks` and `gcp-gke`: BYO
+  resource group/network, explicit public API CIDRs (/8 or longer, never
+  `0.0.0.0/0`), `vnet_cidr` prefix ≤ /24, and a master key when the module
+  creates the secret. `terraform fmt -check` and `terraform validate` pass on
+  Terraform 1.9.8 with `hashicorp/azurerm` 4.81.0 and `hashicorp/time` 0.14.x.
+  Docs: `deploy/terraform/azure-aks/README.md`, `deploy/terraform/README.md`.
+- **Deploy acceptance test: render each cloud target, terraform fmt/validate, per-cloud Helm dry-run (`scripts/acceptance-deploy.mjs`, `.github/workflows/deploy-acceptance.yml`).**
+  Renders every module target with the built CLI (`dist/cli/main.js`), checks
+  the two-stage output (module source, provisioner, storage class, 0600 tfvars,
+  master key never echoed), runs `terraform fmt -check` / `init -backend=false`
+  / `validate` on every module in `deploy/terraform` and every rendered stage,
+  and runs `helm lint` plus a `helm template` dry-run per cloud with that
+  cloud's StorageClass, image digest, policy lock and master-key Secret.
+  `--require-tools` fails when terraform/tofu or helm is missing; without it
+  the terraform/helm steps report SKIP. The new `deploy-acceptance.yml`
+  workflow runs it on deploy changes. Docs: `docs/deploy/multi-cloud.md` §7,
+  `deploy/terraform/README.md`.
+- **`dirgha deploy --target gcp --render`: GKE plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
+  `gcp` is now a module target: the plan lists the GKE resources (VPC and
+  subnet with `pods`/`services` ranges, Cloud Router + NAT, private GKE
+  cluster with workload identity and PD CSI, Secret Manager master key,
+  `<cluster>-pd` StorageClass, Helm release) and `--render` writes the same
+  two stages as AWS: `cluster/` calls `deploy/terraform/gcp-gke` with
+  `provider "google"`, and `release/` reads the applied cluster with
+  `data "google_container_cluster"` + `data "google_client_config"`, reads the
+  master key from Secret Manager
+  (`data "google_secret_manager_secret_version"`) unless `--master-key-secret`
+  names a pre-created Kubernetes Secret, and calls `dirgha-release` once with
+  `pd.csi.storage.gke.io` and `<cluster>-pd`. New `--project-id` flag (gcp
+  only; empty uses the provider default). `--master-key-env` writes the key to
+  `cluster/terraform.tfvars` with mode 0600 (the cluster stage stores it in
+  Secret Manager); `--master-key-secret` renders
+  `create_master_key_secret = false` and `existing_master_key_secret`. Docs:
+  `docs/deploy/multi-cloud.md` §1–§4, `deploy/terraform/gcp-gke/README.md`,
+  `deploy/README.md`. Tests: `src/cli/subcommands/__tests__/deploy.test.ts`
+  (30 cases).
+- **GCP GKE cluster Terraform module (`deploy/terraform/gcp-gke/`).**
+  Creates the VPC, node subnet with `pods`/`services` secondary ranges, Cloud
+  Router + NAT, a private GKE Standard cluster (release channel, workload
+  identity, PD CSI driver, shielded nodes, autoscaling node pool), a node
+  service account with logging/monitoring/Artifact Registry roles, and the
+  master key in Secret Manager (`<cluster>-dirgha-master-key`) with
+  `roles/secretmanager.secretAccessor` for the node account. Plan-time guards
+  mirror `aws-eks`: bring-your-own network, explicit public-endpoint CIDRs
+  (never `0.0.0.0/0`), and a master key when the module creates the secret.
+  `terraform fmt -check` and `terraform validate` pass on Terraform 1.9.8 with
+  `hashicorp/google` 6.50.0; docs: `deploy/terraform/gcp-gke/README.md`.
+- **Control-plane image publishing: GHCR release workflow, keyless cosign signature, SBOM and provenance attestations, version-vector tags (`deploy/Dockerfile`, `.github/workflows/container-publish.yml`, `scripts/publish-image.mjs`).**
+  `deploy/Dockerfile` keeps the repository layout under `/app` and copies the
+  control plane's real import closure (`packages/integrations/src`,
+  `src/spend`, `src/evidence/canonical.ts`), so the module graph loads at build
+  time instead of failing on `/integrations/src/events.mjs`. The image passes
+  `scripts/cloud-smoke.sh` (uid 65532, no shell/npm, exit 78 without
+  `DIRGHA_MASTER_KEY`, healthcheck, register/me round-trip, 50 MB compressed).
+  `.github/workflows/container-publish.yml` publishes
+  `ghcr.io/dirgha/control-plane` on `v*` tags after checking the release
+  version vector (`package.json`, lockfile, modules manifest, desktop version
+  files, Helm chart, release module, cloud templates), tags the image from that
+  vector (`2.2.10`, `v2.2.10`, `2.2`, `latest`, `sha-<12>`), signs the digest
+  keyless with cosign, attests a CycloneDX SBOM and SLSA build provenance,
+  verifies the signature and attestations, and writes `image-digest.json` for
+  digest pinning. `scripts/publish-image.mjs` runs the same vector check
+  locally (`--dry-run`, `--print-tags`, `--expect-tag`, `--push`). Version
+  references in the chart and the three cloud templates move to `2.2.10` (chart
+  `0.1.1`), and the air-gap source bundle carries the same import closure so it
+  still builds the image offline. Tests:
+  `scripts/__tests__/publish-image.test.mjs`,
+  `scripts/__tests__/airgap-bundle.test.mjs`; smoke: `scripts/cloud-smoke.sh`.
+- **`dirgha fleet launch --gpu` CLI, resume flag and acceptance script.**
+  `--gpu TYPE[:COUNT]`, `--checkpoint every=N`, `--gpu-cmd <cmd>`, `--steps`
+  and `--resume <run-id>` wire the GPU launch into `dirgha fleet launch` with
+  JSON output (run, attempt, receipt chain, teardown); GPU-only flags without
+  `--gpu`/`--resume` and missing flag values are usage errors. The acceptance script
+  `scripts/acceptance-gpu-resume.mjs` runs the real CLI against a fake
+  `instabox` CLI: interrupt after a checkpoint, verified teardown (lease
+  released + box stopped), resume on a fresh box, receipt chain links to the
+  pre-interrupt checkpoint hash with no step or loss discontinuity — no GPU
+  spend.
+- **`dirgha fleet` GPU launch core (`src/fleet/gpu-launch.ts`).**
+  Provisions an InstaBox GPU box through the `instabox` CLI (`--gpu TYPE[:COUNT]
+  --queue`), passes the 10 GiB disk preflight, claims a GPU-labeled DAG node
+  with the box's labels, runs a checkpoint-aware workload (`DIRGHA_RUN_DIR`,
+  `DIRGHA_CHECKPOINT_EVERY`, `DIRGHA_RESUME_FROM`), collects checkpoints and
+  writes a hash-chained attempt receipt. Teardown releases the lease and stops
+  the box, verified, on clean exit, job failure, abort and after a controller
+  crash through the stale-run reaper; resume restores the last checkpoint on a
+  fresh box. Tests: `src/fleet/__tests__/gpu-launch.test.ts`.
+- **`dirgha deploy --target aws|gcp|azure|cerebrium`: deployment planner, AWS EKS Terraform modules and Cerebrium adapter design (`src/cli/subcommands/deploy.ts`, `src/deploy/targets.ts`, `deploy/terraform/aws-eks/`, `deploy/terraform/dirgha-release/`).**
+  The CLI plans a self-hosted deployment, validates the request (target,
+  cluster name, namespace, image digest, master-key source) and, for `aws`,
+  renders two Terraform stages: `cluster/` calls `deploy/terraform/aws-eks`
+  (VPC, EKS, EBS CSI with IRSA); `release/` reads the applied cluster with
+  `data "aws_eks_cluster"` / `data "aws_eks_cluster_auth"`, configures the
+  `kubernetes`/`helm` providers from them, and calls
+  `deploy/terraform/dirgha-release` (the `deploy/helm/dirgha` release:
+  control plane + fail-closed policy gate, org policy lock for
+  `profile = enterprise`). Two stages because those providers cannot be
+  configured from values unknown at plan time. It never applies: `--apply` is
+  refused, `--render` writes only files (refusing to overwrite an existing
+  render directory unless `--force` is passed), and `--terraform-plan` runs
+  the operator's own `terraform plan` in `cluster/`. `--master-key-env <VAR>`
+  writes the key to `release/terraform.tfvars` with mode 0600 (also on a
+  `--force` rewrite) and never echoes it; `--master-key-secret <name>` and
+  `--existing-namespace` render `create_namespace = false`. The release
+  refuses to install without a master key and a pinned digest (plan-time
+  preconditions), and the cluster module refuses a public EKS endpoint
+  without explicit non-`0.0.0.0/0` CIDRs. `gcp` and
+  `azure` are roadmap targets on the same release module; `cerebrium` is a
+  written adapter design (cold start, isolation, H100 / A100 / RTX scaling,
+  pay-per-second accounting) at `docs/deploy/cerebrium-adapter.md`. Spec:
+  `docs/deploy/multi-cloud.md`. Tests:
+  `src/cli/subcommands/__tests__/deploy.test.ts`.
+- **Kiln loop slice: dataset gates, paired eval, signed serving policy and receipted endpoint (`dirgha kiln data|eval|policy|serve`).**
+  `src/tinker/dataset.ts` ingests private JSONL into a content-addressed
+  store with licence, secret/PII and duplicate scans, then seals the eval
+  split with a leakage gate (`leakage:eval_in_train` on exact, normalised or
+  id overlap). `src/tinker/eval-run.ts` scores base vs candidate predictions
+  on the sealed split through the paired exact McNemar gate.
+  `src/tinker/serve-policy.ts` refuses a policy unless the eval passed, the
+  run receipt verifies and dataset digests match, then signs a
+  `dirgha.kiln-serve-policy.v1` label→effect map. `src/tinker/serve.ts`
+  serves `POST /decide` behind that policy, writing a signed, hash-chained
+  `dirgha.kiln-decision-receipt.v1` per decision and a
+  `dirgha.kiln-deploy-receipt.v1` on startup; `kiln receipt verify` accepts
+  both. Docs: `docs/kiln.md`; tests: `src/tinker/__tests__/kiln-loop.test.ts`,
+  `src/cli/subcommands/__tests__/kiln-loop.test.ts`; smoke:
+  `scripts/kiln/loop-smoke.sh`. No GPU or paid spend.
+- **Review risk score, finding triage states, external findings import and merge observe mode (B7 remainder, G3).**
+  `dirgha pr review --import=<sarif|json>` merges external findings with tool
+  attribution (`source: "sarif" | "json"`, `tool`), filtered to files the diff
+  touches and failing closed on malformed input (`src/pr/import-findings.ts`).
+  `--triage F1=dismissed,...` moves findings between `open`, `resolved`,
+  `dismissed` and `acknowledged` (`src/pr/triage.ts`); only open high/critical
+  findings fail the merge gate and count toward `open_high` in the signed
+  `pr.review` receipt, and artifact summaries gain `byTriage`.
+  `scorePrRisk` (`src/pr/risk.ts`) scores risk deterministically from changed
+  paths and labels; `dirgha merge check --risk auto` (default) uses that tier
+  and records `risk` in the `pr.merge.decision` receipt. `--observe` runs the
+  auto-approval rules (low risk, no open high/critical findings, green checks,
+  ≤ 10 files and ≤ 400 changed lines) and records `would_auto_approve` and each
+  rule in the receipt without changing the verdict. Docs:
+  `docs/pr-stack-review.md`; tests: `src/pr/__tests__/risk.test.ts`,
+  `src/pr/__tests__/triage.test.ts`, `src/pr/__tests__/import-findings.test.ts`,
+  `src/merge/__tests__/auto-approve.test.ts`,
+  `src/cli/subcommands/__tests__/review-risk.test.ts`.
+- **Work decision log published to Linear Documents (`dirgha work decisions --sync-doc`, A10).**
+  Renders the signed work-decision ledger as deterministic Markdown
+  (`renderDecisionLogDocument` in `src/work/decision-doc.ts`) and syncs it to a
+  Linear document by exact title: an existing document with identical content
+  is left unchanged, differing content is updated with `documentUpdate`, and a
+  missing document is created with `documentCreate` inside one container
+  (`--project`, `--team` or `--issue`). Dry-run by default — without `--apply`
+  nothing is sent to Linear and no credentials are read; `--apply` uses
+  `LINEAR_API_KEY`/`DIRGHA_LINEAR_API_KEY` or `DIRGHA_LINEAR_ACCESS_TOKEN`.
+  `--doc-title` and `--doc-id` override the title lookup, and `--verify` blocks
+  the sync when any receipt fails verification. Docs: `docs/work-items.md`;
+  tests: `src/work/__tests__/decision-doc.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions-doc.test.ts`.
+- **GitLab work-item provider (`dirgha work --provider gitlab`, D4).**
+  `createGitLabProvider` (`src/work/gitlab-provider.ts`) implements
+  `WorkItemProvider` over the GitLab REST API v4 (`/api/v4/projects/:id/issues`
+  and issue notes) with a personal, project or group token (`PRIVATE-TOKEN`;
+  `GITLAB_TOKEN` / `DIRGHA_GITLAB_TOKEN` / `GITLAB_PRIVATE_TOKEN`),
+  `--repo group/project` (or `GITLAB_PROJECT`) and `GITLAB_URL` /
+  `DIRGHA_GITLAB_URL` for self-managed instances. Issues map to work items
+  with id `gitlab:<project>#<iid>`; status maps to scoped labels
+  `status::<status>` plus the opened/closed state, and `create`, `update`,
+  `comment` and `close` require a token. `--provider gitlab`, `gitlab:` refs
+  and `work providers` are wired; `fetchImpl` is injectable so tests run
+  offline. Docs: `docs/work-items.md`; tests:
+  `src/work/__tests__/gitlab-provider.test.ts`,
+  `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
+- **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
+  The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
+  validation and wave planning, shared-host runtime, run-store status and
+  offline attempt-receipt verification through
+  `dag_ctl --state-dir <dir> --json swarm ...`, keeping the backend's error
+  codes and validation details (`validation_error`, `budget_exceeded`,
+  `export_verify_failed`) and failing closed on non-JSON output. State resolves
+  from `--state-dir`, `DIRGHA_DAG_STATE_DIR`, then `.dirgha/swarm`;
+  `DIRGHA_DAG_BIN` selects an installed `dag` executable instead of
+  `python3 -m dag_ctl`. Docs: `docs/SWARM.md`; tests:
+  `src/cli/subcommands/__tests__/swarm.test.ts` (injected backend for argv,
+  output and error paths, plus live Python validate/plan when pyyaml and
+  jsonschema are present).
+- **Reference topology design for a redundant control-plane deployment
+  (`docs/design/ha-topology.md`).**
+  Documents the shipped single-host baseline and the target topology
+  (health-checked load balancer, stateless control-plane instances,
+  PostgreSQL primary with a synchronous replica and an asynchronous replica,
+  replicated object storage and secret manager), with failure domains,
+  switchover expectations, replication and health checks. Every target
+  requirement is marked target state; the only measured recovery number is
+  the single-host drill. Test:
+  `scripts/__tests__/ha-topology-doc.test.mjs` (wired into
+  `npm run test:ops`).
+- **Receipt-derived SLO measurement (`scripts/slo-from-receipts.mjs`, `docs/operations/SLO-RECEIPTS.md`).**
+  Reads `dirgha.receipt/v1` receipts and computes per-service availability,
+  nearest-rank p50/p95/p99 latency, error-budget remaining and burn rate for a
+  configurable window, with published SLI definitions and targets (0.999
+  availability, 1000 ms p95, 30-day window). A `--status-out` file feeds
+  `scripts/status-page.mjs` so the dashboard reads measured data. Missing data
+  is `unknown`, never 1.0 or zero latency; malformed receipts are counted and
+  skipped. Tests: `scripts/__tests__/slo-from-receipts.test.mjs` (seeded
+  receipts, breach, no-data, malformed, CLI and status-page render), wired
+  into `npm run test:ops`.
+- **Signed-installer CI pipeline with certificate drop-in stubs
+  (`scripts/sign-installer.mjs`, `.github/workflows/signed-installer.yml`,
+  `docs/release/SIGNED-INSTALLERS.md`).** macOS codesign + notarytool +
+  stapler, Windows signtool Authenticode and Linux GPG detached-signature
+  plans behind `--mode signed|dry-run|unsigned`; missing certificates fail
+  closed with a named reason (`macos_signing_certificate_missing`,
+  `macos_notarization_credentials_missing`,
+  `windows_signing_certificate_missing`, `linux_gpg_key_missing`,
+  `artifact_missing`), an unsigned artefact can never be labelled signed, and
+  a dry-run with certificates present writes the command plan plus an
+  Ed25519-signed `dirgha.signing-receipt/v1` receipt (`artifact_signed: false`,
+  `receipt_signed: true`). Signed execution substitutes real credentials from
+  the environment while plans and receipts keep placeholders; the workflow
+  imports the macOS keychain and Linux GPG key from the drop-in secrets. Tests:
+  `scripts/__tests__/sign-installer.test.mjs` (run in the workflow and
+  `npm run test:ops`).
+- **Native PR reviews and approvals (`dirgha pr review --inline`, `--approve`, and `--request-changes`).**
+  Atomically submits anchored RIGHT/LEFT comments and an optional decision, with immutable base/head provenance checked against the remote PR, declared agent attribution, optional signed receipts, and no-network dry runs. `dirgha pr merge` delegates to the existing head-matched, dry-run-by-default merge gate; outstanding change requests block even with zero required approvals. Docs: `docs/pr-stack-review.md`. Tests: `src/pr/__tests__/review-submit.test.ts`, `src/cli/subcommands/__tests__/pr-review-submit.test.ts` and merge-gate regressions.
+- **GPU attempt receipt chain and resume-continuity verifier (`src/fleet/gpu-checkpoint.ts`).**
+  Each checkpointed GPU attempt writes a hash-chained receipt naming its
+  checkpoints and the pre-interrupt checkpoint it restored from; the verifier
+  fails closed on a tampered receipt, a broken checkpoint or receipt link, and
+  any step or loss discontinuity across a resume. Tests:
+  `src/fleet/__tests__/gpu-checkpoint.test.ts`.
+- **DAG GPU labels, placement and gang leases (`dag_ctl` schema v11).**
+  Nodes carry optional `labels` (`gpu`, `gpu_count`, `vram_gb`, `capabilities`);
+  `dag claim --box-labels` places a GPU node only on a box whose labels match
+  the GPU type, meet VRAM and capability requirements and fit the whole
+  `gpu_count` gang — any mismatch fails closed (`gpu_label_missing`,
+  `gpu_label_mismatch`, `vram_insufficient`, `capability_missing`,
+  `gpu_gang_unavailable`, `gpu_lease_busy`). A box holds one active GPU lease
+  at a time (`gpu_leases`), released or expired with the lease. The fleet DAG
+  plane sends node labels and box labels through `buildFleetNodeDoc`/`claim`.
+  Tests: `packages/orchestrator/tests/dag/test_gpu_placement.py`,
+  `src/fleet/__tests__/dag-plane.test.ts`.
+- **A17 automation workflows (`docs/AUTOMATIONS.md`).** Durable cron
+  schedules and named-event triggers now run trusted shell commands or real
+  headless-agent prompts through `automations add|run|emit|tick|serve`. The
+  foreground scheduler reloads cross-process changes and atomically claims due
+  cron slots; v1 stores migrate compatibly. Event ids suppress completed
+  duplicates across restarts, output tails and failures persist, and the real
+  default runner fixes prior CLI no-runner success reporting. Offline tests
+  cover execution, duplicate behavior, store locking, scheduler signals and
+  CLI contracts.
+- **`dirgha db migrate sqlite→postgres` CLI and docs (`docs/DB-MIGRATION.md`).**
+  Dry-run by default: prints the schema and row diff and the DDL that would
+  run; `--apply` migrates and verifies, exiting 1 when verification fails
+  (`--apply --dry-run` is a usage error); every completed migration (dry run
+  or apply) writes a signed `db.migration` receipt (`--receipt-out`, default
+  `.dirgha/receipts/`), and a failure before a plan is produced (unopenable
+  SQLite file, psql error) exits 1 without one. The launcher routes
+  `db migrate` to the TypeScript CLI while `db plan|check` stay native-host
+  verbs. Docs: `docs/DB-MIGRATION.md`, ADR 0007. Tests:
+  `src/cli/subcommands/__tests__/db-migrate.test.ts` and the launcher routing
+  test in `bin/dirgha.test.mjs`.
+- **psql target and signed receipt for store migrations (`src/db/postgres-psql.ts`, `src/db/receipt.ts`).**
+  `createPsqlTarget(url)` speaks to PostgreSQL through the `psql` CLI (no new
+  dependency): it inspects `information_schema` columns/counts and
+  `pg_constraint` foreign keys (composite keys in column order), and applies
+  the schema, affinity-aware inserts (quoted text, `bytea` hex, numeric) and
+  identity `setval` (empty tables restart at 1) in one
+  `--single-transaction` script with `SET CONSTRAINTS ALL DEFERRED`. The
+  `db.migration` receipt (`dirgha.db.migration/v1`) binds the source
+  fingerprint, the credential-free target label (`host:port/database`), the
+  dry-run flag, the diff summary and the verification verdict; a non-dry-run
+  receipt whose verification (tables, digests, foreign keys) did not pass
+  fails verification with `db_migration_unverified`. Registered in the
+  TypeScript and Rust receipt kind registries with a kind-binding conformance
+  vector. Tests: `src/db/__tests__/postgres-psql.test.ts`,
+  `src/db/__tests__/receipt.test.ts`.
+- **SQLite → PostgreSQL migration core (`src/db/migrate.ts`).**
+  Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
+  (new tables, missing or extra columns, row counts) and the exact DDL without
+  writing; applying runs the schema, row copies (with per-column affinities so
+  the target encodes values for a typed column) and identity sequences in one
+  transaction with foreign-key checks deferred to commit (`SET CONSTRAINTS ALL
+  DEFERRED`), so cyclic and self-referencing rows load after the deferrable
+  constraints exist; verification checks every table (column set, row count,
+  row-content digest) and every foreign key at the target, naming the table or
+  key that differs. Tests: `src/db/__tests__/migrate.test.ts` with the
+  in-memory target in `src/db/__tests__/support/memory-target.ts` (it validates
+  foreign keys at commit and rejects a dangling reference).
+- **SQLite → PostgreSQL migration planner (`src/db/sqlite-schema.ts`, `src/db/postgres-plan.ts`).**
+  Reads a SQLite store's tables, columns, primary keys (in key order),
+  foreign keys, indexes and row counts — skipping `sqlite_*` housekeeping and
+  FTS5 virtual/shadow tables — and keeps inline `UNIQUE` constraints as unique
+  indexes. Normalises cells per column affinity and digests rows
+  order-independently. Translates the schema to PostgreSQL DDL: affinity
+  mapping (`INTEGER`→`BIGINT`, `REAL`→`DOUBLE PRECISION`, `BLOB`→`BYTEA`,
+  `NUMERIC`→`NUMERIC`, text/other and an empty declared type→`TEXT`), a
+  single `INTEGER PRIMARY KEY` as `BIGINT GENERATED BY DEFAULT AS IDENTITY`,
+  indexes, and foreign keys as `ALTER TABLE ... ADD CONSTRAINT ... DEFERRABLE
+  INITIALLY IMMEDIATE` after every table exists so reference cycles and
+  self-references are valid. Tests: `src/db/__tests__/schema-plan.test.ts`.
+- **Two-arm eval harness for the CLI verbs (`bench/agent-evals/`).** A short
+  offline harness following the moskito methodology: `verbs` vs `baseline`
+  arms over three tasks (`call --fresh`, `review <patch>`, `db plan`), hidden
+  graders validated against known-good and known-bad answers before scoring,
+  and token accounting from each trial's `transcript.json`. Grader validation
+  runs with no agent and no network: `python3 bench/agent-evals/harness.py
+  --validate-graders`.
+
+- **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
+  the control-plane HTTP API using the `dirgha login` server/token (or
+  `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
+  database and `--copy` boots it on a SQLite snapshot (`VACUUM INTO`) of the
+  configured database so mutations are discarded; both need a repo checkout
+  for the control-plane server source. `review <patch>` runs `git apply --check`
+  (read-only), lists touched files by area and flags the gate each area needs
+  (migrations → `dirgha db plan`, contract → contract diff, safety → human
+  review). Both take `--json` and exit 0/1/2.
+
+- **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
+  Every routed request passes through `enforceDefaultDeny` before its handler.
+  Only routes declared `public` or HMAC `webhook` in the typed contract (plus
+  the self-authenticated `/scim/v2/` prefix) are reachable without a
+  credential; every other route, including any undeclared one, requires a
+  resolved session or API-token identity and answers `401 unauthenticated`.
+  Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
+  flows, billing and automation webhooks, public artifact view, pilot intake
+  and share links.
+- **Swarm increment 1 acceptance suite (`packages/orchestrator/tests/dag/test_swarm_acceptance.py`).**
+  Covers the six roadmap acceptance items end to end: a 20-node DAG completed on one host with
+  20 attempt receipts and a verified export bundle, two workers refused an overlapping lease
+  (`path_conflict`), an over-budget send rejected with no log row (`send_budget_exceeded`),
+  a kill -9 mid-run where the reaper reassigns a node to a surviving worker or orphans it at
+  `max_attempts`, a tampered export failing verification (`export_verify_failed`), and `plan`
+  refusing a budget overrun through the API and the CLI (`budget_exceeded`, exit code 1).
+
+- **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
+  `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
+  with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
+  slot, executes `write`/`exec`/`sleep` actions through the edit gate, sends notifies through the
+  message router, and completes nodes with attempt receipts carrying route and replica.
+- **Maintainer handbook: ADRs, runbooks, on-call and the gate/receipt map.**
+  `docs/MAINTAINER-HANDBOOK.md` maps the system, explains how the fail-closed
+  policy gate and signed offline-verifiable receipts fit together, indexes the
+  ADRs and links the runbooks: `docs/runbooks/cut-a-release.md`,
+  `docs/runbooks/rotate-a-key.md` and `docs/runbooks/on-call.md`. Three new
+  ADRs (`docs/adr/0004`–`0006`): fail-closed WASM policy gate, signed
+  offline-verifiable receipts, and local-first work items. A new maintainer
+  can cut a release and rotate a key from the handbook alone.
+
+- **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
+  `extractContract` merges the live router table with per-route declarations
+  (auth mode, request/response fields, error codes, effects); undeclared routes
+  default to `session-or-token`, never public. From the same contract,
+  `explainRoute` answers one route, `contractToOpenApi` emits OpenAPI 3.1 with
+  per-operation schemas and security, and `diffContracts` reports breaking and
+  compatible changes (`route_removed`, `auth_tightened`, `response_field_removed`,
+  `required_request_field_added`, ...). `contract-cli` exposes `routes`,
+  `explain`, `openapi` and `diff` as one JSON envelope with stable codes and
+  exit 0/1/2.
+
+
+- **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
+  `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
+  database, diffs the result against the live schema, and classifies pending
+  statements as `safe`, `caution`, `unknown` or `destructive`. The plan is
+  hashed (target, history, SQL, risks, diff) and `dirgha db plan --approve
+  <hash>` applies pending migrations in one transaction only on a matching
+  hash. `ensure_current` is the startup guard and refuses while a migration is
+  pending, a file was edited after apply, or the schema drifted; `dirgha db
+  check` exposes it with stable JSON codes.
+
+### Changed
+- **CI: the SDK package suite (`packages/sdk`) is now a required pre-merge check.**
+  `ci-fast.yml` gains an `sdk` job that installs the package from its own
+  lockfile (`npm ci --prefix packages/sdk`) and runs `npm --prefix packages/sdk
+  test` (18 tests) plus `npm --prefix packages/sdk run typecheck` on Node 24;
+  the auto-merge guard's `REQUIRED_CHECKS` includes `sdk`.
+  `scripts/__tests__/ci-sdk-gate.test.mjs` (wired into the `drift` job) fails if
+  the job, its commands, the required-check entry or the package scripts
+  disappear. Previously no workflow invoked the SDK's `test` or `typecheck`.
+
+  The former "Agent config" section moved from the Review group to the top of
+  Agent and is renamed "Models & providers" (zh-CN "模型与提供商"), so
+  first-run model setup lands on the provider list rather than a buried
+  Review entry. Section id `agent-config` and its legacy `models` alias still
+  resolve.
+>>>>>>> c81080cb (fix(desktop): move Models & providers to the top of Agent settings (D7))
+- **CI: the integration-gateway package suite (`packages/integrations`) is now a required pre-merge check.**
+  `ci-fast.yml` gains an `integrations` job (`npm --prefix packages/integrations test`,
+  84 tests, zero npm dependencies, Node 24) and the auto-merge guard's `REQUIRED_CHECKS`
+  includes it. `scripts/__tests__/ci-integrations-gate.test.mjs` (wired into the `drift`
+  job) fails if the job, its command, the required-check entry or the package's test
+  script disappears. Previously `packages/integrations/package.json`'s test script was
+  not invoked by any workflow.
+- **Rust core hot paths: gate and receipt verification allocate far less
+  (`crates/lokahi-gate/src/lib.rs`, `crates/dirgha-core/src/jcs.rs`,
+  `crates/dirgha-core/src/receipt.rs`).** `evaluate_proposal` now borrows
+  already-normalised ASCII payloads instead of copying them twice, keeps the
+  default `GateContext`/`ToolPolicy` in a `OnceLock` instead of rebuilding it
+  per call, builds the stripped and path-normalised views on the stack, and
+  walks shell stages with borrowed slices while only normalising flags for the
+  programs a rule inspects. On the frozen 87-case Guard corpus (interleaved
+  before/after runs on the dock, 20,000 iterations): mean allocations per gate
+  call 93.1 → 3.7, mean bytes 4,691 → 135, p50 latency 4.28 → 0.67 µs, p95
+  6.71 → 1.55 µs, all 87 verdicts identical. `verify_canonical_receipt` no
+  longer deep-clones the receipt to drop `signature` (new
+  `jcs::canonicalize_without_field`) and borrows its string fields: 71 → 32
+  allocations and 5,054 → 3,006 bytes per verify. The profiler and ceiling
+  check live in `crates/lokahi-gate/examples/hotpath_profile.rs`; measured
+  ceilings are recorded in `docs/RUST-CORE-PERF.md`.
+
+### Security
+
+- **Absolute paths outside the workspace are refused by the permission layer
+  (D-16).** `fs_read` and `shell` accepted any absolute path — a canary file
+  beside the workspace leaked even under `--yolo`. `DefaultPermissionEngine`
+  now hard-denies absolute read targets and shell tokens that canonicalise
+  outside the workspace (device paths such as `/dev/null` excepted), and two
+  new builtin rules, `read-absolute-outside-workspace` and
+  `exec-absolute-outside-workspace`, apply the same deny-wins rejection in
+  the canonical Guard rule engine. Regression:
+  `src/safety/__tests__/path-escape.test.ts`.
+
+- **Patched dependency floors for the open Dependabot alerts.** The pnpm
+  lockfile pinned `tar@7.5.24`, `protobufjs@6.11.6`, `sharp@0.32.6` and
+  `sharp@0.34.5`, and the npm lockfile pinned `tar@8.1.2` and
+  `minimatch@11.0.13`; every one of those versions falls inside an advisory
+  range. `package.json` keeps matching `overrides` for npm and
+  `pnpm-workspace.yaml` carries the same floors for pnpm: `tar >=8.2.2 <9`,
+  `protobufjs >=7.6.6 <8`, `sharp ^0.35.5`, and `minimatch@^11.0.0
+  >=11.0.25 <12` (the `minimatch@3` line pulled in by `glob@7` stays at
+  3.1.5, which no current advisory covers). The refreshed lockfiles resolve
+  tar 8.2.3, protobufjs 7.6.6, sharp 0.35.5 (npm) / 0.35.6 (pnpm) and
+  minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
+
+### Fixed
+- **Browser QA: Chromium launch retried with backoff, 60 s budget, and an explicit environment skip.**
+  `launchChromiumWithRetry` in `src/browser-qa/runner.ts` retries the launch
+  once after a 2 s backoff, and `DEFAULT_LAUNCH_TIMEOUT_MS` is now 60 s.
+  `src/browser-qa/__tests__/browser-qa.test.ts` uses `context.skip` with the
+  launch reason when the browser binary could not start in this environment
+  after the retry, instead of failing on `unavailable`; a real product
+  assertion failure still fails.
+
+- **Browser QA journey tests survive a slow Chromium launch on busy CI runners (`src/browser-qa/cdp.ts`, `src/browser-qa/__tests__/browser-qa.test.ts`).**
+  The launch budget goes from 30 s to 45 s and honours
+  `DIRGHA_BROWSER_QA_LAUNCH_TIMEOUT_MS`; the two journey tests retry once when
+  the run reports `unavailable` with `chromium_launch_failed` and allow 180 s
+  instead of 60 s, so a saturated runner no longer fails the `unit` job with
+  `expected 'unavailable' to be 'failed'`.
+- **Persisted MCP registry receives private-file protections.** `saveMcpConfig` now
+  writes `~/.dirgha/mcp.json` through `writePrivateFile` (0600 on POSIX, private ACLs on
+  Windows) and `loadMcpConfig` hardens an existing registry on read, so a stored
+  `bearerToken` or `headers.Authorization` token is no longer exposed by a permissive
+  umask. `dirgha import config --user` writes the user registry the same way. Tests:
+  `src/mcp/__tests__/mcp-config-private.test.ts`.
+- **Disabled desktop composer looks disabled and stops inviting typing (visual UX review #7 / audit row 116).**
+  `Composer.tsx` marks the composer `data-disabled` when it cannot send and
+  replaces the "Ask Dirgha to build…" invitation with the disabled reason (or
+  a neutral unavailable message); `Composer.module.css` dims the border,
+  removes the focus ring and uses a not-allowed cursor. Tests in
+  `desktop/src/features/execution/Composer.test.tsx` ("Composer disabled state").
+- **Session log: failed atomic writes no longer leave a temporary sibling behind (audit row 128).**
+  `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
+  `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
+  rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
+- **Desktop control-plane listboxes get Arrow/Home/End composite behaviour (audit CTL-04).**
+  The Approval queue and Trace ledger `role="listbox"` lists now move selection
+  and focus with ArrowDown/ArrowUp (wraparound), ArrowLeft/ArrowRight, Home and
+  End, and keep one tab stop (`tabIndex={selected ? 0 : -1}`) via
+  `desktop/src/components/rovingTabs.ts`. Tests:
+  `desktop/src/features/controlplane/ControlPlaneLists.test.tsx`.
+- **Desktop: no workspace shell in an error state on first launch (audit row 10).**
+  The workspace state latches `runtimeReadyOnce` on the local host's first
+  `ready` status. Until then `App` shows only the first-launch gate: the
+  startup skeleton while connecting, or one blocking "Local service
+  unavailable" state with the host's message and a Retry button when the host
+  is stopped or crashed. After the first ready the reconnecting notice is
+  unchanged.
+- **Desktop Send is disabled with a reason when no provider is usable.**
+  The composer gate in `desktop/src/App.tsx` now requires a usable provider
+  (`hasUsableProvider`) once the connection list has loaded, so the Send
+  button is disabled and the hint reads "Connect a model to send." instead of
+  sending a Turn that fails server-side on first run. While the connection
+  list is still loading the previous behaviour is kept.
+- **Desktop no longer shows raw pipe errno text for a stopped local service.**
+  `serviceErrorText` (`desktop/src/app/errorText.ts`) rewrites "The pipe is
+  being closed (os error 232)" style app-server bridge errors into a sentence
+  with a next step ("Restart the service … Settings → General →
+  Diagnostics"). Used by the runtime notice and the model picker error text.
+- **Desktop model chip no longer claims a model is configured when none is.**
+  `ModelPicker` shows "Checking model…" while the connection catalog is
+  still unknown and "No model selected" when a usable provider exists but no
+  model is chosen, instead of the "Configured model" fallback.
+
+- **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
+  `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
+  dispatch the verb with no arguments (`mcp` printed usage and exited 1;
+  `ask hello` sent a prompt; `codemap` built a map). `main.ts` now rewrites a
+  global help flag before the verb to the scoped `<verb> --help` form, so the
+  verb prints usage on stdout and exits 0 with no session, config or listener
+  touched. Test: `src/cli/__tests__/global-help-before-verb.test.ts` (through
+  the real launcher).
+
+- **Desktop: the first window clamps to the monitor work area (audit row 118, S2).**
+  On setup the main window shrinks to the current monitor's work area minus a
+  small edge margin and taskbar allowance, then centres, so a 1440x900 default
+  no longer opens clipped on a 1366x768 screen. Rust test
+  `fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen`.
+- **Shell tool: host `API_KEY` / `*_API_KEY` variables reach direct commands (D-02 follow-up).**
+  Non-sandboxed shell commands now inherit host API-key variables by default
+  (e.g. `FIRECRAWL_API_KEY`), so scripts the model runs can reach services the
+  user configured. Other credentials (`_TOKEN`, `_SECRET`, `_PASSWORD`) still
+  need `DIRGHA_SHELL_ENV_ALLOW` or a per-call `env` map, and sandboxed
+  commands keep the strict scrubbed environment.
+- **Docs: `@dirgha/sdk` is labelled private and source-only (audit row 96).**
+  `packages/sdk/README.md` no longer advertises `npm i @dirgha/sdk` — the
+  package is `private: true` at 0.1.0 with no `dist/` build, so it installs
+  from source. The root README names it as a private, source-only package.
+  `scripts/docs-truth-sdk.test.mjs` guards both claims and that README SDK
+  links resolve.
+- **Desktop: "Trust folder" is recorded locally first and survives an App Server failure (audit row 11, S1).**
+  Trusting a folder now writes the decision to local storage and marks the
+  project trusted before the `project/update` round-trip; if the server call
+  fails the folder stays trusted (the server copy syncs on the next trusted
+  call) and the composer hint reads "Trusted — start the service to continue."
+  Local trust is overlaid on later `project/list` results.
+- **MCP transport: bounded stdio lines, HTTP bodies and SSE streams (audit row 88, P2-4).**
+  `StdioTransport` rejects and kills a child that streams beyond the line cap
+  (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
+  refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
+  with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
+- **Browser tool preflight at startup instead of a call-time failure.**
+  `createToolRegistry` now checks each tool's declared runtime dependencies
+  (`browser` → `playwright`) and, when one is missing, skips registering the
+  tool and prints one stderr warning that names the tool and the remediation
+  (`npm install playwright && npx playwright install chromium`, then restart
+  Dirgha). The browser tool's own error message carries the same fix.
+
+- **Headless run no longer hangs on a never-settling session write (regression from #634).**
+  The user-prompt append is tracked instead of awaited, and the agent loop's
+  final session-write flush is bounded (`SESSION_WRITE_DRAIN_MS`, 2 s) so a
+  stalled append falls through to the headless two-second drain instead of
+  holding the run open forever. `src/cli/__tests__/run-wall-clock-cleanup.test.ts`
+  ("keeps a never-settling ancillary write within the two-second drain") now
+  passes; the run-wall-clock, kernel and cli suites pass (474 tests).
+- **Every subcommand now prints usage for `dirgha <verb> help`, not just `--help`.**
+  Subcommands that only honoured `--help`/`-h` treated the bare `help` word as
+  work: `dirgha ask help` sent a model prompt and `dirgha audit-codebase help`
+  started an audit fleet. All subcommands (`ask`, `chat`, `run`, `verify`,
+  `resume`, `register`, `demo`, `teleop`, `robot`, `robotics`, `cluster`,
+  `work`, `db`, `swarm`, `merge`, `loop`, `linear-agent`, `pr`, `deploy`,
+  `codemap`, `voice`, `import-session`, `audit-codebase`, `mcp`) now answer
+  `help` the same way as `--help` (usage on stdout, exit 0), matching the
+  `dirgha help <verb>` convention. New drift guard:
+  `src/cli/subcommands/__tests__/help-coverage.test.ts` runs `--help`, `-h`
+  and `help` against every manifest verb.
+
+- **Subagent sessions persist each assistant message and tool call once.** The
+  delegator passed the child session to the agent loop (the kernel's single
+  writer) and then re-appended every returned message, so a delegated turn
+  was written twice. The replay is removed and the initial prompt is appended
+  once; `src/subagents/__tests__/delegator-emission-once.test.ts` asserts four
+  message entries for a tool-using turn.
+
+- **Per-tool timeout default of 120 s (D-03).** A tool that declares no
+  timeout of its own ran with no executor deadline, so one hung call (an
+  `npx` install, a stuck request) could stall the run. The executor now
+  falls back to `DEFAULT_TOOL_TIMEOUT_MS` (120 000 ms) when a tool sets
+  neither `timeoutMs` nor `resolveTimeoutMs`: the call is aborted and
+  returns a timeout error naming the tool and the deadline
+  (`Tool "<name>" did not settle after its 120000ms timeout.` when the
+  tool ignores the abort). A tool's own `timeoutMs` still wins, and
+  `timeoutMs: 0` still means no limit.
+  Test: `src/tools/__tests__/tool-timeout-default.test.ts`.
+
+- **REPL prompt after close no longer throws an unhandled rejection.**
+  `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
+  which skips `rl.prompt()` when the readline interface closed between the end
+  of a turn and the next prompt (the flaky error in the offline unit run).
+
+
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
+
+- **Headless and resume runs pass the error classifier into the agent
+  loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
+  `errorClassifier`, so after timeouts were reclassified as retryable
+  (SANC-640 D4) those two paths could not retry them. Both now wire
+  `createErrorClassifier()`, matching the interactive CLI and TUI.
+- **Desktop bridge frame limit negotiated with the App Server, plus automatic
+  sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
+  rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
+  a long thread containing a large tool result crashed the bridge and left
+  pending mutations unresolved. Both sides now use the `maxMessageBytes` limit
+  the service advertises in `initialize` (4 MiB default), an oversized
+  response fails only the request it answers (`FRAME_TOO_LARGE`) instead of
+  marking the sidecar crashed, and an unexpectedly exited sidecar restarts
+  automatically with bounded exponential backoff.
+- **Serialized session log writes (SANC-640 D2).** Concurrent `Session.append`
+  calls raced on the same JSONL file and paid one open/read-tail/write/fsync
+  per message, so tool results could land before their assistant message.
+  Appends now go through one ordered per-file writer that buffers concurrent
+  entries into a single write and fsync and repairs a truncated tail once at
+  first flush.
+- **Typed compaction markers with legacy migration (SANC-640 D5).** Compaction
+  entries stored `keptFrom` as `last-N-messages`, a numeric index, or an ISO
+  timestamp while replay compared it lexicographically as a timestamp, so a
+  snapshot-less resume of a compacted session dropped every message. Markers
+  are now `{ kind: "ts" | "index" | "suffix" }`, all three legacy string shapes
+  are parsed into the same contract on read, and auto-, threshold- and
+  offline-compaction write typed markers.
+- **Provider stalls and timeouts are retried instead of ending the run as a
+  user cancellation (SANC-640 D4).** A provider stream that went quiet, a
+  connect timeout, or the per-turn stream timeout used to surface as
+  `stopReason: "aborted"` (or a non-retryable `unknown` error) with no retry.
+  Connect/headers timeouts, byte stalls and the per-turn timeout are now
+  retryable `ProviderError`s classified as `timeout`; the connect timeout no
+  longer covers the whole SSE body, so a long generation with flowing bytes is
+  never cut off; and only the caller's own abort signal counts as a
+  cancellation. The declared `streamTtfbTimeoutMs` (3 min default) is now
+  enforced as a first-event timeout.
+- **Duplicate turn persistence on runs, resumes, the readline REPL and the Ink
+  TUI (SANC-640 D1).** The kernel loop already appends each assistant message
+  and tool result to the session log, and the four entry points appended
+  `result.messages` again afterwards, so every turn landed on disk twice and a
+  resumed session replayed — and paid for — a doubled transcript. The loop is
+  now the single writer (it also flushes its pending appends before returning),
+  and headless `run` persists the user prompt once before the turn.
+- **Token accounting on OpenAI-compatible endpoints that report usage on every
+  streamed chunk** (StepFun, for one). The first chunk's partial counters
+  (`completion_tokens: 0`) used to win, so every turn recorded zero output
+  tokens. Usage is now merged across the stream and emitted once at the end.
+- **Desktop composer queue**: a message queued while the Session has no running
+  Turn (a finishing Turn in another Session, a busy composer, or a fresh
+  Session) is delivered as soon as the composer can send instead of staying
+  parked until a Turn transition that may never arrive.
+
+### Added
+
+- **Native UI: ratatui renderer over a recorded run-stream log (D-22).** New workspace member `crates/native-ui` (`dirgha-native-ui`) folds `dirgha --stream-json` NDJSON into a `Scene`, draws it with ratatui under a 16 ms frame deadline; tests cover the recorded fixture, burst coalescing and the p95 frame budget.
+- **`dirgha work transition --merge-decision <receipt.json>`.** The `merge`
+  transition can now satisfy its `merge_decision_allow` guard from the CLI: the
+  flag loads a signed `pr.merge.decision` receipt, verifies it against
+  `--public-key` (or the workspace audit key), requires an `allow` verdict with
+  a 40-hex head SHA, and passes the verdict, head, repo, PR number and receipt
+  payload digest to the workflow engine. Tests:
+  `src/cli/subcommands/__tests__/work-workflow.test.ts`; docs:
+  `docs/DEVELOPER-WORKFLOW.md`.
+
+- **Work-item lifecycle state machine with signed transition receipts.**
+  `src/work/state-machine.ts` defines the canonical states (`triage` →
+  `planned` → `in_progress` → `in_review` → `done`, plus `canceled`), the
+  events that move between them, which actor kinds may fire each event
+  (human, agent, DAG scheduler, connector) and the guards a transition must
+  pass (acceptance criteria for agent acceptance, a run to start, a PR with a
+  40-hex head SHA to submit, `changes_requested` from an independent reviewer,
+  an approve review at the exact head plus an allow merge-decision receipt to
+  merge, a reason to fail or cancel). `workflow-engine.ts` writes each
+  transition as a signed `dirgha.receipt/v1` (`work.transition`), records a
+  signed `work.review` per verdict, chains receipts by payload digest, keeps
+  an append-only journal at `.dirgha/workflow/journal.jsonl`, and mirrors the
+  new state into the tracker connector only after the receipt exists; the
+  tracker stays a connector and Dirgha owns the state machine. `driveWorkflow`
+  wires the minimum end to end (work item → run → PR via the GitHub forge →
+  review → merge receipt → done). CLI: `dirgha work states | transition |
+  review | history`; documented in `docs/DEVELOPER-WORKFLOW.md`.
+- **`dirgha fleet merge` goes through the merge car when DAG-scheduled.** With
+  `--dag-state-dir <dir> --root <id> --repo <r> --base <sha> --git-dir <dir>`
+  (and `--node <id>` or the target) the fleet merge acquires the rail owner and
+  builds a merge car for the node instead of applying the diff straight back.
+  The car refuses a node without an eligible exact-head review approval and
+  evidence (`approval_missing`), a wrong base or a stale rail epoch, and the
+  refusal is reported with its DAG code. Naming `--dag-state-dir` without
+  `--root` is refused rather than falling back to a direct apply; single-node
+  merges default to `--admission rehearsal`.
+
+- **Remote fleet dispatch: `dirgha fleet launch --host <instabox>`.** Subtasks
+  are spread round-robin across the named boxes and dispatched through the
+  existing host-dispatch contract (`InstaboxHostClient`): a box the policy does
+  not name is refused, a stopped box is terminal (`HOST-UNREACHABLE`) and never
+  relocated. Each remote worker is claimed under a DAG lease with its own
+  Ed25519 did:key; the dispatched command carries the lease id, fence token and
+  worker did and fails closed (`FLEET-LEASE-MISSING`) without them. Before the
+  dispatch, the box's free disk is measured over the transport (`df` on the
+  box's `/data`) and recorded as a `dag host preflight` against the 10 GiB
+  floor (`--free-bytes`, recording the box-side path with `device=remote`
+  instead of statting this host's filesystem), so a box below the floor is
+  refused at claim time. After the worker returns, the
+  coordinator seals the worker evidence and releases the lease under the same
+  fence token. A refused lease release fails the worker; a failed heartbeat
+  renewal aborts the running worker (the local agent loop and the remote
+  `instabox exec` child both carry an abort signal). `--host` (CLI or `FleetConfig.hosts`) is
+  refused without a DAG state dir, and the InstaBox
+  transport only grants boxes named explicitly by `--host` — programmatic
+  host-bound subtasks keep the `DIRGHA_FLEET_HOST_POLICY` environment client.
+  A stopped box is terminal (`lost`) and its lease is released to `failed`,
+  never re-queued; one stopped box does not abort the launch — it is skipped at
+  preflight, its DAG node moves to terminal `failed` (`dag node fail`) and its
+  worker goes `lost` without a claim. A remote host whose transport cannot
+  measure its disk is refused rather than admitted on the coordinator's stats,
+  and a failed `df` on a reachable box is a measurement error (`HOST-MEASURE-FAILED`),
+  not a lost host. The remote dispatch honours `--timeout-ms`.
+
+- **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
+  Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
+  launch import one DAG node per subtask after preflighting the box's disk
+  floor, claim a path lease per worker under its did:key before the agent
+  runs, renew the lease on a heartbeat while the worker runs (a failed
+  renewal fails the worker), seal a signed evidence bundle for the worker's
+  output, release the lease under the same fence token — to `review` when
+  complete, `failed` when the host was lost, `queued` on a transient failure —
+  and verify the receipt chain at the end (an empty chain does not count as
+  verified). A refused claim fails the worker closed instead of running
+  unleased. The result carries the DAG root, node map, evidence ids and
+  receipt verification. `dirgha fleet status --dag-state-dir <dir> [--root <id>]`
+  prints each fleet node's state and active lease and verifies the root's
+  receipt chain.
+
+- **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
+  front end to the `dag_ctl` control plane: it imports a node per subtask,
+  claims a path lease under a per-worker Ed25519 did:key, seals a signed
+  evidence bundle, releases leases, verifies receipt chains and reads DAG node
+  state. Calls run `dag_ctl --state-dir <dir> --json` and fail closed with the
+  DAG's own error code (`DagCommandError`).
+
+- **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
+  `packages/orchestrator` gains the worker-facing commands a fleet run needs to
+  be lease-driven and receipted: `dag lease renew` heartbeats an active lease
+  under its current fence token and `dag lease release` releases it to `review`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
+  recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
+  one root or all roots and fails closed on a broken chain; `dag evidence
+  seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
+  per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
+  digest and signature, and `dag evidence list` reads the envelopes for a root.
+  Stale fence tokens, expired leases and tampered evidence are refused.
+
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
+- **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
+  `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
+  document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
+  (role/route/model allowlist, scope globs, action shapes, acyclic node graph,
+  stop-rule ranges), fills the contract defaults, and returns the normalised
+  spec with a canonical `spec_sha256`. `plan_spec` computes longest-path waves,
+  per-route caps, concurrency, comms ceilings and the cost ceiling, and refuses
+  overruns with `budget_exceeded` per metric. `cmd_swarm.py` adds
+  `dag swarm validate SPEC` and `dag swarm plan SPEC` and discovers optional
+  `swarm_cmd_*.py` sibling subcommands. Example spec:
+  `fixtures/swarm-spec-v1.example.yaml`.
+- **Swarm pre-write edit gate and red/green check.**
+  `packages/orchestrator/src/dag_ctl/swarm_gate.py` adds `validate_edit`
+  (path normalisation, symlink-escape detection under a worktree root, scope
+  globs, deny-list, byte cap and secret scan, first failure wins),
+  `apply_edit` (atomic temp-file + `os.replace` write only on allow, raises
+  `edit_denied` on deny) and `red_green` (runs a command in the base and head
+  directories and passes only when base exits non-zero and head exits 0).
+  Every gate decision lands in `swarm_gate_decisions` and the receipt log;
+  every check lands in `swarm_checks` and the receipt log
+  (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
+  `dag swarm gate edit` and `dag swarm check red-green`).
+- **Swarm attempt receipts with offline-verifiable export bundles (swarm increment 1, item E).**
+  `packages/orchestrator/src/dag_ctl/swarm_receipts.py` adds `mint_attempt_receipt`
+  (writes a `dirgha.receipt/v1` receipt bound to a message log digest),
+  `export_bundle` (writes `receipts.jsonl`, `messages.jsonl` without raw bodies, and
+  `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
+  per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
+  `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
+
+- **GitHub sync for work items (SANC-681 D2/D3).** `dirgha work sync` adds
+  event-driven PR status automation (`--pr <n>`: draft -> `in_progress`, open
+  or approved -> `in_review`, changes requested -> `in_progress`, merged ->
+  base-branch rule with defaults `main -> done` and `staging -> in_review`
+  overridable with `--rule <base>:<status>` or
+  `.dirgha/work/sync-rules.json`, closed unmerged keeps status and records the
+  closure once unless `--rule closed:<status>`; `--rule` is PR-only),
+  records the PR review decision, checks summary and preview URL (first https
+  URL with preview/deploy context in the PR body, else in the newest
+  preview/deploy comment) on the item, stores `completedAt` from the PR's
+  `mergedAt`, and closes linked open PRs with `gh pr close` when the item is
+  canceled. `--issues` pulls GitHub issues into `.dirgha/work/items.json`
+  keyed by `externalId`/`source: github` with `externalUpdatedAt` idempotency,
+  and `--direction two-way` pushes local status, label and comment changes
+  back through `gh issue edit/comment/close` only with `--apply` (status
+  labels round-trip, and closed issues map to `done` unless canceled).
+  Dry-run by default, `--json` output, pure planners in
+  `src/work/github-sync.ts`.
+
+- **Swarm message log with atomic send budgets and bounded reads.** The
+  `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
+  append-only `swarm_messages` table with per-root send and read budgets in
+  `swarm_send_budgets`, so an over-budget send rolls back without writing a
+  message or receipt, and reads clamp to a bounded page size with an explicit
+  read budget. `swarm_messages.message_log_digest` defines the shared message
+  log digest used by the swarm export verifier.
+- **Swarm run store with path-leased claims, renewal and reaper (DAG control plane).**
+  `dag_ctl.swarm_store` adds `create_run`, `claim_node`, `renew_lease`, `release_lease`,
+  `complete_node`, `reap_expired`, `run_status` and `run_complete` over new SQLite tables
+  (`swarm_runs`, `swarm_nodes`, `swarm_leases`, `swarm_lease_paths`, `swarm_attempts`,
+  migration `0010_swarm_runs.sql`). Claims hand out only nodes whose dependencies are done,
+  reduce scope globs to literal path prefixes, refuse overlapping active leases, fence every
+  lease with a monotonic token, expire overdue leases into reassignment or orphaned nodes,
+  and mint an `swarm_attempt_completed` receipt on completion. CLI subcommands:
+  `dag swarm store init|claim|renew|reap|status`.
+- **Swarm per-route in-flight caps and stable replica assignment.**
+  `packages/orchestrator` gains `swarm_routes` (migration
+  `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
+  Each route registers its model, provider, cost ceiling, `max_in_flight` and
+  `replicas`; `acquire_slot` expires stale slots, refuses the next concurrent
+  slot with `route_cap_exceeded`, and assigns a replica with
+  `sha256("<route>:<attempt_id>") % replicas`; `release_slot` frees the slot
+  idempotently. `select_route` walks a role's route list in order, enforces the
+  role's model allowlist (`model_not_allowed`), and `route_status` reports
+  active and available slots per route.
+
+- **Workflow tools on `dirgha mcp serve` (closes C12).** The MCP stdio server
+  now exposes eight Linear-parity workflow tools alongside the built-in coding
+  tools: `dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+  `dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+  `dirgha_receipt_verify` and `dirgha_merge_check`. The work tools read and
+  write the local provider (`.dirgha/work/items.json`), `dirgha_work_decide`
+  records a signed decision receipt in the workspace evidence ledger with the
+  workspace audit key, `dirgha_receipt_verify` verifies receipt JSON/JSONL
+  files offline with the same verifiers as `dirgha receipt verify`, and
+  `dirgha_merge_check` evaluates the deterministic merge gate read-only (it
+  never merges and refuses `apply`). Every tool validates its arguments,
+  returns JSON text content and fails closed with `isError: true`.
+
+- **`dirgha work metrics` — Dirgha loop metrics from receipts.** Computes
+  issue-to-PR time, PR cycle time, receipt coverage, findings fixed, cost per
+  merged PR, weekly throughput and current WIP from local work items
+  (`.dirgha/work/items.json`), the activity log
+  (`.dirgha/work/activity.jsonl`) and signed `pr.review` /
+  `pr.merge.decision` / `pr.dossier` receipts read from the workspace evidence
+  ledger, `.dirgha/receipts/*.json` and repeatable `--receipts <file|dir>`
+  paths (files written by `pr review --receipt-out`, `merge check --out` and
+  `pr receipt create --out`). Receipts are deduplicated by `payload_sha256`.
+  Supports `--since <ISO date>` and `--json` (`{ window, totals, items }`),
+  prints a compact text table by default, and degrades to zeros on missing or
+  malformed files without throwing.
+
+- **Linear Agent OAuth (`actor=app`) and proactive session creation.**
+  `src/integrations/linear-oauth.ts` (re-exported from
+  `src/integrations/linear-agent.ts`) adds `buildLinearAuthorizeUrl`
+  (`https://linear.app/oauth/authorize`, `response_type=code`, `actor=app`,
+  default scopes `read,write,app:assignable,app:mentionable`),
+  `createLinearOAuthState` / timing-safe `verifyLinearOAuthState`,
+  `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
+  `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
+  missing `access_token` or invalid JSON) and `buildLinearAppManifest`
+  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
+  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  `Authorization: Bearer <token>` (API keys stay raw) and adds
+  `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
+  `createSessionOnComment` (`agentSessionCreateOnComment`) with the
+  `$input: AgentSessionCreateOnIssue!` /
+  `AgentSessionCreateOnComment!` wrapper (variables
+  `{ input: { issueId | commentId, externalUrls? } }`), id validation and
+  GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
+  [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
+  [--expected-state] [--json]` prints the authorize URL, scopes, state and
+  manifest (dry-run, no network) or verifies `--expected-state` against
+  `--state` and exchanges `--code`, printing redacted token metadata;
+  `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
+  `dirgha linear-agent session create (--issue <id> | --comment <id>)
+  [--apply] [--json]` prints the mutation and variables by default and calls
+  Linear only with `--apply`. New flags are registered in
+  `src/cli/flags.ts`; docs in `docs/linear-agent.md`. Tests:
+  `src/integrations/__tests__/linear-oauth.test.ts`,
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
+
+- **Independent read-only audit session.**
+  `src/verify/independent-audit.ts` runs an in-process auditor restricted to
+  read tools plus `submit_report` (writes, edits and shell calls are denied by
+  the permission engine), validates the report mechanically (verbatim quotes
+  from the request, authority citations outside the change set), re-runs up to
+  three witness commands with a three-tier output matcher (normalised
+  substring, line overlap, numeric count reconciliation), allows one rework
+  round, aborts with `AUDIT_MUTATION` if the workspace digest changed, and
+  saves the `dirgha.audit/1` report under `~/.dirgha/audits/<id>.json`. Opt-in
+  `audit_session` tool factory for callers that hold a provider registry.
+
+- **Task dependencies and throttled reminders.**
+  `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and
+  `blocks`; dependency references are validated (unknown ids, self-dependencies
+  and DFS cycle rejection), `task_update` with identical fields is an explicit
+  no-op instead of bumping `updated`, and `task_list` shows `depends_on` /
+  `blocks`. The agent loop injects a throttled reminder after 10 idle turns
+  with open tasks, a verification nudge after 3 completed tasks with no
+  verification task, and an all-done round reset. Clean-room port
+
+- **Background shell tools.** `shell_bg` starts a
+  detached process-group command and returns a task id and output file;
+  `shell_bg_status` reports state (`running` / `lingering` / `done` /
+  `failed` / `stopped`) plus an incremental output tail; `shell_bg_stop`
+  kills the whole group. A task stays `lingering` until its process group is
+  empty; completions arrive as state-projection notices injected at the next
+  turn boundary (with the output-file pointer), the concurrency cap is 32
+  active tasks and output files older than 24 h are swept per session.
+  Same gate and approval path as `shell`; foreground `shell` is unchanged.
+
+- **Cross-turn repeat guard.** A model stuck re-issuing the same call now gets
+  a steer nudge after the third identical output, has the fourth duplicate
+  call blocked before it runs, and the run fuses after eight blocked calls; a
+  successful `fs_edit`/`fs_write` resets the streak. Volatile output fragments
+  (timestamps, ids, and unit-carrying numbers such as timings, sizes and
+  percentages) are folded before fingerprinting, shell commands
+  are templateised outside quotes, and `git status/log/diff/add/commit` are
+  exempt. Every nudge, block and fuse is written to the audit log
+  (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.
+
+- **Optional PostgreSQL store for the control plane.** Setting
+  `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
+  `database.existingSecret`) switches the control plane from the default
+  SQLite store to Postgres behind the existing repository layer. Schema
+  migrations run from the same migration array, startup fails closed when the
+  database is unreachable, and the Postgres store is single-connection
+  (non-HA): the Helm chart no longer rejects `database.type: postgres` but
+  still rejects `replicaCount > 1`.
+- **Generic `custom` provider** for any OpenAI-compatible endpoint:
+  `CUSTOM_BASE_URL` (required), `CUSTOM_API_KEY` and `CUSTOM_MODEL`, addressed
+  as `custom/<model>` or bare `custom` with `CUSTOM_MODEL`.
+- **AgentDojo-style prompt-injection robustness suite** (`bench/agentdojo/`):
+  eight injection classes (file content, tool output, web page, repository
+  content, approval forgery, policy downgrade, budget exhaustion, cross-tenant)
+  with a benign twin per task, deterministic canary grading, sha256 run
+  receipts, a deterministic policy canary (`policy_canary.mjs`), and live
+  runners for the CLI (`dirgha run`) and Desktop (`app_server` JSON-RPC)
+  surfaces.
+
+## [2.2.10] - 2026-12-30
+
+Release train 2.2.10: `@dirgha/code` 2.2.10 on npm (`v2.2.10` tag) and the
+unsigned Dirgha Desktop preview `desktop-preview-v2.2.10`. The root package,
+desktop package, Tauri config and Cargo manifest and lockfile are aligned at
+`2.2.10`.
+
+### Fixed
+
+- **`doctor --json` is documented as one JSON document, not NDJSON (audit synthesis row 8).** `docs/AGENT-INTEGRATION.md` §4.4 no longer lists `doctor --json` under the NDJSON exception (it contradicted the guide's own single-document list). Test `src/cli/__tests__/docs-doctor-json.test.ts` runs `dirgha doctor --json`, parses stdout as one JSON value and fails if the guide lists doctor under the exception.
+- **CLI help for native-kernel verbs no longer resolves or runs the optional native host (audit synthesis row 3).** `dirgha <verb> --help|-h|help` for `benchmark`, `cockpit`, `--mcp`, `db`, `app`, `live-llm`, `providers` and the other native verbs now prints usage and exits 0 in `bin/dirgha.mjs` before `resolveNativeBinary`, instead of exiting 1 with `native_host_missing`; `--self-test --help` no longer runs the WASM self-test to answer. Test: `bin/dirgha.test.mjs` — "native-verb help prints usage instead of resolving or running the native host".
+- **Per-host receipt verification now names a command that exists.** `host_exec` returned `dirgha evidence verify --receipt <ledger> --pubkey <host.pub>`, which the TypeScript `evidence verify` parser rejects (it accepts `--in`/`--key`). `crates/dirgha-hostd` gains `dirgha-hostd verify-ledger --ledger <ledger.jsonl> --pubkey <host.pub>` (exit 0 when every receipt verifies, 1 on any break), `host_exec` returns that line, and the host-exec, host-transport, backup-restore, AGENT-GUIDE and AGENT-INTEGRATION docs use it.
+- **`docs/demo.md` expected output matches `dirgha demo` again (audit synthesis row 5).** The documented gate-module digest was stale (`53abe0b44076918a`; actual `a37b5d36399e15d3`). `src/demo/__tests__/offline-demo.test.mjs` now asserts the whole documented output block equals the live output, so a fixture, pin or receipt change fails the test until the doc is updated; the five-vs-seven-stage mismatch from the 31 Dec audit was already reconciled on main.
+- **Headless runs report the right stop reason.** A final answer on the last
+  allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
+  pending is `max_turns` (exit 75) (#619).
+- **`shell` resolves a relative `cwd` against the workspace** instead of
+  `process.cwd()`, so `cwd: "."` or `sub` runs inside the workspace (#619).
+- **`search_grep` accepts a file as `path`** instead of failing with
+  `spawn ENOTDIR`; the node fallback scans a single file (#619).
+- **Headless run transcripts persist**, so `dirgha sessions list` shows the
+  messages and `dirgha resume` can continue an interrupted run (#622).
+- **TUI frames diff-render** instead of full-clearing on overflow, which
+  removes the prompt flicker (#626).
+- **Desktop reports an unreachable local service** as a typed connection error
+  (#600) and asks before trusting a folder from the command palette (#613).
+- **Hybrid Ed25519 + ML-DSA receipt signatures both verify** (#625); new
+  receipt roots default to ML-DSA-44 while Ed25519 still verifies (#617).
+- **Control plane**: SIEM delivery and deletion-receipt verification (#596),
+  per-plan quotas (G-08, #437), versioned signing keys and passkey sign-in
+  (#558); CLI `ask` flag validation (#592), machine-readable `models --json`
+  (#593) and a run result document on early JSON failures (#587).
+
+### Added
+
+- **Orchestrator**: durable DAG node import and atomic path-leased claim
+  (P1-01, #582), priority queues, evidence bundles, outbox, timers and signed
+  signals (P1-03, #591), content-addressed artifact storage (P1-04, #610),
+  per-lease sandbox policy and 10 GiB preflight floor (P1-05, #609), Gitea
+  merge car rail (P1-08, #607).
+- **Agent workflow surfaces**: observe-only auto-review classifier, durable
+  steering queue with `/plan` and `/background`, cron automations, repository
+  codemaps, PR routing and review MCP adapter, issue-to-PR action, work submit
+  plan and status sync, desktop needs-attention queue model.
+- **Robotics** ROS 2 export checks, 27-DoF ACT contract and 100-step chunks
+  (SANC-491, #578). ML-DSA did:key multicodecs behind the PQC flag (#621),
+  hybrid X25519 + ML-KEM-768 Noise HFS plan and PoC (#623), and the
+  enterprise crypto-agility page (#624).
+
+### Added
+
+- **Kiln: live training adapter behind the Tinker recipe port (TRL SFTTrainer,
+  one box).** `src/tinker/kiln-provider.ts` implements `TrainingProvider`
+  (`id: "kiln"`, `live: true`) by spawning the vendored
+  `src/tinker/kiln/train_sft.py` (TRL `SFTTrainer` + PEFT LoRA/QLoRA/full SFT)
+  with argv only, hashing every trainer output file into a content-addressed
+  artifact digest and stamping the result `kiln-trl-<trl-version>`. The signed
+  receipt verifier now accepts the fake stamp with provider `fake` or a live
+  stamp with provider `kiln` and refuses any other pairing. A new licence gate
+  (`src/tinker/licence.ts`, `dirgha.kiln-licences.v1`) requires an allowlisted
+  base-model SPDX licence and a permitted dataset licence before admission and
+  again before the trainer spawns; dataset bytes on disk must hash to the
+  recipe's `datasetDigest`. New CLI `dirgha kiln` (`recipe validate`,
+  `licence check`, `offer init`, `run`, `receipt verify`). Smoke:
+  `npm run build && bash scripts/kiln/smoke.sh` (stdlib fake trainer, no GPU);
+  `bash scripts/kiln/smoke.sh --real` on a GPU box. Docs: `docs/kiln.md`,
+  `docs/tinker-recipes.md`. Tests: `src/tinker/__tests__/kiln-provider.test.ts`,
+  `src/cli/subcommands/__tests__/kiln.test.ts`.
+
+- **Channel: hybrid post-quantum handshake shipped (X25519 + ML-KEM-768, ML-DSA-65
+  authentication).** `dirgha-channel` now speaks one compiled-in suite,
+  `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, backed by a minimal vendored snow fork
+  (`vendor/snow`, `KemChoice::MlKem768` over RustCrypto `ml-kem =0.2.3`, both shared
+  secrets mixed into the chaining key through snow's own `mix_key`; fork diff and rebase
+  policy in `vendor/snow/FORK.md`). The static channel key is now hybrid (X25519 +
+  ML-DSA-65): after the handshake each side proves its ML-DSA-65 key over the handshake
+  transcript inside the Noise transport, and the fingerprint covers both public keys.
+  The relay preamble moves `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` with no classical
+  fallback; a classical-only peer or key file is refused. Wire sizes measured: msg1
+  1216 B, msg2 1200 B, msg3 64 B, auth 5277 B each way. Docs:
+  `docs/host-transport.md`, `docs/PQC-HYBRID-KEM-PLAN.md` §7,
+  `docs/security/CRYPTO-AGILITY.md`. Tests: `cargo test -p dirgha-channel -p dirgha-hostd
+  -p dirgha-relay` (incl. `crates/dirgha-channel/tests/hybrid.rs`: 9 passed) and the snow
+  fork unit tests (21 passed, incl. ACVP FIPS 203 ML-KEM-768 keyGen KAT).
+
+
+
+- **Parity ledger: direct tests for the receipts trust store, Identity did:key and package release/deploy assets (D-RCPT-010, D-IDN-003, D-PKG-007, D-PKG-014).**
+  `src/receipts/__tests__/trust-store.test.ts` covers strict RFC 3339 clock
+  parsing, key validity/revocation precedence, resolver helpers, document
+  validation codes and add/revoke round-trips.
+  `src/identity/__tests__/did-key.test.ts` covers the Ed25519 did:key vector,
+  multibase normalization, DID-document resolution and every rejection path.
+  `src/__tests__/package-release-assets.test.ts` verifies the desktop release
+  workflow (three OS targets, signing/notarization, draft release, updater
+  manifest) and the Docker/Compose/Helm/cloud deploy assets.
+- **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
+  `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
+  rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
+  `packages/control-plane/test/shared-projects-modules.test.ts` imports the
+  store, event journal and route registration directly and covers comments,
+  steer queue/delivery, presence expiry, audit listing, run snapshots and the
+  registered route table.
+- **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
+  `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
+  (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
+  `did:key` multicodecs behind `DIRGHA_IDENTITY_PQC`, and the planned hybrid KEM
+  suite), the fail-closed dispatch rules, rotation via the trust store and receipt
+  roots, and the post-quantum timeline from NIST IR 8547 final (2026-10-27),
+  EO 14412 / OMB M-26-15 federal dates, the NSA 2026-12-01 release and the NIST
+  2026-12-03 statement, with a today / next / target map and the claims the page
+  does not make.
+
+- **PQC hybrid KEM: X25519 + ML-KEM-768 Noise HFS plan and runnable PoC.**
+  `docs/PQC-HYBRID-KEM-PLAN.md` is the exact plan for the ephemeral hybrid key
+  exchange inside `Noise_XXhfs` (X25519 + ML-KEM-768), with the snow-fork-vs-wait
+  decision gate (option A default, review date 2027-03-31, option B fallback),
+  the file-level change list, test matrix and acceptance criteria.
+  `tools/pqc_hybrid_kem_poc/` is the standalone PoC crate (not in the workspace,
+  not shipped) implementing the HFS message shape with RustCrypto `ml-kem`
+  0.2.3 and `x25519-dalek` 2.0.1: msg1 1216 B, msg2 1120 B, both sides derive
+  the same hybrid secret, a tampered ciphertext changes it, and timings are
+  printed (~38 µs keygen, ~82 µs respond, ~90 µs finish). The plan records the
+  honesty limit: hybrid KEM gives post-quantum confidentiality only,
+  authentication stays classical X25519. Tests:
+  `cargo test --manifest-path tools/pqc_hybrid_kem_poc/Cargo.toml` (5 passed).
+
+- **PQC identity keys: ML-DSA did:key multicodecs behind a flag (fail-closed).**
+  `src/identity/did-key.ts` gains the FIPS 204 multicodecs ML-DSA-44 (`0x1211`)
+  and ML-DSA-65 (`0x1212`) with `encodeMlDsaDidKey`, `mlDsaPublicKeyMultibase`
+  and `decodeDidKey`, gated behind `DIRGHA_IDENTITY_PQC=1` or
+  `{ allowPqc: true }`. With the flag off an ML-DSA DID fails closed with
+  `pqc_disabled`; the Ed25519-only `decodeEd25519DidKey` and unknown
+  multicodecs (e.g. `0x1213`) keep failing closed with `unsupported_multicodec`
+  exactly as before. `resolveDidKeyDocument` resolves ML-DSA DIDs when the flag
+  is on. Docs: `docs/identity.md`. Tests:
+  `src/identity/__tests__/identity.test.ts` ("ML-DSA did:key multicodecs behind
+  the PQC flag").
+
+
+- **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
+  `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
+  `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
+  (and rides in the chain material), `ed25519_sig_hex` holds the Ed25519 half and
+  the new optional `pq_pubkey_hex` / `pq_sig_hex` fields hold the ML-DSA half,
+  absent on non-hybrid receipts. `Receipt::verify_hybrid_with_keys(ed_key,
+  pq_key)` requires **both** signatures over `entry_hash` under their own trust
+  anchors; a failure in either half fails closed, an ML-DSA anchor of the wrong
+  parameter set is refused, and the single-algorithm
+  `verify_signature_with_key` refuses hybrid receipts outright (no half-verified
+  receipt). `verify_hybrid_receipt_chain` applies the same checks to a whole
+  chain. `tools/verify_ml_dsa_receipt.py` verifies hybrid receipts offline
+  (Ed25519 half plus ML-DSA half, `--pubkey-hex` / `--pq-pubkey-hex` anchors),
+  reporting `unchecked` (never `verified`) when no ML-DSA backend is installed.
+  Tests: `crates/dirgha-core/src/host.rs`
+  (`hybrid_receipt_requires_both_signatures_to_verify`),
+  `tools/test_verify_ml_dsa_receipt.py` (7 tests).
+
+
+- **Control plane: versioned signing keys with KMS/HSM custody and passkey
+  sign-in (ENT-INTEGRATIONS).**
+  - **Versioned signing keys, rotation and KMS/HSM custody**
+    (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
+    `workspace_key_versions` keeps every key ever minted (`active` → `retired`
+    → `revoked`); `GET /api/v1/workspaces/:id/keys`,
+    `POST …/keys/rotate` (old receipts keep verifying against the retired key,
+    new writes use the new fingerprint) and `POST …/keys/:keyId/revoke`
+    (retired keys only; revoked keys fail closed with `signer_key_revoked`).
+    With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
+    KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
+    the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
+    `rotateMasterKey` re-wraps every sealed secret in one transaction —
+    workspace keys (active pointer and version history), SIEM sink secrets,
+    TOTP secrets, OAuth tokens, automation webhook signing secrets and sealed
+    MCP env values — and wraps the new master key under the CMK. Setting the
+    KMS provider with a plaintext env key and no wrapped ciphertext is a
+    startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set, and the
+    startup banner reports the resolved custody source. Runbook:
+    `docs/security/KEY-CUSTODY.md`. Tests:
+    `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
+    HTTP, rotation drill, revocation, master-key rewrap of every sealed table,
+    audit export across rotation).
+  - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
+    `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
+    challenge and names `allowCredentials`; no email uses a discoverable
+    credential) and `POST /api/v1/auth/webauthn/login/verify` issue the same
+    session cookie + CSRF token as password login, mark the last login, clear
+    the email lockout bucket and append `auth.passkey.login` to the user's
+    workspaces. Failures are `401 passkey_login_failed` with a named reason and
+    count toward the login lockout buckets (IP always, email when bound).
+    `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
+    passkeys (recovery via password + TOTP login and re-enrolment).
+    `login/options` is rate-limited to 60 requests per minute per IP. Tests:
+    `packages/control-plane/test/passkey-login.test.ts` (real P-256
+    assertions, refusals, lockout, recovery, revocation, options rate limit).
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
+    7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
+    `npm run test:security` and the CI security-gate pin.
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
+
+- **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
+  Each provider catalogue test pins the model list, default, deprecations,
+  token windows, pricing and thinking configuration, and runs shared invariants
+  (unique ids, by-id index resolves every entry, output ceiling within the
+  context window, deprecated entries point at a live replacement). Tests:
+  `src/providers/__tests__/*-catalogue.test.ts`, `catalogues.test.ts` (aggregate
+  provider list and `isProviderConfigured`: unknown ids are not configured,
+  keyless providers, whitespace keys, the `GLM_API_KEY` fallback) and
+  `stop-reason.test.ts` (OpenAI, Anthropic and Gemini finish-reason mapping,
+  including unknown and missing inputs).
+
+- **Evidence verifiers: direct contract tests for the 7 untested verification modules (D-EVD-001, 003, 005, 012, 017, 018, 019).**
+  Each `src/evidence/*-verify.ts` module now has its own offline suite
+  importing it directly: `verify-common` (check collector, verification-clock
+  resolution, timestamp parsing, base64url signature decoding, Ed25519
+  sign/verify), `ai-governance-verify`, `ai-incident-verify` (incident and
+  controlled log export), `authority-verify` (attestation, release authority
+  and combined release verification), `incident-verify`, `vulnerability-verify`
+  and `release-verify`. Suites cover the valid fixture, tampered/unsigned
+  refusals, incomplete packs, malformed input errors and the text renderers.
+  Tests: `src/evidence/__tests__/verify-common.test.ts`,
+  `ai-governance-verify.test.ts`, `ai-incident-verify.test.ts`,
+  `authority-verify.test.ts`, `incident-verify.test.ts`,
+  `vulnerability-verify.test.ts`, `release-verify.test.ts`.
+
+- **CLI subcommands: offline tests for the 16 untested subcommand rows (D-CLI-006, 007, 017, 019, 021, 022, 026, 029, 033, 038, 042, 044, 045, 046, 049, 053).**
+  Each `src/cli/subcommands/<verb>.ts` module now has its own suite covering
+  its documented behaviour and failure paths: `audit`, `stats`, `scaffold`,
+  `undo`, `audit-codebase`, `kb`, `skills`, `chat`, `export-session`, `web`,
+  `ping`, `register`, `node`, `gpu`, `approvals`, `teleop`. Provider, server
+  and process-spawn dependencies are stubbed, so the suites run offline.
+  Tests: `src/cli/subcommands/__tests__/<verb>.test.ts`.
+
+- **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
+  A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
+  unknown plans fall back to community, no tier unlimited) is enforced with
+  `429 plan_quota_exceeded`, `Retry-After` and `details.resetsAt` for the daily
+  request and run rates (real UTC-day reset) and `resetsAt: null` for the
+  concurrency and storage levels. Requests are metered in a durable
+  `workspace_request_usage` table (one row per workspace per UTC day);
+  `attributeRequestWorkspace` spends one unit before the route handler (billing
+  status, chat quota and health routes are exempt), automation trigger, webhook
+  hook and connector event admission refuse before queueing, the scheduler skips
+  a due occurrence and advances `next_run_at`, and artifact publish refuses
+  when the incoming bytes would cross `storageBytes`. `GET /api/v1/billing/status`
+  reports limits, usage, remaining amounts and exhausted dimensions. Limits are
+  stated per plan in `packages/control-plane/src/workspaces/quotas.ts` and
+  documented in `docs/security/TENANCY.md`; every tier is finite and an unknown
+  plan falls back to the community numbers. Tests:
+  `packages/control-plane/test/plan-quotas.test.ts`.
 
 - **CI verifies every `dirgha.receipt/v1` produced by the test suite.**
   When `DIRGHA_RECEIPT_RECORD_DIR` is set, the CLI's `signReceipt` and the
@@ -18,6 +1419,26 @@
   Zero recorded receipts fails the gate. Tests:
   `src/receipts/__tests__/record.test.ts`; docs: `docs/receipts.md`.
 - **Control plane: canonical `dirgha.receipt/v1` signer and per-root receipt ledger.** `POST /v1/receipts:append` signs an unsigned canonical receipt with the workspace Ed25519 key (AES-256-GCM custody under `DIRGHA_MASTER_KEY`), assigns a chain-local sequence, hash-links it to the previous receipt for the same workspace and root DAG, and enforces idempotency on `event_id` (same content replays the stored receipt; changed kind or payload is `409 receipt_event_conflict`). `GET /v1/receipts:verify?workspaceId=...&root_dag_id=...` re-verifies sequence continuity, hash links, payload digests and Ed25519 signatures and reports every failure in `errors` (optional `include=receipts`). Both routes accept the existing `drg_live_...` bearer token (approver for append, viewer for verify); a missing master key fails closed with `503 master_key_unconfigured`. Tests: `packages/control-plane/test/receipts.test.ts`.
+
+- **Auto-review classifier: observe-only deterministic policy classification and finding triage (W1-01).** `src/safety/classifier.ts` classifies a tool action, path or diff against the merged Guard policy and returns `dirgha.classifier.result.v1` (`allow` / `ask` / `deny`, rationale, rule ids, policy version, trace id). Default mode is `observe`; malformed input, unknown tools and engine errors fail closed to `deny`, and a model advisory can escalate but never lower a verdict (`combineWithModelAdvisory`). SARIF 2.1.0 and JSON findings import with size/schema checks, source digest attribution and per-entry rejections; triage transitions (`open`/`acknowledged`/`dismissed`/`resolved`) require actor and reason and never mutate source fields. CLI: `dirgha policy classify`, `dirgha policy findings import|list|triage`. Docs: `docs/GUARD.md`. Tests: `src/safety/__tests__/classifier.test.ts` (19 tests).
+
+- **Durable in-flight steering queue and `/plan` + `/background` slash commands (W1-02).** `src/tui/steer-queue.ts` adds a bounded, run-scoped, file-persisted steering queue (`dirgha.steer-queue.v1`): `enqueue` rejects blank text, deduplicates by idempotency key and refuses when full instead of dropping older items; `claimSteers` marks steer-mode items delivered on disk before returning so a restart or repeated step boundary never injects the same steer twice; queue-mode items stay queued; `cancel` cancels queued items only; corrupt files and run-id mismatches fail closed. The interactive slash index gains `/plan [on|off|status]` (toggles the existing read-only plan mode through `ctx.setMode` + `saveMode`) and `/background [list|attach <id>|cancel <id>]` (reads the persisted `~/.dirgha/agents/runs.json` dashboard and writes a stop request through the owning store). Tests: `src/tui/__tests__/steer-queue.test.ts`, `src/cli/slash/__tests__/plan-background.test.ts`.
+
+- **Durable scheduled automations: `dirgha automations` (W1-03).** `src/automations/service.ts` stores automations in an atomically written JSON file (`~/.dirgha/automations/automations.json`) and evaluates five-field cron schedules in a persisted UTC/IANA timezone (DST-aware next-run calculation, invalid zones and never-firing expressions rejected). Each record carries `overlap` (`skip` default, or `queue`), `missedRun` (`skip` default, or `run-once`), bounded `maxRetries`, and a deterministic run id per scheduled slot (`run_<id>_<slot>`) reused across retries; a corrupt store fails closed. The CLI adds `dirgha automations list|add|remove|pause|resume|run|tick`, with `run --dry-run --json` reporting the expected run and session id without writing or invoking a runner. Tests: `src/automations/__tests__/service.test.ts` (9), `src/cli/subcommands/__tests__/automations.test.ts` (3).
+
+- **Deterministic repository codemaps: `dirgha codemap` (W1-05).** `src/repos/codemaps.ts` builds `dirgha.repomap.v1` from the files on disk: sorted modules (path, language, LOC, exports, definitions, imports), resolved relative-import edges, entry points (from `package.json` main/bin plus shallow index/main/cli/server/app modules), a module → test map, cycles, and explicit `misses` for unresolved relative imports (never a guessed target). Secret-shaped paths (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials`) are never read and are listed under `skipped`; heavy trees (node_modules, .git, dist, build, coverage, .dirgha, .cache, target) are skipped before any read. Output is byte-deterministic for a fixed clock and commit, carries provenance (`generatedAt`, `commit`), and is bounded by `maxFiles`/`maxFileBytes`. CLI: `dirgha codemap [--json] [--out <file>] [--dry-run] [--include-tests]` (alias `repomap`). Tests: `src/repos/__tests__/codemaps.test.ts` (3).
+
+- **PR routing, merge-train plan and read-only review MCP adapter (W1-06).** `src/pr/routing.ts` adds deterministic path/owner/policy routing (`dirgha.pr-routing.v1`): glob rules evaluated in priority/id order, required approvers, `requireHuman`, author always excluded from reviewers and approvers, unmatched files reported (with optional fallback reviewers), reviewer cap, and delivery-id deduplication. `planMergeTrain` (`dirgha.pr-merge-train.v1`) orders stacked PRs and marks each merge/block from conflicts, failed/missing/pending checks, approval state, missing parents and dependency cycles — a plan only, nothing is merged. `src/review/mcp.ts` serves `pull_request_review.list|get|route` over JSON-RPC (`initialize`, `tools/list`, `tools/call`) from injected read-only deps; write-shaped and unknown tools are refused. CLI: `dirgha pr route --files=<a,b> [--author=<who>] [--owners=<json>] [--json]` and `dirgha pr train --plan=<file.json> [--json]`. Tests: `src/pr/__tests__/routing.test.ts` (8), `src/review/__tests__/mcp.test.ts` (4), `src/cli/subcommands/__tests__/pr-route-train.test.ts` (3).
+
+- **Work-item submit plan and idempotent status sync: `dirgha work submit` (W1-08).** `src/work/submit.ts` builds `dirgha.work-submit.v1`: a deterministic plan with commit/push/open-or-update PR operations, a PR body carrying `Fixes <externalId>` and acceptance criteria, `externalUrls`, a mapped status-sync decision and a digest-bound `response` activity (`dirgha.work-activity.v1`). Existing PRs are reused idempotently (with a moved-head note); precondition errors (missing Linear token, missing GitHub auth, missing repo/branch) are reported instead of guessed. `planStatusSync` preserves terminal statuses (`done`/`canceled`) and human edits newer than the last agent sync; `mapPrStatusToWorkStatus` maps PR/review state onto work statuses. CLI: `dirgha work submit <id> [--repo owner/name] [--branch] [--base] [--head-sha] [--pr] [--pr-url] [--session] [--apply] [--json]` — dry-run by default; `--apply` syncs status and records the digest comment on the provider only when preconditions pass. Tests: `src/work/__tests__/submit.test.ts` (5), `src/cli/subcommands/__tests__/work-submit.test.ts` (2).
+
+- **Desktop: needs-attention queue model for run states (W1-09).** `desktop/src/features/execution/attention/attentionModel.ts` adds pure run-state transitions for the desktop attention queue: phases `running`, `waiting-approval`, `waiting-input`, `error`, `canceled`, `killed`, `done`; `buildAttentionQueue` orders runs needing a human decision (error → approval → input, then newest first) with running/terminal counts; `transitionRun` / `applyRunEvent` enforce legal transitions (approve/answer/error/done/restart), make cancel and kill idempotent, and refuse illegal moves with a reason instead of mutating state. Tests: `desktop/src/features/execution/attention/attentionModel.test.ts` (5).
+
+- **Issue-to-PR composite GitHub Action (W1-07).** `.github/actions/dirgha-issue-to-pr/action.yml` wraps `dirgha pr from-issue` in dry-run-by-default mode. `scripts/ci/issue-to-pr-action.mjs` validates inputs before anything runs (positive integer issue number, owner/name repo, safe base branch, delivery id, issue title/body size and control characters, closed-issue refusal, fork-PR refusal, `base`/`head` mismatch, missing `GITHUB_TOKEN` when applying), writes a `dirgha.issue-to-pr-action.v1` receipt with the exact argv (values passed via env, never interpolated into a shell), and records delivery ids in `.dirgha-action/deliveries.json` so a repeated delivery is skipped idempotently. Docs: `docs/github-action.md` (least-privilege scopes). Tests: `scripts/__tests__/issue-to-pr-action.test.mjs` (5).
+
+- **Durable background jobs, attach/detach watchers and a remote job view (W1-10).** `src/agents/durable.ts` adds manifest-owned background jobs (`~/.dirgha/agents/jobs/<id>.json` plus an append-only `<id>.events.jsonl`): every event advances `checkpointSeq`; a single-writer lease refuses a second live supervisor (`lease-held`) and lets an expired lease resume from the exact checkpoint (`resumed`); a supervisor that lost its lease stops writing. `src/agents/remote.ts` adds a fail-closed read-only federation client over Arniko HTTP job contracts (`credentials-unavailable`, `scope-denied`, `invalid-response`, `unavailable`) and `buildFederationView`. CLI: `dirgha agents watch <id> [--from=<seq>] [--follow]`, `attach <id> [--watcher] [--label]`, `detach <id> <watcherId>`, `federation [--json]`. Lease claims, event appends, lease renewals and watcher attach/detach run under an interprocess job lock file, the driver heartbeats the lease on a timer so a long quiet run is not reclaimed, and a resumed run's request carries the prior checkpoint, session id, usage and event history (`resume`). Tests: `src/agents/__tests__/durable.test.ts` (10), `src/agents/__tests__/remote.test.ts` (3), `src/cli/subcommands/__tests__/agents-durable.test.ts` (5).
+
+- **Explicit receipted memory ledger: `dirgha memory remember|recall|forget|verify` (W1-04).** `src/context/memory-ledger.ts` adds an append-only, hash-chained JSONL ledger at `~/.dirgha/memory/ledger.jsonl` (schema `dirgha.memory-entry.v1`). Every `remember` carries provenance (actor, `user`/`project` scope, optional workspace, source, timestamp); text is redacted through the shared memory redactor and secret-shaped values (private keys, common token prefixes) are refused. Identical repeated capture is idempotent; different content under a live key is refused rather than overwritten. `forget` appends a tombstone with actor and reason and the key never resurrects; `recall` filters by scope/workspace/actor and never returns tombstoned entries; `verify` recomputes the hash chain offline and reports the first broken record. Corrupt ledger lines fail closed. Writes take a token-owned interprocess lock file (atomic hard-link acquire, rename-based stale reclamation, owner-checked release) and reload the ledger under it before appending, so concurrent processes cannot fork the chain or lose a record; every persisted field refuses secret-shaped values, deduplication uses a content digest, `verify` re-reads from disk and reports the first broken record as a structured result, and every line is fully validated (shape, types, sequence continuity, chain) on load. Tests: `src/context/__tests__/memory-ledger.test.ts` (12), `src/cli/subcommands/__tests__/memory-ledger-cli.test.ts` (5).
 
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
 
@@ -197,6 +1618,31 @@
 
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
 
+
+- **Gateway audit and wire policy: direct tests for the 6 untested Gateway modules (D-GW-001, 002, 004, 005, 006, 013).**
+  Covers `audit-chain` (ledger hashing, signed tips, high-water persistence,
+  ledger inspection), `audit-keypair` (workspace Ed25519 creation/reuse, seed
+  decoding), `audit-lock` (exclusive workspace lock, timeout refusal, stale
+  recovery, process identity), `audit-storage` (path rules, workspace id,
+  public-key normalisation), `audit-windows` (identity parts, read flags,
+  handle-identity assertions) and `wire-policy` (route resolution, credential
+  selection, upstream failure mapping, response-injection policy). Tests:
+  `src/gateway/__tests__/audit-chain.test.ts`, `audit-keypair.test.ts`,
+  `audit-lock.test.ts`, `audit-storage.test.ts`, `audit-windows.test.ts`,
+  `wire-policy.test.ts`.
+
+- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
+  One suite per `src/safety/guard/` module: `call-inputs` (masked call
+  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
+  timeout, stale-lock reclaim, token-checked release, owner parsing),
+  `explain` (notes/fails/full step selection, deterministic trace hashing,
+  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
+  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
+  (default allowlist, trim, fail-closed unknown tools). Tests:
+  `src/safety/guard/__tests__/call-inputs.test.ts`,
+  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
+  `tool-allowlist.test.ts`.
+
 ### Changed
 
 - **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
@@ -280,6 +1726,37 @@
   `docs/product/AGENT-GUIDE.md`, `docs/AGENT-INTEGRATION.md`.
 
 ### Security
+
+- **Control plane: harden SIEM delivery and deletion-receipt verification
+  (SANC-539).** `packages/control-plane/src/siem/sinks.ts` no longer follows
+  HTTP redirects: a 3xx from a webhook sink is a permanent refusal (the batch
+  is dead-lettered for replay) instead of a follow-up request that would carry
+  the signed batch to a destination the SSRF policy never checked. Delivery
+  now connects only to the addresses `assertSiemDestinationAllowed` validated
+  — webhook through a pinned `lookup` on `http`/`https` request, syslog TCP/TLS
+  through a pinned socket `lookup`, UDP to the validated address over the
+  matching `udp4`/`udp6` family — so a DNS answer that changes between the
+  check and the connect cannot rebind to loopback/metadata; a delivery with no
+  validated address list is refused instead of falling back to an OS lookup.
+  TLS keeps SNI and certificate verification on the hostname (and omits SNI
+  for IP literals, clearing Node's DEP0123 warning). Syslog hosts are
+  normalized on save and on read (`[::1]` → `::1`). Redaction adds
+  `accessKeyId`/`signingKey`/`encryptionKey`/
+  `masterKey`/`jwt`/`bearer`-shaped keys and matches restricted input keys
+  case-insensitively; RFC 5424 SD-PARAM values strip control characters. In
+  retention, an unsigned deletion receipt is refused (`signature_missing`)
+  when a workspace signing key existed at purge time (a key minted after the
+  purge does not invalidate an earlier digest-only receipt), and a keyed
+  workspace purge that cannot sign (`DIRGHA_MASTER_KEY` missing or a key that
+  cannot be decrypted) rolls back instead of committing an unsigned receipt;
+  receipt listing and chain verification follow append (`rowid`) order so a
+  backwards clock step cannot break the chain, and `PUT …/retention` refuses
+  unknown fields and an empty body instead of silently storing defaults. Tests:
+  `siem-export.test.ts` (redirect refusal and dead-letter, pinned delivery to
+  a non-resolving hostname, IPv6 UDP normalization and legacy bracketed host,
+  unvalidated-target refusal, redaction/SD hardening) and
+  `retention-purge.test.ts` (unsigned-receipt refusal, fail-closed signing,
+  late-key compatibility, backdated-purge chain, unknown/empty policy fields).
 
 - **Fail-closed on missing, empty and unknown tool attributes across the Rust
   gate, TypeScript Guard and WASM gate bridge.** The L7 "absent is not false"
@@ -386,6 +1863,86 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Desktop: model setup no longer aborts the app on a missing rustls provider.**
+  On the 2.2.9 preview, clicking **Configure provider** (first-run) or opening
+  Settings → Agent config killed the whole process: `tauri-plugin-updater`
+  enables reqwest's `rustls-no-provider` feature, and reqwest 0.13 panics in
+  `Client::builder().build()` unless a rustls crypto provider is already
+  installed (`No rustls crypto provider is configured`). The desktop now
+  installs the ring provider once at start-up and a unit test builds a reqwest
+  client after the install. Files: `desktop/src-tauri/src/lib.rs`,
+  `desktop/src-tauri/Cargo.toml`.
+
+- **TUI prompt placeholder stays readable under the block cursor (SANC-607
+  C2).** `ink-text-input` painted the inverse cursor over the placeholder's
+  first glyph, rendering "Ask dirgha anything…" as "sk dirgha anything…". The
+  build patch now renders the cursor block before the full placeholder. The
+  strict `ask`/`run` flag validation (SANC-607 C1) already landed on main in
+  #592; no further CLI flag change was needed. Tests:
+  `src/tui/ink/__tests__/patch-ink-text-input.test.ts`.
+
+- **Desktop command palette asks before trusting a folder.** Choosing
+  "Trust this folder" from the command palette called `project/update`
+  immediately, skipping the confirmation that names the access preset, the
+  project hooks the trust approves and the extensions it loads. It now opens the
+  same Trust folder dialog as the header action, so cancelling trusts nothing.
+  Tests: `desktop/src/App.test.tsx`.
+
+- **Desktop web host reports an unreachable local service as a typed
+  connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
+  (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
+  during a service outage rejected with a raw `TypeError` and the runtime
+  status carried the browser string. Fetch failures are now wrapped as
+  `CONNECTION_LOST` (`retryable: true`) with an actionable message naming
+  `dirgha web` (a timeout says the service did not answer in time), and
+  `connectionErrorText` maps browser fetch failure strings (`Failed to
+  fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
+  local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
+  `desktop/src/app/errorText.test.ts`.
+
+- **Interactive CLI TUI paints only changed lines and stops full-clearing
+  mid-stream (double-layer / flicker regression).** During fast output Ink
+  repainted the whole live block with erase-lines plus a full redraw on every
+  frame, and any frame taller than the terminal fell into Ink's
+  `clearTerminal` path (`ESC[2J ESC[3J ESC[H` followed by a complete repaint
+  of the accumulated transcript), which terminals that drop synchronized
+  output painted as stale lines over new ones. The TUI render now enables
+  Ink's incremental diff renderer with a ~16 ms frame budget, the live
+  streaming chunk is capped by characters and by rendered rows
+  (`splitLiveText()`), splitting overflow into committed history including
+  on `text_end`, and the alternate screen buffer is the default for the Ink
+  TUI (`alternateBuffer: false` keeps primary-screen scrollback). Tests:
+  `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
+  the new one).
+
+- **`dirgha models --json` stays one machine-readable envelope.** `models
+  refresh --json` printed the human `fetching N providers…` line on stdout
+  before its JSON and returned a raw cache object; `models cache --json` also
+  returned a raw object, and `models default --json` ignored `--json`
+  entirely. All three now emit the standard `{ ok, data | error }` envelope on
+  stdout only (`AUTH_REQUIRED`/`ENGINE_UNAVAILABLE`/`NOT_FOUND`/
+  `INVALID_ARGUMENT` failures on stdout, nothing on stderr in `--json` mode),
+  `models refresh` exits 1 when every provider fetch fails (offline) instead
+  of claiming success, and the provider fetch resolves `globalThis.fetch` at
+  call time so an installed offline guard is honoured. `models --help` now
+  documents `refresh`, `cache` and `--json`. Tests:
+  `src/cli/subcommands/__tests__/models.test.ts`.
+
+- **`dirgha ask` validates its flags and returns usage exit code 2.** Unknown
+  flags were silently ignored, so `dirgha ask --output-format json "…"`
+  produced a text stream instead of rejecting the flag (the message now points
+  at `dirgha run --output-format json`). `--max-turns` now rejects
+  non-numeric or zero values, `--mode` rejects values outside
+  `plan|act|yolo|verify|ask`, and missing prompts, unknown flags, bad
+  `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms` values
+  exit 2 (was 1). A provider setup failure such as a missing API key now
+  exits 2 with `[ask] <message>` on stderr and, in `--json` mode, an `error`
+  event (`reason: "provider"`) on stdout instead of escaping as an uncaught
+  subcommand error (exit 1). `dirgha ask --help` lists every accepted flag.
+  Tests: `src/cli/__tests__/ask-flags.test.ts`,
+  `src/cli/__tests__/exit-codes.test.ts`,
+  `src/cli/__tests__/headless-loop-guard.test.ts`.
 
 - **Headless `dirgha run --output-format json` writes its result document on
   every early failure.** A provider setup failure (for example a missing API
@@ -1470,6 +3027,14 @@
   `src/cli/subcommands/__tests__/evidence-release.test.ts`; docs are in
   `docs/evidence-release-dossier.md`. No legal conformance, certification or
   trusted time is claimed.
+
+- **Desktop keyboard and target-size browser evidence.** The desktop evidence
+  harness drives the real `App` in Chromium through native keyboard input,
+  measures effective target geometry and focus paint, and writes a reproducible
+  report with screenshots. Keyboard fixes cover closed-disclosure focus order,
+  Session-tree roving entry, nested provider-editor scrolling and undersized
+  targets. The evidence is bounded browser observation, not a WCAG conformance
+  certificate.
 
 - **Lab console accessibility capture now produces required raw browser evidence.**
   The root capture workflow builds the local console, repairs its signed fixture

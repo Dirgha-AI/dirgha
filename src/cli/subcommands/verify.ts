@@ -168,7 +168,7 @@ export const verifySubcommand: Subcommand = {
     "Run an agent task and gate completion on an acceptance shell command",
   async run(argv, ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(
         `usage: dirgha verify "<goal>" --accept "<shell command>" [options]
 

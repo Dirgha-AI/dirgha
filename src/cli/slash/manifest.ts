@@ -149,6 +149,27 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     load: () => import("./rewind.js").then((m) => m.rewindCommand),
   },
   {
+    name: "undo",
+    description: "Undo the latest turn and return its prompt to the composer",
+    load: () => import("./rewind.js").then((m) => m.undoCommand),
+  },
+  {
+    name: "redo",
+    description: "Redo the turn that /undo reverted",
+    load: () => import("./rewind.js").then((m) => m.redoCommand),
+  },
+  {
+    name: "btw",
+    aliases: ["side"],
+    description: "Ask a side question — answered in a notice, not added to the conversation",
+    load: () => import("./rewind.js").then((m) => m.btwCommand),
+  },
+  {
+    name: "editor",
+    description: "Compose the prompt in $VISUAL / $EDITOR",
+    load: () => import("./rewind.js").then((m) => m.editorCommand),
+  },
+  {
     name: "fork",
     description: "Fork the current session into a child (parent stays intact)",
     load: () => import("./fork.js").then((m) => m.forkCommand),
@@ -259,5 +280,21 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     name: "computer",
     description: "Drive Savvy computer-use tasks: /computer status | start | pause | stop | inject | respond | events | screenshot",
     load: () => import("./computer.js").then((m) => m.computerSlashCommand),
+  },
+  {
+    name: "plan",
+    description: "Show or toggle read-only plan mode: /plan [on|off|status]",
+    load: () => import("./plan.js").then((m) => m.planCommand),
+  },
+  {
+    name: "spec",
+    description:
+      "Write a specification for a task before implementing: /spec <task>",
+    load: () => import("./spec.js").then((m) => m.specCommand),
+  },
+  {
+    name: "background",
+    description: "List, attach to or cancel background agent runs: /background [list|attach <id>|cancel <id>]",
+    load: () => import("./background.js").then((m) => m.backgroundCommand),
   },
 ];

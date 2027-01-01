@@ -44,6 +44,8 @@ interface GoalRailProps {
   turns: readonly Turn[];
   enabled: boolean;
   busy: boolean;
+  /** Why Goal actions are unavailable, shown as the disabled button's tooltip. */
+  disabledReason?: string | null;
   skills: SkillInfo[];
   onSet(input: GoalDefinitionInput): Promise<boolean>;
   onPause(): Promise<void>;
@@ -64,6 +66,7 @@ export function GoalRail({
   turns,
   enabled,
   busy,
+  disabledReason = null,
   skills,
   onSet,
   onPause,
@@ -154,6 +157,12 @@ export function GoalRail({
     setExpanded(false);
   };
 
+  const emptyRailTooltip = !enabled
+    ? disabledReason ?? t("goal.disabled", "Goal actions are unavailable until this Session can run.")
+    : busy
+      ? t("goal.busy", "Wait for the current turn to finish before setting a Goal.")
+      : undefined;
+
   if (!goal && !editorOpen) {
     return (
       <button
@@ -162,6 +171,7 @@ export function GoalRail({
         type="button"
         onClick={() => openEditor()}
         disabled={!enabled || busy}
+        title={emptyRailTooltip}
       >
         <Target size={14} />
         <span>{t("goal.setGoal", "Set a Goal")}</span>

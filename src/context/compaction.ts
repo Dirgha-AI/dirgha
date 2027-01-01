@@ -100,6 +100,26 @@ The structure MUST be:
 
 export type CompactionTrigger = "threshold" | "overflow" | "manual";
 
+/** Config-facing compaction settings (the `compaction` key in dirgha config). */
+export interface CompactionSettings {
+  auto?: boolean;
+  buffer?: number;
+  keep?: { tokens?: number };
+}
+
+/** Map a config `compaction` block to the module's option fields. */
+export function compactionConfigFields(settings: CompactionSettings | undefined): {
+  bufferTokens?: number;
+  keepTokens?: number;
+  auto?: boolean;
+} {
+  const out: { bufferTokens?: number; keepTokens?: number; auto?: boolean } = {};
+  if (settings?.buffer !== undefined) out.bufferTokens = settings.buffer;
+  if (settings?.keep?.tokens !== undefined) out.keepTokens = settings.keep.tokens;
+  if (settings?.auto !== undefined) out.auto = settings.auto;
+  return out;
+}
+
 export interface CompactionConfig {
   /** Explicit trigger threshold. When omitted, derived from contextWindow + output budget. */
   triggerTokens?: number;
@@ -109,6 +129,12 @@ export interface CompactionConfig {
   maxOutputTokens?: number;
   /** Explicit reserve override; clamped to 50% of the context window. */
   reserveTokens?: number;
+  /** Headroom tokens held back below the window when deriving the threshold. */
+  bufferTokens?: number;
+  /** Recent-conversation tokens kept verbatim (extends the preserved tail in whole turns). */
+  keepTokens?: number;
+  /** False disables threshold compaction; a forced/overflow call still compacts. */
+  auto?: boolean;
   preserveLastTurns: number;
   summarizer: Provider;
   summaryModel: string;
@@ -226,6 +252,7 @@ export function resolveCompactionThreshold(input: {
   contextWindow: number;
   maxOutputTokens?: number;
   reserveTokens?: number;
+  bufferTokens?: number;
 }): { thresholdTokens: number; reserveTokens: number } {
   const window = input.contextWindow;
   const derived =
@@ -233,7 +260,11 @@ export function resolveCompactionThreshold(input: {
     deriveReserveTokens({ contextWindow: window, maxTokens: input.maxOutputTokens ?? 0 }) ??
     Math.floor(window * 0.25);
   const reserveTokens = clampReserveTokensToWindow(derived, window);
-  const thresholdTokens = Math.max(1, Math.floor(window - reserveTokens));
+  const bufferTokens =
+    typeof input.bufferTokens === "number" && Number.isFinite(input.bufferTokens)
+      ? Math.max(0, Math.floor(input.bufferTokens))
+      : 0;
+  const thresholdTokens = Math.max(1, Math.floor(window - reserveTokens - bufferTokens));
   return { thresholdTokens, reserveTokens };
 }
 
@@ -339,16 +370,25 @@ export async function maybeCompact(
     ? (cfg.mode ?? "manual")
     : (cfg.mode ?? "threshold");
   const toolSchemaDigest = digestToolSchema(cfg.tools);
+  const bufferTokens =
+    typeof cfg.bufferTokens === "number" && Number.isFinite(cfg.bufferTokens)
+      ? Math.max(0, Math.floor(cfg.bufferTokens))
+      : 0;
   const thresholdInfo =
     cfg.contextWindow !== undefined
       ? resolveCompactionThreshold({
           contextWindow: cfg.contextWindow,
           maxOutputTokens: cfg.maxOutputTokens,
           reserveTokens: cfg.reserveTokens,
+          ...(cfg.triggerTokens === undefined && cfg.bufferTokens !== undefined
+            ? { bufferTokens: cfg.bufferTokens }
+            : {}),
         })
       : undefined;
   const triggerTokens =
-    cfg.triggerTokens ?? thresholdInfo?.thresholdTokens ?? Number.POSITIVE_INFINITY;
+    cfg.triggerTokens !== undefined
+      ? Math.max(1, cfg.triggerTokens - bufferTokens)
+      : (thresholdInfo?.thresholdTokens ?? Number.POSITIVE_INFINITY);
   const reserveTokens = thresholdInfo?.reserveTokens ?? cfg.reserveTokens;
   const summaryMaxTokens =
     cfg.maxSummaryTokens ??
@@ -363,6 +403,18 @@ export async function maybeCompact(
     (acc, m) => acc + estimateTokens(flatten(m)),
     0,
   );
+  if (cfg.auto === false && !cfg.force) {
+    return {
+      messages,
+      compacted: false,
+      tokensBefore,
+      tokensAfter: tokensBefore,
+      tokensSaved: 0,
+      trigger,
+      ...thresholdFields,
+      ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
+    };
+  }
   if (!cfg.force && tokensBefore < triggerTokens) {
     return {
       messages,
@@ -377,7 +429,11 @@ export async function maybeCompact(
   }
 
   const { systems, rest } = splitSystems(messages);
-  const preserveCount = countPreservedMessages(rest, cfg.preserveLastTurns);
+  const preserveCount = countPreservedMessages(
+    rest,
+    cfg.preserveLastTurns,
+    cfg.keepTokens ?? 0,
+  );
   const historical = rest.slice(0, rest.length - preserveCount);
   const preserved = rest.slice(rest.length - preserveCount);
 
@@ -541,7 +597,7 @@ export async function maybeCompact(
     await session.append({
       type: "compaction",
       ts: new Date().toISOString(),
-      keptFrom: `last-${preserveCount}-messages`,
+      keptFrom: { kind: "suffix", count: preserveCount },
       summary,
       trigger,
       tokensBefore,
@@ -843,15 +899,19 @@ function splitSystems(messages: Message[]): {
 function countPreservedMessages(
   rest: Message[],
   preserveLastTurns: number,
+  keepTokens = 0,
 ): number {
-  if (preserveLastTurns <= 0) return 0;
+  const minTurns = Math.max(0, preserveLastTurns);
+  if (minTurns <= 0 && keepTokens <= 0) return 0;
   let turns = 0;
   let count = 0;
+  let tokens = 0;
   for (let i = rest.length - 1; i >= 0; i--) {
     count++;
+    tokens += estimateTokens(flatten(rest[i]));
     if (rest[i].role === "user") {
       turns++;
-      if (turns >= preserveLastTurns) break;
+      if (turns >= Math.max(1, minTurns) && tokens >= keepTokens) break;
     }
   }
   return count;
@@ -878,6 +938,12 @@ export function createCompactionTransform(opts: {
   maxOutputTokens?: number;
   /** Explicit reserve override; clamped to 50% of the window. */
   reserveTokens?: number;
+  /** Headroom tokens held back below the window when deriving the threshold. */
+  bufferTokens?: number;
+  /** Recent-conversation tokens kept verbatim (extends the preserved tail). */
+  keepTokens?: number;
+  /** False disables threshold compaction; a forced/overflow call still compacts. */
+  auto?: boolean;
   /** Explicit summary output cap; defaults to the reserve-derived cap. */
   maxSummaryTokens?: number;
   preserveLastTurns?: number;
@@ -901,6 +967,7 @@ export function createCompactionTransform(opts: {
     contextWindow: opts.contextWindow,
     maxOutputTokens: opts.maxOutputTokens,
     reserveTokens: opts.reserveTokens,
+    ...(opts.bufferTokens !== undefined ? { bufferTokens: opts.bufferTokens } : {}),
   });
   const summaryMaxTokens =
     opts.maxSummaryTokens ??
@@ -919,6 +986,8 @@ export function createCompactionTransform(opts: {
           ? { maxOutputTokens: opts.maxOutputTokens }
           : {}),
         reserveTokens,
+        ...(opts.keepTokens !== undefined ? { keepTokens: opts.keepTokens } : {}),
+        ...(opts.auto !== undefined ? { auto: opts.auto } : {}),
         maxSummaryTokens: summaryMaxTokens,
         preserveLastTurns: opts.preserveLastTurns ?? 4,
         summarizer: opts.summarizer,

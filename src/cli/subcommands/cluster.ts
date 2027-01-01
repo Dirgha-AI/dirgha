@@ -93,7 +93,7 @@ export async function runCluster(argv: string[], _ctx: SubcommandCtx): Promise<n
   const parsed = parseFlags(rest);
   const flags = parsed.flags;
 
-  if (!action || flags.help || flags.h || action === "--help" || action === "-h") {
+  if (!action || flags.help || flags.h || action === "--help" || action === "-h" || action === "help") {
     printClusterHelp();
     return 0;
   }

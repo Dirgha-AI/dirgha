@@ -63,12 +63,12 @@ export function InlineCompletionsCard({
   } else if (availability.reason === "no_model") {
     status = t(
       "settings.inlineCompletions.statusNoModel",
-      "Ghost text is on, but no Agent model is selected. Choose a model under Agent config.",
+      "Ghost text is on, but no Agent model is selected. Choose a model under Settings → Models & providers.",
     );
   } else if (availability.reason === "no_provider") {
     status = t(
       "settings.inlineCompletions.statusNoProvider",
-      "Ghost text is on, but no model provider is configured. Connect a provider under Agent config.",
+      "Ghost text is on, but no model provider is configured. Connect a provider under Settings → Models & providers.",
     );
   }
 

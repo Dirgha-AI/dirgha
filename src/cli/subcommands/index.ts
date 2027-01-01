@@ -26,6 +26,9 @@
  */
 export interface SubcommandCtx {
   cwd: string;
+  /** Offline/integration injectable model factory; production dispatch uses
+   * the normal ProviderRegistry when this is omitted. */
+  providerFactory?: (model: string) => import("../../kernel/types.js").Provider;
 }
 
 export interface Subcommand {
@@ -79,6 +82,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("wiki", async () => (await import("./wiki.js")).wikiSubcommand),
   entry("knowledge", async () => (await import("./knowledge.js")).knowledgeSubcommand),
   entry("rules", async () => (await import("./rules.js")).rulesSubcommand),
+  entry("tools", async () => (await import("./tools.js")).toolsSubcommand),
   entry("skills", async () => (await import("./skills.js")).skillsSubcommand),
   entry("verify", async () => (await import("./verify.js")).verifySubcommand),
   entry("formal", async () => (await import("./formal.js")).formalSubcommand),
@@ -100,6 +104,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("register", async () => (await import("./register.js")).registerSubcommand, ["reg"]),
   entry("node", async () => (await import("./node.js")).nodeSubcommand),
   entry("gpu", async () => (await import("./gpu.js")).gpuSubcommand, ["gpus"]),
+  entry("kiln", async () => (await import("./kiln.js")).kilnSubcommand),
   entry("scan", async () => (await import("./scan.js")).scanSubcommand, ["arniko"]),
   entry("policy", async () => (await import("./policy.js")).policySubcommand, ["lokahi"]),
   entry("approvals", async () => (await import("./approvals.js")).approvalsSubcommand),
@@ -121,6 +126,8 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
   entry("receipt", async () => (await import("./receipt.js")).receiptSubcommand),
   entry("receipts", async () => (await import("./receipts.js")).receiptsSubcommand),
+  entry("call", async () => (await import("./call.js")).callSubcommand),
+  entry("review", async () => (await import("./review.js")).reviewSubcommand),
   entry("jobs", async () => (await import("./jobs.js")).jobsSubcommand),
   entry("wallet", async () => (await import("./wallet.js")).walletSubcommand),
   entry("market", async () => (await import("./market.js")).marketSubcommand),
@@ -139,12 +146,18 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
   entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
+  entry("db", async () => (await import("./db.js")).dbSubcommand),
+  entry("swarm", async () => (await import("./swarm.js")).swarmSubcommand),
   entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
   entry("loop", async () => (await import("./loop.js")).loopSubcommand),
+  entry("automations", async () => (await import("./automations.js")).automationsSubcommand),
+
+  entry("codemap", async () => (await import("./codemap.js")).codemapSubcommand, ["repomap"]),
   entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
+  entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */

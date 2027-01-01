@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApiError, badRequest, notFound } from "./http/errors.ts";import { MethodNotAllowed, Router, type RouteResult } from "./http/router.ts";
+import { enforceDefaultDeny } from "./http/auth-policy.ts";
 import { buildOpenApiDocument } from "./http/openapi.ts";
 import { parseCookies } from "./http/cookies.ts";
 import type { AppContext, RequestContext } from "./http/context.ts";
@@ -234,6 +235,7 @@ const ctx: AppContext = {
         cookies: parseCookies(req.headers.cookie),
         requestId,
       };
+      enforceDefaultDeny(requestCtx, req.method ?? "GET", route.pattern);
       const result: RouteResult = await route.handler(requestCtx);
       if (result instanceof Response) {
         const text = await result.text();
@@ -253,7 +255,7 @@ const ctx: AppContext = {
       }
     } catch (error) {
       if (error instanceof ApiError) {
-        if (!res.writableEnded) sendJson(res, error.status, error.toJSON());
+        if (!res.writableEnded) sendJson(res, error.status, error.toJSON(), error.headers ?? {});
         return;
       }
       const message = error instanceof Error ? error.message : String(error);

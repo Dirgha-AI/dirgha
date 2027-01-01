@@ -1,6 +1,6 @@
 [package]
 name = "dirgha-desktop"
-version = "2.2.9"
+version = "2.2.10"
 description = "Dirgha 2.0 desktop execution workbench"
 authors = ["Dirgha AI <hello@dirgha.ai>"]
 edition = "2021"
@@ -33,9 +33,14 @@ tauri-plugin-opener = "2"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
 # Loopback HTTP for the local-model setup (Ollama / llama.cpp / LM Studio
-# probes and the Ollama model pull). No TLS features: the updater already
-# links reqwest with rustls, and these requests only ever target 127.0.0.1.
+# probes and the Ollama model pull). No TLS features of its own: the updater
+# turns on reqwest's `rustls-no-provider` feature, so the process installs a
+# rustls crypto provider before any Client is built
+# (`install_rustls_crypto_provider` in lib.rs).
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+# Same rustls/ring build the updater pulls in; named directly so the desktop
+# can install the ring provider once at start-up.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # Native PNG capture for the browser-use child webview (WebKitGTK snapshot).
 # `png` is a plain dependency: the encoder and its tests compile on every target.

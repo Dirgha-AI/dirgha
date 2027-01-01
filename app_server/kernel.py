@@ -72,6 +72,21 @@ def _default_install_root(resolved: str) -> str:
     return str(binary_parent)
 
 
+#: Directory, relative to the kernel workspace, that holds the native host's
+#: persistent audit ledger (``audit-chain.jsonl``) and signing keys. The host
+#: opens the ledger at start-up; a fresh install has no directory yet, so the
+#: client creates it before spawning the kernel.
+AUDIT_DIR_NAME = "data"
+
+
+def _prepare_workspace(workspace: Path) -> Path:
+    """Create the kernel workspace and its audit-ledger directory on first run."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    audit_dir = workspace / AUDIT_DIR_NAME
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    return audit_dir
+
+
 class KernelUnavailable(RuntimeError):
     """The kernel process is missing, exited, or did not answer."""
 
@@ -143,7 +158,7 @@ class KernelClient:
         if resolved:
             try:
                 if self._workspace is not None:
-                    self._workspace.mkdir(parents=True, exist_ok=True)
+                    _prepare_workspace(self._workspace)
                 env = os.environ.copy()
                 if not env.get("DIRGHA_INSTALL_ROOT"):
                     env["DIRGHA_INSTALL_ROOT"] = _default_install_root(resolved)

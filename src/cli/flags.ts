@@ -25,7 +25,12 @@ export interface ParsedFlags {
   positionals: string[];
   /** Flags not in BOOLEAN_FLAGS or VALUE_FLAGS, in argv order, without dashes. */
   unknownFlags: string[];
+  /** Repeatable value flags (for example `--add-dir`), in argv order. */
+  multi: Record<string, string[]>;
 }
+
+/** Value flags that may be repeated; each occurrence is kept in `multi`. */
+const MULTI_VALUE_FLAGS = new Set<string>(["add-dir"]);
 
 const BOOLEAN_FLAGS = new Set<string>([
   "json",
@@ -62,8 +67,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   "fixture",
   "keep-worktree",
   "apply",
-  // PR loop switches: posting and pre-approval.
+  // PR loop switches: posting, formal review decisions and pre-approval.
   "post",
+  "inline",
+  "request-changes",
   "yes",
   "no-post",
   // Work board / agent switches (SANC-373).
@@ -73,12 +80,18 @@ const BOOLEAN_FLAGS = new Set<string>([
   "keep-open",
   "no-branch",
   "no-color",
+  // Work GitHub sync (SANC-681 D2/D3): pull issues instead of syncing a PR.
+  "issues",
+  // Work decisions (SANC-681 A10): publish the signed decision log as a Linear document.
+  "sync-doc",
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
   // PR review security pass switches.
   "security",
   "security-external",
+  // Merge gate observe mode (G3).
+  "observe",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -95,13 +108,60 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "verify",
+  // dirgha deploy: plan/render switches (never apply).
+  "render",
+  "terraform-plan",
+  "list-targets",
+  "existing-namespace",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha db migrate sqlite→postgres: source store and target connection.
+  "sqlite",
+  "postgres-url",
+  // dirgha swarm: DAG control-plane state, run options and verify target.
+  "state-dir",
+  "root",
+  "adapter",
+  "workers",
+  "workdir",
+  "ttl-s",
+  "timeout-s",
+  "dir",
+  // dirgha automations: schedule, timezone and overlap/missed policies.
+  "schedule",
+  "timezone",
+  "overlap",
+  "missed",
+  "max-retries",
+  "prompt",
+  "command-file",
+  "payload-file",
+
+  // dirgha pr route/train: changed files, author, owner map, rules and plan.
+  "files",
+  "author",
+  "owners",
+  "rules",
+
+  // dirgha work submit: optional explicit PR URL evidence.
+  "pr-url",
+  // dirgha pr review: finding triage transitions and external findings import (G3).
+  "triage",
+  "import",
+  // dirgha work metrics: reporting window start (ISO date).
+  "since",
+  // dirgha work decisions: Linear document title and explicit document id.
+  "doc-title",
+  "doc-id",
+  // dirgha work sync: issue sync direction and PR base-branch status rules.
+  "direction",
+  "rule",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
@@ -127,6 +187,11 @@ const VALUE_FLAGS = new Set<string>([
   "note",
   "repo",
   "url",
+  // Linear Agent Signals (C11).
+  "signal",
+  "options",
+  "parameter",
+  "result",
   "burst-window-ms",
   "proposal",
   "rules-file",
@@ -173,6 +238,7 @@ const VALUE_FLAGS = new Set<string>([
   "days",
   "diff",
   "email",
+  "event",
   "endpoint",
   "expected-count",
   "expected-head",
@@ -202,6 +268,7 @@ const VALUE_FLAGS = new Set<string>([
   "max-attempts",
   "max-findings",
   "max-bytes",
+  "interval-ms",
   "max-cost-usd",
   "max-identical-content-repeats",
   "max-identical-errors",
@@ -237,6 +304,7 @@ const VALUE_FLAGS = new Set<string>([
   "profile",
   "provider",
   "provider-timeout-ms",
+  "max-wall-clock-ms",
   "pubkey",
   "reason",
   "release-version",
@@ -334,7 +402,18 @@ const VALUE_FLAGS = new Set<string>([
   "merge",
   "cost-usd",
   "head-sha",
+  "as-agent",
   "reviewer-kind",
+  // dirgha work transition/review/history: workflow state-machine inputs.
+  "event",
+  "actor-kind",
+  "verdict",
+  "run-id",
+  "dag-node",
+  "dag-run",
+  "artifact-sha256",
+  // dirgha work transition: signed pr.merge.decision receipt for the merge guard.
+  "merge-decision",
 
   "proposals",
   "policy-reason",
@@ -354,6 +433,51 @@ const VALUE_FLAGS = new Set<string>([
   "board",
   "worker",
   "workflow",
+  // dirgha kiln: recipe/offer/harness inputs, licence record and live trainer.
+  "recipe",
+  "offer",
+  "partner-id",
+  "partner-public-key",
+  "harness-run",
+  "price-ceiling",
+  "licences",
+  "output-dir",
+  "trainer-script",
+  // dirgha kiln loop: dataset registry, sealed eval, serving policy, endpoint.
+  "store",
+  "eval",
+  "manifest",
+  "baseline-predictions",
+  "candidate-predictions",
+  "gate-file",
+  "run-receipt",
+  "run-public-key",
+  "eval-report",
+  "map",
+  "predictor",
+  "deploy-receipt",
+  "receipt-out",
+  "provider-id",
+  "price",
+  "terms-url",
+  // dirgha linear-agent: OAuth actor=app and proactive session creation.
+  "client-id",
+  "redirect-uri",
+  "scopes",
+  "state",
+  "client-secret-env",
+  "code",
+  "expected-state",
+  "issue",
+  "region",
+  // dirgha deploy: target request fields.
+  "cluster-name",
+  "namespace",
+  "image-digest",
+  "master-key-env",
+  "master-key-secret",
+  "project-id",
+  "subscription-id",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
@@ -365,6 +489,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
+  const multi: Record<string, string[]> = {};
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -375,16 +500,31 @@ export function parseFlags(argv: string[]): ParsedFlags {
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       if (eq >= 0) {
-        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+        const key = arg.slice(2, eq);
+        flags[key] = arg.slice(eq + 1);
+        if (MULTI_VALUE_FLAGS.has(key)) {
+          multi[key] = [...(multi[key] ?? []), arg.slice(eq + 1)];
+        }
       } else {
         const key = arg.slice(2);
         if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
           continue;
         }
-        if (VALUE_FLAGS.has(key)) {
+        if (MULTI_VALUE_FLAGS.has(key)) {
           const next = argv[i + 1];
           if (next !== undefined && !next.startsWith("-")) {
+            multi[key] = [...(multi[key] ?? []), next];
+            flags[key] = next;
+            i++;
+          } else {
+            flags[key] = true;
+          }
+          continue;
+        }
+        if (VALUE_FLAGS.has(key)) {
+          const next = argv[i + 1];
+          if (next !== undefined && (!next.startsWith("-") || next === "-")) {
             flags[key] = next;
             i++;
           } else {
@@ -420,5 +560,5 @@ export function parseFlags(argv: string[]): ParsedFlags {
     }
   }
 
-  return { flags, positionals, unknownFlags };
+  return { flags, positionals, unknownFlags, multi };
 }

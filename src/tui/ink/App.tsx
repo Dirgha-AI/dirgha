@@ -15,6 +15,7 @@
  */
 
 import * as React from "react";
+import { drainBackgroundShellNotifications } from "../../tools/shell-bg.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { randomUUID } from "node:crypto";
 import { Static } from "ink";
@@ -536,7 +537,7 @@ export function App(props: AppProps): React.JSX.Element {
   const resizeReplay = useResizeReplay(
     scrStdout as { columns?: number; rows?: number; on?: Function; off?: Function } | undefined,
     transcript,
-    props.config.alternateBuffer === true,
+    props.config.alternateBuffer !== false,
   );
   const animationsEnabled = React.useMemo(
     () => resolveAnimations(props.config),
@@ -1329,6 +1330,8 @@ export function App(props: AppProps): React.JSX.Element {
       const prevHistoryLen = historyRef.current.length;
       const result = await runAgentLoop({
         sessionId: sessionIdRef.current,
+        drainBackgroundShellNotifications: () =>
+          drainBackgroundShellNotifications(sessionIdRef.current),
         model: currentModel,
         messages: historyRef.current,
         tools: sanitized.definitions,
@@ -1354,19 +1357,6 @@ export function App(props: AppProps): React.JSX.Element {
         recommendNextSteps(deriveTurnFacts(result.messages.slice(prevHistoryLen))),
       );
       setRecommendationIndex(0);
-      for (const msg of result.messages.slice(prevHistoryLen)) {
-        const session = sessionRef.current;
-        if (!session) continue;
-        try {
-          await session.append({
-            type: "message",
-            ts: new Date().toISOString(),
-            message: msg,
-          });
-        } catch {
-          /* swallow — session write failures must not crash the loop */
-        }
-      }
       if (result.stopReason !== "error") {
         try {
           await recordAutoMemory(

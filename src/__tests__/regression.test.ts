@@ -275,22 +275,29 @@ describe("regression: TTFT timeout retries at most once", () => {
 });
 
 // ============================================================================
-// regression: tool execute is raced against ctx.signal — ESC aborts within ~50ms
+// regression: cooperative tool cancellation under ctx.signal
 // issue: https://github.com/Dirgha-AI/dirgha-code/issues/1191
-// fixed: 2026-05-08
+// updated: run cancellation waits for cleanup instead of abandoning live work
 // ============================================================================
 
-describe("regression: tool execute raced against ctx.signal", () => {
-  it("aborts a slow tool within 500ms when signal fires at 50ms", async () => {
+describe("regression: cooperative tool cancellation", () => {
+  it("aborts a cooperative slow tool within 500ms when signal fires at 50ms", async () => {
     const { createToolRegistry, createToolExecutor } =
       await import("../tools/index.js");
     const slowTool = {
       name: "slow_test",
       description: "test",
       inputSchema: { type: "object", properties: {} } as const,
-      async execute(_input) {
-        // Simulate a tool that doesn't check signal — runs for 5 seconds.
-        await new Promise((r) => setTimeout(r, 5000));
+      async execute(_input, ctx) {
+        // A signal-aware tool settles quickly; the executor must not mistake
+        // its post-cancellation success value for a successful run.
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 5000);
+          ctx.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
         return { content: "completed", isError: false };
       },
     };
@@ -310,6 +317,117 @@ describe("regression: tool execute raced against ctx.signal", () => {
     const elapsed = Date.now() - start;
     expect(result.isError).toBe(true);
     expect(result.content).toMatch(/aborted/i);
+    expect(result.error?.fatal_to_loop).toBe(true);
     expect(elapsed).toBeLessThan(500);
+  });
+
+  it("normalizes success returned after uncooperative cancellation to a fatal abort", async () => {
+    const { createToolRegistry, createToolExecutor } =
+      await import("../tools/index.js");
+    const tool = {
+      name: "uncooperative_test",
+      description: "test",
+      inputSchema: { type: "object", properties: {} } as const,
+      async execute() {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { content: "ignored cancellation", isError: false };
+      },
+    };
+    const executor = createToolExecutor({
+      registry: createToolRegistry([tool]),
+      cwd: tmpdir(),
+      sessionId: "uncooperative",
+    });
+    const abort = new AbortController();
+    setTimeout(() => abort.abort(), 0);
+    const result = await executor.execute(
+      { id: "slow", name: "uncooperative_test", input: {} },
+      abort.signal,
+    );
+    expect(result).toMatchObject({
+      isError: true,
+      error: { kind: "aborted", fatal_to_loop: true },
+      metadata: { aborted: true, fatal_to_loop: true },
+    });
+  });
+
+  it("returns a fatal abort within the settlement bound for a never-settling tool", async () => {
+    const previousGrace = process.env.DIRGHA_ABORT_SETTLE_MS;
+    process.env.DIRGHA_ABORT_SETTLE_MS = "40";
+    try {
+      const { createToolRegistry, createToolExecutor } =
+        await import("../tools/index.js");
+      let observedAbort = false;
+      const tool = {
+        name: "never_settling_test",
+        description: "test",
+        inputSchema: { type: "object", properties: {} } as const,
+        execute(_input: unknown, ctx: { signal: AbortSignal }) {
+          ctx.signal.addEventListener("abort", () => { observedAbort = true; }, { once: true });
+          return new Promise<never>(() => {});
+        },
+      };
+      const executor = createToolExecutor({
+        registry: createToolRegistry([tool]),
+        cwd: tmpdir(),
+        sessionId: "never-settling",
+      });
+      const abort = new AbortController();
+      const started = Date.now();
+      setTimeout(() => abort.abort(), 10);
+      const result = await executor.execute(
+        { id: "never", name: "never_settling_test", input: {} },
+        abort.signal,
+      );
+      const elapsed = Date.now() - started;
+      expect(observedAbort).toBe(true);
+      expect(elapsed).toBeGreaterThanOrEqual(35);
+      expect(elapsed).toBeLessThan(1000);
+      expect(result).toMatchObject({
+        isError: true,
+        error: { kind: "aborted", fatal_to_loop: true },
+        metadata: { aborted: true, fatal_to_loop: true },
+      });
+      expect(result.content).toContain("40ms");
+    } finally {
+      if (previousGrace === undefined) delete process.env.DIRGHA_ABORT_SETTLE_MS;
+      else process.env.DIRGHA_ABORT_SETTLE_MS = previousGrace;
+    }
+  });
+
+  it("keeps a tool-local timeout nonfatal and distinct from an external abort", async () => {
+    const { createToolRegistry, createToolExecutor } =
+      await import("../tools/index.js");
+    const tool = {
+      name: "locally_timed_out_test",
+      description: "test",
+      timeoutMs: 5,
+      inputSchema: { type: "object", properties: {} } as const,
+      execute(_input: unknown, ctx: { signal: AbortSignal }) {
+        return new Promise<never>((_resolve, reject) => {
+          ctx.signal.addEventListener("abort", () => {
+            reject(new Error("[DeadlineGuard] tool deadline expired"));
+          }, { once: true });
+        });
+      },
+    };
+    const executor = createToolExecutor({
+      registry: createToolRegistry([tool]),
+      cwd: tmpdir(),
+      sessionId: "local-timeout",
+    });
+    const result = await executor.execute(
+      { id: "local", name: tool.name, input: {} },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      isError: true,
+      error: {
+        kind: "timeout",
+        message: "[DeadlineGuard] tool deadline expired",
+        fatal_to_loop: false,
+      },
+      metadata: { aborted: false, fatal_to_loop: false },
+    });
   });
 });

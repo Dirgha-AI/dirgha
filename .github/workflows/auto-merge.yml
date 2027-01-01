@@ -1,18 +1,16 @@
 name: auto-merge
 
-# Evaluates auto-merge eligibility on every PR event, applies the risk /
-# founder-gate labels, enables `gh pr merge --auto --squash --delete-branch`
+# Evaluates auto-merge eligibility on PR events, applies the risk /
+# founder-gate labels, enables `gh pr merge --auto --squash`
 # when the fast rail is green and river-review succeeded, and bounces failing
 # PRs back to the worker with the exact failing log (max 3 attempts, then
 # needs-human).
+# Deliberately no check_suite / workflow_run triggers: they fired on every
+# check-suite completion and ci-fast run in the repo, so each run spawned
+# another and the queue fed itself.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
-  check_suite:
-    types: [completed]
-  workflow_run:
-    workflows: [ci-fast]
-    types: [completed]
   issue_comment:
     types: [created]
 
@@ -24,7 +22,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_suite.pull_requests[0].number || github.event.issue.number || github.run_id }}
+  group: auto-merge-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +47,7 @@ jobs:
         id: pr
         run: |
           set -euo pipefail
-          PR=$(jq -r '.pull_request.number // .workflow_run.pull_requests[0].number // .check_suite.pull_requests[0].number // .issue.number // empty' "$GITHUB_EVENT_PATH")
+          PR=$(jq -r '.pull_request.number // .issue.number // empty' "$GITHUB_EVENT_PATH")
           if [ -z "$PR" ]; then
             echo "no pull request in this event; nothing to do"
             echo "pr=" >> "$GITHUB_OUTPUT"

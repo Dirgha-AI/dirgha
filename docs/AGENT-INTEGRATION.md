@@ -382,12 +382,13 @@ Two rules hold for a caller:
 1. **Single JSON document** (`demo --json`, `evidence export`/`verify`,
    `status --json`, `policy ... --json`): parse stdout as one JSON value and
    read `status` / `ok` / `valid` plus any `code` or `errors` field.
-2. **NDJSON exception** (`dirgha --json "<prompt>"`, `doctor --json`,
-   `audit ... --json`): the output is a stream of newline-delimited JSON
-   events, not one document. Read one object per line until EOF. A prompt run
-   exits `2` only when the run stops with an error; `MAILBOX-TIMEOUT`,
-   `demo` `PASS`/`FAIL`, and similar named reasons live in the payload, not
-   in the exit code alone.
+2. **NDJSON exception** (`dirgha --json "<prompt>"`, `audit ... --json`):
+   the output is a stream of newline-delimited JSON events, not one document.
+   Read one object per line until EOF. A prompt run exits `2` only when the
+   run stops with an error; `MAILBOX-TIMEOUT`, `demo` `PASS`/`FAIL`, and
+   similar named reasons live in the payload, not in the exit code alone.
+   `doctor --json` is **not** in this list: it prints one JSON document (the
+   report, or `{ "ok": true, "data": … }`), so parse stdout as a single value.
 
 ```bash
 # bash — example: one JSON object per line
@@ -442,11 +443,13 @@ dirgha evidence verify --in evidence-bundle.json --key <trusted-public.pem>
 dirgha policy verify <manifest.json> --pubkey <public.pem>
 
 # per-host receipts, verified with the daemon stopped (example)
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 `dirgha evidence verify` exits `0` only when the chain is unbroken and every
 signature matches the supplied public key. A broken chain exits `2`.
+`dirgha-hostd verify-ledger` checks the host's hash-chained ledger offline with
+its published key, exits `0` when every receipt verifies and `1` on any break.
 The canonical bundle and the per-host receipt are different artefacts with
 different verification lines; they are not interchangeable. See
 [host-exec.md](host-exec.md) and [demo.md](demo.md).

@@ -53,13 +53,22 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text-summary"],
-      include: ["src/safety/**", "src/auth/**", "src/providers/**", "src/security/**"],
+      include: [
+        "src/safety/**",
+        "src/auth/**",
+        "src/providers/**",
+        "src/security/**",
+        "src/receipts/**",
+      ],
       exclude: ["**/__tests__/**"],
       thresholds: {
         "src/auth/**": { statements: 73, branches: 82, functions: 85, lines: 73 },
         "src/providers/**": { statements: 72, branches: 76, functions: 55, lines: 72 },
         "src/safety/**": { statements: 75, branches: 71, functions: 62, lines: 75 },
         "src/security/**": { statements: 88, branches: 72, functions: 94, lines: 88 },
+        // Receipt chain and signing (evidence integrity). Measured on main
+        // 2027-01-01: 85.35 / 78.01 / 92.79 / 88.12.
+        "src/receipts/**": { statements: 82, branches: 75, functions: 89, lines: 85 },
       },
     },
   },

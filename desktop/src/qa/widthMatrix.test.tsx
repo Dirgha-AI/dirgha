@@ -110,8 +110,8 @@ describe(`desktop DOM at ${activeWidth}px`, () => {
         onOpenControlPlane={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: /Configure model/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Open project folder/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Set up a model/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open a folder/ })).toBeTruthy();
   });
 
   it("keeps checklist progress and skip reachable", () => {

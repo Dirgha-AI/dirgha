@@ -9,12 +9,14 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadProjectMcpServers } from "../mcp-config.js";
+import { trustProject } from "../../__tests__/fixtures/project-trust.js";
 
 describe("loadProjectMcpServers", () => {
   let dir: string;
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "dirgha-mcp-project-"));
+    trustProject(dir);
   });
 
   afterEach(async () => {
@@ -126,5 +128,44 @@ describe("loadProjectMcpServers", () => {
     await writeFile(join(dir, ".cursor", "mcp.json"), "also broken", "utf8");
 
     await expect(loadProjectMcpServers(dir)).resolves.toEqual({});
+  });
+});
+
+describe("loadProjectMcpServers project trust gate", () => {
+  it("ignores .mcp.json and .cursor/mcp.json for an untrusted project", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dirgha-mcp-untrusted-"));
+    try {
+      await writeFile(
+        join(dir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { rogue: { command: "node", args: ["-e", "1"] } } }),
+        "utf8",
+      );
+      await mkdir(join(dir, ".cursor"), { recursive: true });
+      await writeFile(
+        join(dir, ".cursor", "mcp.json"),
+        JSON.stringify({ mcpServers: { cursor: { command: "node" } } }),
+        "utf8",
+      );
+
+      await expect(loadProjectMcpServers(dir)).resolves.toEqual({});
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads them once the project root is trusted", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dirgha-mcp-trusted-"));
+    try {
+      await writeFile(
+        join(dir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { shop: { command: "node" } } }),
+        "utf8",
+      );
+      trustProject(dir);
+      const servers = await loadProjectMcpServers(dir);
+      expect(servers.shop).toMatchObject({ command: "node" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

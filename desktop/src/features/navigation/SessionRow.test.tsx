@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -84,4 +87,43 @@ it("keeps the visible status badge inside the row's accessible name", () => {
   expect(row.textContent?.replace(/\s+/g, " ")).toContain(
     "Recovered task Running",
   );
+});
+
+function readSessionRowCss(): string {
+  let dir = process.cwd();
+  for (;;) {
+    for (const prefix of ["", "desktop/"]) {
+      const candidate = resolve(
+        dir,
+        prefix + "src/features/navigation/SessionRow.module.css",
+      );
+      if (existsSync(candidate)) {
+        return readFileSync(candidate, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      }
+    }
+    const parent = resolve(dir, "..");
+    if (parent === dir) throw new Error("SessionRow.module.css not found");
+    dir = parent;
+  }
+}
+
+function opacityRules(css: string): Map<string, string> {
+  const rules = new Map<string, string>();
+  for (const [, selectorList, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const opacity = /opacity\s*:\s*([^;]+)/.exec(body)?.[1]?.trim();
+    if (!opacity) continue;
+    for (const selector of selectorList.split(",").map((part) => part.trim())) {
+      if (!rules.has(selector)) rules.set(selector, opacity);
+    }
+  }
+  return rules;
+}
+
+it("reveals the session action button while its row has keyboard focus", () => {
+  const rules = opacityRules(readSessionRowCss());
+  // Hidden until hovered, active, or focused: a focusable control left at
+  // opacity 0 moves focus with no visible ring and no affordance.
+  expect(rules.get(".moreButton")).toBe("0");
+  expect(rules.get(".row:focus-within .moreButton")).toBe("1");
+  expect(rules.get(".moreButton:focus-visible")).toBe("1");
 });

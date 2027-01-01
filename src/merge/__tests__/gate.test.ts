@@ -9,6 +9,7 @@ import {
 import type { ReviewArtifact } from '../../pr/types.js';
 
 const HEAD = 'b'.repeat(40);
+const OTHER_HEAD = 'c'.repeat(40);
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -138,6 +139,127 @@ describe('merge gate', () => {
     );
     expect(highTwo.verdict).toBe('allow');
     expect(defaultRequiredApprovals('very_high')).toBe(2);
+  });
+
+  it('blocks outstanding requested changes until that reviewer re-approves or is dismissed', () => {
+    const blocked = evaluateMergeGate(
+      baseInput({
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'reviewer-two', state: 'APPROVED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(blocked.verdict).toBe('refuse');
+    expect(blocked.reasons.join(' ')).toContain('no_outstanding_change_requests');
+    expect(blocked.reasons.join(' ')).toContain('Reviewer-One');
+
+    const reapproved = evaluateMergeGate(
+      baseInput({
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'reviewer-one', state: 'APPROVED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(reapproved.verdict).toBe('allow');
+    expect(reapproved.gates.find((gate) => gate.id === 'no_outstanding_change_requests')?.status).toBe('pass');
+
+    const dismissed = evaluateMergeGate(
+      baseInput({
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED' },
+          { author: 'Reviewer-One', state: 'DISMISSED' },
+          { author: 'Reviewer-One', state: 'APPROVED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(dismissed.verdict).toBe('allow');
+
+    const loneDismissedChangeRequest = evaluateMergeGate(
+      baseInput({
+        riskTier: 'low',
+        reviews: [{ author: 'Reviewer-One', state: 'DISMISSED' }],
+      }),
+    );
+    expect(loneDismissedChangeRequest.verdict).toBe('allow');
+    expect(loneDismissedChangeRequest.gates.find((gate) => gate.id === 'no_outstanding_change_requests')?.status).toBe('pass');
+
+    const staleReapproval = evaluateMergeGate(
+      baseInput({
+        riskTier: 'low',
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'Reviewer-One', state: 'APPROVED', commitId: OTHER_HEAD },
+        ],
+      }),
+    );
+    expect(staleReapproval.verdict).toBe('refuse');
+    expect(staleReapproval.reasons.join(' ')).toContain('re-approval not bound to head');
+  });
+
+  it('does not let dismissing a later approval erase a separate outstanding change request', () => {
+    const dismissedApproval = evaluateMergeGate(
+      baseInput({
+        riskTier: 'low',
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'Reviewer-One', state: 'APPROVED', commitId: OTHER_HEAD },
+          { author: 'reviewer-one', state: 'DISMISSED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(dismissedApproval.verdict).toBe('refuse');
+    expect(dismissedApproval.reasons.join(' ')).toContain('no_outstanding_change_requests');
+    expect(dismissedApproval.reasons.join(' ')).toContain('Reviewer-One');
+    const mixedDismissalHistory = evaluateMergeGate(
+      baseInput({
+        riskTier: 'low',
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'Reviewer-One', state: 'DISMISSED', commitId: HEAD },
+          { author: 'reviewer-one', state: 'CHANGES_REQUESTED', commitId: OTHER_HEAD },
+          { author: 'Reviewer-One', state: 'APPROVED', commitId: OTHER_HEAD },
+          { author: 'reviewer-one', state: 'DISMISSED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(mixedDismissalHistory.verdict).toBe('refuse');
+    expect(mixedDismissalHistory.reasons.join(' ')).toContain('re-approval not bound to head');
+  });
+
+  it('counts only the latest decision per reviewer and ignores comment-only/pending states', () => {
+    const duplicate = evaluateMergeGate(
+      baseInput({
+        riskTier: 'high',
+        reviews: [
+          { author: 'Reviewer-One', state: 'APPROVED', commitId: HEAD },
+          { author: 'reviewer-one', state: 'APPROVED', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(duplicate.verdict).toBe('refuse');
+    expect(duplicate.gates.find((gate) => gate.id === 'approvals_bound_to_head')?.detail).toContain('1 approval(s)');
+
+    const commentsDoNotErase = evaluateMergeGate(
+      baseInput({
+        reviews: [
+          { author: 'Reviewer-One', state: 'CHANGES_REQUESTED', commitId: HEAD },
+          { author: 'Reviewer-One', state: 'COMMENTED', commitId: HEAD },
+          { author: 'Reviewer-One', state: 'PENDING', commitId: HEAD },
+        ],
+      }),
+    );
+    expect(commentsDoNotErase.verdict).toBe('refuse');
+    expect(commentsDoNotErase.reasons.join(' ')).toContain('no_outstanding_change_requests');
+    const approvalPreserved = evaluateMergeGate(baseInput({
+      reviews: [
+        { author: 'Reviewer-One', state: 'APPROVED', commitId: HEAD },
+        { author: 'Reviewer-One', state: 'COMMENTED', commitId: HEAD },
+        { author: 'Reviewer-One', state: 'PENDING', commitId: HEAD },
+      ],
+    }));
+    expect(approvalPreserved.verdict).toBe('allow');
   });
 
   it('requires a changelog entry and scans added lines for secrets', () => {

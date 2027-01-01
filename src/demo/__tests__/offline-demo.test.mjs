@@ -14,8 +14,8 @@ const cliPath = join(repoRoot, "bin", "dirgha.mjs");
  * receipt entry changes, this test fails until the documented digest is
  * updated. That is intentional - the docs promise a stranger they can compare.
  */
-const EXPECTED_DIGEST = "c510762b53f1d76746a4c5afabbf79a099d04ffd85d3b76b0cf1c77a856c8071";
-const EXPECTED_CHAIN_HEAD = "c6bcb55100cdba1463c24a29da278301cc1512fdc1287d2e04d6ac4db94ee2eb";
+const EXPECTED_DIGEST = "f67df0db4514b63461174a89d2b752f88f8dd239bbc97fac9fc7894720db860f";
+const EXPECTED_CHAIN_HEAD = "5ce4bb7a263c8ebf0ba3ec19fbd8c330ee3a31e622fd9aa35bf06a08127402fb";
 
 function runDemo(args, env = {}) {
   const result = spawnSync(process.execPath, [cliPath, "demo", ...args], {
@@ -39,6 +39,15 @@ describe("offline demo", () => {
     expect(stdout).not.toContain(repoRoot);
     expect(stdout).not.toMatch(/[A-Za-z]:[\\/]/);
     expect(stdout).not.toMatch(/\b(?:localhost|127\.0\.0\.1)\b/);
+  });
+
+  it("prints exactly the output block documented in docs/demo.md", () => {
+    const doc = readFileSync(join(repoRoot, "docs", "demo.md"), "utf8");
+    const block = doc.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? "";
+    expect(block).toContain("RESULT PASS  7/7 checks");
+    const { status, stdout } = runDemo([]);
+    expect(status).toBe(0);
+    expect(stdout.trimEnd()).toBe(block.trimEnd());
   });
 
   it("runs from a copied tree with no dist/, no node_modules/ and no install", () => {

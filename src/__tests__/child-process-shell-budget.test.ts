@@ -9,7 +9,9 @@
  *      the arguments are literals or come from a static template registry.
  *   2. `dirgha verify --accept` is a shell expression supplied by the
  *      developer running the command, who already has a shell in that cwd.
- *   3. `eval/verifier.ts` runs the acceptance/test command of an eval suite
+ *   3. `automations` runs an explicit command configured by the local operator;
+ *      untrusted event payloads never become part of the command string.
+ *   4. `eval/verifier.ts` runs the acceptance/test command of an eval suite
  *      or benchmark record, which is trusted shell input from the suite
  *      author (see its trust-boundary doc comment) and never model output.
  *
@@ -32,6 +34,7 @@ const ALLOWED_SHELL_SITES = new Map<string, string>([
   ["cli/subcommands/scaffold.ts", "isWin"],
   ["cli/subcommands/update.ts", "isWin"],
   ["cli/subcommands/verify.ts", "true"],
+  ["automations/runner.ts", "true"],
   ["eval/verifier.ts", "true"],
   ["skills/install-npm.ts", "isWin"],
 ]);
@@ -101,12 +104,12 @@ describe("T-74 child_process shell budget", () => {
     }
   });
 
-  it("only verify.ts and eval/verifier.ts may use an unconditional shell, for trusted commands", () => {
+  it("only reviewed trusted-command sites may use an unconditional shell", () => {
     const unconditional = shellSites()
       .filter((s) => s.value === "true")
       .map((s) => s.file)
       .sort();
-    expect(unconditional).toEqual(["cli/subcommands/verify.ts", "eval/verifier.ts"]);
+    expect(unconditional).toEqual(["automations/runner.ts", "cli/subcommands/verify.ts", "eval/verifier.ts"]);
 
     const verify = readFileSync(join(srcRoot, "cli/subcommands/verify.ts"), "utf8");
     expect(verify).toMatch(/spawn\(cmd,\s*\{\s*shell:\s*true/);

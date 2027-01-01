@@ -15,7 +15,8 @@
  *   - homepage:    where to mint a key
  *   - authType:    'api_key' | 'oauth_external' | 'gateway'
  *
- * 16 providers covered today; adding a new one is a one-record diff.
+ * 23 providers covered today (API-key, gateway and cloud/plan sign-in);
+ * adding a new one is a one-record diff.
  * Shape is intentionally compatible with the `models.dev` provider
  * record format so downstream tooling can interop.
  */
@@ -58,6 +59,14 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   // Open-weights ecosystem
   { id: 'kimi',        displayName: 'Kimi (Moonshot)',  envVars: ['KIMI_API_KEY'],       baseUrl: 'https://api.moonshot.ai/v1',                  homepage: 'https://platform.moonshot.ai/console/api-keys',         authType: 'api_key' },
   { id: 'zai',         displayName: 'Z.AI / GLM',       envVars: ['ZAI_API_KEY', 'GLM_API_KEY'], baseUrl: 'https://api.z.ai/api/paas/v4',         homepage: 'https://z.ai',                                          authType: 'api_key' },
+
+  // Cloud-hosted and plan sign-ins (P-05): entries a user can pick in
+  // `dirgha keys set --provider=<id>` / `dirgha login --provider=<id>`.
+  // `baseUrlEnv` points at the resource endpoint for the cloud-hosted ones.
+  { id: 'github-copilot', displayName: 'GitHub Copilot',  envVars: ['GITHUB_COPILOT_TOKEN'], homepage: 'https://github.com/settings/copilot',            authType: 'oauth_external' },
+  { id: 'azure-openai',   displayName: 'Azure OpenAI',     envVars: ['AZURE_OPENAI_API_KEY'], baseUrl: 'https://example.openai.azure.com', baseUrlEnv: 'AZURE_OPENAI_ENDPOINT', homepage: 'https://portal.azure.com/#view/Microsoft_Azure_AI_Services', authType: 'api_key' },
+  { id: 'aws-bedrock',    displayName: 'AWS Bedrock',      envVars: ['AWS_BEARER_TOKEN_BEDROCK'], baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com', homepage: 'https://console.aws.amazon.com/bedrock', authType: 'api_key' },
+  { id: 'google-vertex',  displayName: 'Google Vertex AI', envVars: ['GOOGLE_VERTEX_API_KEY'], baseUrl: 'https://us-central1-aiplatform.googleapis.com', homepage: 'https://console.cloud.google.com/vertex-ai', authType: 'api_key' },
 ];
 
 const BY_ID = new Map(PROVIDERS.map(p => [p.id, p]));

@@ -37,6 +37,11 @@ function fixture(t) {
   put(root, "packages/control-plane/package.json", JSON.stringify({ name: "@dirgha/control-plane", version: "0.1.0" }));
   put(root, "packages/control-plane/package-lock.json", JSON.stringify({ name: "@dirgha/control-plane", lockfileVersion: 3, packages: {} }));
   put(root, "packages/control-plane/src/server.ts", "export const ok = true;\n");
+  put(root, "packages/integrations/src/audit.mjs", "export const audit = true;\n");
+  put(root, "packages/integrations/src/events.mjs", "export const events = true;\n");
+  put(root, "packages/integrations/src/vault.mjs", "export const vault = true;\n");
+  put(root, "src/spend/ledger.ts", "export const ledger = true;\n");
+  put(root, "src/evidence/canonical.ts", "export const canonical = true;\n");
   put(root, "deploy/Dockerfile", "FROM scratch\n");
   put(root, "deploy/compose/docker-compose.yml", "services: {}\n");
   put(root, "deploy/airgap/.env.example", "DIRGHA_MASTER_KEY=\n");
@@ -84,6 +89,21 @@ test("builder CLI creates a source-only bundle without requiring Docker", async 
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(JSON.parse(cli.stdout).image, "not-included");
   assert.equal(verifyArchive(readFileSync(output)).valid, true);
+});
+
+test("the source bundle carries the Dockerfile's repository-path import closure", async (t) => {
+  const root = fixture(t);
+  const { output } = await buildFixture(root);
+  const files = unpackTarGz(readFileSync(output));
+  for (const rel of [
+    "packages/integrations/src/audit.mjs",
+    "packages/integrations/src/events.mjs",
+    "packages/integrations/src/vault.mjs",
+    "src/spend/ledger.ts",
+    "src/evidence/canonical.ts",
+  ]) {
+    assert.ok(files.has(`${BUNDLE_ROOT}/${rel}`), `bundle is missing ${rel}`);
+  }
 });
 
 test("a tampered file fails its checksum in API and CLI", async (t) => {

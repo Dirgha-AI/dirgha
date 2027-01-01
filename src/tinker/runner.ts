@@ -14,14 +14,15 @@
  *      a range and labelled an estimate) is checked against the recipe's
  *      max spend. An estimate above the cap refuses before any provider
  *      call.
- *   4. The training provider port runs. In this milestone the only
- *      implementation is `FakeTrainingProvider`, whose artifacts are
- *      stamped `synthetic-fake-provider`; an unstamped result fails closed.
- *   5. A signed, offline-verifiable receipt binds the recipe digest, the
+ *   4. For a live provider (`KilnTrainingProvider`), the licence gate runs
+ *      before admission: a missing record or an unpermitted model/dataset
+ *      licence refuses with `licence_gate`, so the provider is never called.
+ *   5. The training provider port runs. `FakeTrainingProvider` stamps its
+ *      artifacts `synthetic-fake-provider`; the live kiln trainer stamps
+ *      `kiln-trl-<version>`. A stamp that does not match the provider's own
+ *      kind fails closed.
+ *   6. A signed, offline-verifiable receipt binds the recipe digest, the
  *      artifact digest, eval results and quoted/actual cost.
- *
- * No trainer is built or installed here, and no live provider can be
- * constructed from this module.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -51,6 +52,12 @@ import {
   type TrainingProvider,
   type TrainingRunResult,
 } from "./fake-provider.js";
+import { isKilnLiveStamp, KilnProviderError } from "./kiln-provider.js";
+import {
+  checkTrainingLicence,
+  validateLicenceRecord,
+  type KilnLicenceEntry,
+} from "./licence.js";
 import {
   buildTinkerReceipt,
   type TinkerCostEstimate,
@@ -67,8 +74,10 @@ export interface RunRecipeInput {
   priceCeilingUsdPerGpuHour: number;
   /** Ed25519 private key for the receipt. Runs always sign. */
   signingKeyPem: string;
-  /** Defaults to a fresh `FakeTrainingProvider`. No live provider exists in M1. */
+  /** Defaults to a fresh `FakeTrainingProvider`. */
   provider?: TrainingProvider;
+  /** Licence record; required when the provider is live (fail closed). */
+  licenceRecord?: unknown;
   now?: Date;
 }
 
@@ -85,6 +94,8 @@ export interface RunRecipeResult {
   errors?: string[];
   decision?: AdmissionDecision;
   estimate?: TinkerCostEstimate;
+  /** Licence entries that admitted a live run. */
+  licences?: { baseModel: KilnLicenceEntry; dataset: KilnLicenceEntry };
   run?: TrainingRunResult;
   receipt?: TinkerJobReceipt;
 }
@@ -166,6 +177,39 @@ export async function runRecipe(input: RunRecipeInput): Promise<RunRecipeResult>
   const jobSpecDigest = gpuJobSpecDigest(spec);
   const jobId = gpuJobIdFromDigest(jobSpecDigest);
 
+  // A live provider only runs under a licence record: the gate sits before
+  // admission so a refused run is never admitted and never calls the trainer.
+  let admittedLicences: { baseModel: KilnLicenceEntry; dataset: KilnLicenceEntry } | undefined;
+  if (provider.live) {
+    const licenceValidation = validateLicenceRecord(input.licenceRecord);
+    if (!licenceValidation.valid || !licenceValidation.record) {
+      return {
+        status: "refused",
+        jobId,
+        recipeDigest,
+        jobSpecDigest,
+        refusedBy: "licence_gate",
+        reason: licenceValidation.errors.join(";") || "licence_record_missing",
+        errors: licenceValidation.errors,
+      };
+    }
+    const licence = checkTrainingLicence(licenceValidation.record, {
+      baseModel: recipe.baseModel,
+      datasetRef: recipe.datasetRef,
+    });
+    if (!licence.allowed || !licence.baseModel || !licence.dataset) {
+      return {
+        status: "refused",
+        jobId,
+        recipeDigest,
+        jobSpecDigest,
+        refusedBy: "licence_gate",
+        reason: licence.reason ?? "licence_gate_refused",
+      };
+    }
+    admittedLicences = { baseModel: licence.baseModel, dataset: licence.dataset };
+  }
+
   const decision = admitCapacityOffer({
     offer: input.offer,
     job: spec,
@@ -218,11 +262,29 @@ export async function runRecipe(input: RunRecipeInput): Promise<RunRecipeResult>
     };
   }
 
-  const run = await provider.run({ recipe, recipeDigest, jobId, now });
+  let run: TrainingRunResult;
+  try {
+    run = await provider.run({ recipe, recipeDigest, jobId, now });
+  } catch (error) {
+    if (error instanceof KilnProviderError) {
+      return {
+        status: "refused",
+        jobId,
+        recipeDigest,
+        jobSpecDigest,
+        decision,
+        estimate,
+        refusedBy: "kiln_provider",
+        reason: error.reason,
+      };
+    }
+    throw error;
+  }
 
-  if (run.stamp !== FAKE_TRAINING_PROVIDER_STAMP) {
-    // In this milestone every artifact is fake; an unstamped or
-    // differently stamped result cannot be receipted as a fake run.
+  const stampProblem = stampMismatch(provider, run);
+  if (stampProblem) {
+    // A fake artifact must carry the fake stamp; a live artifact must carry
+    // the kiln live stamp and name the provider that produced it.
     return {
       status: "refused",
       jobId,
@@ -231,7 +293,7 @@ export async function runRecipe(input: RunRecipeInput): Promise<RunRecipeResult>
       decision,
       estimate,
       refusedBy: "unstamped_artifact",
-      reason: `artifact_stamp_invalid:${String(run.stamp)}`,
+      reason: `artifact_stamp_invalid:${stampProblem}`,
       run,
     };
   }
@@ -274,7 +336,19 @@ export async function runRecipe(input: RunRecipeInput): Promise<RunRecipeResult>
     jobSpecDigest,
     decision,
     estimate,
+    ...(admittedLicences ? { licences: admittedLicences } : {}),
     run,
     receipt,
   };
+}
+
+function stampMismatch(provider: TrainingProvider, run: TrainingRunResult): string | null {
+  if (provider.live) {
+    if (run.providerId !== provider.id) return `provider_id:${run.providerId}`;
+    if (!isKilnLiveStamp(run.stamp)) return run.stamp;
+    return null;
+  }
+  if (run.providerId !== "fake") return `provider_id:${run.providerId}`;
+  if (run.stamp !== FAKE_TRAINING_PROVIDER_STAMP) return run.stamp;
+  return null;
 }

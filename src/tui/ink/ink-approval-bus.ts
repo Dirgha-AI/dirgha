@@ -240,6 +240,10 @@ export function createInkApprovalBus(
       return !autoApprove.has(toolName);
     },
 
+    canPrompt(): boolean {
+      return listeners.size > 0;
+    },
+
     async request(req): Promise<ApprovalDecision> {
       // Honor deny-all without prompting (deny wins over approve-all).
       if (denied) return 'deny';

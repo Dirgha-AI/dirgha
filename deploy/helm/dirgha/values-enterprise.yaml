@@ -1,10 +1,12 @@
 # Enterprise overlay: helm install ... -f values-enterprise.yaml
 #
-# NON-HA. One replica on SQLite (single writer), OIDC + SCIM secret
+# NON-HA. One replica on SQLite (the default store), OIDC + SCIM secret
 # references, a stricter NetworkPolicy egress posture, and Prometheus
-# ServiceMonitor scraping. HA/Postgres is roadmap only and not implemented:
-# see docs/design/store-ha-design.md. At render time the chart rejects
-# replicaCount > 1 and hpa.maxReplicas > 1; database.type: postgres is rejected too.
+# ServiceMonitor scraping. For an external Postgres database set
+# database.type: postgres and database.existingSecret (see values.yaml); it is
+# still a single-connection, non-HA store. HA is roadmap only: see
+# docs/design/store-ha-design.md. At render time the chart rejects
+# replicaCount > 1 and hpa.maxReplicas > 1.
 # Replace every <...> placeholder and secret name with your environment's
 # values before installing; pin the image by digest.
 
@@ -45,8 +47,9 @@ networkPolicy:
     - Ingress
     - Egress
   # Stricter than the default: egress only to DNS (kube-system) and the
-  # ingress namespace. Everything else is denied. There is no database-tier
-  # egress rule because the store is SQLite on the local /data volume.
+  # ingress namespace. Everything else is denied. The default store is SQLite
+  # on the local /data volume, so there is no database-tier egress rule; a
+  # Postgres deployment must add an egress rule for its database host.
   egress:
     - to:
         - namespaceSelector:

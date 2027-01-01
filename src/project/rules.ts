@@ -20,6 +20,9 @@ import {
 
 export const RULES_DIR = ".dirgha/rules";
 
+/** Rule files may nest at most this many directories below a rules dir. */
+export const MAX_RULE_DEPTH = 3;
+
 export type RuleActivation = "always" | "manual" | "model-decided";
 
 const ACTIVATIONS: readonly RuleActivation[] = [
@@ -35,6 +38,8 @@ export interface Rule {
   activation: RuleActivation;
   body: string;
   path: string;
+  /** Subdirectory whose files the rule governs; absent for repo-root rules. */
+  directory?: string;
 }
 
 export interface RuleIssue {
@@ -102,20 +107,57 @@ export interface LoadRulesOptions {
   directory?: string;
 }
 
+interface RuleSource {
+  /** Subdirectory the rule dir sits in, "" for the repo-root rules dir. */
+  scope: string;
+  path: string;
+  /** Directory levels below the rule dir (0 = directly inside it). */
+  depth: number;
+}
+
+/**
+ * Every rules directory in the repo: the root one plus `<subdir>/.dirgha/rules`
+ * (subdirectory rules govern only files under their own subdirectory).
+ */
+async function ruleSources(
+  fs: ProjectFs,
+  baseDir: string,
+): Promise<RuleSource[]> {
+  const found = (await fs.listDirs?.("")) ?? [];
+  const dirs = found
+    .filter((entry) => entry === baseDir || entry.endsWith(`/${baseDir}`))
+    .sort();
+  const sources: RuleSource[] = [];
+  for (const dir of dirs.length > 0 ? dirs : [baseDir]) {
+    const scope = dir === baseDir ? "" : dir.slice(0, -(baseDir.length + 1));
+    for (const path of await fs.listFiles(dir)) {
+      if (!path.endsWith(".md")) continue;
+      const depth = path.slice(dir.length + 1).split("/").length - 1;
+      sources.push({ scope, path, depth });
+    }
+  }
+  return sources;
+}
+
 export async function loadRules(
   options: LoadRulesOptions = {},
 ): Promise<RuleLoadResult> {
   const cwd = options.cwd ?? process.cwd();
   const fs = options.fs ?? createNodeProjectFs(cwd);
   const dir = options.directory ?? RULES_DIR;
-  const files = (await fs.listFiles(dir))
-    .filter((path) => path.endsWith(".md"))
-    .sort();
+  const sources = await ruleSources(fs, dir);
   const rules: Rule[] = [];
   const issues: RuleIssue[] = [];
   const seen = new Map<string, string>();
 
-  for (const path of files) {
+  for (const { scope, path, depth } of sources) {
+    if (depth > MAX_RULE_DEPTH) {
+      issues.push({
+        path,
+        message: `nesting is limited to ${MAX_RULE_DEPTH} directory levels below ${dir}`,
+      });
+      continue;
+    }
     const text = await fs.readText(path);
     if (text === null) {
       issues.push({ path, message: "file could not be read" });
@@ -124,6 +166,7 @@ export async function loadRules(
     const result = parseRule(path, text);
     for (const message of result.issues) issues.push({ path, message });
     if (!result.rule) continue;
+    if (scope) result.rule.directory = scope;
     const prior = seen.get(result.rule.id);
     if (prior) {
       issues.push({
@@ -140,6 +183,25 @@ export async function loadRules(
   return { rules, issues };
 }
 
+function underRuleDirectory(rule: Rule, filePath: string): boolean {
+  if (!rule.directory) return true;
+  return (
+    filePath === rule.directory ||
+    filePath.startsWith(`${rule.directory}/`)
+  );
+}
+
+function ruleMatches(rule: Rule, filePath: string): boolean {
+  if (!underRuleDirectory(rule, filePath)) return false;
+  if (!rule.directory) return matchesAnyGlob(filePath, rule.globs);
+  // A subdirectory rule's globs may be written relative to its directory.
+  const relative = filePath.slice(rule.directory.length + 1);
+  return (
+    matchesAnyGlob(relative, rule.globs) ||
+    matchesAnyGlob(filePath, rule.globs)
+  );
+}
+
 /** All rules whose globs match the path, regardless of activation mode. */
 export function rulesMatchingPath(
   rules: readonly Rule[],
@@ -148,7 +210,7 @@ export function rulesMatchingPath(
   const normalized = normalizeRepoPath(filePath);
   if (!normalized) return [];
   return rules
-    .filter((rule) => matchesAnyGlob(normalized, rule.globs))
+    .filter((rule) => ruleMatches(rule, normalized))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 

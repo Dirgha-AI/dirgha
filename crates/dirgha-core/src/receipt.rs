@@ -45,7 +45,7 @@
 //! (`kind_payload_mismatch`), never a verified receipt. Unregistered kinds keep
 //! signature-only verification and report `kind_known: false`, matching TS.
 
-use crate::jcs::{canonicalize, canonical_sha256_hex, JcsError};
+use crate::jcs::{canonicalize, canonicalize_without_field, canonical_sha256_hex, JcsError};
 use crate::receipt_kind::{
     is_known_receipt_kind, receipt_kind_binding_error, KIND_PAYLOAD_MISMATCH,
 };
@@ -578,8 +578,12 @@ fn valid_hex64(value: &str) -> bool {
 }
 
 fn non_empty_string(object: &Map<String, Value>, field: &str) -> Result<String, ReceiptError> {
+    non_empty_str(object, field).map(str::to_owned)
+}
+
+fn non_empty_str<'a>(object: &'a Map<String, Value>, field: &str) -> Result<&'a str, ReceiptError> {
     match object.get(field).and_then(Value::as_str) {
-        Some(value) if !value.is_empty() => Ok(value.to_owned()),
+        Some(value) if !value.is_empty() => Ok(value),
         _ => Err(ReceiptError::MalformedReceipt("canonical string fields must be non-empty strings")),
     }
 }
@@ -703,8 +707,8 @@ pub(crate) fn verify_canonical_receipt_at(
         return Err(ReceiptError::MalformedReceipt("kind must match ^[a-z][a-z0-9._-]*$"));
     }
     let key_id = non_empty_string(object, "key_id")?;
-    let issued_at = non_empty_string(object, "issued_at")?;
-    let nonce = non_empty_string(object, "nonce")?;
+    let issued_at = non_empty_str(object, "issued_at")?;
+    let nonce = non_empty_str(object, "nonce")?;
     if nonce.chars().count() < 16 {
         return Err(ReceiptError::MalformedReceipt("nonce must be at least 16 characters"));
     }
@@ -724,8 +728,8 @@ pub(crate) fn verify_canonical_receipt_at(
     }
 
     // 2. The signature is strict base64 over exactly 64 bytes.
-    let signature_text = non_empty_string(object, "signature")?;
-    let signature_bytes = decode_base64_strict(&signature_text)
+    let signature_text = non_empty_str(object, "signature")?;
+    let signature_bytes = decode_base64_strict(signature_text)
         .ok_or(ReceiptError::SignatureInvalid)?;
     let signature_bytes: [u8; 64] =
         signature_bytes.try_into().map_err(|_| ReceiptError::SignatureInvalid)?;
@@ -755,9 +759,7 @@ pub(crate) fn verify_canonical_receipt_at(
         .map_err(|_| ReceiptError::SignatureInvalid)?;
 
     // 4. The signature must verify over JCS(every member except signature).
-    let mut unsigned = object.clone();
-    unsigned.remove("signature");
-    let message = canonicalize(&Value::Object(unsigned))?;
+    let message = canonicalize_without_field(receipt, "signature")?;
     verifying_key
         .verify_strict(message.as_bytes(), &signature)
         .map_err(|_| ReceiptError::SignatureInvalid)?;
@@ -773,9 +775,9 @@ pub(crate) fn verify_canonical_receipt_at(
     // 6. Freshness runs only after the receipt is authentic and well-formed, so
     //    a time-based reason is never reported for an unverified receipt.
     if let Some(policy) = freshness {
-        match receipt_freshness_error(&issued_at, clock_micros, policy) {
+        match receipt_freshness_error(issued_at, clock_micros, policy) {
             Some(ReceiptFreshnessError::InvalidIssuedAt) => {
-                return Err(ReceiptError::InvalidIssuedAt(issued_at));
+                return Err(ReceiptError::InvalidIssuedAt(issued_at.to_owned()));
             }
             Some(ReceiptFreshnessError::NotYetValid) => {
                 return Err(ReceiptError::ReceiptNotYetValid);

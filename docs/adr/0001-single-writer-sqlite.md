@@ -3,6 +3,10 @@
 - Status: accepted
 - Date: 16 December 2026
 - Scope: control-plane deployment and repository architecture
+- Update 30 Dec 2026: a single-node, single-connection Postgres store is now
+  available as an opt-in through `DIRGHA_DATABASE_URL` (SQLite stays the
+  default). The single-active-writer decision and the no-HA rule are unchanged;
+  multi-replica HA still requires all six gates below.
 
 ## Context
 
@@ -43,7 +47,8 @@ True HA requires a separate implementation project with all of the following:
    backup/restore exercise under load.
 
 Until those gates pass, HA remains explicitly unsupported. This ADR does not
-authorize a Postgres adapter or a replica configuration.
+authorize a replica configuration. (The opt-in single-node Postgres store added
+on 30 Dec 2026 is one writer in one process, not a replica configuration.)
 
 ## Consequences
 

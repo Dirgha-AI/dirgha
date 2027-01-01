@@ -118,7 +118,10 @@ export function ModelPicker({
   // reader hears exactly what a sighted user reads (WCAG 2.5.3).
   const triggerModel = noUsableProvider
     ? t("composer.model.none", "No model connected")
-    : effectiveModel || t("composer.model.configured", "Configured model");
+    : effectiveModel ||
+      (connectionCatalog === null
+        ? t("composer.model.checking", "Checking model…")
+        : t("composer.model.notSelected", "No model selected"));
   const triggerEffort = effortLabel(effectiveEffort, t);
   const effectiveContextWindow = thread?.contextWindow ?? null;
   const contextOptions = useMemo(
@@ -166,6 +169,13 @@ export function ModelPicker({
       )
       .slice(0, 120);
   }, [catalog, query, selectedConnectionId]);
+  const typedModel = manualModel.trim();
+  const typedNotInCatalog =
+    typedModel !== "" &&
+    !(
+      catalog?.connectionId === selectedConnectionId &&
+      catalog.models.some((model) => model.id === typedModel)
+    );
   const errorContext = {
     label: selectedConnection?.label ?? null,
     apiBase: selectedConnection?.apiBase ?? null,
@@ -191,6 +201,8 @@ export function ModelPicker({
         catalog?.connectionId !== selectedConnectionId &&
         !modelError,
     );
+  const refreshUnavailable =
+    !selectedConnectionId || selectedConnectionBlocked;
 
   const effortText = (value: string) => effortLabel(value, t);
 
@@ -242,15 +254,15 @@ export function ModelPicker({
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${t("composer.model.label", "Session model")}: ${triggerModel}, ${triggerEffort}`}
+        aria-label={`${t("composer.model.label", "Model for this chat")}: ${triggerModel}, ${triggerEffort}`}
         title={[
-          t("composer.model.title", "Connection and model for this Session"),
+          t("composer.model.title", "Connection and model for this chat"),
           [
             effectiveConnection?.label ??
               t("composer.model.automatic", "Automatic"),
             effortText(effectiveEffort),
             effectiveContextWindow
-              ? t("composer.model.contextCap", "{{tokens}} context cap", {
+              ? t("composer.model.contextCap", "{{tokens}} context limit", {
                   tokens: formatTokens(effectiveContextWindow),
                 })
               : t("composer.model.autoContext", "Auto context"),
@@ -278,25 +290,29 @@ export function ModelPicker({
         >
           <header>
             <div>
-              <strong>{t("composer.model.heading", "Run future Turns with")}</strong>
+              <strong>{t("composer.model.heading", "Model for this chat")}</strong>
               <span>
                 {t(
                   "composer.model.historyNote",
-                  "History stays in this Session when the model changes.",
+                  "History stays in this chat when the model changes.",
                 )}
               </span>
             </div>
             <button
               type="button"
               onClick={() => void refresh()}
-              disabled={
-                !selectedConnectionId ||
-                selectedConnectionBlocked ||
-                loadingModels
-              }
+              disabled={refreshUnavailable || loadingModels}
               aria-label={t("composer.model.refresh", "Refresh model catalog")}
+              title={
+                refreshUnavailable
+                  ? t(
+                      "composer.model.refreshUnavailable",
+                      "Connect a model provider to refresh",
+                    )
+                  : t("composer.model.refresh", "Refresh model catalog")
+              }
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden="true" />
             </button>
           </header>
 
@@ -320,12 +336,15 @@ export function ModelPicker({
                 <option
                   key={connection.id}
                   value={connection.id}
-                  disabled={!connection.enabled}
+                  disabled={
+                    !connection.enabled ||
+                    connection.credentialSource === "missing"
+                  }
                 >
                   {connection.label}
                   {connection.configured
                     ? ""
-                    : t("composer.model.credentialNeeded", " · credential needed")}
+                    : t("composer.model.credentialNeeded", " · needs an API key")}
                 </option>
               ))}
             </select>
@@ -348,16 +367,21 @@ export function ModelPicker({
             </div>
           ) : null}
 
-          <label className={styles.search}>
-            <Search size={14} />
-            <span>{t("composer.model.search", "Search models")}</span>
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("composer.model.searchPlaceholder", "Search model IDs")}
-              autoFocus
-            />
-          </label>
+          {selectedConnectionBlocked ? null : (
+            <label className={styles.search}>
+              <Search size={14} />
+              <span>{t("composer.model.search", "Search models")}</span>
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t(
+                  "composer.model.searchPlaceholder",
+                  "Search model IDs",
+                )}
+                autoFocus
+              />
+            </label>
+          )}
 
           <div className={styles.models} role="listbox">
             {models.map((model) => {
@@ -373,6 +397,7 @@ export function ModelPicker({
                   onClick={() => {
                     if (selectedConnectionBlocked) return;
                     setModelId(model.id);
+                    setManualModel("");
                     setReasoningEffort("auto");
                     setContextWindow(null);
                   }}
@@ -386,7 +411,7 @@ export function ModelPicker({
                       tokens: formatTokens(model.contextWindow),
                     })}
                     {model.reasoning
-                      ? t("composer.model.thinkingTag", " · Thinking")
+                      ? t("composer.model.thinkingTag", " · Reasoning")
                       : ""}
                     {selected ? <Check size={12} /> : null}
                   </small>
@@ -403,7 +428,7 @@ export function ModelPicker({
                   catalogError ??
                   t(
                     "composer.model.noMatches",
-                    "No matching models. Enter an exact model ID below.",
+                    "No matching models. Enter a model ID below.",
                   )
                 )}
               </p>
@@ -412,25 +437,25 @@ export function ModelPicker({
 
           <section
             className={styles.effort}
-            aria-label={t("composer.model.effort", "Thinking effort")}
+            aria-label={t("composer.model.effort", "Reasoning effort")}
           >
             <div>
-              <strong>{t("composer.model.thinking", "Thinking")}</strong>
+              <strong>{t("composer.model.thinking", "Reasoning effort")}</strong>
               <span>
                 {selectedModel?.reasoning
                   ? t(
                       "composer.model.effortApplies",
-                      "Applied to future Turns in this Session.",
+                      "Applies to every reply in this chat.",
                     )
                   : t(
                       "composer.model.noEffort",
-                      "This model does not publish adjustable Thinking levels.",
+                      "This model has no adjustable reasoning effort.",
                     )}
               </span>
             </div>
             <div
               role="radiogroup"
-              aria-label={t("composer.model.effortLevel", "Thinking effort level")}
+              aria-label={t("composer.model.effortLevel", "Reasoning effort level")}
             >
               {effortOptions.map((effort) => (
                 <button
@@ -455,12 +480,12 @@ export function ModelPicker({
               <span>
                 {t(
                   "composer.model.contextNote",
-                  "Cap future Turns below the model's published window. Lower caps compact history sooner.",
+                  "Limit how much context a reply can use. A lower limit trims older messages sooner.",
                 )}
               </span>
             </div>
             <select
-              aria-label={t("composer.model.contextWindowCap", "Context window cap")}
+              aria-label={t("composer.model.contextWindowCap", "Context limit")}
               value={contextWindow ?? ""}
               disabled={!selectedModel}
               onChange={(event) =>
@@ -486,26 +511,16 @@ export function ModelPicker({
           <footer>
             <input
               value={manualModel}
-              onChange={(event) => setManualModel(event.target.value)}
-              placeholder={t("composer.model.exactId", "Exact model ID")}
-              aria-label={t("composer.model.exactId", "Exact model ID")}
-              disabled={selectedConnectionBlocked}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setModelId(manualModel.trim());
+              onChange={(event) => {
+                setManualModel(event.target.value);
+                setModelId(event.target.value.trim());
                 setReasoningEffort("auto");
                 setContextWindow(null);
               }}
-              disabled={
-                !selectedConnectionId ||
-                selectedConnectionBlocked ||
-                !manualModel.trim()
-              }
-            >
-              {t("composer.model.select", "Select")}
-            </button>
+              placeholder={t("composer.model.exactId", "Model ID")}
+              aria-label={t("composer.model.exactId", "Model ID")}
+              disabled={selectedConnectionBlocked}
+            />
             <button
               type="button"
               className={styles.apply}
@@ -526,6 +541,14 @@ export function ModelPicker({
             >
               {t("composer.model.useDefaults", "Use defaults")}
             </button>
+            {typedNotInCatalog ? (
+              <p className={styles.exactNote} role="note">
+                {t(
+                  "composer.model.notInCatalog",
+                  "Not in catalog — use anyway",
+                )}
+              </p>
+            ) : null}
           </footer>
         </Dialog>
       ) : null}
@@ -547,7 +570,7 @@ function blockedConnectionHint(
   }
   return t(
     "composer.model.connectFirst",
-    "{{label}} needs a credential before its models can run.",
+    "{{label}} needs an API key before its models can run.",
     { label },
   );
 }

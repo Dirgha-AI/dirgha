@@ -91,7 +91,7 @@ CREATE TABLE verdicts (
     created_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE outbox_intents (
+CREATE TABLE e0_outbox_intents (
     intent_id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
     request_sha256 TEXT NOT NULL,
@@ -103,7 +103,7 @@ CREATE TABLE outbox_intents (
     updated_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE durable_timers (
+CREATE TABLE e0_durable_timers (
     timer_id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK(kind IN ('lease_expiry','grace_expiry','worker_retry','car_timeout','effect_readback')),
     subject_id TEXT NOT NULL,
@@ -115,7 +115,7 @@ CREATE TABLE durable_timers (
     UNIQUE(kind, subject_id)
 );
 
-CREATE TABLE coordination_leases (
+CREATE TABLE e0_coordination_leases (
     name TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
     fencing_epoch INTEGER NOT NULL CHECK(fencing_epoch > 0),
@@ -159,7 +159,7 @@ CREATE TRIGGER immutable_receipt_delete BEFORE DELETE ON receipt_ledger BEGIN
     SELECT RAISE(ABORT, 'append-only receipt');
 END;
 
-CREATE TABLE merge_cars (
+CREATE TABLE e0_merge_cars (
     car_id TEXT PRIMARY KEY,
     base_git_commit TEXT NOT NULL,
     integrated_commit TEXT,
@@ -169,8 +169,8 @@ CREATE TABLE merge_cars (
     created_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE merge_car_members (
-    car_id TEXT NOT NULL REFERENCES merge_cars(car_id) ON DELETE RESTRICT,
+CREATE TABLE e0_merge_car_members (
+    car_id TEXT NOT NULL REFERENCES e0_merge_cars(car_id) ON DELETE RESTRICT,
     ordinal INTEGER NOT NULL,
     pr_head TEXT NOT NULL,
     paths_json TEXT NOT NULL CHECK(json_valid(paths_json)),

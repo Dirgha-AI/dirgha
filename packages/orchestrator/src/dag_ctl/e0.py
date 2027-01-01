@@ -10,7 +10,7 @@ import os
 import subprocess
 from datetime import datetime, timezone
 
-from . import db, identity, leases, paths
+from . import db, identity, leases, paths, sandbox
 from .db import DagError, fail, now_ms, write_tx
 
 FLOOR_BYTES = 10 * 1024 ** 3
@@ -44,13 +44,39 @@ def disk_preflight(free_bytes):
 
 # --- idempotent atomic claim (gates 1, 5) ------------------------------------
 
+DEFAULT_BOX = "e0box"
+DEFAULT_POLICY = {
+    "schema": "dirgha.sandbox-policy/v1", "policy_version": "e0-gate-1", "image_sha256": "a" * 64,
+    "rootfs": {"read_only": True, "source": "pinned-image"},
+    "mounts": [{"type": "cow", "target": "/work/arniko", "writable": True}, {"type": "scratch", "target": "/scratch/e0", "writable": True}],
+    "credentials": {"host_credentials": "stripped", "docker_socket": False, "env": [], "private_did": "ephemeral"},
+    "network": {"egress": "deny", "allowlist": []},
+}
+
+
+def _ensure_box(conn, box_id=DEFAULT_BOX):
+    with write_tx(conn):
+        row = conn.execute("SELECT 1 FROM host_preflights WHERE box_id=? AND expires_at_ms > ?",
+                           (box_id, now_ms(conn))).fetchone()
+        if row is None:
+            sandbox.record_preflight(conn, box_id=box_id, filesystem="/e0/fixture", require_bytes=FLOOR_BYTES,
+                                     measured_free_bytes=16 * 1024 ** 3, ttl_s=3600)
+    return box_id
+
+
+def _claim(conn, *, owner_kind, worker_id, claim_class, node_id, ttl_s, box_id=None):
+    box = _ensure_box(conn, box_id or DEFAULT_BOX)
+    return leases.claim(conn, owner_kind=owner_kind, worker_id=worker_id, claim_class=claim_class,
+                        node_id=node_id, ttl_s=ttl_s, box_id=box, policy=DEFAULT_POLICY)
+
+
 def claim_checked(conn, *, owner_kind, worker_id, claim_class="execution", node_id=None,
                   ttl_s=leases.DEFAULT_TTL_S, idempotency_key=None, free_bytes=None):
     if free_bytes is not None:
         disk_preflight(free_bytes)
     if idempotency_key is None:
-        return leases.claim(conn, owner_kind=owner_kind, worker_id=worker_id, claim_class=claim_class,
-                            node_id=node_id, ttl_s=ttl_s)
+        return _claim(conn, owner_kind=owner_kind, worker_id=worker_id, claim_class=claim_class,
+                      node_id=node_id, ttl_s=ttl_s)
     request = {"owner_kind": owner_kind, "worker_id": worker_id, "claim_class": claim_class,
                "node_id": node_id, "ttl_s": ttl_s}
     digest = canonical_sha256(request)
@@ -64,8 +90,8 @@ def claim_checked(conn, *, owner_kind, worker_id, claim_class="execution", node_
         saved["replayed"] = True
         return saved
     try:
-        result = leases.claim(conn, owner_kind=owner_kind, worker_id=worker_id, claim_class=claim_class,
-                              node_id=node_id, ttl_s=ttl_s)
+        result = _claim(conn, owner_kind=owner_kind, worker_id=worker_id, claim_class=claim_class,
+                        node_id=node_id, ttl_s=ttl_s)
     except DagError as exc:
         if exc.code == "duplicate_lease":
             saved = conn.execute("SELECT request_sha256, result_json FROM claim_keys WHERE idempotency_key=?",
@@ -375,7 +401,7 @@ def verify_receipt_chain(conn):
 
 def _prepare_intent_tx(conn, *, idempotency_key, effect_key, request, intent_id=None):
     request_sha = canonical_sha256(request)
-    existing = conn.execute("SELECT * FROM outbox_intents WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+    existing = conn.execute("SELECT * FROM e0_outbox_intents WHERE idempotency_key=?", (idempotency_key,)).fetchone()
     if existing is not None:
         if existing["request_sha256"] != request_sha:
             fail("idempotency_conflict", "outbox idempotency key reused with a different request body",
@@ -385,13 +411,13 @@ def _prepare_intent_tx(conn, *, idempotency_key, effect_key, request, intent_id=
         return result
     intent_id = intent_id or identity.new_id("intent")
     now = now_ms(conn)
-    conn.execute("INSERT INTO outbox_intents(intent_id,idempotency_key,request_sha256,effect_key,request_json,status,send_count,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?)",
+    conn.execute("INSERT INTO e0_outbox_intents(intent_id,idempotency_key,request_sha256,effect_key,request_json,status,send_count,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?)",
                  (intent_id, idempotency_key, request_sha, effect_key,
                   json.dumps(request, sort_keys=True, separators=(",", ":")), "prepared", 0, now, now))
     _append_receipt_tx(conn, event="intent_prepared", subject_id=intent_id,
                        body={"idempotency_key": idempotency_key, "effect_key": effect_key, "request_sha256": request_sha},
                        event_id=f"intent-prepared-{intent_id}")
-    return dict(conn.execute("SELECT * FROM outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
+    return dict(conn.execute("SELECT * FROM e0_outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
 
 
 def prepare_intent(conn, *, idempotency_key, effect_key, request, intent_id=None):
@@ -403,7 +429,7 @@ def prepare_intent(conn, *, idempotency_key, effect_key, request, intent_id=None
 
 def dispatch_intent(conn, intent_id):
     with write_tx(conn):
-        row = conn.execute("SELECT * FROM outbox_intents WHERE intent_id=?", (intent_id,)).fetchone()
+        row = conn.execute("SELECT * FROM e0_outbox_intents WHERE intent_id=?", (intent_id,)).fetchone()
         if row is None:
             fail("intent_not_found", f"outbox intent {intent_id} does not exist", intent_id=intent_id)
         if row["status"] == "unknown":
@@ -412,26 +438,26 @@ def dispatch_intent(conn, intent_id):
         if row["status"] in ("acknowledged", "rejected", "cancelled"):
             return dict(row)
         now = now_ms(conn)
-        conn.execute("UPDATE outbox_intents SET status='dispatched', send_count=send_count+1, updated_at_ms=? WHERE intent_id=?",
+        conn.execute("UPDATE e0_outbox_intents SET status='dispatched', send_count=send_count+1, updated_at_ms=? WHERE intent_id=?",
                      (now, intent_id))
         _append_receipt_tx(conn, event="intent_dispatched", subject_id=intent_id,
                            body={"status": "dispatched", "send_count": row["send_count"] + 1},
                            event_id=f"intent-dispatched-{intent_id}-{row['send_count'] + 1}")
-        return dict(conn.execute("SELECT * FROM outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
+        return dict(conn.execute("SELECT * FROM e0_outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
 
 
 def record_provider_result(conn, intent_id, outcome):
     if outcome not in PROVIDER_OUTCOMES:
         fail("invalid_outcome", f"provider outcome must be one of {list(PROVIDER_OUTCOMES)}", outcome=outcome)
     with write_tx(conn):
-        row = conn.execute("SELECT * FROM outbox_intents WHERE intent_id=?", (intent_id,)).fetchone()
+        row = conn.execute("SELECT * FROM e0_outbox_intents WHERE intent_id=?", (intent_id,)).fetchone()
         if row is None:
             fail("intent_not_found", f"outbox intent {intent_id} does not exist", intent_id=intent_id)
         now = now_ms(conn)
-        conn.execute("UPDATE outbox_intents SET status=?, updated_at_ms=? WHERE intent_id=?", (outcome, now, intent_id))
+        conn.execute("UPDATE e0_outbox_intents SET status=?, updated_at_ms=? WHERE intent_id=?", (outcome, now, intent_id))
         _append_receipt_tx(conn, event="intent_observed", subject_id=intent_id, body={"outcome": outcome},
                            event_id=f"intent-observed-{intent_id}-{now}-{outcome}")
-        return dict(conn.execute("SELECT * FROM outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
+        return dict(conn.execute("SELECT * FROM e0_outbox_intents WHERE intent_id=?", (intent_id,)).fetchone())
 
 
 def schedule_timer(conn, *, timer_id, kind, subject_id, due_at_ms, payload, expected_epoch=0):
@@ -441,7 +467,7 @@ def schedule_timer(conn, *, timer_id, kind, subject_id, due_at_ms, payload, expe
         fail("invalid_due_at", "due_at_ms must be an integer epoch millisecond", due_at_ms=due_at_ms)
     with write_tx(conn):
         payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        existing = conn.execute("SELECT * FROM durable_timers WHERE timer_id=? OR (kind=? AND subject_id=?)",
+        existing = conn.execute("SELECT * FROM e0_durable_timers WHERE timer_id=? OR (kind=? AND subject_id=?)",
                                 (timer_id, kind, subject_id)).fetchone()
         if existing is not None:
             if existing["timer_id"] == timer_id and existing["payload_json"] == payload_json and existing["due_at_ms"] == due_at_ms:
@@ -450,33 +476,33 @@ def schedule_timer(conn, *, timer_id, kind, subject_id, due_at_ms, payload, expe
                 return result
             fail("timer_conflict", "timer already exists with different payload or due time",
                  timer_id=existing["timer_id"], kind=kind, subject_id=subject_id)
-        conn.execute("INSERT INTO durable_timers(timer_id,kind,subject_id,due_at_ms,payload_json,expected_epoch,state,applied_at_ms) VALUES (?,?,?,?,?,?,?,NULL)",
+        conn.execute("INSERT INTO e0_durable_timers(timer_id,kind,subject_id,due_at_ms,payload_json,expected_epoch,state,applied_at_ms) VALUES (?,?,?,?,?,?,?,NULL)",
                      (timer_id, kind, subject_id, due_at_ms, payload_json, expected_epoch, "scheduled"))
         _append_receipt_tx(conn, event="timer_scheduled", subject_id=timer_id,
                            body={"kind": kind, "subject_id": subject_id, "due_at_ms": due_at_ms, "expected_epoch": expected_epoch},
                            event_id=f"timer-scheduled-{timer_id}")
-        return dict(conn.execute("SELECT * FROM durable_timers WHERE timer_id=?", (timer_id,)).fetchone())
+        return dict(conn.execute("SELECT * FROM e0_durable_timers WHERE timer_id=?", (timer_id,)).fetchone())
 
 
 def acquire_sweeper(conn, name, owner, at_ms, ttl_ms=30000):
     with write_tx(conn):
-        row = conn.execute("SELECT * FROM coordination_leases WHERE name=?", (name,)).fetchone()
+        row = conn.execute("SELECT * FROM e0_coordination_leases WHERE name=?", (name,)).fetchone()
         if row is not None and row["valid_until_ms"] > at_ms:
             if row["owner"] != owner:
                 fail("sweeper_lease_held", f"timer sweeper lease {name} is held by {row['owner']}",
                      name=name, owner=row["owner"], fencing_epoch=row["fencing_epoch"])
-            conn.execute("UPDATE coordination_leases SET valid_until_ms=?, version=version+1 WHERE name=?",
+            conn.execute("UPDATE e0_coordination_leases SET valid_until_ms=?, version=version+1 WHERE name=?",
                          (at_ms + ttl_ms, name))
-            updated = dict(conn.execute("SELECT * FROM coordination_leases WHERE name=?", (name,)).fetchone())
+            updated = dict(conn.execute("SELECT * FROM e0_coordination_leases WHERE name=?", (name,)).fetchone())
             updated["acquired"] = False
             return updated
         epoch = 1 if row is None else row["fencing_epoch"] + 1
         version = 1 if row is None else row["version"] + 1
         if row is None:
-            conn.execute("INSERT INTO coordination_leases(name,owner,fencing_epoch,valid_until_ms,version) VALUES (?,?,?,?,?)",
+            conn.execute("INSERT INTO e0_coordination_leases(name,owner,fencing_epoch,valid_until_ms,version) VALUES (?,?,?,?,?)",
                          (name, owner, epoch, at_ms + ttl_ms, version))
         else:
-            conn.execute("UPDATE coordination_leases SET owner=?, fencing_epoch=?, valid_until_ms=?, version=? WHERE name=?",
+            conn.execute("UPDATE e0_coordination_leases SET owner=?, fencing_epoch=?, valid_until_ms=?, version=? WHERE name=?",
                          (owner, epoch, at_ms + ttl_ms, version, name))
         _append_receipt_tx(conn, event="sweeper_acquired", subject_id=name,
                            body={"owner": owner, "fencing_epoch": epoch, "valid_until_ms": at_ms + ttl_ms},
@@ -487,7 +513,7 @@ def acquire_sweeper(conn, name, owner, at_ms, ttl_ms=30000):
 
 def sweep_once(conn, name, owner, fencing_epoch, at_ms, limit=10):
     with write_tx(conn):
-        lease = conn.execute("SELECT * FROM coordination_leases WHERE name=?", (name,)).fetchone()
+        lease = conn.execute("SELECT * FROM e0_coordination_leases WHERE name=?", (name,)).fetchone()
         if lease is None or lease["owner"] != owner or lease["fencing_epoch"] != fencing_epoch:
             fail("stale_sweeper", "sweeper fence does not match the current coordination lease",
                  name=name, owner=owner, supplied_epoch=fencing_epoch,
@@ -495,11 +521,11 @@ def sweep_once(conn, name, owner, fencing_epoch, at_ms, limit=10):
         if lease["valid_until_ms"] <= at_ms:
             fail("sweeper_lease_expired", "sweeper coordination lease has expired", name=name,
                  valid_until_ms=lease["valid_until_ms"])
-        due = conn.execute("SELECT * FROM durable_timers WHERE state='scheduled' AND due_at_ms <= ? ORDER BY due_at_ms, timer_id LIMIT ?",
+        due = conn.execute("SELECT * FROM e0_durable_timers WHERE state='scheduled' AND due_at_ms <= ? ORDER BY due_at_ms, timer_id LIMIT ?",
                            (at_ms, limit)).fetchall()
         applied = []
         for timer in due:
-            changed = conn.execute("UPDATE durable_timers SET state='applied', applied_at_ms=? WHERE timer_id=? AND state='scheduled'",
+            changed = conn.execute("UPDATE e0_durable_timers SET state='applied', applied_at_ms=? WHERE timer_id=? AND state='scheduled'",
                                    (at_ms, timer["timer_id"])).rowcount
             if changed != 1:
                 continue
@@ -558,10 +584,10 @@ def build_merge_car(conn, repo_dir, base_ref, pr_heads, car_id=None):
     finally:
         _git(repo_dir, "checkout", "-q", original)
     with write_tx(conn):
-        conn.execute("INSERT INTO merge_cars(car_id,base_git_commit,integrated_commit,gate_result,state,main_after,created_at_ms) VALUES (?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO e0_merge_cars(car_id,base_git_commit,integrated_commit,gate_result,state,main_after,created_at_ms) VALUES (?,?,?,?,?,?,?)",
                      (car_id, base, integrated, "queued", "built", None, now_ms(conn)))
         for index, member in enumerate(members):
-            conn.execute("INSERT INTO merge_car_members(car_id,ordinal,pr_head,paths_json) VALUES (?,?,?,?)",
+            conn.execute("INSERT INTO e0_merge_car_members(car_id,ordinal,pr_head,paths_json) VALUES (?,?,?,?)",
                          (car_id, index, member["pr_head"], json.dumps(member["paths"])))
         _append_receipt_tx(conn, event="merge_car_built", subject_id=car_id,
                            body={"base": base, "integrated": integrated, "members": [m["pr_head"] for m in members]},
@@ -573,14 +599,14 @@ def publish_merge_car(conn, repo_dir, car_id, *, gate_result, main_ref="refs/hea
     if gate_result not in ("pass", "fail"):
         fail("invalid_gate_result", "gate_result must be pass or fail", gate_result=gate_result)
     with write_tx(conn):
-        car = conn.execute("SELECT * FROM merge_cars WHERE car_id=?", (car_id,)).fetchone()
+        car = conn.execute("SELECT * FROM e0_merge_cars WHERE car_id=?", (car_id,)).fetchone()
         if car is None:
             fail("car_not_found", f"merge car {car_id} does not exist", car_id=car_id)
         if car["state"] != "built":
             fail("car_not_built", f"merge car {car_id} is {car['state']}, not built", car_id=car_id, state=car["state"])
         current_main = _git(repo_dir, "rev-parse", main_ref)
         if gate_result == "fail":
-            conn.execute("UPDATE merge_cars SET gate_result='fail', state='rolled_back', main_after=? WHERE car_id=?",
+            conn.execute("UPDATE e0_merge_cars SET gate_result='fail', state='rolled_back', main_after=? WHERE car_id=?",
                          (current_main, car_id))
             _append_receipt_tx(conn, event="merge_car_rolled_back", subject_id=car_id,
                                body={"main_after": current_main, "integrated": car["integrated_commit"]},
@@ -595,7 +621,7 @@ def publish_merge_car(conn, repo_dir, car_id, *, gate_result, main_ref="refs/hea
         except DagError:
             fail("stale_main", "expected-old main CAS refused the fast-forward",
                  expected_old=car["base_git_commit"], current=_git(repo_dir, "rev-parse", main_ref))
-        conn.execute("UPDATE merge_cars SET gate_result='pass', state='published', main_after=? WHERE car_id=?",
+        conn.execute("UPDATE e0_merge_cars SET gate_result='pass', state='published', main_after=? WHERE car_id=?",
                      (car["integrated_commit"], car_id))
         _append_receipt_tx(conn, event="merge_car_published", subject_id=car_id,
                            body={"main_before": car["base_git_commit"], "main_after": car["integrated_commit"]},

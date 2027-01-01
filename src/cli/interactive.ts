@@ -6,8 +6,18 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
+
+/** Prompt only while the readline interface is open; a turn can finish after EOF closed it. */
+function promptIfOpen(rl: ReturnType<typeof createInterface>): void {
+  try {
+    rl.prompt();
+  } catch {
+    // Closed between the turn ending and the next prompt; nothing to prompt.
+  }
+}
 import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { TurnDiffTracker } from "../diff/last-turn.js";
@@ -30,7 +40,11 @@ import { createTuiApprovalBus } from "../tui/approval.js";
 import { tuiApprovalsFromConfig } from "../tui/approval-quorum-config.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
-import { maybeCompact, manualCompact } from "../context/compaction.js";
+import {
+  compactionConfigFields,
+  maybeCompact,
+  manualCompact,
+} from "../context/compaction.js";
 import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { compactionBudgetFor, contextWindowFor } from "../intelligence/prices.js";
@@ -92,6 +106,10 @@ export interface InteractiveOptions {
   sessions: SessionStore;
   config: DirghaConfig;
   cwd: string;
+  /** Workspace roots from the primary cwd plus `--add-dir`. */
+  writableRoots?: string[];
+  /** Additional `--add-dir` roots for permission checks. */
+  extraRoots?: string[];
   systemPrompt?: string;
   initialMessages?: Message[];
   taskDelegatorRef?: { current: InstanceType<typeof SubagentDelegator> | null };
@@ -240,6 +258,7 @@ let activeSessionId: string = sessionId;
       history,
       {
         ...compactionBudgetFor(currentModel),
+        ...compactionConfigFields(opts.config.compaction),
         preserveLastTurns: opts.config.compaction.preserveLastTurns,
         summarizer: provider,
         summaryModel: opts.config.summaryModel,
@@ -331,7 +350,7 @@ let activeSessionId: string = sessionId;
     terminal: true,
     prompt: promptText(),
   });
-  rl.prompt();
+  promptIfOpen(rl);
 
   // ESC key handling in readline mode: abort in-flight turn or clear input.
   // Plain/screen-reader mode keeps canonical line input (no raw mode or
@@ -387,7 +406,7 @@ let activeSessionId: string = sessionId;
 
   const emitStatus = (message: string): void => {
     process.stdout.write(style(currentTheme.muted, `\n${message}\n`));
-    rl.prompt();
+    promptIfOpen(rl);
   };
 
   // Load the project primer once at boot. We walk up from cwd for
@@ -441,7 +460,7 @@ let activeSessionId: string = sessionId;
     try {
       const line = raw.trim();
       if (line.length === 0) {
-        rl.prompt();
+        promptIfOpen(rl);
         return;
       }
 
@@ -554,7 +573,7 @@ let activeSessionId: string = sessionId;
             `\n  slash error: ${e instanceof Error ? e.message : String(e)}\n`,
           );
         }
-        rl.prompt();
+        promptIfOpen(rl);
         return;
       }
 
@@ -585,7 +604,6 @@ let activeSessionId: string = sessionId;
         message: { role: "user", content: line },
       });
 
-      const initialCount = history.length;
       // Set when the automatic 75 %-threshold compaction fires during this
       // turn. The transform also replaces `history` with the compacted view;
       // afterwards only the messages the model produced are appended, so the
@@ -594,6 +612,7 @@ let activeSessionId: string = sessionId;
 
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
+        ...(opts.extraRoots !== undefined ? { extraRoots: opts.extraRoots } : {}),
         modules: opts.config.modules,
         executionMode: currentMode,
         guardLog,
@@ -604,6 +623,7 @@ let activeSessionId: string = sessionId;
       const executor = createToolExecutor({
         registry: opts.registry,
         cwd: opts.cwd,
+        writableRoots: opts.writableRoots,
         sessionId: activeSessionId,
         permission,
         guardLog,
@@ -657,6 +677,8 @@ let activeSessionId: string = sessionId;
       try {
         const result = await runAgentLoop({
           sessionId: activeSessionId,
+          drainBackgroundShellNotifications: () =>
+            drainBackgroundShellNotifications(activeSessionId),
           model: currentModel,
           messages: turnHistory,
           tools: sanitized.definitions,
@@ -684,6 +706,7 @@ let activeSessionId: string = sessionId;
               msgs,
               {
                 ...compactionBudgetFor(currentModel),
+                ...compactionConfigFields(opts.config.compaction),
                 preserveLastTurns: opts.config.compaction.preserveLastTurns,
                 summarizer: plannerProvider,
                 summaryModel: plannerResolution.model,
@@ -747,13 +770,6 @@ let activeSessionId: string = sessionId;
           history.length = 0;
           history.push(...result.messages.filter((m) => m.role !== "system"));
         }
-        for (const msg of result.messages.slice(initialCount)) {
-          await activeSession.append({
-            type: "message",
-            ts: new Date().toISOString(),
-            message: msg,
-          });
-        }
         const turnUsage = turnMeter.lastTurn();
         if (turnUsage) {
           process.stdout.write(
@@ -794,7 +810,7 @@ let activeSessionId: string = sessionId;
         process.once("SIGINT", gracefulShutdown);
         abortRef.current = null;
       }
-      rl.prompt();
+      promptIfOpen(rl);
     } finally {
       isProcessing = false;
       const queued = pendingLoopPrompts.shift();

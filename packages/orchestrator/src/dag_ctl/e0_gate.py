@@ -334,7 +334,7 @@ def gate_7_merge_car(state_dir, workspace):
         a.expect("red_car_state", "rolled_back", red_result["state"])
         a.expect("red_car_leaves_main_unchanged", main_before, git("rev-parse", "main"))
         a.expect("red_car_state_stored", "rolled_back",
-                 conn.execute("SELECT state FROM merge_cars WHERE car_id='car-red'").fetchone()["state"])
+                 conn.execute("SELECT state FROM e0_merge_cars WHERE car_id='car-red'").fetchone()["state"])
 
         pr_late = _branch_commit(repo, git, "pr-late", {"late.txt": "late\n"})
         late_car = e0.build_merge_car(conn, repo, "main", [pr_late], car_id="car-late")
@@ -378,9 +378,9 @@ def gate_8_restart_replay(state_dir, workspace):
         chain_before = e0.verify_receipt_chain(conn)
         a.expect("chain_valid_before_restart", True, chain_before["valid"])
         snapshot = {
-            "intent": dict(conn.execute("SELECT intent_id,status,send_count,request_sha256,updated_at_ms FROM outbox_intents WHERE intent_id=?",
+            "intent": dict(conn.execute("SELECT intent_id,status,send_count,request_sha256,updated_at_ms FROM e0_outbox_intents WHERE intent_id=?",
                                         (intent["intent_id"],)).fetchone()),
-            "timer": dict(conn.execute("SELECT timer_id,state,due_at_ms,expected_epoch FROM durable_timers WHERE timer_id='timer-restart'").fetchone()),
+            "timer": dict(conn.execute("SELECT timer_id,state,due_at_ms,expected_epoch FROM e0_durable_timers WHERE timer_id='timer-restart'").fetchone()),
             "receipt_seq": receipt["chain_seq"], "head_seq": chain_before["head_seq"],
         }
     finally:
@@ -388,16 +388,16 @@ def gate_8_restart_replay(state_dir, workspace):
 
     conn = db.open_db(state_dir)
     try:
-        intent_after = dict(conn.execute("SELECT intent_id,status,send_count,request_sha256,updated_at_ms FROM outbox_intents WHERE intent_id=?",
+        intent_after = dict(conn.execute("SELECT intent_id,status,send_count,request_sha256,updated_at_ms FROM e0_outbox_intents WHERE intent_id=?",
                                          (intent["intent_id"],)).fetchone())
-        timer_after = dict(conn.execute("SELECT timer_id,state,due_at_ms,expected_epoch FROM durable_timers WHERE timer_id='timer-restart'").fetchone())
+        timer_after = dict(conn.execute("SELECT timer_id,state,due_at_ms,expected_epoch FROM e0_durable_timers WHERE timer_id='timer-restart'").fetchone())
         a.expect("intent_state_survives_restart", snapshot["intent"], intent_after)
         a.expect("timer_state_survives_restart", snapshot["timer"], timer_after)
         replay_prepare = e0.prepare_intent(conn, idempotency_key="effect:push:1", effect_key="git_push:restart", request=request)
         a.expect("prepare_replay_after_restart", True,
                  replay_prepare.get("deduplicated") is True and replay_prepare["intent_id"] == intent["intent_id"])
         a.expect("intent_count_after_replay", 1,
-                 conn.execute("SELECT COUNT(*) FROM outbox_intents WHERE idempotency_key='effect:push:1'").fetchone()[0])
+                 conn.execute("SELECT COUNT(*) FROM e0_outbox_intents WHERE idempotency_key='effect:push:1'").fetchone()[0])
         replay_receipt = e0.append_receipt(conn, event="restart.probe", subject_id="e0-restart", body={"epoch": 7},
                                            event_id="evt-restart-probe-1")
         a.expect("receipt_replay_noop", True, replay_receipt.get("replayed") is True and replay_receipt["chain_seq"] == snapshot["receipt_seq"])
@@ -406,13 +406,13 @@ def gate_8_restart_replay(state_dir, workspace):
         swept = e0.sweep_once(conn, "timer-sweeper", "sweeper.restart", sweeper["fencing_epoch"], at_ms=100)
         a.expect("due_timer_applied_after_restart", 1, swept["count"])
         a.expect("timer_applied_state", "applied",
-                 conn.execute("SELECT state FROM durable_timers WHERE timer_id='timer-restart'").fetchone()["state"])
+                 conn.execute("SELECT state FROM e0_durable_timers WHERE timer_id='timer-restart'").fetchone()["state"])
         a.expect("sweep_replay_applies_nothing", 0,
                  e0.sweep_once(conn, "timer-sweeper", "sweeper.restart", sweeper["fencing_epoch"], at_ms=100)["count"])
         chain_after = e0.verify_receipt_chain(conn)
         a.expect("chain_valid_after_restart", True, chain_after["valid"])
         a.expect("chain_extended_monotonically", True, chain_after["head_seq"] > snapshot["head_seq"])
-        sweep_intents = conn.execute("SELECT COUNT(*) FROM outbox_intents WHERE idempotency_key='sweep:timer-restart'").fetchone()[0]
+        sweep_intents = conn.execute("SELECT COUNT(*) FROM e0_outbox_intents WHERE idempotency_key='sweep:timer-restart'").fetchone()[0]
         a.expect("sweep_intent_single", 1, sweep_intents)
         subject = {"intent_id": intent["intent_id"], "timer_id": "timer-restart",
                    "head_seq_before": snapshot["head_seq"], "head_seq_after": chain_after["head_seq"]}

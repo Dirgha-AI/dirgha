@@ -14,8 +14,11 @@
 
 import { createHash } from 'node:crypto';
 import type { ReviewArtifact } from '../pr/types.js';
+import { scorePrRisk, type PrRiskScore, type RiskTier } from '../pr/risk.js';
+import { isBlockingFinding } from '../pr/triage.js';
+import { evaluateAutoApproval, type AutoApprovalEvaluation } from './auto-approve.js';
 
-export type RiskTier = 'low' | 'medium' | 'high' | 'very_high';
+export type { RiskTier };
 
 export interface PrCheck {
   name: string;
@@ -68,6 +71,10 @@ export interface MergeGateInput {
   independentReviewer?: IndependentReviewer;
   riskTier?: RiskTier;
   requiredApprovals?: number;
+  /** PR labels used by the deterministic risk score. */
+  labels?: string[];
+  /** Observe mode: record what the auto-approval rules would have decided. */
+  observe?: boolean;
 }
 
 export interface MergeGateResult {
@@ -82,6 +89,10 @@ export interface MergeGateEvaluation {
   reasons: string[];
   headSha: string;
   requiredApprovals: number;
+  /** Deterministic risk score from the changed paths and labels. */
+  risk: PrRiskScore;
+  /** Present only when observe mode was requested. */
+  observe?: AutoApprovalEvaluation;
 }
 
 const SECRET_PATTERNS: Array<{ name: string; pattern: RegExp }> = [
@@ -120,7 +131,8 @@ export function scanDiffForSecrets(diffText: string): Array<{ name: string; line
 
 export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
   const gates: MergeGateResult[] = [];
-  const riskTier = input.riskTier ?? 'medium';
+  const scored = scorePrRisk({ files: input.files, ...(input.labels ? { labels: input.labels } : {}) });
+  const riskTier = input.riskTier ?? scored.tier;
   const requiredApprovals = input.requiredApprovals ?? defaultRequiredApprovals(riskTier);
   const changelogPath = input.changelogPath ?? 'CHANGELOG.md';
 
@@ -175,11 +187,19 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
         `review artifact diff digest does not match the PR diff (artifact ${input.reviewArtifact.diffSha256.slice(0, 12)}, diff ${diffDigest.slice(0, 12)})`,
       );
     } else {
-      const high = input.reviewArtifact.findings.filter(
-        (finding) => finding.severity === 'high' || finding.severity === 'critical',
+      const high = input.reviewArtifact.findings.filter((finding) => isBlockingFinding(finding));
+      const triaged = input.reviewArtifact.findings.filter(
+        (finding) =>
+          (finding.severity === 'high' || finding.severity === 'critical') &&
+          finding.triage !== undefined &&
+          finding.triage !== 'open',
       );
       if (high.length === 0) {
-        push('no_open_high_findings', 'pass', `${input.reviewArtifact.findings.length} finding(s), none high or critical`);
+        push(
+          'no_open_high_findings',
+          'pass',
+          `${input.reviewArtifact.findings.length} finding(s), none open high or critical${triaged.length > 0 ? ` (${triaged.length} triaged)` : ''}`,
+        );
       } else {
         push(
           'no_open_high_findings',
@@ -203,14 +223,52 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
     );
   }
 
-  // 7. Approvals bound to the exact head SHA.
-  const approvals = input.reviews.filter(
+  // COMMENTED/PENDING do not withdraw a submitted decision. Ignore DISMISSED
+  // in the active-review fold: GitHub mutates the dismissed review itself, and
+  // this compact representation has no review id to distinguish it from other
+  // decisions by the same author. A lone dismissed change request therefore
+  // leaves no outstanding CHANGES_REQUESTED; ambiguous mixed histories fail
+  // closed until a later exact-head approval.
+  const latestByReviewer = new Map<string, PrReview>();
+  const requestedByReviewer = new Map<string, string>();
+  const staleReapprovals = new Map<string, string>();
+  for (const review of input.reviews) {
+    const key = review.author.trim().toLowerCase();
+    if (review.state === 'CHANGES_REQUESTED') {
+      requestedByReviewer.set(key, review.author);
+      staleReapprovals.delete(key);
+    } else if (review.state === 'APPROVED' && requestedByReviewer.has(key)) {
+      if (review.commitId?.toLowerCase() === input.headSha.toLowerCase()) staleReapprovals.delete(key);
+      else staleReapprovals.set(key, review.author);
+    }
+    if (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED') {
+      latestByReviewer.set(key, review);
+    }
+  }
+  const latestDecisions = [...latestByReviewer.values()];
+  const changeRequests = latestDecisions.filter((review) => review.state === 'CHANGES_REQUESTED');
+  if (changeRequests.length > 0 || staleReapprovals.size > 0) {
+    const requests = changeRequests.length > 0
+      ? `outstanding changes requested by ${changeRequests.map((review) => review.author).sort().join(', ')}`
+      : '';
+    const stale = staleReapprovals.size > 0
+      ? `re-approval not bound to head from ${[...staleReapprovals.values()].sort().join(', ')}`
+      : '';
+    push(
+      'no_outstanding_change_requests',
+      'fail',
+      `${[requests, stale].filter(Boolean).join('; ')}; resolve with a later exact-head approval or dismissal`,
+    );
+  } else {
+    push('no_outstanding_change_requests', 'pass', 'no outstanding changes-requested review');
+  }
+  const approvals = latestDecisions.filter(
     (review) =>
       review.state === 'APPROVED' &&
       typeof review.commitId === 'string' &&
       review.commitId.toLowerCase() === input.headSha.toLowerCase(),
   );
-  const staleApprovals = input.reviews.filter(
+  const staleApprovals = latestDecisions.filter(
     (review) =>
       review.state === 'APPROVED' &&
       (!review.commitId || review.commitId.toLowerCase() !== input.headSha.toLowerCase()),
@@ -264,11 +322,25 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
 
   const failed = gates.filter((gate) => gate.status === 'fail');
   const verdict: MergeGateEvaluation['verdict'] = failed.length === 0 ? 'allow' : 'refuse';
-  return {
+  const risk = { ...scored, tier: riskTier };
+  const evaluation: MergeGateEvaluation = {
     verdict,
     gates,
     reasons: failed.map((gate) => `${gate.id}: ${gate.detail}`),
     headSha: input.headSha,
     requiredApprovals,
+    risk,
   };
+  if (input.observe === true) {
+    evaluation.observe = evaluateAutoApproval({
+      risk,
+      findings: input.reviewArtifact?.findings ?? [],
+      checks: input.checks,
+      files: input.files,
+      hasReviewArtifact:
+        typeof input.diffText === 'string' &&
+        input.reviewArtifact?.diffSha256 === createHash('sha256').update(input.diffText).digest('hex'),
+    });
+  }
+  return evaluation;
 }

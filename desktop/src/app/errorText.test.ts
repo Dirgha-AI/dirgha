@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "./i18n";
-import { connectionErrorText, connectionLabel, gitErrorText } from "./errorText";
+import {
+  connectionErrorText,
+  connectionLabel,
+  gitErrorText,
+  serviceErrorText,
+} from "./errorText";
 
 const i18n = initI18n();
 const t = i18n.t.bind(i18n);
@@ -11,6 +16,16 @@ beforeEach(async () => {
 });
 
 describe("connectionErrorText", () => {
+  it("maps the server's no-model error to a sentence with a next step", () => {
+    expect(
+      connectionErrorText(
+        "ConfigError: No model configured for phase 'implementation'",
+        {},
+        t,
+      ),
+    ).toBe("No model is connected — connect one, then try again.");
+  });
+
   it("tells the user to start Ollama when a local endpoint refuses the connection", () => {
     const text = connectionErrorText(
       "ConnectError: [Errno 111] Connection refused",
@@ -41,6 +56,29 @@ describe("connectionErrorText", () => {
         t,
       ),
     ).toBe("Could not reach the provider — check the endpoint and key.");
+  });
+
+  it("maps browser fetch failures to the unreachable sentence", () => {
+    expect(
+      connectionErrorText("Failed to fetch", { label: "OpenAI" }, t),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText(
+        "TypeError: NetworkError when attempting to fetch resource.",
+        { label: "OpenAI" },
+        t,
+      ),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText("Load failed", { label: "OpenAI" }, t),
+    ).toBe("Could not reach the provider — check the endpoint and key.");
+    expect(
+      connectionErrorText(
+        "Failed to fetch",
+        { label: "Ollama", apiBase: "http://localhost:11434/v1", local: true },
+        t,
+      ),
+    ).toContain("Ollama isn't running at http://localhost:11434");
   });
 
   it("maps HTTP statuses to specific sentences", () => {
@@ -101,5 +139,22 @@ describe("gitErrorText", () => {
     expect(gitErrorText("fatal: bad revision 'HEAD'", t)).toBe(
       "fatal: bad revision 'HEAD'",
     );
+  });
+});
+
+describe("serviceErrorText", () => {
+  it("rewrites a closed-pipe app-server error into a sentence with a next step", () => {
+    const text = serviceErrorText(
+      "could not write to the App Server: The pipe is being closed. (os error 232)",
+      t,
+    );
+    expect(text).not.toContain("os error");
+    expect(text).toContain("Restart the service");
+    expect(text).toContain("Diagnostics");
+  });
+
+  it("keeps an unrecognised message as it is", () => {
+    expect(serviceErrorText("permission denied", t)).toBe("permission denied");
+    expect(serviceErrorText("", t)).toBe("");
   });
 });

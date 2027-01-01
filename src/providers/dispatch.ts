@@ -29,7 +29,8 @@ export type ProviderId =
   | "zai"
   | "machine1"
   | "cluster"
-  | "dirgha";
+  | "dirgha"
+  | "custom";
 
 interface RoutingRule {
   match: (id: string) => boolean;
@@ -138,6 +139,9 @@ const RULES: RoutingRule[] = [
   { match: (id) => id.startsWith("deepseek/"), provider: "deepseek" },
   // dirgha/ prefix → Dirgha gateway (proxies to OpenRouter with auth token)
   { match: (id) => id.startsWith("dirgha/"), provider: "dirgha" },
+  // custom/ prefix (or bare "custom" with CUSTOM_MODEL) → generic
+  // OpenAI-compatible endpoint configured by CUSTOM_BASE_URL / CUSTOM_API_KEY.
+  { match: (id) => id === "custom" || id.startsWith("custom/"), provider: "custom" },
   // openrouter/ prefix → explicit OpenRouter routing
   { match: (id) => id.startsWith("openrouter/"), provider: "openrouter" },
   // Catch-all: any vendor-prefixed slug or `:free` variant goes via
@@ -183,6 +187,7 @@ export function isKnownProvider(id: string): id is ProviderId {
     id === "zai" ||
     id === "machine1" ||
     id === "cluster" ||
-    id === "dirgha"
+    id === "dirgha" ||
+    id === "custom"
   );
 }

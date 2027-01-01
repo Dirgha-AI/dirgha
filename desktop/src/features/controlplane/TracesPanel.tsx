@@ -1,7 +1,8 @@
 import { RefreshCw, ScrollText } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { nextListIndex } from "../../components/rovingTabs";
 import type { ControlPlaneError } from "./controlPlaneClient";
 import type { TraceLedgerState } from "./useControlPlane";
 import { shortHash } from "./tracePresentation";
@@ -18,6 +19,17 @@ export function TracesPanel({ ledger }: TracesPanelProps) {
   const traces = ledger.ledger?.traces ?? [];
   const counts = ledger.ledger?.counts ?? null;
   const [chosen, setChosen] = useState<string | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextListIndex(event.key, index, traces.length);
+    if (next === null) return;
+    const target = traces[next];
+    if (!target) return;
+    event.preventDefault();
+    setChosen(target.id);
+    ledger.select(target.id);
+    optionRefs.current[next]?.focus();
+  };
 
   useEffect(() => {
     if (chosen && traces.some((trace) => trace.id === chosen)) return;
@@ -76,17 +88,22 @@ export function TracesPanel({ ledger }: TracesPanelProps) {
             )}
           </p>
         ) : null}
-        {traces.map((trace) => (
+        {traces.map((trace, index) => (
           <button
             key={trace.id}
+            ref={(node) => {
+              optionRefs.current[index] = node;
+            }}
             type="button"
             role="option"
             aria-selected={trace.id === chosen}
+            tabIndex={trace.id === chosen ? 0 : -1}
             data-active={trace.id === chosen}
             onClick={() => {
               setChosen(trace.id);
               ledger.select(trace.id);
             }}
+            onKeyDown={(event) => onOptionKeyDown(event, index)}
           >
             <span className={styles.listTop}>
               <strong>

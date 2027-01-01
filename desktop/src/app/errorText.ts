@@ -75,6 +75,13 @@ export function connectionErrorText(
   const label =
     context.label?.trim() || t("error.connection.provider", "The provider");
 
+  if (/No model configured for phase/i.test(message)) {
+    return t(
+      "error.connection.noModel",
+      "No model is connected — connect one, then try again.",
+    );
+  }
+
   const missing =
     /LLM connection ['"]([^'"]+)['"] is disabled or has no credential/i.exec(
       message,
@@ -120,7 +127,7 @@ export function connectionErrorText(
   }
 
   if (
-    /ConnectError|Connection refused|Errno 111|actively refused|Failed to connect|ECONNREFUSED/i.test(
+    /ConnectError|Connection refused|Errno 111|actively refused|Failed to connect|ECONNREFUSED|Failed to fetch|NetworkError|Load failed|Network request failed|fetch failed/i.test(
       message,
     )
   ) {
@@ -154,6 +161,25 @@ export function connectionErrorText(
     );
   }
 
+  return serviceErrorText(message, t);
+}
+
+/**
+ * Raw app-server bridge errors (a closed pipe, a missing state path) → a
+ * sentence with a next step. Anything else passes through unchanged.
+ */
+export function serviceErrorText(
+  raw: string | null | undefined,
+  t: TFunction,
+): string {
+  const message = (raw ?? "").trim();
+  if (!message) return "";
+  if (/os error 232|pipe is being closed|broken pipe|\bEPIPE\b/i.test(message)) {
+    return t(
+      "error.service.stopped",
+      "The local App Server stopped answering. Restart the service; if it keeps happening, open Settings → General → Diagnostics.",
+    );
+  }
   return message;
 }
 

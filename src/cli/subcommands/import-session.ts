@@ -61,7 +61,7 @@ export const importSessionSubcommand: Subcommand = {
   description: 'Load a session JSON or JSONL file, or an on-disk agent-CLI session (--from)',
   async run(argv, ctx): Promise<number> {
     if (argv[0] === 'config') return runImportConfig(argv.slice(1), ctx);
-    if (argv.includes('--help') || argv.includes('-h')) {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
       stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n       dirgha import config [--from=<agents|all>] [--apply] [--force] [--json]\n');
       return 0;
     }

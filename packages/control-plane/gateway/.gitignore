@@ -1,0 +1,6 @@
+# Build and validation output; sources are owned by this package.
+/build/
+/dist/
+/*.egg-info/
+/.mypy_cache/
+/.pytest_cache/

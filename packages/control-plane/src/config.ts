@@ -21,6 +21,7 @@ import {
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
+import { loadKmsConfig, type KmsConfig } from "./kms/config.ts";
 import { loadSiemConfig, type SiemRuntimeConfig } from "./siem/config.ts";
 import type { BillingProviderId } from "./types.ts";
 
@@ -160,8 +161,16 @@ export interface AppConfig {
   host: string;
   port: number;
   dbPath: string;
+  /** Opt-in Postgres DSN from DIRGHA_DATABASE_URL; null keeps the default SQLite store. */
+  databaseUrl?: string | null;
   /** 32-byte AES-256-GCM key material, hex or base64. Required to sign policies. */
   masterKey: string | null;
+  /**
+   * Where the in-memory master key came from, set by `withResolvedMasterKey`:
+   * `"kms"` when unwrapped through the KMS, `"env"` when read from the
+   * environment. Undefined on hand-built configs that never resolved one.
+   */
+  masterKeySource?: "env" | "kms" | null;
   corsOrigin: string;
   sessionTtlHours: number;
   approvalTtlSeconds: number;
@@ -224,6 +233,11 @@ export interface AppConfig {
    * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
    */
   approvalApproverRing?: ApprovalApproverKey[];
+  /**
+   * KMS/HSM envelope-key custody. When set, the master key is unwrapped from
+   * `wrappedMasterKey` through the KMS at startup; off when undefined.
+   */
+  kms?: KmsConfig;
   /** SIEM exporter runtime knobs (scheduler period, batch size, retries, destination allowlist). */
   siem?: SiemRuntimeConfig;
 }
@@ -476,12 +490,19 @@ function approvalApproverRing(value: string | undefined): ApprovalApproverKey[] 
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const corsOrigin = env.CORS_ORIGIN?.trim() || "http://localhost:5173";
+  const databaseUrl = env.DIRGHA_DATABASE_URL?.trim() || null;
+  if (databaseUrl && !/^postgres(?:ql)?:\/\//i.test(databaseUrl)) {
+    throw new Error(
+      "DIRGHA_DATABASE_URL must be a postgres:// or postgresql:// connection string (unset it to use SQLite)",
+    );
+  }
   const github = credentialPair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
   const google = credentialPair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
   return {
     host: env.HOST?.trim() || "127.0.0.1",
     port: intFromEnv(env.PORT, 4100),
     dbPath: env.DIRGHA_DB_PATH?.trim() || "data/control-plane.sqlite",
+    databaseUrl,
     masterKey: env.DIRGHA_MASTER_KEY?.trim() || null,
     corsOrigin,
     sessionTtlHours: intFromEnv(env.DIRGHA_SESSION_TTL_HOURS, 24 * 7),
@@ -650,6 +671,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       requireUserVerification: env.DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION !== "0",
     },
     approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
+    kms: loadKmsConfig(env),
     siem: loadSiemConfig(env),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),

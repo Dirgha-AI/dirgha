@@ -10,6 +10,7 @@ import { fsWriteTool } from "./fs-write.js";
 import { fsEditTool } from "./fs-edit.js";
 import { fsLsTool } from "./fs-ls.js";
 import { shellTool } from "./shell.js";
+import { shellBgTool, shellBgStatusTool, shellBgStopTool } from "./shell-bg.js";
 import { searchGrepTool } from "./search-grep.js";
 import { searchGlobTool } from "./search-glob.js";
 import { gitTool } from "./git.js";
@@ -31,6 +32,9 @@ import { graphTraverseTool } from "./graph-traverse.js";
 import { transactionalWriteTool } from "./transactional-write.js";
 import { dbWorkspaceInfoTool } from "./db-workspace-info.js";
 import { hostExecTool } from "./host-exec.js";
+import { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
+import { webFetchTool } from "./webfetch.js";
+import { webSearchTool } from "./websearch.js";
 
 import { agentServerTool } from "./agent-server.js";
 import { gpuComputeTool } from "./gpu-compute.js";
@@ -42,6 +46,14 @@ export { hostExecTool } from "./host-exec.js";
 export { createCronTool } from "./cron.js";
 export { createCheckpointTool } from "./checkpoint.js";
 export { createTaskTool } from "./task.js";
+import {
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
+} from "./task-manager.js";
+
 export {
   taskCreateTool,
   taskUpdateTool,
@@ -66,11 +78,18 @@ export * from "./lsp-code-actions.js";
 
 export const builtInTools: Tool[] = [
   hostExecTool,
+  listMcpResourcesTool,
+  readMcpResourceTool,
+  webFetchTool,
+  webSearchTool,
   fsReadTool,
   fsWriteTool,
   fsEditTool,
   fsLsTool,
   shellTool,
+  shellBgTool,
+  shellBgStatusTool,
+  shellBgStopTool,
   searchGrepTool,
   searchGlobTool,
   gitTool,
@@ -97,8 +116,21 @@ export const builtInTools: Tool[] = [
   videoGenerateTool,
   audioGenerateTool,
   speechToTextTool,
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
 ];
 
+export {
+  shellBgTool,
+  shellBgStatusTool,
+  shellBgStopTool,
+} from "./shell-bg.js";
+export { webFetchTool } from "./webfetch.js";
+export { webSearchTool } from "./websearch.js";
+export { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
 export {
   fsReadTool,
   fsWriteTool,

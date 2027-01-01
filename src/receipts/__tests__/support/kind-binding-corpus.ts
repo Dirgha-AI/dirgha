@@ -245,6 +245,21 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     finish_reason: "stop",
     output_tokens: 3,
   });
+  add("db_migration", "db.migration", {
+    schema: "dirgha.db.migration/v1",
+    migration: "sqlite_to_postgres",
+    source: { tables: 1, rows: 2, digest: "a".repeat(64) },
+    target: { label: "localhost:5432/dirgha", tables: 1, rows: 2 },
+    dry_run: false,
+    diff: { tables: 1, up_to_date: false, changes: 1 },
+    verification: {
+      ok: true,
+      tables: 1,
+      rows: 2,
+      digests_equal: true,
+      foreign_keys: { source: 0, target: 0, ok: true },
+    },
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

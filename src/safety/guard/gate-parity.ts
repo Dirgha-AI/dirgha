@@ -106,6 +106,8 @@ export const TS_ONLY_DENY_RULES: Readonly<Record<string, string>> = {
   "secret-isolation": "secret_isolation",
   "exec-outside-workspace": "workspace_boundary",
   "exec-outside-workspace-write": "workspace_boundary",
+  "exec-absolute-outside-workspace": "workspace_boundary",
+  "read-absolute-outside-workspace": "workspace_boundary",
   "exec-exfil": "exfiltration",
   "exec-shutdown": "host_control",
   "exec-git-reset-hard": "destructive_shell",

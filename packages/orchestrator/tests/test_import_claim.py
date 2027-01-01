@@ -15,6 +15,13 @@ from dag_ctl.models import Dependency  # noqa: E402
 REPO = "00000000-0000-4000-8000-000000000001"
 BRIEF = "sha256:b3b8aaf97dbe50feb517554592ef51f3ea99125bf22da9eb092a73ac20dc046f"
 IMAGE = "a" * 64
+POLICY = {
+    "schema": "dirgha.sandbox-policy/v1", "policy_version": "test-1", "image_sha256": IMAGE,
+    "rootfs": {"read_only": True, "source": "pinned-image"},
+    "mounts": [{"type": "cow", "target": "/work/arniko", "writable": True}, {"type": "scratch", "target": "/scratch/tmp", "writable": True}],
+    "credentials": {"host_credentials": "stripped", "docker_socket": False, "env": [], "private_did": "ephemeral"},
+    "network": {"egress": "deny", "allowlist": []},
+}
 
 def node_doc(node_id="arn.errors.v1", path="arniko/parity/errors/", **overrides):
     doc = {
@@ -27,7 +34,11 @@ def node_doc(node_id="arn.errors.v1", path="arniko/parity/errors/", **overrides)
     return doc
 
 def run_cli(state_dir, *args):
-    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    args = list(args)
+    env = {**os.environ, "PYTHONPATH": str(SRC), "DAG_FIXTURE_PROBES": "1"}
+    if args and args[0] == "claim":
+        if "--box" not in args: args += ["--box", "testbox"]
+        if "--policy" not in args: args += ["--policy", str(Path(state_dir) / "policy.json")]
     proc = subprocess.run([sys.executable, "-m", "dag_ctl", "--state-dir", str(state_dir), "--json", *args], capture_output=True, text=True, env=env)
     return proc.returncode, (json.loads(proc.stdout) if proc.stdout.strip() else None)
 
@@ -61,7 +72,9 @@ def rows(state_dir, sql, params=()):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 1
+    assert ok(state_dir, "db", "init")["schema_version"] >= 5
+    (state_dir / "policy.json").write_text(json.dumps(POLICY), encoding="utf-8")
+    assert ok(state_dir, "host", "preflight", "--box", "testbox", "--path", str(tmp_path), "--probe-free-bytes", str(16 * 1024 ** 3))["participating"] is True
     return state_dir
 
 def test_fresh_and_reopened_db_same_ready_node(state, tmp_path):

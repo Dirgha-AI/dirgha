@@ -29,6 +29,14 @@ import {
   parseLoopGuardFlags,
   parseProviderTimeoutFlag,
 } from "../headless-options.js";
+import { hasDuplicateRunMaxWallClock, parseRunMaxWallClockMs } from "../run-stop.js";
+import {
+  continuityFlagError,
+  continuityRequested,
+  resolveContinuity,
+  type ContinuityFlags,
+} from "../session-continuity.js";
+import type { Message } from "../../kernel/types.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -46,7 +54,12 @@ export const RUN_USAGE = [
   "  --max-turns-without-progress <n>         Loop guard: unchanged assistant output turns (default 3)",
   "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
+  "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
   "  --no-mcp                                 Do not load configured MCP servers",
+  "  --continue                               Continue the most recently saved session",
+  "  --session <id>                           Continue a saved session by id",
+  "  --fork                                   Continue in a new session seeded from that history",
+  "  --title <text>                           Name the saved session for later resume",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -78,8 +91,12 @@ export const runSubcommand: Subcommand = {
   description:
     "Headless one-shot agent with schema-validated JSON / stream-json output",
   async run(argv, ctx): Promise<number> {
+    if (hasDuplicateRunMaxWallClock(argv)) {
+      stderr.write("dirgha run: --max-wall-clock-ms may only be specified once\n");
+      return RUN_EXIT_USAGE;
+    }
     const { flags, positionals, unknownFlags } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(`${RUN_USAGE}\n`);
       return 0;
     }
@@ -111,9 +128,9 @@ export const runSubcommand: Subcommand = {
     if (flags["max-turns"] !== undefined) {
       const parsed =
         typeof flags["max-turns"] === "string"
-          ? Number.parseInt(flags["max-turns"], 10)
+          ? Number(flags["max-turns"])
           : Number.NaN;
-      if (!Number.isFinite(parsed) || parsed < 1) {
+      if (!Number.isSafeInteger(parsed) || parsed < 1) {
         stderr.write("dirgha run: --max-turns must be a positive integer\n");
         return RUN_EXIT_USAGE;
       }
@@ -144,7 +161,46 @@ export const runSubcommand: Subcommand = {
       );
       return RUN_EXIT_USAGE;
     }
+    let maxWallClockMs: number | undefined;
+    try {
+      maxWallClockMs = parseRunMaxWallClockMs(flags["max-wall-clock-ms"]);
+    } catch (error) {
+      stderr.write(`dirgha run: ${error instanceof Error ? error.message : String(error)}\n`);
+      return RUN_EXIT_USAGE;
+    }
     const mcpEnabled = flags["no-mcp"] !== true;
+    if (flags.session === true) {
+      stderr.write("dirgha run: --session requires a session id\n");
+      return RUN_EXIT_USAGE;
+    }
+    const continuity: ContinuityFlags = {
+      continue: flags.continue === true,
+      session: typeof flags.session === "string" ? flags.session : undefined,
+      fork: flags.fork === true,
+    };
+    let continuedSessionId: string | undefined;
+    let history: Message[] | undefined;
+    if (continuityRequested(continuity)) {
+      const flagError = continuityFlagError(continuity);
+      if (flagError) {
+        stderr.write(`dirgha run: ${flagError}\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      const resolved = await resolveContinuity(continuity);
+      if (!resolved.ok) {
+        stderr.write(`dirgha run: ${resolved.error}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      continuedSessionId = resolved.sessionId;
+      history = resolved.history;
+    }
+    if (flags.title === true) {
+      stderr.write("dirgha run: --title requires a text value\n");
+      return RUN_EXIT_USAGE;
+    }
+    const title = typeof flags.title === "string" && flags.title.trim().length > 0
+      ? flags.title.trim()
+      : undefined;
 
     let config;
     try {
@@ -194,22 +250,39 @@ export const runSubcommand: Subcommand = {
           ? flags.s
           : undefined;
 
-    return runHeadless({
-      prompt,
-      cwd,
-      config,
-      model,
-      mode,
-      ...(system !== undefined ? { system } : {}),
-      ...(maxTurns !== undefined ? { maxTurns } : {}),
-      outputFormat: format,
-      ...(Object.keys(loopGuardFlagResult.loopGuard).length > 0
-        ? { loopGuard: loopGuardFlagResult.loopGuard }
-        : {}),
-      ...(timeoutFlagResult.timeoutMs !== undefined
-        ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
-        : {}),
-      ...(mcpEnabled ? {} : { mcp: false }),
-    });
+    const stop = new AbortController();
+    const onInterrupt = (): void => stop.abort();
+    // Signal events, not stdin TTY state, own cancellation. This also works
+    // when run is a child process or input is piped in a CI/supervisor.
+    process.once("SIGINT", onInterrupt);
+    process.once("SIGTERM", onInterrupt);
+    try {
+      return await runHeadless({
+        prompt,
+        cwd,
+        config,
+        model,
+        mode,
+        ...(ctx.providerFactory ? { providerFactory: ctx.providerFactory } : {}),
+        signal: stop.signal,
+        ...(system !== undefined ? { system } : {}),
+        ...(maxTurns !== undefined ? { maxTurns } : {}),
+        outputFormat: format,
+        ...(Object.keys(loopGuardFlagResult.loopGuard).length > 0
+          ? { loopGuard: loopGuardFlagResult.loopGuard }
+          : {}),
+        ...(timeoutFlagResult.timeoutMs !== undefined
+          ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
+          : {}),
+        ...(maxWallClockMs !== undefined ? { maxWallClockMs } : {}),
+        ...(mcpEnabled ? {} : { mcp: false }),
+        ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
+        ...(history !== undefined ? { history } : {}),
+        ...(title !== undefined ? { title } : {}),
+      });
+    } finally {
+      process.removeListener("SIGINT", onInterrupt);
+      process.removeListener("SIGTERM", onInterrupt);
+    }
   },
 };

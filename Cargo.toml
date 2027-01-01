@@ -14,6 +14,8 @@ members = [
     "crates/dirgha-channel",
     "crates/dirgha-relay",
     "crates/dirgha-run",
+    "crates/dirgha-dbplan",
+    "crates/native-ui",
 ]
 resolver = "2"
 
@@ -41,6 +43,11 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
 thiserror = "2.0"
+
+# Minimal fork of snow 0.10.3 adding KemChoice::MlKem768 (FIPS 203) for the channel
+# HFS handshake. Diff and rebase policy: vendor/snow/FORK.md.
+[patch.crates-io]
+snow = { path = "vendor/snow" }
 
 # Non-Negotiable <25 MB Stripped Binary Profile (Target: <12 MB)
 [profile.release]

@@ -43,7 +43,7 @@ export class GeminiProvider implements Provider {
 
   async *stream(req: StreamRequest): AsyncIterable<AgentEvent> {
     const model = req.model.replace(/^(google|gemini)\//, '').replace(/^gemini-/, '');
-    const url = `${this.baseUrl}/models/gemini-${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const url = `${this.baseUrl}/models/gemini-${model}:streamGenerateContent?alt=sse`;
     const useThinking = this.supportsThinking(req.model) && req.thinking && req.thinking !== 'off';
     const thinkingParam = useThinking ? (GEMINI_BY_ID.get(`gemini-${model}`)?.thinkingParam ?? null) : null;
     const body = buildGeminiBody(req, thinkingParam);
@@ -61,13 +61,15 @@ export class GeminiProvider implements Provider {
     // stallTimeoutMs) and the tail flush for a final line that arrives without a
     // trailing newline - both were missing here, so a wedged Gemini stream hung
     // until the total timeout and a newline-less usage chunk was dropped.
-    // Gemini authenticates by `?key=` in the URL, so `auth: 'none'` keeps a
+    // The key travels in the `x-goog-api-key` header, so it never appears in
+    // the URL (which can end up in network error text); `auth: 'none'` keeps a
     // spurious `Authorization: Bearer` header off the wire.
     for await (const payload of streamSSE({
       providerName: this.id,
       url,
       apiKey: this.apiKey,
       auth: 'none',
+      extraHeaders: { 'x-goog-api-key': this.apiKey },
       body,
       signal: req.signal,
       timeoutMs: this.timeoutMs,

@@ -141,6 +141,7 @@ Dirgha is one product built from modules. Some ship inside this binary and some 
 <!-- modules:end -->
 
 The gate also ships inside `@dirgha/code` at [`src/sdk`](src/sdk) as `DirghaGate`, `DirghaStreamGuard` and adapters for Vercel AI and MCP, so an agent you already run can call it without installing anything else.
+The control-plane SDK client `@dirgha/sdk` ([`packages/sdk`](packages/sdk)) is a private, source-only package (0.1.0, not published to npm).
 
 Module sources:
 
@@ -151,7 +152,7 @@ Module sources:
 
 ## App and clients
 
-- **Terminal.** A full TUI, plus `dirgha` for one task at a time.
+- **Terminal.** A full TUI, plus `dirgha` for one task at a time. Durable [automations](docs/AUTOMATIONS.md) run commands or headless-agent prompts on a cron schedule or a named event, with a foreground scheduler suitable for a service manager.
 - **Desktop.** Tauri app for Windows, macOS and Linux, with the same RPC contract as the terminal. Preview installers are unsigned.
 - **Web console and mobile.** Part of the self-hosted control plane in `packages/control-plane`.
 - **Gateway.** A loopback address that an Anthropic-wire or OpenAI-wire coding agent can point at, so its calls pass the same gate.

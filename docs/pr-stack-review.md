@@ -56,11 +56,107 @@ is printed to stdout with `--json` / default text output. Invalid categories,
 severities, confidence outside `[0, 1]`, missing files, or non-positive lines
 fail closed with an explicit error.
 
-`--post` posts the rendered Markdown as a pull-request comment through
-`gh pr comment <n> --body-file <file>`. The PR number comes from `--pr=<n>` or,
-when omitted, from `gh pr view --json number` on the current branch. Add
-`--dry-run` to print the command without posting. With `--json`, the output is
-`{ "artifact": ..., "post": ... }` so the artifact keeps its own shape.
+`--post` preserves the original `gh pr comment <n> --body-file <file>` path.
+The PR number comes from `--pr=<n>` or, when omitted, from `gh pr view --json
+number` on the current branch. Add `--dry-run` to print the command without
+posting. With `--json`, the output is `{ "artifact": ..., "post": ... }` when
+posting or additional review passes were requested.
+
+### Inline comments, approvals and requested changes
+
+The artifact's `steps` are the review guide. Each stores a **globally indexed**
+`index` (1, 2, ... across the complete diff), the file-specific one-based
+`hunk` (which resets to 1 for each file), the canonical file `path` and the
+`{ file, hunk }`; the global step index is display metadata, never a substitute
+for that pair. Rebuild an artifact after changing its diff or annotations.
+
+```bash
+# Native COMMENT review with one inline comment per anchored finding.
+dirgha pr review --base=main --annotations=findings.json \
+  --post --inline --pr=42 --head-sha="$(git rev-parse HEAD)"
+
+# A formal decision can include inline comments or only the Markdown guide.
+dirgha pr review --base=main --annotations=findings.json \
+  --post --inline --request-changes --pr=42 --as-agent=dirgha-review \
+  --head-sha="$(git rev-parse HEAD)"
+dirgha pr review --base=main --post --approve --pr=42 \
+  --reviewer=alice --head-sha="$(git rev-parse HEAD)"
+
+# Dry-run discovery is safe without a PR number or --head-sha.
+dirgha pr review --diff=change.diff --annotations=findings.json \
+  --post --inline --approve --as-agent=dirgha-review --dry-run --json
+```
+
+`--inline` and the mutually exclusive `--approve` / `--request-changes`
+options require `--post` and submit **one** GitHub review through
+`POST repos/{owner}/{repo}/pulls/{pr}/reviews`. Each event (`COMMENT`,
+`APPROVE`, `REQUEST_CHANGES`), Markdown body and inline comment set share that
+atomic request. New-side comments use `RIGHT`, old-side comments `LEFT`; they
+are annotated with the canonical finding id, severity/category, source,
+confidence and global guide step. Findings without a hunk line fail the whole
+inline submission instead of silently falling back to a general comment.
+Use ordinary `--post` to retain off-diff notes in the usual single comment.
+
+For a live formal review, `--head-sha=<full reviewed commit SHA>` is required.
+Dirgha resolves `--base=<branch>` and `--head=<ref>` (or the current branch)
+to full commits **before** generating the three-dot diff, and generates that diff
+from the two immutable SHAs. The base must be the PR base branch itself (for
+example `main`, not a differently named local alias). Dirgha then reads the PR
+number, URL, `baseRefName`, `baseRefOid` and `headRefOid`, validates the
+requested repository, compares both remote endpoints with the reviewed base
+and head, requires the resolved head to equal `--head-sha`, and sends the head
+as `commit_id`. A wrong base branch, stale local base, changed or mismatched
+local/remote head, malformed or missing endpoint, PR number or URL mismatch,
+repository mismatch or forge error exits 1 without submitting. Generated
+artifacts and signed `pr.review` receipts retain optional `baseSha` / `base_sha`
+and `headSha` / `head_sha` provenance. Live formal reviews require this
+Git-collected provenance: an arbitrary `--diff` file may be reviewed or
+formally dry-run, but cannot be live-submitted. Renamed-file
+steps retain the old repository path for deleted-line (`LEFT`) comments.
+Enterprise GitHub URLs resolve through `gh api --hostname`.
+`--dry-run` does not call the forge, even to resolve an omitted PR number.
+There is no review `--apply` step: remove `--dry-run` to submit an explicitly
+requested `--post` review. Temporary JSON request files are process-private
+and removed after every attempt.
+
+`--as-agent=<name>` adds `Dirgha attribution: agent <name>` to the body and
+every inline comment. The same identity flows into `pr.review` receipts. It is
+CLI-declared authorship, not a claim that the forge authenticated a separate
+agent: the `gh` account remains accountable. Model reviews retain their model
+and provider metadata (with optional agent attribution through `--as-agent`).
+`--reviewer=<name>` identifies a human author and is mutually exclusive with
+`--as-agent`. Empty or multiline identities are rejected. Existing pre-existing
+GitHub review comments are not imported or relabelled.
+
+### Gated merge
+
+```bash
+dirgha pr merge --pr=42 --review=review.json --reviewer=alice
+dirgha pr merge check --pr=42 --review=review.json --reviewer=alice --apply
+```
+
+`pr merge` is an alias for the existing deterministic `dirgha merge check`,
+not a second merge implementation. It is a dry run without `--apply`; no
+review decision itself triggers a merge. `--apply` squash-merges only after
+all existing gates allow it, including exact-head checks and approvals,
+independent review, a matching diff receipt, no high/critical findings,
+changelog/secret/policy checks and the risk-tier approval count. Apply still
+requires the user's execution permission outside this CLI.
+
+The gate folds decisions per reviewer (case-insensitive) in supplied chronological
+order. `COMMENTED` and `PENDING` preserve the previous submitted decision. `DISMISSED`
+entries do not advance that fold: GitHub mutates the dismissed review itself and
+this compact representation has no review id with which to associate another
+entry. A lone dismissed change request therefore clears; a later unrelated
+dismissal cannot hide an earlier outstanding change request. Ambiguous mixed
+histories fail closed until an exact-head re-approval. An outstanding change
+request blocks even with another author's approval and with zero required
+approvals. A stale later approval also blocks, even when the risk tier separately
+requires zero approvals. Duplicate approvals by one reviewer cannot satisfy a
+multi-approver requirement. Refusal never invokes
+`gh pr merge`; the actual merge argument still includes
+`--match-head-commit`. See `dirgha merge --help` for policy and receipt options.
+
 
 ## Model-backed bug finder
 
@@ -135,6 +231,52 @@ one-line summary goes to stderr (including failed scanners and the warning
 count) followed by each external warning, and the Markdown review goes to
 stdout. `--security` and `--security-external` are switches: `--security=true`
 is accepted, any other `=` value exits 1.
+
+## Risk score, triage states and external findings
+
+```bash
+dirgha pr review --diff=change.diff --import=findings.sarif --json
+dirgha pr review --diff=change.diff --import=findings.json \
+  --triage F1=dismissed,F3=acknowledged --out=review.json
+dirgha merge check --pr 42 --review review.json --observe --json
+```
+
+The review risk score is deterministic: `scorePrRisk` (`src/pr/risk.ts`)
+classifies every changed path with an explicit table — auth, payments,
+secrets, PII, migrations, infra and the safety gate are high risk; API
+contracts and config are medium; tests, docs and plain code are low — adds
+weight for labels (`risk:high`, `risk:critical`, `security`, `breaking`, …)
+and for large diffs (≥ 400 lines adds 10, ≥ 800 adds 20, capped at 100), and
+returns `{ tier, score, reasons }`. The merge gate records the score in the
+`pr.merge.decision` receipt and in `merge check --json` output.
+
+`--triage <F1=state,...>` moves findings between `open`, `resolved`,
+`dismissed` and `acknowledged` (`src/pr/triage.ts`). Only open high/critical
+findings fail the `no_open_high_findings` merge gate and count toward
+`open_high` in the signed `pr.review` receipt; the artifact summary gains
+`byTriage` counts, and terminal states (`resolved`, `dismissed`) can only be
+reopened before being acknowledged or resolved again.
+
+`--import=<file>` merges external findings from a SARIF 2.1.0 log or a JSON
+finding list (`src/pr/import-findings.ts`). SARIF levels map to severities
+(`error` → high, `warning` → medium, `note` → low, `none` → info; `level`
+wins over `properties.severity`, which is used only when `level` is absent); every
+imported finding keeps `source: "sarif" | "json"` and the tool name, and
+findings on files the diff does not touch are dropped and counted in
+`skipped`. Malformed imports fail closed (bad JSON, a missing or non-array
+`runs`, a run entry that is not an object, a missing `findings` array), and a
+bare `--import` or `--triage` without a value exits 1. With `--json` the
+output adds `imported: { format, tool, findings, skipped }`.
+
+`merge check --risk auto` (the default) derives the risk tier from the score
+above instead of the old fixed `medium`; `--risk low|medium|high|very_high`
+still overrides it. `--observe` runs the auto-approval rules
+(`src/merge/auto-approve.ts`: low risk, no open high/critical findings, green
+required checks, ≤ 10 files and ≤ 400 changed lines) and records
+`would_auto_approve` plus each rule result as `observe` in the merge decision
+payload and signed receipt. Observe mode never changes the gate verdict.
+`--observe=true` is accepted like `--security=true`; any other `=` value
+exits 1.
 
 ## Issue to PR
 

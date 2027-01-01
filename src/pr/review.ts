@@ -19,6 +19,7 @@ import {
   type ReviewFinding,
   type ReviewStep,
 } from './types.js';
+import { countTriage, FINDING_TRIAGE_STATES } from './triage.js';
 
 export const FINDING_CATEGORIES: readonly FindingCategory[] = [
   'correctness',
@@ -38,7 +39,7 @@ export const FINDING_SEVERITIES: readonly FindingSeverity[] = [
   'critical',
 ];
 
-export const FINDING_SOURCES: readonly FindingSource[] = ['annotation', 'model', 'security'];
+export const FINDING_SOURCES: readonly FindingSource[] = ['annotation', 'model', 'security', 'sarif', 'json'];
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
   critical: 0,
@@ -123,6 +124,11 @@ function validateFinding(input: FindingInput, files: DiffFile[]): FindingInput {
       `Finding on '${file}:${input.line}' has invalid source '${String(input.source)}'.`,
     );
   }
+  if (input.triage !== undefined && !FINDING_TRIAGE_STATES.includes(input.triage)) {
+    throw new ReviewAnnotationError(
+      `Finding on '${file}:${input.line}' has invalid triage '${String(input.triage)}'.`,
+    );
+  }
   return {
     ...input,
     file,
@@ -173,6 +179,8 @@ function canonicalFindings(
       side,
       hunk,
       ...(input.source ? { source: input.source } : {}),
+      ...(input.tool ? { tool: input.tool } : {}),
+      ...(input.triage && input.triage !== 'open' ? { triage: input.triage } : {}),
     };
   });
 }
@@ -184,6 +192,7 @@ function buildSteps(files: DiffFile[]): ReviewStep[] {
       steps.push({
         index: steps.length + 1,
         file: file.path,
+        ...(file.oldPath !== file.newPath ? { oldFile: file.oldPath } : {}),
         hunk: hunk.index,
         header: hunk.header,
         newStart: hunk.newStart,
@@ -201,6 +210,8 @@ export interface BuildReviewArtifactOptions {
   diffText: string;
   base: string;
   head: string;
+  baseSha?: string;
+  headSha?: string;
   findings?: FindingInput[];
 }
 
@@ -219,10 +230,13 @@ export function buildReviewArtifact(options: BuildReviewArtifactOptions): Review
     bySeverity[finding.severity] += 1;
     byCategory[finding.category] += 1;
   }
+  const byTriage = countTriage(findings);
   return {
     version: 1,
     base: options.base,
     head: options.head,
+    ...(options.baseSha ? { baseSha: options.baseSha } : {}),
+    ...(options.headSha ? { headSha: options.headSha } : {}),
     diffSha256: createHash('sha256').update(options.diffText).digest('hex'),
     files: files.map((file) => ({ path: file.path, ...diffFileStats(file) })),
     steps,
@@ -233,6 +247,7 @@ export function buildReviewArtifact(options: BuildReviewArtifactOptions): Review
       findings: findings.length,
       bySeverity,
       byCategory,
+      byTriage,
     },
   };
 }
@@ -261,8 +276,9 @@ export function renderReviewMarkdown(artifact: ReviewArtifact): string {
         lines.push('');
       }
       const hunk = finding.hunk !== undefined ? ` · hunk ${finding.hunk}` : '';
-      const source = finding.source ? ` · source: ${finding.source}` : '';
-      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}${source}`);
+      const source = finding.source ? ` · source: ${finding.source}${finding.tool ? ` (${finding.tool})` : ''}` : '';
+      const triage = finding.triage && finding.triage !== 'open' ? ` · triage: ${finding.triage}` : '';
+      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}${source}${triage}`);
       lines.push('');
     }
   }
@@ -286,10 +302,13 @@ export interface CollectReviewDiffOptions {
   head?: string;
 }
 
-/** Collect the three-dot PR diff (`base...head`) without colors. */
+/** Resolve both endpoints before collecting the three-dot PR diff, without colors. */
 export async function collectReviewDiff(options: CollectReviewDiffOptions): Promise<{
   base: string;
   head: string;
+  /** Immutable commits resolved before collecting the diff, for provenance. */
+  baseSha: string;
+  headSha: string;
   diffText: string;
 }> {
   const { gitRunner, cwd, base } = options;
@@ -300,9 +319,25 @@ export async function collectReviewDiff(options: CollectReviewDiffOptions): Prom
   if (!head) {
     throw new ReviewAnnotationError('Cannot review a detached HEAD; pass --head=<branch>.');
   }
+  const resolveCommit = async (ref: string, role: 'base' | 'head'): Promise<string> => {
+    const sha = assertOk(
+      await gitRunner('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { cwd }),
+      `git rev-parse ${ref}^{commit}`,
+    ).stdout.trim();
+    if (!/^[0-9a-f]{40}$/i.test(sha)) {
+      throw new ReviewAnnotationError(`Could not resolve review ${role} '${ref}' to a full commit SHA.`);
+    }
+    return sha;
+  };
+  const headSha = await resolveCommit(head, 'head');
+  const baseSha = await resolveCommit(base, 'base');
   const result = assertOk(
-    await gitRunner('git', ['diff', '--no-color', '--unified=3', `${base}...${head}`], { cwd }),
-    `git diff ${base}...${head}`,
+    await gitRunner(
+      'git',
+      ['diff', '--no-color', '--unified=3', '--end-of-options', `${baseSha}...${headSha}`],
+      { cwd },
+    ),
+    `git diff ${baseSha}...${headSha}`,
   );
-  return { base, head, diffText: result.stdout };
+  return { base, head, baseSha, headSha, diffText: result.stdout };
 }

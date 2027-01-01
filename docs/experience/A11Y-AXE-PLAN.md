@@ -9,14 +9,16 @@ and `CommandPalette` in jsdom and writes
 the real App shell states at 320/768/1440 with `color-contrast` enabled; it
 writes `desktop/evidence/a11y/axe-browser-report.json`. The S20 run reported
 **76 violation nodes (26 critical, 50 serious)** across three rules; S21 fixed
-all three rule groups (`d44811c5`, `ecf55c6a`, `f2e9682e`). This C1.16
-follow-up fixes the six `aria-valid-attr-value` incompletes and fails the
-browser sweep on new non-contrast incomplete nodes. The regenerated artifact
+all three rule groups (`d44811c5`, `ecf55c6a`, `f2e9682e`). C1.16 (#492,
+`fa6d239d`) fixes the six `aria-valid-attr-value` incompletes and fails the
+browser sweep on new non-contrast incomplete nodes. The current committed artifact
 retains **197 incomplete raw `color-contrast` nodes**: axe reports 143 with
 gradient backgrounds, 48 with overlap/obscuring, and six with background
-images, which require a computed or manual contrast check; see §7. The
-lab-console browser sweep and the contrast nodes remain separate follow-up
-work.
+images, which require a computed or manual contrast check; see §7.
+The lab-console capture (#490, `3c95da7d`) now requires axe. Unresolved
+contrast nodes remain separate manual-review work; #492's zero-violation
+browser capture does not independently prove the historical jsdom component
+artifact's incompletes are fixed or imply whole-application WCAG conformance.
 
 Related documents:
 [`docs/experience/KEYBOARD-AND-A11Y.md`](KEYBOARD-AND-A11Y.md) (P0-2 tracks
@@ -32,9 +34,10 @@ the axe evidence), [`docs/experience/INDUSTRY-STANDARDS.md`](INDUSTRY-STANDARDS.
 | `desktop/src/features/__tests__/a11y-axe.test.tsx` | Committed axe-core sweep for `SettingsDialog` and `CommandPalette`. Fails on any `serious` or `critical` violation. |
 | `desktop/evidence/a11y/axe-report.json` | Committed machine-readable artifact written by the test: axe-core version, per-component violation counts, rule ids, pass/incomplete/inapplicable counts, totals. No timestamp or other volatile field. |
 | `desktop/src/features/__tests__/a11y-semantics.test.tsx` | Existing dependency-free role/name test; still passes alongside the axe sweep. |
-| `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, non-contrast incomplete nodes such as broken ARIA references, page errors or failed states while still writing the artifact. Gradient-contrast incompletes remain review candidates, not passes. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
+| `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, non-contrast incomplete nodes such as broken ARIA references, page errors or failed states while still writing the artifact. Contrast incompletes (including gradient, overlap/obscuring and background-image candidates) remain review candidates, not passes. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
 | `desktop/evidence/a11y/axe-browser-report.json` | Committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`), regenerated for C1.16: axe-core `4.14.1`, Chromium `154.0.8037.57`, 33 runs (11 states x 320/768/1440), **0 violation nodes** (0 critical/serious/moderate/minor), 917 passes, 197 incomplete, 1162 inapplicable, 0 page errors, 0 horizontal overflow; per-run counts, rule ids, node targets, no timestamps, deterministic `artifactSha256`. The historical S21-3 result is preserved below. |
-| `scripts/capture-lab-console-screens.mjs` | Still optional (`findAxe()`): resolves `axe-core` from the repo root `node_modules`, `AXE_PATH`, or a Lighthouse path; otherwise logs `axe skipped (axe-core not found)` and does not fail. Installing `axe-core` under `desktop/` does not change that lookup unless `AXE_PATH` points at `desktop/node_modules/axe-core/axe.min.js`. It covers the lab console only and is unchanged in S20. |
+| `scripts/capture-lab-console-screens.mjs` | Required, scoped browser evidence (#490 `3c95da7d`): `requireAxePath()` resolves an existing `AXE_PATH` override or the installed
+  `axe-core` package's minified module entry and fails closed when it is unavailable. Commits `docs/lab/evidence/lab-console-a11y-{320,768,1440}.json` and `lab-console-evidence.json`; `scripts/__tests__/capture-lab-console-screens.test.mjs` covers the boundary. This is lab-console coverage only and does not replace Desktop browser sweep or disabled-rule review. |
 
 ### Harness reused by the axe test
 
@@ -221,9 +224,9 @@ should be triaged rather than silently ignored.
 ## 7. Remaining work — close the rest of P0-2
 
 S20 added the Desktop browser sweep for 11 states at 320/768/1440 px with
-contrast enabled; S21 fixed its three rule findings. This follow-up resolved
-its six invalid ARIA references without converting the unresolved
-colour-contrast backgrounds into apparent passes. Still open:
+contrast enabled; S21 fixed its three rule findings and C1.16 resolved its
+six invalid ARIA references without converting the unresolved contrast
+backgrounds into apparent passes. Integrated follow-ups and remaining limits:
 
 1. **Resolved: the six `aria-valid-attr-value` incompletes.** The workspace
    region pointed to `thread-title` on six enterprise destination runs, where
@@ -235,17 +238,18 @@ colour-contrast backgrounds into apparent passes. Still open:
    non-contrast incomplete nodes; the regenerated 197-node raw contrast backlog
    below still needs a computed contrast check or manual review and is neither
    a pass nor a violation.
-2. **Lab console browser sweep**: add a Chromium/Playwright axe pass over the
-   lab console at 320/768/1440 with contrast enabled, commit its JSON, and make
-   a missing axe-core a hard failure instead of the current
-   `axe skipped (axe-core not found)` path in
-   `scripts/capture-lab-console-screens.mjs`.
+2. **Integrated (#490): Lab console capture.** Chromium/Playwright axe at
+   320/768/1440 with contrast enabled is committed under `docs/lab/evidence/`.
+   `requireAxePath()` in `scripts/capture-lab-console-screens.mjs` makes a
+   missing axe dependency a hard failure. Lab-only exclusions remain.
 3. **Surfaces not in this sweep**: live-backend and Tauri native windows, dark
    theme, Inspector/sidebar/transcript/approval card/terminal/editor/LSP
    overlay states, and the built web shell after a real access link. The
    harness states are fixture-only.
-4. **P0-1 remains open**: keyboard focus order, focus visibility, focus traps,
-   Escape order and 24x24 CSS px target size still have no real-browser pass.
+4. **P0-1 partially addressed (#486/#499)**: the first-run Chromium round and
+   later five-fixture audit cover explicit keyboard/focus/24px-target paths.
+   They do not cover the whole application, native windows, screen readers,
+   dark theme or every unvisited/hidden control.
 
 ## 8. Verification performed for these lanes
 

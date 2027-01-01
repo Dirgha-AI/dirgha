@@ -33,6 +33,7 @@ import {
   FAKE_TRAINING_PROVIDER_STAMP,
   type EvalMetricResult,
 } from "./fake-provider.js";
+import { KILN_PROVIDER_ID, isKilnLiveStamp } from "./kiln-provider.js";
 
 export const TINKER_RECEIPT_SCHEMA_VERSION = "dirgha.tinker-receipt.v1" as const;
 
@@ -64,11 +65,11 @@ export interface TinkerJobReceipt {
   datasetDigest: string;
   /** Capacity provider named by the admitted offer. */
   providerId: string;
-  /** Training provider that produced the artifact (`fake` in this milestone). */
+  /** Training provider that produced the artifact (`fake` or `kiln`). */
   trainingProviderId: string;
   offerId: string;
   benchmarkDigest: string;
-  /** `synthetic-fake-provider` in this milestone; verification requires it. */
+  /** `synthetic-fake-provider` or a live `kiln-trl-<version>` stamp. */
   stamp: string;
   artifactDigest: string;
   trainingLogDigest: string;
@@ -420,12 +421,20 @@ export function verifyTinkerReceipt(
     return rejected("receipt_timestamps_invalid");
   }
 
-  // The stamp check is what stops a fake artifact passing as a real run.
-  if (input.stamp !== FAKE_TRAINING_PROVIDER_STAMP) {
-    return rejected(`fake_stamp_invalid:${String(input.stamp)}`);
-  }
-  if (input.trainingProviderId !== "fake") {
-    return rejected(`fake_stamp_provider_mismatch:${String(input.trainingProviderId)}`);
+  // The stamp check is what stops a fake artifact passing as a real run,
+  // and a live stamp must belong to the live provider it names.
+  const stamp = String(input.stamp);
+  const trainingProviderId = String(input.trainingProviderId);
+  if (stamp === FAKE_TRAINING_PROVIDER_STAMP) {
+    if (trainingProviderId !== "fake") {
+      return rejected(`fake_stamp_provider_mismatch:${trainingProviderId}`);
+    }
+  } else if (isKilnLiveStamp(stamp)) {
+    if (trainingProviderId !== KILN_PROVIDER_ID) {
+      return rejected(`kiln_stamp_provider_mismatch:${trainingProviderId}`);
+    }
+  } else {
+    return rejected(`fake_stamp_invalid:${stamp}`);
   }
 
   const receipt = input as unknown as TinkerJobReceipt;

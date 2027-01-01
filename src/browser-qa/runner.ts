@@ -171,6 +171,32 @@ async function writeRunJson(outDir: string, run: BrowserQaRun): Promise<string> 
   return runPath;
 }
 
+/**
+ * Launch Chromium, retrying once after a backoff when the first launch fails.
+ * A loaded CI runner can miss the launch budget; a second attempt with a
+ * clean profile usually succeeds. The final error is the last launch failure,
+ * so a genuinely broken browser still reports `chromium_launch_failed`.
+ */
+const LAUNCH_ATTEMPTS = 2;
+const LAUNCH_RETRY_BACKOFF_MS = 2_000;
+
+async function launchChromiumWithRetry(executable: string): Promise<BrowserHandle> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= LAUNCH_ATTEMPTS; attempt += 1) {
+    try {
+      return await launchChromium({ executable });
+    } catch (error) {
+      lastError = error;
+      if (attempt < LAUNCH_ATTEMPTS) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, LAUNCH_RETRY_BACKOFF_MS * attempt),
+        );
+      }
+    }
+  }
+  throw lastError;
+}
+
 export async function runJourney(options: RunJourneyOptions): Promise<BrowserQaRun> {
   const journey = options.journey ?? DEFAULT_JOURNEY;
   const nowFn = options.now ?? (() => new Date());
@@ -224,7 +250,7 @@ export async function runJourney(options: RunJourneyOptions): Promise<BrowserQaR
     if (!targetUrl) throw new Error("browser-qa: no target URL available");
 
     try {
-      browser = await launchChromium({ executable });
+      browser = await launchChromiumWithRetry(executable);
       page = new CdpPage(browser.session, { now: nowFn });
       await page.enable();
     } catch (err) {

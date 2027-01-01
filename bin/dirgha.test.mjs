@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +16,8 @@ import {
   resolveNativeBinary,
   parseGatewayPort,
   formatGatewayListenError,
+  formatGatewayHealthError,
+  handleGatewayServer,
   nativeBuildRemediation,
   isSourceCheckout,
   detectConfiguredProviders,
@@ -91,6 +94,42 @@ test("canonical evidence commands route to TypeScript when the native host is ab
   assert.match(raw, /export \[--out <bundle\.json>\]/);
 });
 
+test("db migrate routes to TypeScript when the native host is absent", () => {
+  const raw = execFileSync(process.execPath, [cliPath, "db", "migrate", "--help"], {
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.match(raw, /Usage: dirgha db migrate sqlite→postgres/);
+});
+
+test("swarm routes to TypeScript when the native host is absent", () => {
+  const raw = execFileSync(process.execPath, [cliPath, "swarm", "--help"], {
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.match(raw, /Usage: dirgha swarm <validate\|plan\|run\|status\|verify>/);
+});
+
+test("native-verb help prints usage instead of resolving or running the native host", () => {
+  for (const verb of ["benchmark", "cockpit", "--mcp", "db", "app", "live-llm"]) {
+    for (const helpArg of ["--help", "-h", "help"]) {
+      const raw = execFileSync(process.execPath, [cliPath, verb, helpArg], {
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+      assert.match(raw, new RegExp(`^Usage: dirgha ${verb}\\b`), `${verb} ${helpArg}: ${raw}`);
+      assert.doesNotMatch(raw, /native_host_missing/);
+    }
+  }
+  // `--self-test --help` used to run the WASM self-test before answering.
+  const selfTest = execFileSync(process.execPath, [cliPath, "--self-test", "--help"], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.match(selfTest, /^Usage: dirgha --self-test/);
+  assert.doesNotMatch(selfTest, /lokahi_50_red_team|PORTABLE_WASM_FALLBACK/);
+});
+
 test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names --port", () => {
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
@@ -101,6 +140,93 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   assert.match(message, /EADDRINUSE/);
   assert.match(message, /18080/);
   assert.match(message, /--port/);
+});
+
+test("gateway startup errors carry the remediation that fits the failure", () => {
+  const auth = new Error(
+    "Non-loopback Gateway binds require DIRGHA_GATEWAY_TOKEN, DIRGHA_GATEWAY_KEY, or an explicit authToken.",
+  );
+  const authMessage = formatGatewayListenError(auth, { port: 8080, host: "0.0.0.0" });
+  assert.match(authMessage, /DIRGHA_GATEWAY_TOKEN/);
+  assert.match(authMessage, /--host 127\.0\.0\.1/);
+  assert.doesNotMatch(authMessage, /--port=/);
+
+  const config = new Error("Gateway provider 'anthropic' must declare wire \"anthropic\" or \"openai\".");
+  const configMessage = formatGatewayListenError(config, { port: 8080, host: "127.0.0.1" });
+  assert.match(configMessage, /must declare wire/);
+  assert.doesNotMatch(configMessage, /--port=/);
+
+  const denied = Object.assign(new Error("listen EACCES"), { code: "EACCES" });
+  assert.match(formatGatewayListenError(denied, { port: 80, host: "127.0.0.1" }), /port above 1024/);
+});
+
+test("gateway health failures carry status-specific remediation and redact credentials", () => {
+  const unauthorized = formatGatewayHealthError(
+    401,
+    JSON.stringify({ error: "Unauthorized", message: "Valid Bearer token or x-api-key required" }),
+    { port: 18080, host: "127.0.0.1" },
+  );
+  assert.match(unauthorized, /requires authentication \(HTTP 401\)/);
+  assert.match(unauthorized, /DIRGHA_GATEWAY_TOKEN/);
+  assert.doesNotMatch(unauthorized, /--port=/);
+
+  const notReady = formatGatewayHealthError(
+    503,
+    JSON.stringify({ error: "Service Unavailable", message: "No provider key configured" }),
+    { port: 18080, host: "127.0.0.1" },
+  );
+  assert.match(notReady, /HTTP 503/);
+  assert.match(notReady, /dirgha keys set OPENROUTER_API_KEY/);
+
+  const leaky = formatGatewayHealthError(
+    500,
+    JSON.stringify({ error: ["upstream failed with", "Bearer", "sk-live-SECRET-123456"].join(" ") }),
+    { port: 18080, host: "127.0.0.1" },
+  );
+  assert.doesNotMatch(leaky, /SECRET-123456/);
+});
+
+test("gateway start guard reports a non-server return instead of succeeding silently", () => {
+  const messages = [];
+  const guarded = handleGatewayServer(
+    {},
+    { port: 18080, host: "127.0.0.1", onError: (message) => messages.push(message) },
+  );
+  assert.equal(guarded, false);
+  assert.match(messages[0], /did not return a listening server/);
+  assert.match(messages[0], /npm run build/);
+
+  const server = new EventEmitter();
+  const seen = [];
+  assert.equal(
+    handleGatewayServer(server, { port: 18080, host: "127.0.0.1", onError: (message) => seen.push(message) }),
+    true,
+  );
+  server.emit("error", Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" }));
+  assert.match(seen[0], /EADDRINUSE/);
+  assert.match(seen[0], /--port/);
+});
+
+test("gateway refuses a remote bind without a credential with auth remediation, not port advice", () => {
+  const env = { ...process.env, DIRGHA_GATEWAY_TOKEN: "", DIRGHA_GATEWAY_KEY: "" };
+  delete env.DIRGHA_GATEWAY_TOKEN;
+  delete env.DIRGHA_GATEWAY_KEY;
+  let failure;
+  try {
+    execFileSync(process.execPath, [cliPath, "gateway", "--host", "0.0.0.0", "--port", "18999"], {
+      encoding: "utf8",
+      stdio: "pipe",
+      env,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.status, 1, `expected exit 1, got ${failure?.status}: ${failure?.stderr}`);
+  const stderr = failure.stderr.toString();
+  assert.match(stderr, /DIRGHA_GATEWAY_TOKEN/);
+  assert.match(stderr, /--host 127\.0\.0\.1/);
+  assert.doesNotMatch(stderr, /choose another port/);
 });
 
 test("native remediation prints the source-build URL outside a source checkout", () => {
@@ -993,4 +1119,14 @@ test("gateway --help prints usage and exits 0 without starting the server", () =
   assert.match(out, /Usage: dirgha gateway/);
   assert.match(out, /--port/);
   assert.doesNotMatch(out, /Gateway active/);
+});
+
+test("connect --help routes to the packaged in-repo bridge and exits 0", () => {
+  const out = execFileSync(process.execPath, [cliPath, "connect", "--help"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  assert.match(out, /Usage: dirgha connect/);
+  assert.match(out, /--once/);
 });

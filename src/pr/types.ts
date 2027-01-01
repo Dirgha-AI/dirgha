@@ -93,8 +93,11 @@ export type FindingCategory =
 
 export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
-/** Where a finding came from: a hand-written annotation, the model pass or the security pass. */
-export type FindingSource = 'annotation' | 'model' | 'security';
+/** Where a finding came from: an annotation, the model pass, the security pass, or an import. */
+export type FindingSource = 'annotation' | 'model' | 'security' | 'sarif' | 'json';
+
+/** Finding triage states: only `open` high/critical findings block a merge. */
+export type FindingTriageState = 'open' | 'resolved' | 'dismissed' | 'acknowledged';
 
 export interface FindingInput {
   file: string;
@@ -106,18 +109,26 @@ export interface FindingInput {
   message?: string;
   side?: 'new' | 'old';
   source?: FindingSource;
+  /** Tool name for imported findings (SARIF driver name or JSON `tool`). */
+  tool?: string;
+  /** Triage state; omitted means `open`. */
+  triage?: FindingTriageState;
 }
 
-export interface ReviewFinding extends Required<Omit<FindingInput, 'side' | 'source'>> {
+export interface ReviewFinding extends Required<Omit<FindingInput, 'side' | 'source' | 'tool' | 'triage'>> {
   id: string;
   side: 'new' | 'old';
   hunk?: number;
   source?: FindingSource;
+  tool?: string;
+  triage?: FindingTriageState;
 }
 
 export interface ReviewStep {
   index: number;
   file: string;
+  /** Old path when this hunk belongs to a renamed file; needed for LEFT comments. */
+  oldFile?: string;
   hunk: number;
   header: string;
   newStart: number;
@@ -131,6 +142,9 @@ export interface ReviewArtifact {
   version: 1;
   base: string;
   head: string;
+  /** Immutable Git endpoints when the artifact came from collectReviewDiff. */
+  baseSha?: string;
+  headSha?: string;
   diffSha256: string;
   files: Array<{ path: string; hunks: number; additions: number; deletions: number }>;
   steps: ReviewStep[];
@@ -141,5 +155,6 @@ export interface ReviewArtifact {
     findings: number;
     bySeverity: Record<FindingSeverity, number>;
     byCategory: Record<FindingCategory, number>;
+    byTriage?: Record<FindingTriageState, number>;
   };
 }

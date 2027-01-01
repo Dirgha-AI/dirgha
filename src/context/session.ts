@@ -5,7 +5,7 @@
  * file path derives from the id plus the store's base directory.
  */
 
-import { mkdir, open, readFile, stat, writeFile, rename, readdir } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile, rename, readdir, unlink } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -30,6 +30,91 @@ import {
   redactMessageForRead,
 } from "./session-read-gate.js";
 
+/**
+ * Compaction marker contract. New writers emit a typed marker:
+ *   - ts:     keep message entries at or after this timestamp
+ *   - index:  keep message entries whose JSONL entry index is >= index
+ *   - suffix: keep the last `count` messages before the compaction entry
+ * Legacy string markers (ISO timestamp, numeric index, `last-N-messages`)
+ * are parsed into the same shapes on read so old sessions replay correctly.
+ */
+export type CompactionKeptFrom =
+  | { kind: "ts"; ts: string }
+  | { kind: "index"; index: number }
+  | { kind: "suffix"; count: number };
+
+export type SessionEntryKeptFrom = string | CompactionKeptFrom;
+
+export function parseKeptFrom(
+  value: SessionEntryKeptFrom | undefined,
+  fallbackTs: string,
+): CompactionKeptFrom {
+  if (value && typeof value === "object") {
+    if (value.kind === "ts" && typeof value.ts === "string") {
+      return { kind: "ts", ts: value.ts };
+    }
+    if (value.kind === "index" && Number.isFinite(value.index)) {
+      return { kind: "index", index: Math.max(0, Math.floor(value.index)) };
+    }
+    if (value.kind === "suffix" && Number.isFinite(value.count)) {
+      return { kind: "suffix", count: Math.max(0, Math.floor(value.count)) };
+    }
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) return { kind: "index", index: Number(trimmed) };
+    const suffix = /^last-(\d+)-messages$/.exec(trimmed);
+    if (suffix) return { kind: "suffix", count: Number(suffix[1]) };
+    return { kind: "ts", ts: value };
+  }
+  return { kind: "ts", ts: fallbackTs };
+}
+
+/** Canonical string form of a marker (used by the threshold API and labels). */
+export function formatKeptFrom(
+  value: SessionEntryKeptFrom | undefined,
+  fallbackTs = "",
+): string {
+  const parsed = parseKeptFrom(value, fallbackTs);
+  switch (parsed.kind) {
+    case "ts":
+      return parsed.ts;
+    case "index":
+      return String(parsed.index);
+    case "suffix":
+      return `last-${parsed.count}-messages`;
+  }
+}
+
+export interface KeptMessagePosition {
+  /** Zero-based position among the message entries seen so far. */
+  messageIndex: number;
+  /** Zero-based position among all JSONL entries. */
+  entryIndex: number;
+  ts: string;
+}
+
+/**
+ * Whether a message survives the latest compaction marker.
+ * `messageCountAtCompaction` is the number of message entries up to the
+ * compaction entry (used by the suffix rule).
+ */
+export function keptFromKeepsMessage(
+  marker: CompactionKeptFrom | null,
+  position: KeptMessagePosition,
+  messageCountAtCompaction: number,
+): boolean {
+  if (!marker) return true;
+  switch (marker.kind) {
+    case "ts":
+      return position.ts >= marker.ts;
+    case "index":
+      return position.entryIndex >= marker.index;
+    case "suffix":
+      return position.messageIndex >= messageCountAtCompaction - marker.count;
+  }
+}
+
 export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
   | { type: "usage"; ts: string; usage: UsageTotal }
@@ -37,7 +122,7 @@ export type SessionEntry =
   | {
       type: "compaction";
       ts: string;
-      keptFrom: string;
+      keptFrom: SessionEntryKeptFrom;
       summary: string;
       trigger?: "threshold" | "overflow" | "manual";
       tokensBefore?: number;
@@ -145,15 +230,21 @@ export async function atomicWriteSessionLog(
   entries: SessionEntry[],
 ): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`;
-  const fh = await open(tmp, "w");
   try {
-    const body = entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length > 0 ? "\n" : "");
-    await fh.write(body, 0, "utf8");
-    await fh.sync();
-  } finally {
-    await fh.close();
+    const fh = await open(tmp, "w");
+    try {
+      const body = entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length > 0 ? "\n" : "");
+      await fh.write(body, 0, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, path);
+  } catch (error) {
+    // A failed write or rename must not leave its temporary sibling behind.
+    await unlink(tmp).catch(() => {});
+    throw error;
   }
-  await rename(tmp, path);
 }
 
 export function isValidSessionId(id: string): boolean {
@@ -349,22 +440,69 @@ export class SessionStore {
   }
 }
 
-class SessionImpl implements Session {
-  constructor(
-    readonly id: string,
-    readonly path: string,
-  ) {}
+/**
+ * Serialized writer for one session JSONL file. Concurrent appends are
+ * buffered in call order and flushed as one write + one fsync per batch, so
+ * lines never interleave and a long run does not pay one fsync per message.
+ * If a previous process was killed mid-write the file may end in a partial
+ * line without a trailing newline; the first flush emits a leading newline so
+ * the new entry stays on its own line and the truncated tail is ignored on
+ * replay.
+ */
+class SessionFileWriter {
+  private readonly buffer: string[] = [];
+  private readonly waiters: Array<{
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
+  private flushQueued = false;
 
-  async append(entry: SessionEntry): Promise<void> {
-    // Crash-safe append: one write + fsync. If a previous process was
-    // killed mid-write the file may end in a partial line without a
-    // trailing newline; emit a leading newline so the new entry stays on
-    // its own line and the truncated tail is ignored on replay.
-    const line = `${JSON.stringify(entry)}\n`;
+  constructor(private readonly path: string) {}
+
+  enqueue(line: string): Promise<void> {
+    const result = new Promise<void>((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+      this.buffer.push(line);
+    });
+    if (!this.flushQueued) {
+      this.flushQueued = true;
+      queueMicrotask(() => {
+        void this.flush();
+      });
+    }
+    return result;
+  }
+
+  private async flush(): Promise<void> {
+    try {
+      while (this.buffer.length > 0) {
+        const batch = this.buffer.splice(0, this.buffer.length);
+        const batchWaiters = this.waiters.splice(0, this.waiters.length);
+        try {
+          await this.writeBatch(batch.join(""));
+          for (const waiter of batchWaiters) waiter.resolve();
+        } catch (error) {
+          for (const waiter of batchWaiters) waiter.reject(error);
+        }
+      }
+    } finally {
+      this.flushQueued = false;
+      if (this.buffer.length > 0) {
+        this.flushQueued = true;
+        queueMicrotask(() => {
+          void this.flush();
+        });
+      }
+    }
+  }
+
+  private async writeBatch(text: string): Promise<void> {
     const fh = await open(this.path, "a");
     try {
-      const info = await fh.stat();
+      // Check the file's last byte on every flush: a crash (or another writer
+      // appending a partial line) leaves a tail without a trailing newline.
       let prefix = "";
+      const info = await fh.stat();
       if (info.size > 0) {
         const reader = await open(this.path, "r");
         try {
@@ -375,16 +513,45 @@ class SessionImpl implements Session {
           await reader.close();
         }
       }
-      await fh.write(`${prefix}${line}`);
+      await fh.write(`${prefix}${text}`);
       await fh.sync();
     } finally {
       await fh.close();
     }
+  }
+}
+
+const sessionWriters = new Map<string, SessionFileWriter>();
+
+function writerFor(path: string): SessionFileWriter {
+  let writer = sessionWriters.get(path);
+  if (!writer) {
+    writer = new SessionFileWriter(path);
+    sessionWriters.set(path, writer);
+  }
+  return writer;
+}
+
+class SessionImpl implements Session {
+  private readonly writer: SessionFileWriter;
+
+  constructor(
+    readonly id: string,
+    readonly path: string,
+  ) {
+    this.writer = writerFor(path);
+  }
+
+  async append(entry: SessionEntry): Promise<void> {
+    const written = this.writer.enqueue(`${JSON.stringify(entry)}\n`);
     if (entry.type === "message") {
-      void Promise.resolve().then(() =>
-        dbAppendMessage(this.id, entry.message),
-      );
+      void written
+        .then(() => dbAppendMessage(this.id, entry.message))
+        .catch(() => {
+          /* the SQLite mirror is best-effort; JSONL is the source of truth */
+        });
     }
+    await written;
   }
 
   close(): void {
@@ -436,13 +603,15 @@ class SessionImpl implements Session {
   }
 
   async getCompactionThreshold(): Promise<string | null> {
-    // Returns the keptFrom timestamp of the LATEST compaction entry, or null if none.
+    // Canonical string form of the LATEST compaction marker, or null if none.
     // Reads raw entries on purpose: only the threshold metadata is used, and a
     // poisoned summary must not be able to hide it (which would replay the
     // whole pre-compaction history).
     let latest: string | null = null;
     for await (const entry of this.replayTrusted()) {
-      if (entry.type === 'compaction') latest = entry.keptFrom;
+      if (entry.type === 'compaction') {
+        latest = formatKeptFrom(entry.keptFrom, entry.ts);
+      }
     }
     return latest;
   }
@@ -468,14 +637,35 @@ class SessionImpl implements Session {
     }
 
     // No snapshot: fall back to compaction-aware full replay. Two passes:
-    // 1) find the latest compaction threshold, 2) yield messages with
-    // ts >= threshold.
-    const threshold = await this.getCompactionThreshold();
-    const out: Message[] = [];
+    // 1) find the latest compaction marker and how many messages preceded it,
+    // 2) keep the messages that survive that marker.
+    let marker: CompactionKeptFrom | null = null;
+    let messageCountAtCompaction = 0;
+    let seenMessages = 0;
     for await (const entry of this.replayTrusted()) {
-      if (entry.type !== 'message') continue;
-      if (threshold && entry.ts < threshold) continue;
-      out.push(entry.message);
+      if (entry.type === 'message') seenMessages += 1;
+      else if (entry.type === 'compaction') {
+        marker = parseKeptFrom(entry.keptFrom, entry.ts);
+        messageCountAtCompaction = seenMessages;
+      }
+    }
+    const out: Message[] = [];
+    let entryIndex = 0;
+    let messageIndex = 0;
+    for await (const entry of this.replayTrusted()) {
+      if (entry.type === 'message') {
+        if (
+          keptFromKeepsMessage(
+            marker,
+            { messageIndex, entryIndex, ts: entry.ts },
+            messageCountAtCompaction,
+          )
+        ) {
+          out.push(entry.message);
+        }
+        messageIndex += 1;
+      }
+      entryIndex += 1;
     }
     return out;
   }

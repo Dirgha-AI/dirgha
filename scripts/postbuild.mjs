@@ -49,6 +49,15 @@ copyFile('src/context/default-soul.md', 'dist/context/default-soul.md');
 
 // 2. skill docs (slash command reads these from the installed package)
 const skills = copyAllMd('src/skills', 'dist/skills');
+
+// 3. kiln trainer script: the live provider spawns it from dist/tinker/kiln.
+if (existsSync('src/tinker/kiln')) {
+  mkdirSync('dist/tinker/kiln', { recursive: true });
+  for (const name of readdirSync('src/tinker/kiln')) {
+    if (name.endsWith('.py')) cpSync(join('src/tinker/kiln', name), join('dist/tinker/kiln', name));
+  }
+}
+
 const stripped = stripSourceMapComments('dist');
 
 console.log(`postbuild: 1 soul + ${skills} skill doc(s); stripped source-map comments from ${stripped} JS file(s)`);

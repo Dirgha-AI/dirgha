@@ -31,7 +31,11 @@ set the flag, keeps the development defaults below, and is unchanged.
 | `NODE_ENV` | no | `production` (image) | no | Set by the image. Leave it in a deployment; it changes Node's own diagnostics, not the app's feature set. |
 | `HOST` | no | `127.0.0.1` (image: `0.0.0.0`) | no | Bind address. Keep loopback for a local install; the image must bind all interfaces for a load balancer. |
 | `PORT` | no | `4100` | no | Listen port. The templates and the healthcheck assume `4100`. |
-| `DIRGHA_DB_PATH` | **yes (image)** | `data/control-plane.sqlite` (image: `/data/dirgha.db`) | no | SQLite file. Must be absolute in the image. The directory must be writable by uid `65532`; SQLite also creates `-wal` and `-shm` beside it. |
+| `DIRGHA_DB_PATH` | **yes (image) unless `DIRGHA_DATABASE_URL` is set** | `data/control-plane.sqlite` (image: `/data/dirgha.db`) | no | SQLite file (the default store). Must be absolute in the image. The directory must be writable by uid `65532`; SQLite also creates `-wal` and `-shm` beside it. |
+| `DIRGHA_DATABASE_URL` | no | none | **yes** | Opt-in Postgres DSN (`postgres://` or `postgresql://`). When set, SQLite is bypassed and the control plane stores everything in Postgres. An unreachable database is a startup refusal (exit `78`), never a silent fallback to SQLite. One connection per process; this is not HA. |
+| `DIRGHA_POSTGRES_CONNECT_TIMEOUT_MS` | no | `5000` | no | Per-attempt Postgres connect timeout. |
+| `DIRGHA_POSTGRES_CONNECT_ATTEMPTS` | no | `3` | no | Connect attempts before startup fails closed. |
+| `DIRGHA_POSTGRES_STATEMENT_TIMEOUT_MS` | no | `15000` | no | `statement_timeout` applied to the Postgres session. |
 | `DIRGHA_MASTER_KEY` | **yes (image)** | none | **yes** | 32 bytes for AES-256-GCM, as 64 hex characters, base64 of 32 bytes, or any passphrase (hashed). Use `openssl rand -hex 32`. Rotating it makes previously encrypted signing keys unreadable. |
 | `DIRGHA_REQUIRE_DEPLOY_ENV` | no | unset (image: `1`) | no | Turns the two checks above into startup refusals. Set by the image; do not override it in a deployment. |
 | `CORS_ORIGIN` | no | `http://localhost:5173` | no | The one origin allowed to call with credentials. Set it to the console origin when the console is served from another host. |
@@ -183,7 +187,7 @@ docker run -d --name dirgha-control-plane \
   -e DIRGHA_MASTER_KEY="$(openssl rand -hex 32)" \
   -e CORS_ORIGIN=https://console.example.com \
   -e DIRGHA_SECURE_COOKIES=1 \
-  ghcr.io/dirgha/control-plane:2.1.4@sha256:<digest>
+  ghcr.io/dirgha/control-plane:2.2.10@sha256:<digest>
 ```
 
 `scripts/cloud-smoke.sh` runs the same shape, waits for the image healthcheck,

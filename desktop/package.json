@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/desktop",
   "private": true,
-  "version": "2.2.9",
+  "version": "2.2.10",
   "description": "Dirgha 2.0 Desktop execution workbench",
   "type": "module",
   "scripts": {
@@ -10,10 +10,12 @@
     "build:web": "tsc --noEmit && vite build --mode web",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "npm run test:ux:round4:keyboard && vitest run",
     "test:memory-gate": "node --test scripts/memory-budget.check.mjs",
     "test:dom-e2e": "vitest run src/e2e/desktopJourneys.test.tsx",
     "test:widths": "node scripts/run-width-matrix.mjs",
+    "test:ux:round4:keyboard": "node --test scripts/round4-keyboard-evidence.test.mjs",
+    "evidence:ux:round4:keyboard": "node scripts/round4-keyboard-evidence.mjs --run",
     "test:telemetry-consent": "node scripts/telemetry-consent-dry-run.mjs",
     "tauri": "tauri",
     "tauri:build": "tauri build",
@@ -39,7 +41,8 @@
     "react-dom": "^19.2.7",
     "react-i18next": "^17.0.11",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -49,6 +52,7 @@
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.0.3",
     "axe-core": "4.14.1",
     "jsdom": "^31.0.1",

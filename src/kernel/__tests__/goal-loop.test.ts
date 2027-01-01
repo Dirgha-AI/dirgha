@@ -103,6 +103,9 @@ describe("MO6 loop and no-progress detection", () => {
 
     const result = await runAgentLoop({
       ...cfg,
+      // Exercise the legacy loop guard on its own; the cross-turn repeat
+      // guard owns duplicate blocking by default (see repeat-guard tests).
+      repeatGuard: "off",
       loopGuard: { maxRepeatedToolCalls: 3 },
       onEscalation: (artifact) => {
         escalated.push(artifact.kind);
@@ -287,7 +290,7 @@ describe("MO6 loop and no-progress detection", () => {
       },
     };
     const cfg = baseConfig(provider, executor, session);
-    const result = await runAgentLoop(cfg);
+    const result = await runAgentLoop({ ...cfg, repeatGuard: "off" });
     expect(result.stopReason).toBe("loop");
     expect(result.stopDetail?.loopPattern).toBe("repeated_refusal");
     expect(failures).toBe(6);

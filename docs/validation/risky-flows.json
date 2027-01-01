@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 254,
-    "riskyFlows": 137,
-    "dryRunCovered": 12,
-    "acceptedRisk": 125,
-    "acceptedRiskFromDefaults": 103,
+    "scannedFiles": 272,
+    "riskyFlows": 147,
+    "dryRunCovered": 13,
+    "acceptedRisk": 134,
+    "acceptedRiskFromDefaults": 110,
     "unclassified": 0
   },
   "flows": [
@@ -104,12 +104,38 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:call",
+      "file": "src/cli/subcommands/call.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "call.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:cluster",
       "file": "src/cli/subcommands/cluster.ts",
       "riskCategories": [
         "mutation"
       ],
       "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:codemap",
+      "file": "src/cli/subcommands/codemap.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "codemap.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -154,6 +180,34 @@
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:db",
+      "file": "src/cli/subcommands/db.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "db.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:deploy",
+      "file": "src/cli/subcommands/deploy.ts",
+      "riskCategories": [
+        "deploy"
+      ],
+      "entryPoint": "dirgha deploy --target: plan + Terraform render only; --apply refused",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "render",
+        "guard": "never applies",
+        "test": "src/cli/subcommands/__tests__/deploy.test.ts"
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:desktop",
@@ -398,6 +452,19 @@
         "mutation"
       ],
       "entryPoint": "keys.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:kiln",
+      "file": "src/cli/subcommands/kiln.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "kiln.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -897,12 +964,12 @@
       "riskCategories": [
         "mutation"
       ],
-      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "entryPoint": "dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes)",
       "dryRun": {
         "mode": "supported",
         "flag": "apply",
         "guard": "runWorkItemAgentSession",
-        "test": "src/work/__tests__/linear-like.test.ts"
+        "test": "src/cli/subcommands/__tests__/work-sync.test.ts"
       },
       "classificationSource": "registry-entry"
     },
@@ -935,6 +1002,19 @@
       "classificationSource": "registry-entry"
     },
     {
+      "id": "fleet:dag-plane",
+      "file": "src/fleet/dag-plane.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "dag-plane.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "fleet:dag",
       "file": "src/fleet/dag.ts",
       "riskCategories": [
@@ -944,6 +1024,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:gpu-launch",
+      "file": "src/fleet/gpu-launch.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend."
       },
       "classificationSource": "registry-entry"
     },
@@ -958,6 +1051,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:instabox-host",
+      "file": "src/fleet/instabox-host.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "fleet InstaBox host transport",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated."
       },
       "classificationSource": "registry-entry"
     },
@@ -1298,6 +1404,19 @@
         "network"
       ],
       "entryPoint": "linear-agent.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-oauth",
+      "file": "src/integrations/linear-oauth.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-oauth.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
@@ -1783,6 +1902,19 @@
         "exec"
       ],
       "entryPoint": "search-grep.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:shell-bg",
+      "file": "src/tools/shell-bg.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "shell-bg.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."

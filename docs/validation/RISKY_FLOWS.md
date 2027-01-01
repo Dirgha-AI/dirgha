@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **254**
-- Risky flows: **137**
-- Dry-run covered: **12**
-- Accepted risk: **125** (103 from documented root defaults)
+- Scanned files: **272**
+- Risky flows: **147**
+- Dry-run covered: **13**
+- Accepted risk: **134** (110 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -20,11 +20,12 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | ID | Entry point | Categories | Dry-run | Guard | Test |
 |---|---|---|---|---|---|
 | `cli:agent` | dirgha agent send --dry-run | send | `dry-run` | `planMailboxSend` | `src/state/__tests__/mailbox-dry-run.test.ts` |
+| `cli:deploy` | dirgha deploy --target: plan + Terraform render only; --apply refused | deploy | `render` | `never applies` | `src/cli/subcommands/__tests__/deploy.test.ts` |
 | `cli:jobs` | dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter | spend | `dry-run` | `requireYes` | `src/cli/subcommands/__tests__/jobs.test.ts` |
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
 | `cli:wallet` | dirgha wallet: balance, caps and approvals; cap changes and approvals require the service approval state | spend | `dry-run` | `NEEDS_APPROVAL` | `src/cli/subcommands/__tests__/wallet.test.ts` |
-| `cli:work` | dirgha work agent/start/link (dry-run by default; --apply executes) | mutation | `apply` | `runWorkItemAgentSession` | `src/work/__tests__/linear-like.test.ts` |
+| `cli:work` | dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes) | mutation | `apply` | `runWorkItemAgentSession` | `src/cli/subcommands/__tests__/work-sync.test.ts` |
 | `fleet:apply-back` | applyBack (commit + 3way/merge/cherry-pick) | git-write | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/apply-back-dry-run.test.ts` |
 | `fleet:runner` | runFleet | dispatch | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/runner-dry-run.test.ts` |
 | `gpu:jobs` | registerGPUJob (spend ledger write) | spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/safety/__tests__/dry-run.test.ts` |
@@ -41,10 +42,13 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:audit` | audit.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:avatar` | avatar.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:browser-qa` | browser-qa.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:call` | call.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:cluster` | cluster.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:codemap` | codemap.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:computer-setup` | computer-setup.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:computer` | computer.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:cost` | cost.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:db` | db.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:desktop` | desktop.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:digest` | digest.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:doctor` | doctor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -63,6 +67,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:jobs-cli-common` | shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate | spend | Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:kb` | kb.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:keys` | keys.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:kiln` | kiln.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:linear-agent` | linear-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -98,8 +103,11 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:verify` | verify.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:voice` | voice.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `fleet:cli-command` | dirgha fleet CLI front-end | dispatch | Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN. | registry-entry |
+| `fleet:dag-plane` | dag-plane.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
+| `fleet:gpu-launch` | dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease) | spend | Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend. | registry-entry |
 | `fleet:host-session` | authenticated host session | dispatch, send | The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan. | registry-entry |
+| `fleet:instabox-host` | fleet InstaBox host transport | dispatch | Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated. | registry-entry |
 | `fleet:scratchpad` | scratchpad.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:state` | state.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:tripleshot` | runTripleshot (three fleet variants) | dispatch | Runs through runFleet, which refuses under DRY_RUN; the variant loop adds no separate transport. | registry-entry |
@@ -123,6 +131,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:http` | http.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-oauth` | linear-oauth.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |
@@ -158,6 +167,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `tool:qmd` | qmd.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:rtk` | rtk.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:search-grep` | search-grep.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
+| `tool:shell-bg` | shell-bg.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:shell` | shell tool: arbitrary command execution | exec | Every command is approval-gated and routed through the sandbox policy; DRY_RUN does not yet suppress shell execution. The sandbox is the control, not a dry-run. | registry-entry |
 | `tool:studio` | image/video/audio generation tools | spend | Generation spends provider credit and requires the approval prompt; no dry-run plan exists yet. Tracked as follow-up. | registry-entry |
 | `tool:transactional-write` | transactional-write.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |

@@ -85,18 +85,14 @@ availability come from `settingsSectionMeta.ts` (single source of truth):
 |---|---|
 | Agent | Instructions (available) · Skills (available) · Plugins (available) · Sessions (available) · Git & PRs (available) |
 | Review | Repositories (available) · Agent config (available) |
-| Organization | General (available) · Notifications (available) · Keyboard shortcuts (available) · Identity & access (available) · Policy (unavailable) · Members (unavailable) · Billing (unavailable) · Usage (available) · Activity (unavailable) · Audit log (unavailable) |
+| Organization | General (available) · Notifications (available) · Keyboard shortcuts (available) · Identity & access (available) · Policy (available) · Members (available) · Billing (available) · Usage (available) · Activity (available) · Audit log (available) |
 
-The rail marks every unavailable section with a `Not available yet` pill
-(`SettingsDialog.tsx`, `SettingsDialog.module.css`): the pill is `aria-hidden`,
-so the button's accessible name stays the plain section label, and the
-placeholder page announces the status once opened
-(`SettingsDialog.test.tsx`). Every placeholder reads the same way
-(`UnavailableSection.tsx`): the status, `Missing` (what Settings cannot do yet)
-and `Where to find it today` (the real in-app surface that already holds the
-data — the Enterprise workspace for Policy, Members, Billing, Activity and
-Audit log, General for local diagnostics), and it renders no button, input,
-select or link, so nothing looks enabled when it is not.
+Every Settings section now renders its real page; none is marked unavailable.
+If a section is ever marked unavailable in `settingsSectionMeta.ts`, the rail
+shows a `Not available yet` pill (`SettingsDialog.tsx`,
+`SettingsDialog.module.css`, `aria-hidden` so the accessible name stays the
+plain label) and the page uses `UnavailableSection.tsx` (status, `Missing`,
+`Where to find it today`, no controls).
 
 Git & PRs is not a placeholder: it renders the Inspector's `GitPanel` for the
 active Session's workspace over the local `git/status`, `git/branch/*`,
@@ -553,14 +549,12 @@ automated evidence, with file-level next steps:
    *Next step:* add `dirgha automations <list|create|run>` following the lazy
    manifest pattern in `src/cli/subcommands/index.ts` (with its drift-guard
    test), and note it in the CLI help text.
-6. **Enterprise settings sections are honest placeholders.** Policy, Members,
-   Billing, Activity, Audit log in Settings render the
-   unavailable page, now tagged in the rail and cross-linked to where the data
-   lives today (the Enterprise workspace); the real enterprise tables are in the Enterprise destination
-   (`EnterpriseSurfacesPage.tsx`). The placeholder itself remains: none of
-   these can be managed from Desktop Settings.
-   *Next step:* replace a placeholder with a real section only when the
-   control-plane route it needs exists.
+6. **Resolved — Enterprise settings sections render real pages.** Policy,
+   Members, Billing, Activity and Audit log are available Settings sections
+   backed by the control-plane routes; the Enterprise destination
+   (`EnterpriseSurfacesPage.tsx`) remains as the cross-linked overview.
+   `docsSectionAvailability.test.ts` keeps the table above in step with
+   `settingsSectionMeta.ts`.
 7. **Resolved — narrow-width Settings rail squeeze and inspector tab overflow.**
    - *320px Settings rail squeeze (S7-6) — resolved.* Below ~560px the dialog
      body stacks and the fixed 200px rail becomes a horizontal strip above the

@@ -21,8 +21,8 @@ def import_node(conn, doc, *, strict=True):
         if conn.execute("SELECT 1 FROM nodes WHERE id=?", (spec.id,)).fetchone(): fail("duplicate_node", f"node {spec.id} already exists", node_id=spec.id)
         doc_out = spec.to_doc()
         conn.execute(
-            "INSERT INTO nodes(id,title,kind,inputs_json,outputs_json,depends_json,lease_scope_paths_json,owner_kind,priority,wave,state,execution_json,expected_outputs_json,spec_sha256,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (spec.id, spec.title, spec.kind, json.dumps(spec.inputs), "{}", json.dumps(doc_out["depends_on"]), json.dumps(doc_out["lease_scope_paths"]), spec.owner_kind, spec.priority, spec.wave, "queued", None if doc_out["execution"] is None else json.dumps(doc_out["execution"]), json.dumps(list(spec.expected_outputs)), digest, now, now),
+            "INSERT INTO nodes(id,title,kind,inputs_json,outputs_json,depends_json,lease_scope_paths_json,owner_kind,priority,wave,state,execution_json,expected_outputs_json,spec_sha256,created_at_ms,updated_at_ms,labels_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (spec.id, spec.title, spec.kind, json.dumps(spec.inputs), "{}", json.dumps(doc_out["depends_on"]), json.dumps(doc_out["lease_scope_paths"]), spec.owner_kind, spec.priority, spec.wave, "queued", None if doc_out["execution"] is None else json.dumps(doc_out["execution"]), json.dumps(list(spec.expected_outputs)), digest, now, now, json.dumps(spec.labels)),
         )
         for dep in spec.depends_on:
             if dep.artifact is not None:
@@ -56,3 +56,16 @@ def show_node(conn, node_id):
     lease = conn.execute("SELECT lease_id, owner, status, ttl_s, acquired_at_ms, expires_at_ms FROM leases WHERE node_id=? AND status='active'", (node_id,)).fetchone()
     events = conn.execute("SELECT event_type, actor, from_state, to_state, created_at_ms FROM node_events WHERE node_id=? ORDER BY event_seq", (node_id,)).fetchall()
     return {"node": node_from_row(row), "spec_sha256": row["spec_sha256"], "created_at_ms": row["created_at_ms"], "updated_at_ms": row["updated_at_ms"], "failure_reason": row["failure_reason"], "active_lease": None if lease is None else dict(lease), "events": [dict(e) for e in events]}
+
+def fail_node(conn, node_id, *, reason="host_unreachable", actor="fleet:dispatch"):
+    """Move a still-queued node to the terminal failed state (no lease, no claim)."""
+    if not isinstance(reason, str) or not reason.strip():
+        fail("validation_error", "reason must be a non-empty string")
+    with write_tx(conn):
+        row = conn.execute("SELECT state FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if row is None: fail("node_not_found", f"node {node_id} does not exist", node_id=node_id)
+        if row["state"] != "queued": fail("node_not_queued", f"node {node_id} is {row['state']}, not queued", node_id=node_id, state=row["state"])
+        now = now_ms(conn)
+        conn.execute("UPDATE nodes SET state='failed', failure_reason=?, updated_at_ms=? WHERE id=? AND state='queued'", (reason, now, node_id))
+        conn.execute("INSERT INTO node_events(node_id,event_type,actor,from_state,to_state,fence_token,detail_json,created_at_ms) VALUES (?,?,?,?,?,?,?,?)", (node_id, "failed", actor, "queued", "failed", None, json.dumps({"reason": reason}), now))
+        return {"node_id": node_id, "state": "failed", "reason": reason}

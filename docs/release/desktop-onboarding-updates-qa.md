@@ -37,6 +37,24 @@ the thread viewport (never a modal), with live signals for provider,
 workspace and first-turn completion and persisted skip/progress in
 `localStorage`. App-shell mounting tests live in `desktop/src/App.test.tsx`.
 
+After C1.16 (#485) and subsequent recovery fixes, provider readiness comes
+from `provider/list` rather than the legacy provider/model settings view.
+Enabled API-key, environment and OAuth connections can be usable; a local
+no-key connection requires an explicit save or Session selection. Save emits
+`saved_and_applied`, returns to Setup and reloads the catalog locally.
+Opening Settings shows the live catalog; `provider-upserted` and
+reconnect/resume events reload while mounted. `providerReadiness.ts` and
+`useProviderConnections.ts` separate readiness from monotonic checklist
+progress. The model chip never falls back to the unconnected Ollama template.
+
+Provider, refresh, recovery and first-turn paths have DOM coverage in
+`providerReadiness.test.ts`, `useProviderConnections.test.tsx` and the App
+tests. `connectionDraft.ts` and its tests cover the validate-save contract;
+persisting a key alone does not prove token validity. Broker-side model
+detection/readiness probes below are package evidence, not a substitute for
+first-run browser coverage or a composer-liveness claim. First-run browser
+and packaged recovery still require their own scoped evidence.
+
 ## Update channel
 
 `desktop/src/features/settings/updates/` holds the injectable update policy
@@ -107,8 +125,9 @@ matrix at 320/768/1440 is produced separately by
 
 ## Desktop DOM e2e suite
 
-`desktop/src/e2e/desktopJourneys.test.tsx` holds **27 named scenarios** plus
-a guard asserting the suite registers at least 20 unique names. Groups:
+`desktop/src/e2e/desktopJourneys.test.tsx` holds **28 named scenarios** plus
+a guard asserting the suite registers at least 20 unique names. All 29 cases
+pass in this follow-up's focused DOM run. Groups:
 
 | Journey | Scenarios |
 |---|---|

@@ -177,6 +177,8 @@ export async function runShip(options: ShipOptions): Promise<ShipResult> {
     diffText: collected.diffText,
     base,
     head: draft.head,
+    baseSha: collected.baseSha,
+    headSha: collected.headSha,
     findings: options.annotations ?? [],
   });
   const markdown = renderReviewMarkdown(artifact);

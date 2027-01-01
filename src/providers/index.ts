@@ -6,6 +6,7 @@
  */
 
 import type { Provider, ProviderConfig } from "./iface.js";
+import { ProviderError } from "./iface.js";
 import { routeModel, type ProviderId } from "./dispatch.js";
 import { NvidiaProvider } from "./nvidia.js";
 import { OpenRouterProvider } from "./openrouter.js";
@@ -30,7 +31,7 @@ import {
   ZaiProvider,
 } from "./extra-providers.js";
 import { withRateLimit, type RateLimitOptions } from "./rate-limiter.js";
-import { CUSTOM_PROVIDERS } from "./custom-provider.js";
+import { CUSTOM_PROVIDERS, CustomProvider } from "./custom-provider.js";
 export type { CustomProviderEntry } from "./custom-provider.js";
 export { CUSTOM_PROVIDERS };
 
@@ -76,6 +77,7 @@ export interface ProviderRegistryConfig {
   machine1?: ProviderConfig;
   cluster?: ProviderConfig;
   dirgha?: ProviderConfig;
+  custom?: ProviderConfig;
   rateLimit?: RateLimitOptions;
 }
 
@@ -196,6 +198,26 @@ export class ProviderRegistry {
         return new ClusterProvider(this.withDefaultTimeout(this.config.cluster ?? {}));
       case "dirgha":
         return new DirghaProvider(this.withDefaultTimeout(this.config.dirgha ?? {}));
+      case "custom": {
+        const cfg = this.withDefaultTimeout(this.config.custom ?? {});
+        const baseUrl = (cfg.baseUrl ?? process.env.CUSTOM_BASE_URL ?? "").trim();
+        if (!baseUrl) {
+          throw new ProviderError(
+            "CUSTOM_BASE_URL is required for the custom provider (OpenAI-compatible base URL, e.g. https://host/v1)",
+            "custom",
+          );
+        }
+        return new CustomProvider({
+          id: "custom",
+          label: "Custom (OpenAI-compatible)",
+          baseUrl,
+          apiKey: cfg.apiKey ?? process.env.CUSTOM_API_KEY ?? "",
+          ...(process.env.CUSTOM_MODEL?.trim()
+            ? { defaultModel: process.env.CUSTOM_MODEL.trim() }
+            : {}),
+          ...(cfg.timeoutMs !== undefined ? { timeoutMs: cfg.timeoutMs } : {}),
+        });
+      }
     }
   }
 }

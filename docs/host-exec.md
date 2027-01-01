@@ -64,7 +64,7 @@ observation, so a caller cannot mistake a refusal for a result.
 
 K1 never leaves the host in the clear. `hostd` unseals it only to sign a receipt, and the
 manifest publishes only its public half (`host.pub`), which is what
-`dirgha evidence verify --pubkey` takes. The manifest lists the K2 keys the host will accept
+`dirgha-hostd verify-ledger --pubkey` takes. The manifest lists the K2 keys the host will accept
 (`authorized_signer_public_keys`); today exactly one.
 
 **What DPAPI gives, and what it does not.** It encrypts K1 to the current Windows user account, so
@@ -135,17 +135,17 @@ dirgha-hostd serve --state <dir>
 node -e "import('./dist/tools/host-exec.js').then(async m => console.log(await m.hostExecTool.execute({command:'echo hi'}, {cwd:process.cwd(),env:{},sessionId:'demo',signal:new AbortController().signal,sandbox:null,sandboxMode:'off'})))"
 
 # 4. Verify the evidence with the daemon stopped.
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 `host_exec` accepts `command`, `timeout_ms` (default 30 000, clamped to 1–600 000) and
 `manifest_path` (default `$DIRGHA_HOSTD_MANIFEST`, else `~/.dirgha/hostd/manifest.json`). It
-returns the observation, the receipt, the containment tier, and the exact `dirgha evidence verify`
+returns the observation, the receipt, the containment tier, and the exact `dirgha-hostd verify-ledger`
 line that checks it offline.
 
-`dirgha evidence verify` exits `0` only when the sequence is unbroken from `seq 0`, every
+`dirgha-hostd verify-ledger` exits `0` only when the sequence is unbroken from `seq 0`, every
 `prev_hash` is the previous `entry_hash`, every recomputed hash matches, and every signature was
-made by the supplied public key. Any break exits `2` and prints `{"verified": false, "error": …}`.
+made by the supplied public key. Any break exits `1` with `dirgha-hostd: ledger verification failed: …` on stderr.
 It reads two files and opens no socket.
 
 The same check is available as `dirgha_hostd::verify_ledger_file` and

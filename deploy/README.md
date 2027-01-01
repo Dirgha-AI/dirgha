@@ -3,6 +3,17 @@
 One image, three templates. The image is identical everywhere; only the way the
 platform supplies a secret and a volume differs.
 
+**Planner CLI:** `dirgha deploy --target aws|gcp|azure|cerebrium` plans a
+self-hosted deployment and renders two Terraform stages:
+[`terraform/aws-eks/`](terraform/aws-eks/README.md),
+[`terraform/gcp-gke/`](terraform/gcp-gke/README.md) or
+[`terraform/azure-aks/`](terraform/azure-aks/README.md) (cluster) in `cluster/`,
+then [`terraform/dirgha-release/`](terraform/dirgha-release/README.md) (the
+Helm chart) in `release/`; it never applies. Spec:
+[`docs/deploy/multi-cloud.md`](../docs/deploy/multi-cloud.md); Cerebrium
+serverless GPU adapter design:
+[`docs/deploy/cerebrium-adapter.md`](../docs/deploy/cerebrium-adapter.md).
+
 ## The public site (dirgha.ai)
 
 The public site is a Cloudflare Pages project (`dirgha-ai`, direct upload); the
@@ -33,7 +44,7 @@ one replica, one writer, and the volume must be backed up on a schedule.
 The image is built from `deploy/Dockerfile` with the repository root as context:
 
 ```bash
-docker build -f deploy/Dockerfile -t dirgha/control-plane:2.1.4 .
+docker build -f deploy/Dockerfile -t dirgha/control-plane:2.2.10 .
 ```
 
 Both base images are pinned by digest. Runtime base is
@@ -54,13 +65,45 @@ A registry does not change a content digest, so the value printed by the smoke
 is the value to put in all three templates. All three carry the same place:
 
 ```
-image: ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST
+image: ghcr.io/dirgha/control-plane:2.2.10@sha256:REPLACE_WITH_IMAGE_DIGEST
 ```
 
 `REPLACE_WITH_IMAGE_DIGEST` is deliberately not a valid digest so an unedited
 template fails before a task starts. Replace it once, in all three files; the
 smoke's template check asserts the three identical image references and refuses
 a tag-only image.
+
+### Published image, signature and SBOM
+
+`.github/workflows/container-publish.yml` publishes
+`ghcr.io/dirgha/control-plane` on a `v*` tag (or a manual dispatch with a tag).
+The job fails closed unless the tag agrees with the release version vector —
+`package.json`, `package-lock.json`, the built-in modules in
+`modules.manifest.json`, the desktop version files, the Helm chart, the release
+module's `image_tag` and the three cloud templates. Tags come from that vector:
+`2.2.10`, `v2.2.10`, `2.2`, `latest` (stable releases only) and
+`sha-<12>`. `scripts/publish-image.mjs` checks the same vector locally:
+
+```bash
+node scripts/publish-image.mjs --dry-run        # vector, tags, publish commands
+node scripts/publish-image.mjs --expect-tag v2.2.10
+node scripts/publish-image.mjs --push --sbom sbom.cdx.json   # needs docker + cosign
+```
+
+The workflow pushes the digest, signs it keyless with cosign (OIDC), attaches a
+CycloneDX SBOM attestation and a SLSA build provenance attestation, verifies
+all three, and writes `image-digest.json` (repository, digest, tags, version,
+commit) to the run summary and artifacts. Pin the digest it reports:
+
+```bash
+cosign verify ghcr.io/dirgha/control-plane@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/Dirgha-AI/dirgha/\.github/workflows/container-publish\.yml@refs/(tags|heads)/.+$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type cyclonedx ghcr.io/dirgha/control-plane@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/Dirgha-AI/dirgha/\.github/workflows/container-publish\.yml@refs/(tags|heads)/.+$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/dirgha/control-plane@sha256:<digest> --repo Dirgha-AI/dirgha
+```
 
 ## Where the two clouds differ
 
@@ -104,9 +147,14 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-The chart runs one replica on SQLite and rejects `replicaCount > 1` and
-`database.type: postgres` at render time; HA/Postgres is roadmap only
-(`docs/design/store-ha-design.md`).
+The chart runs one replica. SQLite is the default store; set
+`database.type: postgres` and `database.existingSecret` (a Secret holding the
+`postgres://` DSN under `database.key`, default `url`) to use an external
+Postgres database instead — the chart injects `DIRGHA_DATABASE_URL` from that
+Secret and refuses to render Postgres without it. Postgres is a
+single-connection store with no HA; the chart rejects `replicaCount > 1` until
+the HA design lands (`docs/design/store-ha-design.md`). The control plane fails
+closed at startup when the configured Postgres database is unreachable.
 
 Pin `image.digest` (the value printed by `scripts/cloud-smoke.sh`) for any
 real deployment, create the referenced Secrets (master key) in the target
@@ -117,5 +165,11 @@ the same ownership trap as the EFS access point above. See
 ## What is not claimed
 
 No cloud is claimed supported without `scripts/cloud-smoke.sh` passing locally
-on the same image. This milestone does not push an image, create a cloud
-account, or apply a template.
+on the same image. Publishing happens only through the `container-publish.yml`
+release workflow (a manual `--push` needs registry credentials); the CLI never
+creates a cloud account or applies a template.
+
+The image carries the control-plane module graph, not the CLI build: ACP
+requests that load `dist/safety/*.js` from `DIRGHA_CLI_ROOT` report
+`AcpEngineUnavailable` unless a CLI build is mounted and `DIRGHA_CLI_ROOT`
+points at it.

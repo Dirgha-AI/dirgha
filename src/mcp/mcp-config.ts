@@ -10,11 +10,13 @@
  *   }
  */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isProjectPathTrusted } from '../cli/config.js';
+import { restrictFilePermissions, writePrivateFile } from '../utils/fs.js';
 
 const MCP_CONFIG_PATH = join(homedir(), '.dirgha', 'mcp.json');
 
@@ -28,6 +30,15 @@ function resolveLocalNativeHostBin(): string | null {
   } catch {
     return null;
   }
+}
+
+export interface McpServerTimeouts {
+  /** initialize handshake, ms (default 30000) */
+  startupMs?: number;
+  /** tools/list, resources/list, prompts/list, ms (default 30000) */
+  catalogMs?: number;
+  /** tools/call, resources/read, prompts/get, ms (default 12h) */
+  executionMs?: number;
 }
 
 export interface McpServerEntry {
@@ -48,6 +59,8 @@ export interface McpServerEntry {
    * so a crashed server still cannot hang the parent forever.
    */
   timeoutMs?: number;
+  /** Per-phase timeout overrides (startup / catalog / execution), in ms. */
+  timeout?: McpServerTimeouts;
 }
 
 /** Accept only finite positive timeout values from config files. */
@@ -57,11 +70,22 @@ function normalizeTimeoutMs(raw: unknown): number | undefined {
     : undefined;
 }
 
+function normalizeTimeouts(raw: unknown): McpServerTimeouts | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: McpServerTimeouts = {};
+  for (const key of ['startupMs', 'catalogMs', 'executionMs'] as const) {
+    const value = normalizeTimeoutMs(rec[key]);
+    if (value !== undefined) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export interface ProjectMcpConfig {
   mcpServers?: Record<string, unknown>;
 }
 
-function normalizeServerEntry(raw: unknown): McpServerEntry | null {
+export function normalizeMcpServerEntry(raw: unknown): McpServerEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const entry = raw as Record<string, unknown>;
   if (typeof entry.command === 'string' && entry.command.length > 0) {
@@ -81,6 +105,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
     }
     const stdioTimeout = normalizeTimeoutMs(entry.timeoutMs);
     if (stdioTimeout !== undefined) normalized.timeoutMs = stdioTimeout;
+    const stdioTimeouts = normalizeTimeouts(entry.timeout);
+    if (stdioTimeouts !== undefined) normalized.timeout = stdioTimeouts;
     return normalized;
   }
   if (typeof entry.url === 'string' && entry.url.length > 0) {
@@ -96,6 +122,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
     }
     const httpTimeout = normalizeTimeoutMs(entry.timeoutMs);
     if (httpTimeout !== undefined) normalized.timeoutMs = httpTimeout;
+    const httpTimeouts = normalizeTimeouts(entry.timeout);
+    if (httpTimeouts !== undefined) normalized.timeout = httpTimeouts;
     return normalized;
   }
   return null;
@@ -111,7 +139,7 @@ async function readProjectConfigFile(
     const servers = parsed?.mcpServers;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return out;
     for (const [name, rawEntry] of Object.entries(servers)) {
-      const entry = normalizeServerEntry(rawEntry);
+      const entry = normalizeMcpServerEntry(rawEntry);
       if (entry) out[name] = entry;
     }
   } catch {
@@ -126,10 +154,15 @@ export async function loadProjectMcpServers(
   const result: Record<string, McpServerEntry> = {};
   let dir = resolve(startDir);
   for (let i = 0; i < 6; i++) {
-    for (const rel of ['.mcp.json', join('.cursor', 'mcp.json')]) {
-      const entries = await readProjectConfigFile(join(dir, rel));
-      for (const [name, entry] of Object.entries(entries)) {
-        if (!(name in result)) result[name] = entry;
+    // Project MCP configs run commands from the checkout: they are read only
+    // for a project the user has explicitly trusted (the same trust store
+    // that gates `.dirgha/config.json` mcpServers). Default-deny.
+    if (isProjectPathTrusted(dir)) {
+      for (const rel of ['.mcp.json', join('.cursor', 'mcp.json')]) {
+        const entries = await readProjectConfigFile(join(dir, rel));
+        for (const [name, entry] of Object.entries(entries)) {
+          if (!(name in result)) result[name] = entry;
+        }
       }
     }
     const parent = dirname(dir);
@@ -144,6 +177,7 @@ export async function loadMcpConfig(): Promise<Record<string, McpServerEntry>> {
   try {
     const raw = await readFile(MCP_CONFIG_PATH, 'utf8');
     entries = JSON.parse(raw) as Record<string, McpServerEntry>;
+    await restrictFilePermissions(MCP_CONFIG_PATH).catch(() => {});
   } catch {
     entries = {};
   }
@@ -162,7 +196,7 @@ export async function saveMcpConfig(
   servers: Record<string, McpServerEntry>,
 ): Promise<void> {
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
-  await writeFile(MCP_CONFIG_PATH, JSON.stringify(servers, null, 2), 'utf8');
+  await writePrivateFile(MCP_CONFIG_PATH, JSON.stringify(servers, null, 2));
 }
 
 export async function addMcpServer(

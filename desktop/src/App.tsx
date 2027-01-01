@@ -54,6 +54,7 @@ import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
+import { ONBOARDING_RESET_EVENT } from "./features/settings/sections/OnboardingResetCard";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { hasUsableProvider } from "./features/onboarding/providerReadiness";
 import { useProviderConnections } from "./features/onboarding/useProviderConnections";
@@ -69,6 +70,7 @@ import {
   markStartupPhase,
   serializeStartupTiming,
 } from "./app/startupTiming";
+import { FirstLaunchGate } from "./features/shell/FirstLaunchGate";
 import { StartupSkeleton } from "./features/shell/StartupSkeleton";
 import styles from "./App.module.css";
 
@@ -236,6 +238,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [onboardingReset, setOnboardingReset] = useState(0);
+  useEffect(() => {
+    const show = () => setOnboardingReset((count) => count + 1);
+    window.addEventListener(ONBOARDING_RESET_EVENT, show);
+    return () => window.removeEventListener(ONBOARDING_RESET_EVENT, show);
+  }, []);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [fileOpenRequest, setFileOpenRequest] = useState<{
     path: string;
@@ -331,11 +339,19 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     workspaceAvailable &&
     selectedThread !== null &&
     !threadUnreadable;
+  // Unknown readiness (catalog not loaded yet) never blocks Send; a known
+  // state with no usable provider does, so a Turn cannot fail server-side.
+  const modelReady = providerConnections === null || hasConfiguredModel;
   const agentExecutionEnabled =
-    composerEditable && selectedProject?.trustState === "trusted";
+    composerEditable && selectedProject?.trustState === "trusted" && modelReady;
   const disabledReason =
     state.runtime.phase !== "ready"
-      ? t("app.disabled.waiting", "Waiting for the local App Server.")
+      ? selectedProject?.trustState === "trusted"
+        ? t(
+            "app.disabled.trustedWaiting",
+            "Trusted — start the service to continue.",
+          )
+        : t("app.disabled.waiting", "Waiting for the local App Server.")
       : !selectedProject
         ? t("app.disabled.noProject", "Open a project to begin.")
         : !workspaceAvailable
@@ -352,7 +368,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   "app.disabled.unreadable",
                   "This Session's file can't be read right now.",
                 )
-              : null;
+              : !modelReady
+                ? t(
+                    "app.disabled.noModel",
+                    "Connect a model to send a message.",
+                  )
+                : null;
   const showingThreads = ui.destination === "threads";
   // While the runtime connects, the workspace shows the startup skeleton
   // instead of flashing the empty/onboarding shell. An error keeps the real
@@ -618,7 +639,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       })();
     },
     trustProject: () => {
-      void controller.trustProject();
+      if (selectedProject) setTrustPromptFor(selectedProject.id);
     },
     restartRuntime: () => {
       void controller.restartRuntime();
@@ -734,6 +755,29 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   useFocusHandoff(reviewFloating, REVIEW_PANEL_ID, () =>
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
+
+  // Until the local host has reported Ready once, the launch shows the gate
+  // (starting skeleton, or one blocking state with a retry) and never the
+  // workspace shell in an error state (audit row 10).
+  if (!state.runtimeReadyOnce) {
+    return (
+      <main className={`${styles.shell} ${styles.firstLaunch}`}>
+        <section
+          id="main-workspace"
+          tabIndex={-1}
+          className={styles.firstLaunchSection}
+          aria-label={t("app.workspaceRegion", "Workspace")}
+        >
+          <FirstLaunchGate
+            runtime={state.runtime}
+            error={state.error}
+            busy={state.busy}
+            onRetry={() => void controller.restartRuntime()}
+          />
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main
@@ -934,6 +978,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               {!startupConnecting && state.runtime.phase === "ready" ? (
                 <div className={styles.onboardingDock}>
                   <OnboardingChecklist
+                    key={onboardingReset}
                     signals={onboardingSignals}
                     onConfigureProvider={configureProviderFromChecklist}
                     onChooseWorkspace={openWorkspaceFromChecklist}

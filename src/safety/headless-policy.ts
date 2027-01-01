@@ -50,6 +50,9 @@ export const HEADLESS_ALLOWED_TOOLS = new Set([
   "search_grep",
   "search_glob",
   "shell",
+  "shell_bg",
+  "shell_bg_status",
+  "shell_bg_stop",
   // Sub-agent delegation is used by main/ask; allow it but the delegate
   // inherits this same engine through its own executor.
   "task",

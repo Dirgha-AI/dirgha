@@ -1,7 +1,10 @@
 # PQC key-exchange assessment: ML-KEM / hybrid for `dirgha-channel` and the cluster transport (T-292)
 
-**Status:** assessment only. No transport code changed, no dependency added, no proof of
-concept compiled in this round (see §9 for why, and the exact PoC to run next).
+**Status:** assessment; superseded where it describes the channel's current state by
+`docs/PQC-HYBRID-KEM-PLAN.md` §7 — on 2026-12-30 the channel shipped option B: the minimal
+snow fork with `KemChoice::MlKem768`, the `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`
+suite, `DIRGHA-RELAY/2`, and an ML-DSA-65 authentication leg on the hybrid static channel
+keys. The assessment's reasoning and the cluster-transport gap (§6) remain as written.
 **Scope:** PQC 4/4, following T-290 (explicit signed `alg` dispatch) and T-291 (ML-DSA
 signatures via `fips204` 0.5.0, decision record in `crates/dirgha-core/src/ml_dsa.rs`).
 **Written against:** worktree `integ-dirgha`, branch `integ/ef-2026-12-07`, HEAD `ca37685`;

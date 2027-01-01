@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dirgha-control-gateway"
+version = "0.1.0"
+description = "Fail-closed OIDC and service identity middleware for Dirgha control plane hosts"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = ["cryptography>=42,<52"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mypy>=1.10"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dirgha_gateway*"]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_gateway.py"]
+pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+disallow_untyped_decorators = false
+files = ["dirgha_gateway", "test_gateway.py"]

@@ -1193,6 +1193,7 @@ export interface MethodResults {
     truncated: boolean;
     directory: boolean;
     nextOffset?: null | number;
+    receipt: ArtifactReceipt;
   };
   "checkpoint/list": {
     checkpoints: CheckpointSummary[];
@@ -2653,6 +2654,17 @@ export interface Artifact {
   byteSize: null | number;
   metadata: JsonObject;
   createdAt: string;
+}
+export interface ArtifactReceipt {
+  sha256: string;
+  artifactId: string;
+  threadId: string;
+  version: number;
+  name: string;
+  mediaType: string;
+  byteSize: number;
+  storagePath: string;
+  recordedAt: string;
 }
 export interface CheckpointSummary {
   id: string;

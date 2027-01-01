@@ -63,6 +63,15 @@
   },
   "entries": [
     {
+      "file": "src/fleet/gpu-launch.ts",
+      "category": "spend",
+      "entryPoint": "dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend."
+      }
+    },
+    {
       "file": "src/tools/gpu-compute.ts",
       "category": "spend",
       "entryPoint": "gpu_compute tool: provision/stop actions",
@@ -136,6 +145,17 @@
         "flag": "dryRun",
         "guard": "assertRealDispatchAllowed",
         "test": "src/fleet/__tests__/apply-back-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/deploy.ts",
+      "category": "deploy",
+      "entryPoint": "dirgha deploy --target: plan + Terraform render only; --apply refused",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "render",
+        "guard": "never applies",
+        "test": "src/cli/subcommands/__tests__/deploy.test.ts"
       }
     },
     {
@@ -281,6 +301,15 @@
       }
     },
     {
+      "file": "src/fleet/instabox-host.ts",
+      "category": "dispatch",
+      "entryPoint": "fleet InstaBox host transport",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated."
+      }
+    },
+    {
       "file": "src/fleet/host-client.ts",
       "category": "dispatch",
       "entryPoint": "fleet host dispatch client",
@@ -400,12 +429,12 @@
     {
       "file": "src/cli/subcommands/work.ts",
       "category": "mutation",
-      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "entryPoint": "dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes)",
       "dryRun": {
         "mode": "supported",
         "flag": "apply",
         "guard": "runWorkItemAgentSession",
-        "test": "src/work/__tests__/linear-like.test.ts"
+        "test": "src/cli/subcommands/__tests__/work-sync.test.ts"
       }
     }
   ],

@@ -46,7 +46,7 @@ import {
   type OutputGuardDecision,
 } from "./output-guard.js";
 import type { EventStream } from "./event-stream.js";
-import type { Session } from "../context/session.js";
+import type { Session, SessionEntry } from "../context/session.js";
 import {
   normaliseContextTransformResult,
   replaceHistory,
@@ -74,6 +74,12 @@ import {
 } from '../subagents/loop-guard.js';
 import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 import { appendAudit } from "../audit/writer.js";
+import { taskTurnNotices } from "../context/tasks.js";
+import {
+  RepeatGuard,
+  resolveRepeatGuardMode,
+  type RepeatGuardMode,
+} from "./repeat-guard.js";
 import {
   RunBudget,
   isSandboxTool,
@@ -89,6 +95,8 @@ import {
   type ProgressLedgerTracker,
   type TurnObservation,
 } from "../context/progress-ledger.js";
+
+export const SESSION_WRITE_DRAIN_MS = 2000;
 
 export interface AgentLoopConfig {
   sessionId: string;
@@ -130,6 +138,17 @@ export interface AgentLoopConfig {
    * provider hangs that never send a terminal event. Set to 0 for no limit.
    */
   streamTimeoutMs?: number;
+  /**
+   * Cross-turn repeat guard mode. Defaults to "enforce"; `DIRGHA_REPEAT_GUARD`
+   * (`off` | `observe`) overrides the default when this is unset.
+   */
+  repeatGuard?: RepeatGuardMode | boolean;
+  /**
+   * Background shell completion notices drained at the start of each turn
+   * (state projection: terminal && !delivered && !consumed). The caller
+   * wires the per-session shell registry.
+   */
+  drainBackgroundShellNotifications?: () => string[];
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
   /**
@@ -543,6 +562,36 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     replaceHistory(history, next);
     await snapshotHistory();
   };
+  // The loop is the single writer of assistant and tool-result messages.
+  // Keep every in-flight append so a short run cannot return (or exit) before
+  // its final message has reached the session log.
+  const pendingSessionWrites = new Set<Promise<void>>();
+  const persistMessage = (entry: SessionEntry): void => {
+    if (!cfg.session) return;
+    const pending = cfg.session
+      .append(entry)
+      .catch(() => {
+        /* session persistence is best-effort */
+      })
+      .finally(() => {
+        pendingSessionWrites.delete(pending);
+      });
+    pendingSessionWrites.add(pending);
+  };
+  const flushSessionWrites = async (): Promise<void> => {
+    if (pendingSessionWrites.size === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled([...pendingSessionWrites]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SESSION_WRITE_DRAIN_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
   const totals: UsageTotal = {
     inputTokens: 0,
     outputTokens: 0,
@@ -628,6 +677,23 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   // built-in defaults live in DEFAULT_LOOP_GUARD_CONFIG.
   const _localLoopGuard = new StableLoopGuard(
     resolveLoopGuardConfig(cfg.loopGuard),
+  );
+  const repeatGuard = new RepeatGuard(
+    { mode: resolveRepeatGuardMode(cfg.repeatGuard) },
+    (event) => {
+      const auditEntry = {
+        ts: new Date(clock()).toISOString(),
+        kind: "repeat_guard",
+        actor: cfg.sessionId,
+        ...event,
+        summary: `${event.action} ${event.rule}: ${event.summary}`,
+      };
+      void Promise.resolve(
+        cfg.auditSink ? cfg.auditSink(auditEntry) : appendAudit(auditEntry),
+      ).catch(() => {
+        /* audit writes must never break the loop */
+      });
+    },
   );
   const makeProgress = (): LoopProgress => ({
     turnCount,
@@ -937,6 +1003,44 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      // Background shell completions are a state projection: any terminal task
+      // not yet delivered or consumed is announced at this turn boundary, so a
+      // missed injection self-heals on the next turn.
+      if (cfg.drainBackgroundShellNotifications) {
+        let notices: string[] = [];
+        try {
+          notices = cfg.drainBackgroundShellNotifications();
+        } catch {
+          /* a failing drain must not break the turn */
+        }
+        if (notices.length > 0) {
+          const noticeMessage: Message = { role: "user", content: notices.join("\n") };
+          history.push(noticeMessage);
+          persistMessage({
+            type: "message",
+            ts: runtime.iso(),
+            message: noticeMessage,
+          });
+        }
+      }
+
+      // Throttled task reminders: open tasks idle for 10 turns, the
+      // verification nudge after 3 completed tasks, and the all-done reset.
+      try {
+        const taskNotices = await taskTurnNotices(turnIndex);
+        if (taskNotices.length > 0) {
+          const taskMessage: Message = { role: "user", content: taskNotices.join("\n") };
+          history.push(taskMessage);
+          persistMessage({
+            type: "message",
+            ts: runtime.iso(),
+            message: taskMessage,
+          });
+        }
+      } catch {
+        /* task reminders must never break the loop */
+      }
+
       // Self-healing: if the model has been blacklisted after too many
       // consecutive failovers, surface the failover so the TUI/caller
       // can prompt the user to switch. If a fallback chain is configured,
@@ -1055,7 +1159,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
               void cfg.session.append({
                 type: 'compaction',
                 ts: keptFrom,
-                keptFrom,
+                keptFrom: { kind: 'ts', ts: keptFrom },
                 summary: `auto-compaction at turn ${turnIndex}: dropped ${droppedCount} message(s)`,
                 trigger: 'overflow',
                 ledger: cfg.progressLedger?.snapshot(),
@@ -1177,13 +1281,28 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         // already aborted. Uses the same raceSignals pattern as the tool
         // timeout for consistent cleanup.
         const streamTimeoutMs = cfg.streamTimeoutMs ?? 300_000;
+        const ttfbTimeoutMs = cfg.streamTtfbTimeoutMs ?? 180_000;
         const streamCtrl = new AbortController();
+        let firstStreamEvent = false;
+        let streamTimeoutKind: "ttfb" | "total" | null = null;
         const streamTimer = streamTimeoutMs > 0
-          ? setTimeout(() => { if (!signal.aborted) streamCtrl.abort(); }, streamTimeoutMs)
+          ? setTimeout(() => {
+              if (signal.aborted) return;
+              streamTimeoutKind = "total";
+              streamCtrl.abort();
+            }, streamTimeoutMs)
           : null;
-        const { signal: streamSignal, cancel: cancelStreamRace } = streamTimeoutMs > 0
-          ? raceSignals(signal, streamCtrl.signal)
-          : { signal, cancel: () => {} };
+        const ttfbTimer = ttfbTimeoutMs > 0
+          ? setTimeout(() => {
+              if (signal.aborted || firstStreamEvent) return;
+              streamTimeoutKind = "ttfb";
+              streamCtrl.abort();
+            }, ttfbTimeoutMs)
+          : null;
+        const { signal: streamSignal, cancel: cancelStreamRace } =
+          streamTimeoutMs > 0 || ttfbTimeoutMs > 0
+            ? raceSignals(signal, streamCtrl.signal)
+            : { signal, cancel: () => {} };
         try {
           const dispatchModel = resolveModelForDispatch(activeModel);
           for await (const ev of activeProvider.stream({
@@ -1192,6 +1311,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             tools: cfg.tools,
             signal: streamSignal,
           })) {
+            firstStreamEvent = true;
             streamEvents.push(ev);
             events.emit(ev);
             if (signal.aborted) break;
@@ -1203,21 +1323,20 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         providerSpan?.end();
         turnSpan?.setStatus("STATUS_CODE_ERROR", spanErrMsg);
         turnSpan?.end();
-        // AbortError from our per-turn timeout is restructured as a clean
-        // "stream timed out" error so the retry logic (PER_REASON_MAX_RETRIES)
-        // picks it up as a retryable timeout.
+        // Our own per-turn timeout is restructured as a plain "stream timed
+        // out" error (never an AbortError) so the classifier maps it to the
+        // retryable `timeout` reason instead of a user cancellation.
         const err =
           streamCtrl.signal.aborted && !signal.aborted
-            ? Object.assign(new Error("stream timed out"), { name: "AbortError" })
+            ? new Error(
+                streamTimeoutKind === "ttfb"
+                  ? "stream TTFB timed out"
+                  : "stream timed out",
+              )
             : rawErr;
-        // An AbortError mid-stream is a clean cancellation, not a
-        // failure. Distinguish so callers (and `dirgha audit`) see
-        // `stopReason: 'aborted'` instead of misleading 'error'.
-        const isAbort =
-          (err instanceof Error &&
-            (err.name === "AbortError" ||
-              /aborted|abort/i.test(err.message))) ||
-          signal.aborted;
+        // Only the caller's own signal is a clean cancellation. A provider
+        // stream that stalls or times out must not be reported as `aborted`.
+        const isAbort = signal.aborted;
         if (isAbort) {
           stopReason = "aborted";
           recordRequest(activeProvider.id, false, 0);
@@ -1426,8 +1545,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       } finally {
         // Clean up per-turn stream timeout resources. The timer and race
         // signal must be disposed every turn regardless of success/failure
-        // to prevent timer leaks across long autonomous sprints.
+        // to prevent timer leaks across long autonomous sprints. The catch
+        // path owns thrown-abort turn completion; normal provider completion
+        // is checked below so each turn emits exactly one terminal event.
         if (streamTimer) clearTimeout(streamTimer);
+        if (ttfbTimer) clearTimeout(ttfbTimer);
         cancelStreamRace();
       }
 
@@ -1621,9 +1743,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (parts.length > 0 || toolUses.length > 0) {
         history.push(acceptedMessage);
         _localLoopGuard.observeMessage(acceptedMessage);
-        if (cfg.session) {
-          void cfg.session.append({ type: "message", ts: runtime.iso(), message: acceptedMessage });
-        }
+        persistMessage({ type: "message", ts: runtime.iso(), message: acceptedMessage });
       }
       // Hard cap check right after usage is recorded: crossing a token/cost
       // cap kills the run before any tool call or follow-up provider request.
@@ -1727,7 +1847,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           assistantText: messageText(acceptedMessage),
           toolCalls: [],
         });
-        if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
+        // A final answer on the last allowed turn is a completed run, not a
+        // max-turns stop: the model stopped on its own.
         events.emit({ type: "turn_end", turnId, stopReason: "end_turn" });
         try {
           await cfg.hooks?.afterTurn?.(turnIndex, totals);
@@ -1749,6 +1870,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         budget,
         tracer,
         runSpan,
+        repeatGuard,
       );
       const toolResults = toolOutcome.results;
       toolCallCount += toolResults.length;
@@ -1777,11 +1899,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         );
         history.length = 0;
         history.push(...appendedBudget);
-        if (cfg.session) {
-          const toolResultMessages = appendedBudget.slice(historyLenBeforeBudget);
-          for (const toolResultMsg of toolResultMessages) {
-            void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
-          }
+        for (const toolResultMsg of appendedBudget.slice(historyLenBeforeBudget)) {
+          persistMessage({ type: "message", ts: runtime.iso(), message: toolResultMsg });
         }
         events.emit({
           type: "error",
@@ -1808,15 +1927,24 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       const isBudgetSynthetic = (r: { result: ToolResult }): boolean =>
         r.result.isError === true &&
         r.result.content.startsWith("[BUDGET]");
+      const isRepeatGuardBlock = (r: { result: ToolResult }): boolean =>
+        r.result.isError === true &&
+        r.result.content.startsWith("[repeat-guard]");
       for (const tr of toolResults) {
-        if (!isBudgetSynthetic(tr)) {
+        if (!isBudgetSynthetic(tr) && !isRepeatGuardBlock(tr)) {
           _localLoopGuard.observe(tr.call, tr.result);
         }
       }
+      // A turn whose calls were all blocked by the repeat guard is owned by
+      // that guard (it fuses at its own threshold); do not double-count it as
+      // a no-progress turn for the local loop guard.
+      const onlyRepeatGuardBlocks =
+        toolResults.length > 0 && toolResults.every((tr) => isRepeatGuardBlock(tr));
       _localLoopGuard.observeTurnProgress(
-        toolResults.some(
-          (tr) => tr.result.isError !== true && !isBudgetSynthetic(tr),
-        ),
+        onlyRepeatGuardBlocks ||
+          toolResults.some(
+            (tr) => tr.result.isError !== true && !isBudgetSynthetic(tr),
+          ),
       );
       if (_localLoopGuard.isLoopDetected()) {
         const reason = _localLoopGuard.reason() ?? 'loop detected';
@@ -1838,11 +1966,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       );
       history.length = 0;
       history.push(...appended);
-      if (cfg.session) {
-        const toolResultMessages = appended.slice(historyLenBeforeResults);
-        for (const toolResultMsg of toolResultMessages) {
-          void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
-        }
+      for (const toolResultMsg of appended.slice(historyLenBeforeResults)) {
+        persistMessage({ type: "message", ts: runtime.iso(), message: toolResultMsg });
       }
 
       // Defensive: ensure history ends with a valid sequence for the next
@@ -1873,6 +1998,24 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         history.pop();
       }
 
+      if (toolOutcome.repeatFuse) {
+        await stopForLoop("repeated_tool_call", toolOutcome.repeatFuse, turnId, turnIndex);
+        break;
+      }
+      const repeatNudges = repeatGuard.drainNudges();
+      if (repeatNudges.length > 0) {
+        const nudgeMessage: Message = {
+          role: "user",
+          content: repeatNudges.join("\n\n"),
+        };
+        history.push(nudgeMessage);
+        persistMessage({
+          type: "message",
+          ts: runtime.iso(),
+          message: nudgeMessage,
+        });
+      }
+
       const postToolBudgetHit = checkBudget();
       if (postToolBudgetHit) {
         await stopForBudget(postToolBudgetHit, turnId);
@@ -1885,7 +2028,23 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      const aborted = cfg.signal?.aborted === true || toolResults.some((r) =>
+        r.result.isError === true &&
+        (r.result.metadata?.fatal_to_loop === true || r.result.error?.fatal_to_loop === true));
+      if (aborted) {
+        stopReason = "aborted";
+        events.emit({ type: "turn_end", turnId, stopReason });
+        try {
+          await cfg.hooks?.afterTurn?.(turnIndex, totals);
+        } catch {}
+        void flushAuditEntries(cfg.sessionId);
+        break;
+      }
+
       events.emit({ type: "turn_end", turnId, stopReason: "tool_use" });
+      // The model still wants tools but there is no turn budget left: the
+      // run was cut off, so report it as a max-turns stop rather than ok.
+      if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
       try {
         await cfg.hooks?.afterTurn?.(turnIndex, totals);
       } catch {}
@@ -1928,6 +2087,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     });
   }
 
+  await flushSessionWrites();
+
   return {
     messages: history,
     usage: totals,
@@ -1963,12 +2124,15 @@ async function executeToolCalls(
   budget: RunBudget | null = null,
   tracer?: Tracer,
   parentSpan?: SpanHandle,
+  repeatGuard?: RepeatGuard,
 ): Promise<{
   results: Array<{ call: ToolCall; result: ToolResult }>;
   budgetViolation?: BudgetViolation;
+  repeatFuse?: string;
 }> {
   const runtime = cfg.runtime ?? createSystemRuntime();
   let violation: BudgetViolation | null = null;
+  let repeatFuse: string | undefined;
 
   const blockedResult = (
     call: ToolCall,
@@ -1979,6 +2143,23 @@ async function executeToolCalls(
       content: `[BUDGET] ${reason.message}`,
       isError: true,
     };
+    events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+    events.emit({
+      type: "tool_exec_end",
+      id: call.id,
+      output: result.content,
+      isError: true,
+      durationMs: 0,
+    });
+    return { call: { ...call, input }, result };
+  };
+
+  const blockedApprovalResult = (
+    call: ToolCall,
+    input: unknown,
+    content: string,
+  ): { call: ToolCall; result: ToolResult } => {
+    const result: ToolResult = { content, isError: true };
     events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
     events.emit({
       type: "tool_exec_end",
@@ -2010,6 +2191,27 @@ async function executeToolCalls(
       events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input: call.input });
       events.emit({ type: "tool_exec_end", id: call.id, output: result.content, isError: true, durationMs: 0 });
       return { call, result };
+    }
+    if (repeatGuard) {
+      const repeatDecision = repeatGuard.checkCall(call);
+      if (repeatDecision.action === "block") {
+        const result: ToolResult = {
+          content: repeatDecision.reason ?? "[repeat-guard] Blocked repeated call",
+          isError: true,
+        };
+        events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input: call.input });
+        events.emit({
+          type: "tool_exec_end",
+          id: call.id,
+          output: result.content,
+          isError: true,
+          durationMs: 0,
+        });
+        if (repeatDecision.fuse) {
+          repeatFuse = `repeat guard fuse: ${call.name} repeated after repeated identical output`;
+        }
+        return { call, result };
+      }
     }
     if (cfg.hooks?.beforeToolCall) {
       try {
@@ -2096,6 +2298,20 @@ async function executeToolCalls(
 
     let permissionApproved = cfg.autoApprove === true;
     if (approvalRequired && !permissionApproved) {
+      const promptAvailable =
+        cfg.approvalBus !== undefined &&
+        (cfg.approvalBus.canPrompt?.() ?? true);
+      if (!promptAvailable) {
+        return blockedApprovalResult(
+          call,
+          input,
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            false,
+          ),
+        );
+      }
       const removeApprovalAbort: { fn: (() => void) | null } = { fn: null };
       let decision: ApprovalDecision = "deny";
       if (cfg.approvalBus) {
@@ -2133,24 +2349,15 @@ async function executeToolCalls(
       }
       removeApprovalAbort.fn?.();
       if (!isApprovalGrant(decision)) {
-        const result: ToolResult = {
-          content: `[MODE BLOCK] Tool call ${call.name} denied by user.`,
-          isError: true,
-        };
-        events.emit({
-          type: "tool_exec_start",
-          id: call.id,
-          name: call.name,
+        return blockedApprovalResult(
+          call,
           input,
-        });
-        events.emit({
-          type: "tool_exec_end",
-          id: call.id,
-          output: result.content,
-          isError: true,
-          durationMs: 0,
-        });
-        return { call, result };
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            true,
+          ),
+        );
       }
       permissionApproved = true;
     }
@@ -2225,6 +2432,32 @@ async function executeToolCalls(
       cancelToolRace();
     }
 
+    // Both deadlines join one AbortSignal for the tool, but only run-signal
+    // cancellation is fatal. Convert the loop's own deadline back to a
+    // recoverable tool error after the executor has settled cooperative
+    // cancellation. An external run abort always takes precedence.
+    if (
+      toolTimeoutCtrl.signal.aborted &&
+      cfg.signal?.aborted !== true &&
+      result.isError &&
+      (result.metadata?.aborted === true || result.error?.kind === "aborted")
+    ) {
+      const message = `[TIMEOUT] Tool exceeded ${toolTimeoutLabel}`;
+      result = {
+        ...result,
+        content: message,
+        error: {
+          ...result.error,
+          kind: "timeout",
+          message,
+          retryable: false,
+          fatal_to_loop: false,
+        },
+        metadata: { ...result.metadata, aborted: false, fatal_to_loop: false },
+      };
+      toolTimedOut = true;
+    }
+
     // Tool timeout is final — never auto-retry.
     // Shell commands and other side-effecting tools must not re-execute
     // silently; a timeout result is clean evidence the user can act on.
@@ -2249,6 +2482,7 @@ async function executeToolCalls(
         durationMs: timedOutDurationMs,
         ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
       });
+      repeatGuard?.observeResult({ ...call, input }, result);
       return { call: { ...call, input }, result };
     }
 
@@ -2289,8 +2523,7 @@ async function executeToolCalls(
       durationMs,
       ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
     });
-
-
+    repeatGuard?.observeResult({ ...call, input }, result);
 
     return { call: { ...call, input }, result };
   };
@@ -2309,7 +2542,11 @@ async function executeToolCalls(
             },
           },
     );
-    return violation ? { results, budgetViolation: violation } : { results };
+    return {
+      results,
+      ...(violation ? { budgetViolation: violation } : {}),
+      ...(repeatFuse ? { repeatFuse } : {}),
+    };
   }
   const out: Array<{ call: ToolCall; result: ToolResult }> = [];
   for (let i = 0; i < toolUses.length; i++) {
@@ -2320,7 +2557,11 @@ async function executeToolCalls(
     }
     out.push(await run(u));
   }
-  return violation ? { results: out, budgetViolation: violation } : { results: out };
+  return {
+    results: out,
+    ...(violation ? { budgetViolation: violation } : {}),
+    ...(repeatFuse ? { repeatFuse } : {}),
+  };
 }
 
 /**
@@ -2384,6 +2625,21 @@ async function recordBudgetEscalation(
   } catch {
     // Audit/escalation emission must never turn a clean budget stop into a crash.
   }
+}
+
+function approvalBlockMessage(
+  toolName: string,
+  reason: string | undefined,
+  promptAvailable: boolean,
+): string {
+  const why = `approval is required${reason ? ` (${reason})` : ""}`;
+  const enable =
+    `To enable it, run interactively so the approval prompt can be shown, ` +
+    `use --yolo (or /mode yolo in the TUI), or add "${toolName}" to ` +
+    `autoApproveTools in ~/.dirgha/config.json.`;
+  return promptAvailable
+    ? `[MODE BLOCK] ${toolName} was not approved: ${why}. ${enable}`
+    : `[MODE BLOCK] ${toolName} was blocked immediately: ${why}, but no approval prompt is available in this run. ${enable}`;
 }
 
 function truncateForSummary(input: unknown, max = 160): string {

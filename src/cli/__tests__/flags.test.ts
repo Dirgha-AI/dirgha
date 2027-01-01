@@ -23,6 +23,22 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual([]);
   });
 
+  it("treats --verbose as a boolean switch wherever it sits", () => {
+    for (const argv of [
+      ["--verbose", "fleet", "launch"],
+      ["fleet", "--verbose", "launch"],
+      ["fleet", "launch", "--verbose"],
+      ["--verbose", "--verbose", "fleet", "launch"],
+    ]) {
+      const parsed = parseFlags(argv);
+      expect(parsed.flags.verbose).toBe(true);
+      expect(parsed.unknownFlags).toEqual([]);
+      expect(parsed.positionals).not.toContain("--verbose");
+    }
+    expect(parseFlags(["--verbose", "hello"]).positionals).toEqual(["hello"]);
+    expect(parseFlags(["--verbose=true"]).flags.verbose).toBe("true");
+  });
+
   it("--flag=value works for known and unknown flags alike", () => {
     const parsed = parseFlags(["--model=x", "--bogus=y", "hello"]);
     expect(parsed.flags.model).toBe("x");
@@ -42,6 +58,13 @@ describe("parseFlags", () => {
     expect(unknown.unknownFlags).toEqual(["z"]);
   });
 
+  it("consumes a separated agent identity without treating it as a positional", () => {
+    const parsed = parseFlags(["review", "--as-agent", "dirgha-b5", "--dry-run"]);
+    expect(parsed.flags["as-agent"]).toBe("dirgha-b5");
+    expect(parsed.positionals).toEqual(["review"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
   it("value flag at end of argv degrades to boolean true", () => {
     const parsed = parseFlags(["--model"]);
     expect(parsed.flags.model).toBe(true);
@@ -52,6 +75,14 @@ describe("parseFlags", () => {
     const parsed = parseFlags(["--bogus", "--", "--model", "x"]);
     expect(parsed.positionals).toEqual(["--model", "x"]);
     expect(parsed.unknownFlags).toEqual(["bogus"]);
+  });
+
+  it("permits stdin values without changing ordinary positional handling", () => {
+    const parsed = parseFlags(["--prompt", "-", "--payload-file", "input.json", "-"]);
+    expect(parsed.flags.prompt).toBe("-");
+    expect(parsed.flags["payload-file"]).toBe("input.json");
+    expect(parsed.positionals).toEqual(["-"]);
+    expect(parsed.unknownFlags).toEqual([]);
   });
 
   it("subcommand value flags found by the 2026-12-16 audit consume values", () => {
@@ -91,5 +122,21 @@ describe("parseFlags", () => {
       expect(parsed.positionals).toEqual(["prompt"]);
       expect(parsed.unknownFlags).toEqual([]);
     }
+  });
+});
+
+describe("repeatable --add-dir", () => {
+  it("keeps every occurrence in argv order without eating the prompt", () => {
+    const parsed = parseFlags(["--add-dir", "docs", "--add-dir=packages", "hello"]);
+    expect(parsed.multi["add-dir"]).toEqual(["docs", "packages"]);
+    expect(parsed.positionals).toEqual(["hello"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
+  it("degrades to a boolean when no directory follows", () => {
+    const parsed = parseFlags(["--add-dir"]);
+    expect(parsed.flags["add-dir"]).toBe(true);
+    expect(parsed.multi["add-dir"]).toBeUndefined();
+    expect(parsed.unknownFlags).toEqual([]);
   });
 });

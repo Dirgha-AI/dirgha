@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 export interface ProjectFs {
   /** Sorted repo-relative POSIX paths for files under `prefix`. */
   listFiles(prefix: string): Promise<string[]>;
+  /** Sorted repo-relative directories under `prefix` (skips node_modules/.git). */
+  listDirs?(prefix: string): Promise<string[]>;
   readText(path: string): Promise<string | null>;
   writeText(path: string, content: string): Promise<void>;
 }
@@ -30,6 +32,23 @@ export function createNodeProjectFs(root: string): ProjectFs {
       const clean = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
       const out: string[] = [];
       await walk(clean, out);
+      return out.sort();
+    },
+    async listDirs(prefix) {
+      const clean = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
+      const out: string[] = [];
+      const walkDirs = async (dirRel: string): Promise<void> => {
+        const abs = dirRel ? join(root, dirRel) : root;
+        const entries = await readdir(abs, { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          if (entry.name === "node_modules" || entry.name === ".git") continue;
+          const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
+          out.push(rel);
+          await walkDirs(rel);
+        }
+      };
+      await walkDirs(clean);
       return out.sort();
     },
     async readText(path) {

@@ -59,6 +59,8 @@ Work:
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>
                                       Open GPU Cloud Market & provider onboarding
+  kiln <recipe|licence|offer|data|eval|policy|run|serve|receipt>
+                                      First-party fine-tuning adapter (TRL SFT)
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
@@ -73,12 +75,16 @@ Work:
   computer [--json]                   Opt-in computer-use bridge (needs native host)
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  db migrate sqlite→postgres          SQLite store to PostgreSQL: dry-run diff, verification, receipt
+  swarm <validate|plan|run|status|verify>
+                                      SwarmSpec v1 validate/plan, run, status and receipt-bundle verify
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
 Control:
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
+  tools [list] [--json]               Built-in tools and their descriptions
   spend <status|authorize|commit|release|verify|...>
                                       Shared spend ledger (dry-run default)
   wallet <balance|caps|approvals> ... Wallet balance, caps and approvals
@@ -90,8 +96,19 @@ Control:
                                       verify the queue (--json supported)
   guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
                                       explain trace and decision-log verify
+  call <METHOD> <path> [--fresh|--copy] [--json]
+                                      Call the control-plane API; --fresh uses a
+                                      throwaway database, --copy a SQLite snapshot
+  review <patch-file> [--json]        Review a patch (git apply --check, areas,
+                                      required gates) without modifying the tree
 
 Automation:
+  automations <list|add|remove|pause|resume|run|emit|tick|serve>
+                                      Durable cron/event workflows for commands
+                                      and headless agents (foreground scheduler)
+
+  codemap [--json] [--out <file>] [--dry-run]
+                                      Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and
                                       approval-gated tag/push/publish/deploy
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
@@ -100,6 +117,10 @@ Automation:
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
                                       root-cause grouping, approval-gated fixes
+  deploy --target <aws|gcp|azure|cerebrium>
+                                      Deployment planner: AWS EKS Terraform
+                                      module + Helm release, Cerebrium spec;
+                                      renders only, never applies
   redteam <catalog|self-audit|campaign|verify|archive>
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
@@ -129,7 +150,8 @@ Connect:
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
-  linear-agent <serve|verify>         Linear Agent platform webhook receiver
+  linear-agent <serve|verify|auth|activity|session>
+                                      Linear Agent receiver, OAuth, signals, sessions
 
 Evidence:
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
@@ -163,6 +185,8 @@ Reference:
                                       and local presence (alias: --modules)
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
+  config <show|get|set> [...]         Read or write ~/.dirgha/config.json (JSONC,
+                                      {env:NAME} and {file:path} substitution)
   completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
 
 Options:
@@ -175,6 +199,8 @@ Options:
       --max-cost-usd <n>              Hard per-run estimated USD cap
       --max-sandbox-calls <n>         Hard per-run sandbox tool-call cap
       --max-sandbox-ms <n>            Hard per-run sandbox execution-ms cap
+      --add-dir <dir>                 Add a directory to the workspace for file
+                                      tools and permissions (repeatable)
       --otel                          Opt in to local offline OTel span export (default off)
       --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
       --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)

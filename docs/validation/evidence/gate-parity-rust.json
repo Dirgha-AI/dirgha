@@ -9,7 +9,7 @@
   },
   "wasm_evidence": {
     "path": "docs/validation/evidence/gate-parity.json",
-    "sha256": "9695c6c7cd9c0102dde9c6c3ac83501968077514abf20353d53e8b2474902555"
+    "sha256": "6e2fe8f5451a3ad23480cb287c6cc349e56e1282ef5f7049e2156a25ed94f9c6"
   },
   "engines": {
     "rust_gate": {
@@ -22,7 +22,7 @@
       "evidence": "docs/validation/evidence/gate-parity.json",
       "module": "lokahi-gate-wasm",
       "wasm": "extensions/firefox-mv3/lokahi_gate.wasm",
-      "wasm_sha256": "53abe0b44076918a0ec98c1aaeb22090d074933698cd235b3ee74c060bd0f648"
+      "wasm_sha256": "a37b5d36399e15d3b7916bf75eb0da2688d94d84e6f919433f79ce7cb054be1d"
     }
   },
   "summary": {

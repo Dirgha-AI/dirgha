@@ -27,7 +27,8 @@ Checked 28 November 2026, from each project's own repository.
 
 | Component | Version | Licence | Verified at |
 |---|---|---|---|
-| `snow` — Noise Protocol Framework in Rust | 0.10.0 (tag `v0.10.0`, published 19 Jul 2025) | Apache-2.0 OR MIT (`LICENSE-APACHE` and `LICENSE-MIT` both present) | <https://github.com/mcginty/snow> — `Cargo.toml` `license = "Apache-2.0 OR MIT"`; release confirmed through the GitHub releases API |
+| `snow` — Noise Protocol Framework in Rust | 0.10.3, vendored minimal fork at `vendor/snow` (upstream commit `5916408bb44b1039dcaeb40cea08fd56fc0265b7`) | Apache-2.0 OR MIT (`LICENSE-APACHE` and `LICENSE-MIT` both present) | <https://github.com/mcginty/snow> — `Cargo.toml` `license = "Apache-2.0 OR MIT"`; fork diff and rebase policy in `vendor/snow/FORK.md` |
+| `ml-kem` — RustCrypto ML-KEM (FIPS 203) | `=0.2.3`, resolved by the snow fork | Apache-2.0 OR MIT | crates.io, pinned in `Cargo.lock`; used only through the fork's `KemChoice::MlKem768` |
 | `curve25519-dalek`, `chacha20poly1305`, `blake2` (via snow) | resolved by `Cargo.lock` | BSD-3-Clause / Apache-2.0 / MIT respectively | crates.io metadata through `Cargo.lock`; not vendored, not modified |
 
 Sourcing decision: **build** the channel, **refer to** the Noise specification for the pattern, and
@@ -46,9 +47,10 @@ Both were allowed. Noise wins on the thing this channel actually needs: an ident
 compare.
 
 - **The compared value is the authenticated value.** Under `XX` each side transmits a static
-  X25519 public key inside the handshake, and the fingerprint is a BLAKE3 hash of that key. The
-  digits on the host operator's screen and the digits on the orchestrator's screen are the same
-  object the handshake proves possession of. With TLS the comparable value is a certificate
+  X25519 public key inside the handshake plus a post-quantum ML-DSA-65 static key proven by an
+  authentication leg, and the fingerprint is a BLAKE3 hash over both halves. The digits on the
+  host operator's screen and the digits on the orchestrator's screen are the same object the
+  handshake proves possession of. With TLS the comparable value is a certificate
   fingerprint, and the chain of trust is a certificate that has to be generated, named, dated and
   verified — machinery that adds risk without adding assurance when the trust decision is a human
   reading a fingerprint out loud.
@@ -66,17 +68,21 @@ TLS via `rustls` would also have pulled `ring` or `aws-lc-rs`, both of which nee
 
 ```
 host ──TCP connect──▶ relay ──TCP connect──◀ orchestrator
-      DIRGHA-RELAY/1 <slot> host        DIRGHA-RELAY/1 <slot> orchestrator
-      └────────────── Noise XX (3 messages) ──────────────┘
+      DIRGHA-RELAY/2 <slot> host        DIRGHA-RELAY/2 <slot> orchestrator
+      └───── Noise XXhfs (3 messages) + ML-DSA auth (1 each) ─────┘
       └────────────── Noise transport messages ───────────┘
 ```
 
-1. **Rendezvous.** Each side sends one line in the clear: `DIRGHA-RELAY/1 <slot> <host|orchestrator>`.
+1. **Rendezvous.** Each side sends one line in the clear: `DIRGHA-RELAY/2 <slot> <host|orchestrator>`.
    The slot is a 32-byte routing token agreed at provisioning. The relay pairs the two connections
-   with the same slot and splices them. This line is the only thing the relay parses.
-2. **Handshake.** `Noise_XX_25519_ChaChaPoly_BLAKE2s`, the host as initiator (it dialled, so it
-   speaks first). Three messages, no payloads. On completion each side holds the peer's static
-   public key.
+   with the same slot and splices them. This line is the only thing the relay parses. A version-1
+   (`DIRGHA-RELAY/1`) peer is refused at the preamble, never offered a classical fallback.
+2. **Handshake.** `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, the host as initiator (it
+   dialled, so it speaks first). Three messages, no payloads; on completion each side holds the
+   peer's static X25519 public key and a shared secret that depends on both X25519 and ML-KEM-768,
+   mixed into the Noise chaining key through `mix_key` (BLAKE2s). Then one ML-DSA-65 authentication
+   message per side, inside the Noise transport, proves possession of the static ML-DSA key over
+   the handshake transcript (see *Post-quantum handshake* below).
 3. **Pairing gate.** The host compares the peer fingerprint before it reads a single frame. See
    below.
 4. **Frames.** `Hello` from the host, then `Action` in and `Observation` or `Error` out. A frame is
@@ -91,8 +97,10 @@ loopback server already returns (`ACTION_INVALID`, `SIGNATURE_MISMATCH`, `VERB_N
 
 ## Pairing
 
-The fingerprint is `BLAKE3(static public key)` truncated to 32 hex characters, shown in four groups
-of eight, e.g. `9f3a1c42-77b0d9e5-1a4c8b20-5e6f7a01`.
+The fingerprint is `BLAKE3(label || x25519_static_public_key || ml-dsa-65_static_public_key)`
+truncated to 32 hex characters, shown in four groups of eight, e.g.
+`9f3a1c42-77b0d9e5-1a4c8b20-5e6f7a01`. Both halves of the hybrid identity are covered, so a
+paired fingerprint pins the classical and the post-quantum static key together.
 
 Two flows, deliberately separate:
 
@@ -120,7 +128,7 @@ different peer is never a silent replacement.
 
 | Key | Owner | Signs or proves | Never leaves |
 |---|---|---|---|
-| **Channel key** (X25519) | the host and the orchestrator, one each | that this is the host/orchestrator the human paired | the process; sealed at rest with the same DPAPI wrapper as K1 |
+| **Channel key** (X25519 + ML-DSA-65) | the host and the orchestrator, one each | that this is the host/orchestrator the human paired | the process; sealed at rest with the same DPAPI wrapper as K1 |
 | **K1** (Ed25519) — host identity | the host | receipts | the host; DPAPI-sealed, only the public half is published |
 | **K2** (Ed25519) — operator credential | the orchestrator | action envelopes | the orchestrator's state directory |
 
@@ -130,6 +138,32 @@ with the host still cannot produce a signed envelope, and a stolen envelope sign
 pass a `HostPolicy` rule and a single-use grant before anything is dispatched. The tests assert the
 three values are distinct, not merely that three fields exist.
 
+## Post-quantum handshake
+
+One compiled-in suite, no dual-suite window, no fallback:
+
+```
+Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s
+```
+
+- **Confidentiality (hybrid):** the initiator adds an ephemeral ML-KEM-768 encapsulation key to
+  message 1 and the responder returns an ML-KEM-768 ciphertext in message 2. Both the X25519 and
+  the ML-KEM-768 shared secrets enter the Noise chaining key through snow's `mix_key`, so breaking
+  a session needs both X25519 and ML-KEM-768 broken. Ephemeral KEM state is never persisted.
+- **Authentication (hybrid):** each side's static channel key is an X25519 keypair **and** an
+  ML-DSA-65 keypair. After the Noise handshake, each side sends its ML-DSA-65 public key and a
+  signature over `auth-label || role || handshake_hash || initiator_static || responder_static ||
+  signer_pq_public` as the first Noise transport message. Verification is fail-closed: a bad or
+  missing signature closes the connection before any frame is read.
+- **Wire sizes (measured in `crates/dirgha-channel/tests/hybrid.rs`):** msg1 1216 B (`e` 32 +
+  `e1` 1184), msg2 1200 B, msg3 64 B, then 5277 B per side for the ML-DSA-65 public key (1952 B) +
+  signature (3309 B) + AEAD tag. The relay's 8 KiB pump carries these without a size assumption.
+- **Hard cutover:** the relay preamble is `DIRGHA-RELAY/2`, a classical-only peer is refused at
+  the handshake, and a classical (32-byte) channel key file is refused at load — a host must issue
+  and re-pair a hybrid channel key.
+- **Open:** no third-party cryptographic review of the `ml-kem` / `fips204` paths yet, and the
+  channel's own implementation has only the unit and end-to-end tests listed below.
+
 ## Threat model
 
 **What the channel protects, and from whom.**
@@ -137,7 +171,7 @@ three values are distinct, not merely that three fields exist.
 | Adversary | Capability | Result |
 |---|---|---|
 | Passive observer on the relay, or on any hop | sees the slot line and the Noise ciphertext | learns the *sizes* of frames and their *timing*, and which slots are active. No verb, no command, no output, no host id, no fingerprints. |
-| The relay operator, fully compromised | can splice the wrong peers, drop, delay or replay within a connection | cannot read or forge: `XX` authenticates both statics against fingerprints the humans compared, and every transport message is AEAD-sealed under keys only the two ends derived. A splice produces a handshake failure or a mismatched fingerprint, not a silent success. Replay across connections fails because every session has fresh keys. |
+| The relay operator, fully compromised | can splice the wrong peers, drop, delay or replay within a connection | cannot read or forge: `XXhfs` authenticates both X25519 statics and the ML-DSA-65 signatures authenticate both post-quantum statics against fingerprints the humans compared, and every transport message is AEAD-sealed under keys only the two ends derived. A splice produces a handshake or signature failure or a mismatched fingerprint, not a silent success. Replay across connections fails because every session has fresh keys. |
 | Host-side disk thief, offline | copies the state directory | reads the sealed channel key and sealed K1 only as DPAPI blobs scoped to that Windows user. |
 | Same-user process on the host | runs as the host's user | can unseal K1 and the channel key. This is the boundary the whole slice assumes and states, not a gap. |
 
@@ -180,7 +214,7 @@ dirgha-hostd pair --state <dir> --fingerprint <orchestrator fingerprint>
 dirgha-hostd connect --state <dir> --relay 127.0.0.1:7430 --slot <64 hex>
 
 # Verify the receipt after both processes stop
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 ## What a remote host still cannot do

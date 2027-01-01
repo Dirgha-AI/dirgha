@@ -67,7 +67,7 @@ it("includes the visible model and effort in the trigger's accessible name", () 
 
   const trigger = screen.getByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") &&
+      name.startsWith("Model for this chat:") &&
       name.includes("gpt-5") &&
       name.includes("Medium"),
   });
@@ -75,7 +75,7 @@ it("includes the visible model and effort in the trigger's accessible name", () 
   expect(trigger.textContent).toContain("Medium");
 });
 
-it("names the configured-model fallback the same way it renders it", () => {
+it("says it is still checking the model while the catalog is unknown, never a configured one", () => {
   render(
     <ModelPicker
       runtime={runtime}
@@ -89,11 +89,12 @@ it("names the configured-model fallback the same way it renders it", () => {
 
   const trigger = screen.getByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") &&
-      name.includes("Configured model") &&
+      name.startsWith("Model for this chat:") &&
+      name.includes("Checking model") &&
       name.includes("Auto"),
   });
-  expect(trigger.textContent).toContain("Configured model");
+  expect(trigger.textContent).toContain("Checking model…");
+  expect(trigger.textContent).not.toContain("Configured model");
 });
 
 const freshCatalog: ConnectionCatalogResult = {
@@ -184,10 +185,42 @@ it("shows No model connected in the chip when no provider is usable", async () =
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   expect(trigger.textContent).toContain("No model connected");
   expect(trigger.textContent).not.toContain("gpt-5");
+});
+
+it("reads No model selected when a usable provider exists but no model is chosen", async () => {
+  const usableCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: [
+      {
+        ...freshCatalog.connections[0]!,
+        configured: true,
+        credentialSource: "credential_store",
+        explicit: true,
+      },
+      freshCatalog.connections[1]!,
+    ],
+  };
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: usableCatalog })}
+      project={null}
+      thread={{ ...thread, model: null, connectionId: null }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) =>
+      name.startsWith("Model for this chat:") && name.includes("No model selected"),
+  });
+  expect(trigger.textContent).toContain("No model selected");
+  expect(trigger.textContent).not.toContain("Configured model");
 });
 
 it("shows the model name once the Session selects a local template", async () => {
@@ -203,7 +236,7 @@ it("shows the model name once the Session selects a local template", async () =>
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   expect(trigger.textContent).not.toContain("No model connected");
 });
@@ -224,12 +257,12 @@ it("disables models for a connection with no credential and links to Settings", 
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model connected"),
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
   });
   fireEvent.click(trigger);
 
   const notice = await screen.findByRole("note");
-  expect(notice.textContent).toContain("OpenAI needs a credential");
+  expect(notice.textContent).toContain("OpenAI needs an API key");
   const connect = screen.getByRole("button", { name: "Connect OpenAI" });
   fireEvent.click(connect);
   expect(onConfigureModel).toHaveBeenCalledTimes(1);
@@ -262,7 +295,7 @@ it("maps a raw connection error to a sentence with a next step", async () => {
   );
 
   const trigger = await screen.findByRole("button", {
-    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
   });
   fireEvent.click(trigger);
 
@@ -270,4 +303,130 @@ it("maps a raw connection error to a sentence with a next step", async () => {
     expect(screen.getByText(/Could not reach the provider/)).toBeTruthy(),
   );
   expect(screen.queryByText(/ConnectError/)).toBeNull();
+});
+
+it("labels the refresh control with a tooltip and names why it is unavailable", async () => {
+  render(
+    <ModelPicker
+      runtime={catalogRuntime()}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) =>
+      name.startsWith("Model for this chat:") && name.includes("No model connected"),
+  });
+  fireEvent.click(trigger);
+
+  const blockedRefresh = await screen.findByRole("button", {
+    name: "Refresh model catalog",
+  });
+  expect((blockedRefresh as HTMLButtonElement).disabled).toBe(true);
+  expect(blockedRefresh.getAttribute("title")).toBe(
+    "Connect a model provider to refresh",
+  );
+});
+
+it("tooltips the refresh control with its action when a model can be refreshed", async () => {
+  const usableCatalog: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: freshCatalog.connections.map((connection) =>
+      connection.id === "openai"
+        ? { ...connection, configured: true, credentialSource: "credential_store" }
+        : connection,
+    ),
+  };
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: usableCatalog })}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
+  });
+  fireEvent.click(trigger);
+
+  const refresh = await screen.findByRole("button", { name: "Refresh model catalog" });
+  expect(refresh.getAttribute("title")).toBe("Refresh model catalog");
+  await waitFor(() =>
+    expect((refresh as HTMLButtonElement).disabled).toBe(false),
+  );
+});
+
+it("words a blocked connection plainly and hides the empty search box", async () => {
+  // A local template (Ollama) is usable, so the picker opens the connection
+  // dialog while the Session's own OpenAI connection still lacks a key.
+  render(
+    <ModelPicker
+      runtime={catalogRuntime()}
+      project={null}
+      thread={{ ...thread, connectionId: "openai" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: (name) => name.startsWith("Model for this chat:"),
+    }),
+  );
+
+  const option = await screen.findByRole("option", {
+    name: "OpenAI · needs an API key",
+  });
+  expect((option as HTMLOptionElement).disabled).toBe(true);
+  // Nothing can be searched while the connection has no key: the picker
+  // does not show an empty, focused search field in that state.
+  expect(screen.queryByPlaceholderText("Search model IDs")).toBeNull();
+});
+it("enables Apply and confirms the model as soon as an exact model ID is typed", async () => {
+  const savedOpenAi: ConnectionCatalogResult = {
+    ...freshCatalog,
+    connections: [
+      { ...freshCatalog.connections[0]!, configured: true, credentialSource: "credential_store", explicit: true },
+      freshCatalog.connections[1]!,
+    ],
+  };
+  const onChange = vi.fn();
+  render(
+    <ModelPicker
+      runtime={catalogRuntime({ catalog: savedOpenAi })}
+      project={null}
+      thread={thread}
+      settings={null}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) => name.startsWith("Model for this chat:") && name.includes("gpt-5"),
+  });
+  fireEvent.click(trigger);
+
+  fireEvent.change(await screen.findByLabelText("Model ID"), {
+    target: { value: "Qwen/Qwen3-32B" },
+  });
+  expect(screen.getByRole("note").textContent).toContain(
+    "Not in catalog — use anyway",
+  );
+  const applyButton = screen.getByRole("button", {
+    name: "Apply",
+  }) as HTMLButtonElement;
+  expect(applyButton.disabled).toBe(false);
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledWith("openai", "Qwen/Qwen3-32B", "auto", null);
 });

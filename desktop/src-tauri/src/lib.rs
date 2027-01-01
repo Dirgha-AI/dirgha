@@ -395,8 +395,65 @@ fn merge_windows_browser_args(
     })
 }
 
+/// Installs the process-wide rustls crypto provider once.
+///
+/// Logical space kept free at the screen edge so a clamped first window
+/// never touches the bezel or the taskbar.
+const WINDOW_FIT_MARGIN: f64 = 16.0;
+
+/// Height reserved for the OS taskbar when clamping the initial window.
+const WINDOW_TASKBAR_ALLOWANCE: f64 = 48.0;
+
+/// Clamp the requested inner window size to the monitor work area.
+fn fit_window_to_work_area(
+    width: f64,
+    height: f64,
+    work_width: f64,
+    work_height: f64,
+) -> (f64, f64) {
+    let max_w = (work_width - WINDOW_FIT_MARGIN).max(0.0);
+    let max_h = (work_height - WINDOW_FIT_MARGIN).max(0.0);
+    (width.min(max_w), height.min(max_h))
+}
+
+/// Shrink the first window to fit the current monitor and centre it. Without
+/// this the configured 1440x900 opens clipped on a 1366x768 screen.
+fn clamp_initial_window_to_monitor<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    let Ok(inner) = window.inner_size() else {
+        return;
+    };
+    let inner = inner.to_logical::<f64>(scale);
+    let monitor_w = monitor.size().width as f64 / monitor.scale_factor();
+    let monitor_h = monitor.size().height as f64 / monitor.scale_factor();
+    let (width, height) = fit_window_to_work_area(
+        inner.width,
+        inner.height,
+        monitor_w,
+        monitor_h - WINDOW_TASKBAR_ALLOWANCE,
+    );
+    if width < inner.width || height < inner.height {
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        let _ = window.center();
+    }
+}
+
+/// tauri-plugin-updater enables reqwest's `rustls-no-provider` feature, so
+/// reqwest 0.13 panics in `Client::builder().build()` unless a default provider
+/// is already installed. Every reqwest client here (local-model probes and the
+/// updater) runs after this call.
+fn install_rustls_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_rustls_crypto_provider();
     #[cfg(target_os = "linux")]
     apply_linux_memory_env_defaults();
 
@@ -466,6 +523,7 @@ pub fn run() {
             // Reap language servers when the main window closes (an app may
             // keep running with other windows open).
             if let Some(window) = app.get_webview_window("main") {
+                clamp_initial_window_to_monitor(&window);
                 let lsp = Arc::clone(&lsp);
                 window.on_window_event(move |event| {
                     if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -527,6 +585,25 @@ mod tests {
         for (key, _) in linux_memory_env_defaults(true, 54) {
             assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
         }
+    }
+
+    #[test]
+    fn fit_window_to_work_area_clamps_a_1440x900_window_to_a_1366x768_screen() {
+        assert_eq!(
+            fit_window_to_work_area(1440.0, 900.0, 1366.0, 768.0 - WINDOW_TASKBAR_ALLOWANCE),
+            (1350.0, 704.0)
+        );
+        assert_eq!(
+            fit_window_to_work_area(1200.0, 700.0, 1366.0, 768.0 - WINDOW_TASKBAR_ALLOWANCE),
+            (1200.0, 700.0)
+        );
+    }
+
+    #[test]
+    fn reqwest_client_builds_after_the_rustls_provider_is_installed() {
+        install_rustls_crypto_provider();
+        let client = reqwest::Client::builder().build();
+        assert!(client.is_ok(), "reqwest client must build: {client:?}");
     }
 
     #[test]
