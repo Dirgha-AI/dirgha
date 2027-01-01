@@ -19,7 +19,6 @@ import type {
   ContextTransformResult,
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
-import { currentLogLevel, logLine, parseLogLevel } from "./log-level.js";
 import { CLI_HELP } from "./help-text.js";
 import {
   redactCliSecrets,
@@ -56,6 +55,21 @@ const PKG_VERSION: string = (() => {
     return "0.0.0-dev";
   }
 })();
+
+// Global `--log-level` threshold (X-15). The same table lives in
+// src/cli/log-level.ts; it is inlined here so `main.ts` keeps its static
+// imports to builtins plus the four modules the startup-laziness guard
+// allows (flags, help text, error boundary, manifest barrel).
+const LOG_LEVEL_NAMES = ["DEBUG", "INFO", "WARN", "ERROR"] as const;
+type CliLogLevel = (typeof LOG_LEVEL_NAMES)[number];
+
+function parseCliLogLevel(value: unknown): CliLogLevel | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  return (LOG_LEVEL_NAMES as readonly string[]).includes(upper)
+    ? (upper as CliLogLevel)
+    : null;
+}
 
 async function main(): Promise<void> {
   // First-run wizard: when the user runs `dirgha` with no arguments and
@@ -259,7 +273,7 @@ if (flags.otel === true) {
   // --print-logs. The level is validated here and exported through the env so
   // subcommands and child processes inherit the same threshold.
   if (flags["log-level"] !== undefined) {
-    const level = parseLogLevel(flags["log-level"]);
+    const level = parseCliLogLevel(flags["log-level"]);
     if (!level) {
       process.stderr.write(
         `dirgha: invalid --log-level value ${JSON.stringify(flags["log-level"])}. Valid: DEBUG | INFO | WARN | ERROR\n`,
@@ -272,7 +286,12 @@ if (flags.otel === true) {
     process.env["DIRGHA_PRINT_LOGS"] = "1";
   }
   if (process.env["DIRGHA_PRINT_LOGS"] === "1") {
-    logLine("INFO", `dirgha ${positionals[0] ?? "(interactive)"} log-level=${currentLogLevel()}`);
+    const threshold = parseCliLogLevel(process.env["DIRGHA_LOG_LEVEL"]) ?? "INFO";
+    if (LOG_LEVEL_NAMES.indexOf("INFO") >= LOG_LEVEL_NAMES.indexOf(threshold)) {
+      process.stderr.write(
+        `[INFO] dirgha ${positionals[0] ?? "(interactive)"} log-level=${threshold}\n`,
+      );
+    }
   }
 
   // Accessibility flags: propagate through the environment so subcommand
