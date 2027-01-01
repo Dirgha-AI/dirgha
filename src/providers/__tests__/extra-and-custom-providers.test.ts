@@ -238,6 +238,33 @@ describe("custom OpenAI-compatible providers", () => {
     expect(() => registry.forModel("unknown-bare-model")).toThrow(/No provider configured/);
   });
 
+  it("applies the registry timeout default to a custom provider that has none of its own", () => {
+    const bare = new CustomProvider({ id: "private", label: "Private", baseUrl: "https://private.example/v1" });
+    CUSTOM_PROVIDERS.set(bare.id, bare);
+    const registry = new ProviderRegistry({ timeoutMs: 500 });
+
+    const resolved = registry.forModel("private/model-a");
+    expect(resolved).not.toBe(bare);
+    expect(resolved).toBeInstanceOf(CustomProvider);
+    expect((resolved as CustomProvider).entry.timeoutMs).toBe(500);
+
+    const pinned = new CustomProvider({
+      id: "pinned",
+      label: "Pinned",
+      baseUrl: "https://pinned.example/v1",
+      timeoutMs: 2000,
+    });
+    CUSTOM_PROVIDERS.set(pinned.id, pinned);
+    expect(registry.forModel("pinned/model-a")).toBe(pinned);
+  });
+
+  it("passes through custom-provider test doubles that are not CustomProvider instances", () => {
+    const stub = { id: "stub" } as unknown as CustomProvider;
+    CUSTOM_PROVIDERS.set("stub", stub);
+    const registry = new ProviderRegistry({ timeoutMs: 500 });
+    expect(registry.forModel("stub/model-a")).toBe(stub);
+  });
+
   it("normalizes a custom base URL and strips its escaped id prefix before the request", async () => {
     const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
     vi.stubGlobal("fetch", fetchMock);
