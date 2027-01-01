@@ -50,6 +50,11 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     load: () => import("./clear.js").then((m) => m.clearCommand),
   },
   {
+    name: "new",
+    description: "Start a new session (the current one stays on disk)",
+    load: () => import("./new.js").then((m) => m.newCommand),
+  },
+  {
     name: "agent",
     description: "Run a custom agent definition: /agent <name> <task>",
     load: () => import("./agents.js").then((m) => m.agentCommand),
@@ -257,12 +262,18 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     load: () => import("./export.js").then((m) => m.exportCommand),
   },
   {
+    name: "share",
+    description: "Write a verifiable share bundle for the current session",
+    load: () => import("./share.js").then((m) => m.shareCommand),
+  },
+  {
     name: "fs",
     description: "Filesystem mount management: /fs mount | /fs unmount | /fs list",
     load: () => import("./fs.js").then((m) => m.fsCommand),
   },
   {
     name: "mcp",
+    aliases: ["mcps"],
     description: "Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved",
     load: () => import("./mcp.js").then((m) => m.mcpCommand),
   },
