@@ -91,7 +91,7 @@ export async function startServer(initialConfig: AppConfig = loadConfig()): Prom
     async close() {
       automations?.stop();
       retention?.stop();
-      siem?.stop();
+      await siem?.stop();
       reconciliation?.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
