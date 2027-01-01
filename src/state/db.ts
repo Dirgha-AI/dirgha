@@ -628,6 +628,28 @@ export function dbDeleteSnapshot(sessionId: string): void {
   }
 }
 
+export function dbDeleteSession(sessionId: string): void {
+  try {
+    const db = getDb();
+    const drop = db.transaction((id: string) => {
+      // messages_fts is an external-content table with only an insert trigger,
+      // so the deleted rows must be retracted explicitly before the DELETE.
+      db.prepare(
+        `INSERT INTO messages_fts(messages_fts, rowid, content, session_id, role)
+         SELECT 'delete', id, content, session_id, role
+         FROM messages WHERE session_id = ?`,
+      ).run(id);
+      db.prepare('DELETE FROM messages WHERE session_id = ?').run(id);
+      db.prepare('DELETE FROM session_snapshots WHERE session_id = ?').run(id);
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+    });
+    drop(sessionId);
+    recordDbSuccess();
+  } catch (err) {
+    recordDbError(err);
+  }
+}
+
 export interface ChatResult {
   sessionId: string;
   role: string;

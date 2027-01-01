@@ -141,6 +141,18 @@ export async function closeSession(sessionId: string): Promise<void> {
   }
 }
 
+export async function unregisterSession(sessionId: string): Promise<boolean> {
+  try {
+    const index = await readIndex();
+    if (!index.sessions[sessionId]) return false;
+    delete index.sessions[sessionId];
+    await writeIndex(index);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function querySession(sessionId: string): Promise<StateEntry | null> {
   try {
     const index = await readIndex();
