@@ -667,6 +667,19 @@ describe("SeatbeltSandbox (macOS sandbox-exec)", () => {
     expect(profile).toContain('(subpath "/opt/toolcache/node/bin")');
   });
 
+  it("reads the root vnode and the temp roots (macOS 26 aborts the launch without them)", async () => {
+    stubProcessExecPath("/opt/toolcache/node/bin/node");
+    await runAndSettle(new SeatbeltSandbox(), baseOpts(), {});
+    const profile = profileOf(lastSpawn());
+    // Without (literal "/") sandbox-exec SIGABRTs the payload on macOS 26.
+    expect(profile).toContain('(allow file-read* (literal "/")');
+    // Node resolves its temp directory at startup; bwrap mounts a writable
+    // tmpfs for the same reason.
+    expect(profile).toContain('(subpath "/private/tmp")');
+    expect(profile).toContain('(subpath "/tmp")');
+    expect(profile).toMatch(/\(allow file-write\* .*\(subpath "\/private\/tmp"\)/);
+  });
+
   it("allows network only when networkAllowed is true", async () => {
     await runAndSettle(new SeatbeltSandbox(), baseOpts({ networkAllowed: true }), {});
     const profile = profileOf(lastSpawn());

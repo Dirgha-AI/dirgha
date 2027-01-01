@@ -5,6 +5,7 @@
  */
 
 import { accessSync, constants, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type {
   SandboxAdapter,
@@ -67,6 +68,15 @@ function runtimeReadRoots(opts: SandboxExecOptions): string[] {
   return [...dirs];
 }
 
+/**
+ * Temp roots a runtime needs (the bwrap sandbox mounts a writable tmpfs at
+ * /tmp). Node resolves its temp directory at startup and aborts if it cannot
+ * read it; writes stay confined to these roots and the declared paths.
+ */
+function tempRoots(): string[] {
+  return withRealpaths([tmpdir(), "/private/tmp", "/tmp"]);
+}
+
 const SEATBELT_CAPABILITIES: SandboxCapabilities = {
   fsIsolation: true,
   networkDeny: true,
@@ -127,6 +137,9 @@ function buildProfile(opts: SandboxExecOptions): string {
     .map((p) => `(subpath "${escape(p)}")`)
     .join(" ");
   const system = SYSTEM_READ_ROOTS.map((p) => `(subpath "${escape(p)}")`).join(" ");
+  const temp = tempRoots()
+    .map((p) => `(subpath "${escape(p)}")`)
+    .join(" ");
   const write = withRealpaths(opts.writablePaths ?? [opts.cwd])
     .map((p) => `(subpath "${escape(p)}")`)
     .join(" ");
@@ -144,10 +157,10 @@ function buildProfile(opts: SandboxExecOptions): string {
 (allow process-exec)
 (allow process-fork)
 (allow signal)
-(allow file-read* ${system}${runtime ? ` ${runtime}` : ""})
-(allow file-read* ${read})
+(allow file-read* (literal "/") ${system}${runtime ? ` ${runtime}` : ""})
+(allow file-read* ${read}${temp ? ` ${temp}` : ""})
 (allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/tty"))
-(allow file-write* ${write} (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr"))
+(allow file-write* ${write}${temp ? ` ${temp}` : ""} (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr"))
 (allow sysctl-read)
 (allow mach-lookup)
 ${net}
