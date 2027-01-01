@@ -27,6 +27,7 @@ Work:
   run "<prompt>" [--output-format text|json|stream-json]
                                       Headless agent with schema-validated JSON/JSONL
                                       output and stable exit codes (--json = stream-json)
+                                      Also --command <name>
   chat "<prompt>"                     Pure LLM call, no tools
   init [path] [--force]               Scaffold DIRGHA.md
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
