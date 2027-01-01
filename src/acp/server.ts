@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
+import { drainSubagentReports } from "../subagents/reports.js";
 import { stdin, stdout } from 'node:process';
 import type { Readable, Writable } from 'node:stream';
 import type { Message, UsageTotal } from '../kernel/types.js';
@@ -124,6 +125,7 @@ export class AcpServer {
       sessionId: active.sessionId,
       drainBackgroundShellNotifications: () =>
         drainBackgroundShellNotifications(active.sessionId),
+      drainSubagentReports: () => drainSubagentReports(active.sessionId),
       model: this.opts.config.model,
       messages: active.history,
       tools: sanitized.definitions,

@@ -151,6 +151,11 @@ export interface AgentLoopConfig {
    * wires the per-session shell registry.
    */
   drainBackgroundShellNotifications?: () => string[];
+  /**
+   * Background subagent reports drained at the start of each turn (A-06).
+   * The caller wires the per-session report inbox.
+   */
+  drainSubagentReports?: () => string[];
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
   /**
@@ -1022,6 +1027,23 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             type: "message",
             ts: runtime.iso(),
             message: noticeMessage,
+          });
+        }
+      }
+      if (cfg.drainSubagentReports) {
+        let reports: string[] = [];
+        try {
+          reports = cfg.drainSubagentReports();
+        } catch {
+          /* a failing drain must not break the turn */
+        }
+        if (reports.length > 0) {
+          const reportMessage: Message = { role: "user", content: reports.join("\n") };
+          history.push(reportMessage);
+          persistMessage({
+            type: "message",
+            ts: runtime.iso(),
+            message: reportMessage,
           });
         }
       }

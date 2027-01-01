@@ -10,6 +10,7 @@
 
 import { stdout, stderr } from 'node:process';
 import { drainBackgroundShellNotifications } from "../../tools/shell-bg.js";
+import { drainSubagentReports } from "../../subagents/reports.js";
 import { runAgentLoop } from '../../kernel/agent-loop.js';
 import { createEventStream } from '../../kernel/event-stream.js';
 import type { Message } from '../../kernel/types.js';
@@ -276,6 +277,7 @@ export const resumeSubcommand: Subcommand = {
     const result = await runAgentLoop({
       sessionId,
       drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
+      drainSubagentReports: () => drainSubagentReports(sessionId),
       model,
       messages,
       tools: sanitized.definitions,

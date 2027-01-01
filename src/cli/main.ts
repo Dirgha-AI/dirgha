@@ -622,6 +622,8 @@ if (flags.otel === true) {
     await import("../tools/index.js");
   const { drainBackgroundShellNotifications } =
     await import("../tools/shell-bg.js");
+  const { drainSubagentReports } =
+    await import("../subagents/reports.js");
   const { createCliModuleHost } = await import("../modules/runtime.js");
   const { receiptIdForToolCall, receiptInputsFromMetadata } =
     await import("../evidence/index.js");
@@ -1425,6 +1427,7 @@ if (flags.otel === true) {
   const agentRun = runAgentLoop({
     sessionId,
     drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
+    drainSubagentReports: () => drainSubagentReports(sessionId),
     model: activeModel,
     messages,
     tools: sanitized.definitions,
