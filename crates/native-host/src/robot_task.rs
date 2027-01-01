@@ -507,6 +507,23 @@ pub fn resolve_sim_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn repo_root() -> PathBuf {
+        // Resolve at runtime: a shared target directory caches binaries whose
+        // compile-time manifest path may point at a deleted checkout.
+        let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+            .map(PathBuf::from)
+            .filter(|candidate| candidate.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .expect("repository root resolves from the crate directory");
+        loop {
+            if dir.join("crates").join("lokahi-gate").join("Cargo.toml").is_file() {
+                return dir;
+            }
+            if !dir.pop() {
+                panic!("repository root resolves from the crate directory");
+            }
+        }
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const GOLDEN_TRACE: &str = "0f75bb6b6cf181a98d5ff9af6ee0ed6f962070894783bc09e81b49da87420ece";
@@ -652,7 +669,7 @@ mod tests {
     /// golden task must pin the trace the dataset itself records.
     #[test]
     fn shipped_task_specs_and_bundle_are_consistent() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let repo = repo_root();
         let task = load_task(&repo, "ribbon_cable_recovery").unwrap();
         assert_eq!(task.dataset, "data/lerobot/dirgha-ai_so101-ribbon-cable-recoveries");
         assert_eq!(task.episode, 0);
