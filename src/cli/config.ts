@@ -52,7 +52,7 @@ export interface DirghaConfig {
   thinking?: "off" | "low" | "medium" | "high";
   showThinking: boolean;
   autoApproveTools: string[];
-  skills: { enabled: boolean; explicit?: string[] };
+  skills: { enabled: boolean; explicit?: string[]; roots?: string[] };
   smartRoute: { enabled: boolean };
   compaction: {
     triggerTokens: number;
@@ -548,9 +548,14 @@ export async function loadConfig(
     join(cwd, ".dirgha", "config.jsonc"),
   );
   const clean = isCleanMode();
+  const managedPath = managedConfigPath();
 
   const userPartial = clean ? {} : await readJson(userPath);
   let projectPartial = clean ? {} : await readJson(projectPath);
+  // Operator-managed layer: read-only, not trust-gated, wins over user and
+  // project settings. Env overrides stay on top as explicit runtime switches.
+  const managedPartial =
+    clean || !managedPath ? {} : await readJson(managedPath);
   const envPartial = readEnvOverrides();
 
   // Gate project-level dangerous keys behind trust
@@ -581,7 +586,13 @@ export async function loadConfig(
     }
   }
 
-  const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  const merged = merge(
+    DEFAULT_CONFIG,
+    userPartial,
+    projectPartial,
+    managedPartial,
+    envPartial,
+  );
   // Provider-aware default: when no layer chose a model, resolve it from the
   // authenticated provider (for example a stored OPENROUTER_API_KEY defaults
   // to a live OpenRouter model instead of failing on DEEPSEEK_API_KEY).
@@ -590,6 +601,7 @@ export async function loadConfig(
     const explicitModel =
       typeof userPartial.model === "string" ||
       typeof projectPartial.model === "string" ||
+      typeof managedPartial.model === "string" ||
       typeof envPartial.model === "string";
     if (!explicitModel) {
       const resolved = resolveDefaultModel(process.env);
@@ -635,13 +647,74 @@ export async function loadConfig(
   return merged;
 }
 
+/**
+ * Path of the operator-managed config file. `DIRGHA_MANAGED_CONFIG` wins
+ * (used by tests and locked-down deployments); otherwise the platform path.
+ * Returns undefined when the platform offers no managed location.
+ */
+export function managedConfigPath(): string | undefined {
+  const override = process.env.DIRGHA_MANAGED_CONFIG?.trim();
+  if (override) return override;
+  if (process.platform === "win32") {
+    const programData = process.env.PROGRAMDATA;
+    if (!programData) return undefined;
+    return pickConfigPath(
+      join(programData, "dirgha", "config.json"),
+      join(programData, "dirgha", "config.jsonc"),
+    );
+  }
+  return pickConfigPath("/etc/dirgha/config.json", "/etc/dirgha/config.jsonc");
+}
+
 function pickConfigPath(jsonPath: string, jsoncPath: string): string {
   if (existsSync(jsonPath)) return jsonPath;
   if (existsSync(jsoncPath)) return jsoncPath;
   return jsonPath;
 }
 
-async function readJson(path: string): Promise<Partial<DirghaConfig>> {
+const MAX_EXTRA_CONFIG_DEPTH = 5;
+
+function expandConfigEntry(entry: string, baseDir: string): string {
+  if (entry === "~") return homedir();
+  if (entry.startsWith("~/")) return join(homedir(), entry.slice(2));
+  return resolve(baseDir, entry);
+}
+
+/** Shallow-merge config partials: later layers win, nested objects merge. */
+function mergePartials(
+  ...partials: Array<Partial<DirghaConfig>>
+): Partial<DirghaConfig> {
+  const out: Record<string, unknown> = {};
+  for (const partial of partials) {
+    if (!partial) continue;
+    for (const [key, value] of Object.entries(partial as Record<string, unknown>)) {
+      if (value === undefined) continue;
+      const current = out[key];
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        current &&
+        typeof current === "object" &&
+        !Array.isArray(current)
+      ) {
+        out[key] = { ...(current as object), ...(value as object) };
+      } else {
+        out[key] = value;
+      }
+    }
+  }
+  return out as Partial<DirghaConfig>;
+}
+
+async function readJson(
+  path: string,
+  seen: Set<string> = new Set(),
+  depth = 0,
+): Promise<Partial<DirghaConfig>> {
+  const resolvedPath = resolve(path);
+  if (depth > MAX_EXTRA_CONFIG_DEPTH || seen.has(resolvedPath)) return {};
+  seen.add(resolvedPath);
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (!text) return {};
   try {
@@ -651,7 +724,17 @@ async function readJson(path: string): Promise<Partial<DirghaConfig>> {
     }
     const record = parsed as Record<string, unknown>;
     delete record.$schema;
-    return substituteConfigVars(record, {
+    // `config` lists extra config files merged underneath this one.
+    const extraEntries = Array.isArray(record.config)
+      ? record.config.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    delete record.config;
+    let extras: Partial<DirghaConfig> = {};
+    for (const entry of extraEntries) {
+      const target = expandConfigEntry(entry, dirname(path));
+      extras = mergePartials(extras, await readJson(target, seen, depth + 1));
+    }
+    const own = substituteConfigVars(record, {
       configDir: dirname(path),
       onMissing: (kind, name) => {
         process.stderr.write(
@@ -661,6 +744,7 @@ async function readJson(path: string): Promise<Partial<DirghaConfig>> {
         );
       },
     }) as Partial<DirghaConfig>;
+    return mergePartials(extras, own);
   } catch {
     process.stderr.write(
       `[dirgha] Warning: ${path} contains malformed JSON — using defaults.\n`,
@@ -1311,4 +1395,35 @@ export async function runConfigCommand(
   }
   stderr.write(`dirgha config: unknown command "${sub}"\n\n${CONFIG_HELP}`);
   return 1;
+}
+
+// ── User-level skill roots ────────────────────────────────────────────
+
+export const USER_SKILL_COMPAT_ROOTS = [".claude/skills", ".agents/skills"] as const;
+
+/**
+ * User-level skill directories that exist on disk, in precedence order:
+ * the dirgha root, the cross-agent compat roots, then `skills.roots`.
+ * The skills loader consumes this list; project roots stay its own business.
+ */
+export function resolveUserSkillRoots(
+  cfg?: Pick<DirghaConfig, "skills">,
+  home: string = homedir(),
+): string[] {
+  const roots: string[] = [];
+  const add = (dir: string): void => {
+    if (existsSync(dir) && !roots.includes(dir)) roots.push(dir);
+  };
+  add(join(home, ".dirgha", "skills"));
+  for (const relative of USER_SKILL_COMPAT_ROOTS) {
+    add(join(home, relative));
+  }
+  for (const raw of cfg?.skills?.roots ?? []) {
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    const expanded = raw.startsWith("~")
+      ? join(home, raw.slice(1))
+      : resolve(raw);
+    add(expanded);
+  }
+  return roots;
 }
