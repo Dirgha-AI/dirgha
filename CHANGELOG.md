@@ -773,6 +773,12 @@
   instead of doing nothing; the sidebar button is enabled in that state. Test:
   `desktop/src/App.test.tsx`.
 
+- **Approvals: cache the parsed queue so `get` / `list` stop replaying the whole history (audit row 125).**
+  `LocalApprovalStore` keeps a parsed-event projection keyed by the queue
+  file size and mtime, and updates it incrementally on append. `get` and
+  `list` no longer re-read or re-parse the full log per call; `verify()`
+  still reads and walks the chain from scratch. Test
+  `src/approvals/__tests__/store-read-cache.test.ts`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
