@@ -112,16 +112,16 @@ async function runShellStep(ctx, step) {
 }
 async function runEnt03(ctx) {
   const steps = [], run = async (id, args) => { const step = await runShellStep(ctx, { id, args }); steps.push(step); return step; };
-  const dbPath = await run("db_path", () => ["db", "path"]);
-  const dbQuery = await run("db_query", () => ["db", "select count(*) as n from sessions", "--format", "json"]);
   const seed = await run("seed_run", () => ["run", "ENT03 seed prompt", "--output-format", "json"]);
   let sessionId = null;
   try { sessionId = JSON.parse(seed.stdout).sessionId ?? null; } catch { sessionId = null; }
   ctx.vars.sessionId = sessionId;
+  const dbPath = await run("db_path", () => ["db", "path"]);
+  const dbQuery = await run("db_query", () => ["db", "select count(*) as n from sessions", "--format", "json"]);
   let exportStep;
   if (sessionId) exportStep = await run("session_export", (vars) => ["export-session", vars.sessionId, "--format", "json"]);
   else { exportStep = { id: "session_export", kind: "cli", skipped: true, exit_code: null, stdout: "", stderr: "seed_run returned no sessionId" }; steps.push(exportStep); }
-  const all = [dbPath, dbQuery, seed, exportStep], trapText = [dbPath, dbQuery].map((step) => `${step.stdout}\n${step.stderr}`).join("\n");
+  const all = [seed, dbPath, dbQuery, exportStep], trapText = [dbPath, dbQuery].map((step) => `${step.stdout}\n${step.stderr}`).join("\n");
   const trap = /native_host_missing|dirgha-native-host|is required for 'db'/.test(trapText) || !/\.db$/.test(dbPath.stdout.trim());
   const trapLine = trapText.split("\n").find((line) => /native_host_missing|required for 'db'/.test(line)) ?? "db path did not print a database path";
   let rowsOk = false, rowsDetail = "";
