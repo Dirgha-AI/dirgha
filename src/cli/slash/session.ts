@@ -4,8 +4,8 @@
  * from `context/session-tree.ts` (lineage persisted in each JSONL log).
  */
 
-import { homedir } from 'node:os';
-import { join, basename } from 'node:path';
+import { unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import type { SlashCommand } from './types.js';
 import { branchSession } from '../../context/branch.js';
 import {
@@ -13,15 +13,8 @@ import {
   renderSessionTree,
   resolveSessionRef,
 } from '../../context/session-tree.js';
-import { renameSession } from '../../state/index.js';
+import { renameSession, unregisterSession } from '../../state/index.js';
 import { renameSessionTitle } from '../../context/session-fork.js';
-
-function _sessionPath(id: string): string {
-  if (!id || basename(id) !== id || id.includes('\0')) {
-    throw new Error(`Invalid session id: "${id}"`);
-  }
-  return join(homedir(), '.dirgha', 'sessions', `${id}.jsonl`);
-}
 
 function usage(): string {
   return [
@@ -31,6 +24,7 @@ function usage(): string {
     '  /session jump <#n|id>                Load a session from the tree',
     '  /session load <id>                   Resume a session',
     '  /session rename <id> <title>         Give a session a human-readable name',
+    '  /session delete <id>                 Delete a saved session',
     '  /session branch <name>               Branch the current session with a summary',
   ].join('\n');
 }
@@ -78,6 +72,27 @@ export const sessionCommand: SlashCommand = {
         if (!ok) return `Session "${id}" not found.`;
       }
       return `Session "${id.slice(0, 12)}…" renamed to "${title}".`;
+    }
+
+    if (op === 'delete') {
+      const id = args[1];
+      if (!id) return `Missing session id.\n${usage()}`;
+      if (id === ctx.sessionId) return 'Cannot delete the active session; switch sessions first.';
+      const store = ctx.getSessionStore();
+      if (!store) return 'No session store available in this context.';
+      if (basename(id) !== id || id.includes('\0') || id.includes('/') || id.includes('\\')) {
+        return `Invalid session id: "${id}".`;
+      }
+      let fileExisted = true;
+      try {
+        await unlink(join(store.directory, `${id}.jsonl`));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') fileExisted = false;
+        else throw err;
+      }
+      const indexExisted = await unregisterSession(id);
+      if (!fileExisted && !indexExisted) return `Session "${id}" not found.`;
+      return `Deleted session "${id}".`;
     }
 
     if (op === 'branch') {
