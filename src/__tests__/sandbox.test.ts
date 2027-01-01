@@ -393,7 +393,7 @@ describe("shell tool sandbox routing", () => {
       { command: "sleep 999" },
       ctx,
     );
-    expect(result.content).toContain("(timeout)");
+    expect(result.content).toContain("(timeout after 600000ms)");
   });
 
   test("toggling mode mid-session: each call reads sandboxMode independently", async () => {
