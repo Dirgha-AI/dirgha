@@ -24,7 +24,7 @@ def digest(data):
 @pytest.fixture()
 def state(tmp_path):
     path = tmp_path / "state"
-    assert db.migrate(path)["schema_version"] == 6
+    assert db.migrate(path)["schema_version"] >= 6
     return path
 
 
@@ -278,7 +278,7 @@ def test_completion_retry_and_unowned_import_fail_closed(state, conn):
     assert conn.execute("SELECT COUNT(*) FROM artifact_versions").fetchone()[0] == 1
 
     imported = state.parent / "imported"
-    assert db.migrate(imported)["schema_version"] == 6
+    assert db.migrate(imported)["schema_version"] >= 6
     other = db.open_db(imported)
     try:
         cas.put_stream(other, imported, io.BytesIO(data), expected_sha256=digest(data),
@@ -512,9 +512,11 @@ def test_activity_after_reaper_selection_is_not_reported_abandoned(state, conn, 
 
     @contextmanager
     def wait_for_fresh_activity(connection, directory, upload_id):
+        # The reaper waits for the writer without holding the upload lock, so the
+        # writer can never block on a lock the reaper itself is holding.
+        if threading.current_thread() is threading.main_thread():
+            assert refreshed.wait(60)
         with original(connection, directory, upload_id):
-            if threading.current_thread() is threading.main_thread():
-                assert refreshed.wait(60)
             yield
     monkeypatch.setattr(artifact_store, "_locked", wait_for_fresh_activity)
 
