@@ -10,8 +10,10 @@
  */
 
 import { join } from "node:path";
-import { homedir } from "node:os";
-import { mkdirSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import {
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import type { Message } from "../kernel/types.js";
 import { recordDbError, recordDbSuccess } from "./db-telemetry.js";
@@ -486,6 +488,88 @@ export function dbReadSnapshotTrusted(sessionId: string): SessionSnapshot | null
     return { ts: row.ts, messageCount: row.message_count, messages };
   } catch {
     return null;
+  }
+}
+
+/** Honest boundary for an inspect-only snapshot request. */
+export interface BoundedSnapshotRead {
+  readonly snapshot: SessionSnapshot | null;
+  /** Bytes or messages withheld by the inspection limit. */
+  readonly truncated: boolean;
+  /** A source exists but could not be inspected; this is never an absent snapshot. */
+  readonly unavailable?: boolean;
+}
+
+const REPLAY_SNAPSHOT_BYTES = 1024 * 1024;
+
+/** Inspect a private copy, leaving the live DB and all of its sidecars untouched. */
+export function dbReadSnapshotForReplay(
+  sessionId: string,
+  options: { maxBytes?: number; maxMessages?: number } = {},
+): BoundedSnapshotRead | null {
+  const maxBytes = options.maxBytes ?? REPLAY_SNAPSHOT_BYTES;
+  const maxMessages = options.maxMessages;
+  const dbPath = process.env.DIRGHA_DB_PATH?.trim() || join(
+    process.env.DIRGHA_STATE_DIR?.trim() || DB_DIR,
+    "dirgha.db",
+  );
+  if (!existsSync(dbPath)) return null;
+  const unavailable = (): BoundedSnapshotRead => ({ snapshot: null, truncated: true, unavailable: true });
+  try {
+    if (!statSync(dbPath).isFile() || statSync(dbPath).size < 16) return unavailable();
+  } catch {
+    return unavailable();
+  }
+  // Opening the live DB read-only can still create -shm/-wal or checkpoint
+  // committed rows. Copy the DB and any present WAL to a private temporary
+  // directory instead; SQLite may create temporary sidecars only beside that
+  // copy. Never consult the unrelated legacy state/db.sqlite.lock path.
+  const temporary = mkdtempSync(join(tmpdir(), "dirgha-snapshot-replay-"));
+  let db: import("better-sqlite3").Database | undefined;
+  try {
+    const copy = join(temporary, "dirgha.db");
+    copyFileSync(dbPath, copy);
+    if (existsSync(`${dbPath}-wal`)) copyFileSync(`${dbPath}-wal`, `${copy}-wal`);
+    if (existsSync(`${dbPath}-shm`)) copyFileSync(`${dbPath}-shm`, `${copy}-shm`);
+    const Database = _require("better-sqlite3") as new (
+      filename: string,
+      options: { readonly: true; fileMustExist: true },
+    ) => import("better-sqlite3").Database;
+    db = new Database(copy, { readonly: true, fileMustExist: true });
+    const declared = db.prepare(
+      "SELECT length(CAST(payload AS BLOB)) AS bytes FROM session_snapshots WHERE session_id = ?",
+    ).get(sessionId) as { bytes: number } | undefined;
+    if (!declared) return null;
+    if (!Number.isSafeInteger(declared.bytes) || declared.bytes < 0) return unavailable();
+    if (declared.bytes > maxBytes) return { snapshot: null, truncated: true };
+    const row = db.prepare(
+      "SELECT ts, message_count, payload FROM session_snapshots WHERE session_id = ?",
+    ).get(sessionId) as { ts: unknown; message_count: unknown; payload: unknown } | undefined;
+    if (!row || typeof row.ts !== "string" || !Number.isFinite(Date.parse(row.ts)) ||
+      !Number.isSafeInteger(row.message_count) || (row.message_count as number) < 0 ||
+      typeof row.payload !== "string") return unavailable();
+    if (Buffer.byteLength(row.payload, "utf8") > maxBytes) return { snapshot: null, truncated: true };
+    let messages: unknown;
+    try {
+      messages = JSON.parse(row.payload);
+    } catch {
+      return unavailable();
+    }
+    if (!Array.isArray(messages) || row.message_count !== messages.length) return unavailable();
+    return {
+      snapshot: { ts: row.ts, messageCount: messages.length, messages: messages as Message[] },
+      truncated: maxMessages !== undefined && messages.length > maxMessages,
+    };
+  } catch (error) {
+    // An empty DB created by an older CLI has no snapshot table. Existing
+    // corrupt/unreadable sources, however, must never look like no snapshot.
+    if (error instanceof Error && /no such table: session_snapshots/.test(error.message)) return null;
+    // Missing-driver and native parse/read failures are indistinguishable to
+    // a caller that must refuse incomplete inspection; none looks absent.
+    return unavailable();
+  } finally {
+    db?.close();
+    rmSync(temporary, { recursive: true, force: true });
   }
 }
 
