@@ -126,6 +126,7 @@ import {
   type HelpSlashCommand,
 } from "./components/HelpOverlay.js";
 import { KeySetOverlay } from "./components/KeySetOverlay.js";
+import { TerminalPane } from "./components/TerminalPane.js";
 import { saveKey } from "../../auth/keystore.js";
 import {
   loadToken,
@@ -1019,6 +1020,11 @@ export function App(props: AppProps): React.JSX.Element {
       }
       if (value === "/help" || value === "/?") {
         overlays.openOverlay("help");
+        return;
+      }
+      // `/terminal` opens the in-TUI terminal pane (PTY-backed, like `!`).
+      if (value === "/terminal" || value === "/term") {
+        overlays.openOverlay("terminal");
         return;
       }
       // `/theme` with no args opens the picker; `/theme <name>` sets directly.
@@ -2201,6 +2207,9 @@ export function App(props: AppProps): React.JSX.Element {
               onPick={handleSandboxPick}
               onCancel={overlays.closeOverlay}
             />
+          )}
+          {overlays.active === "terminal" && (
+            <TerminalPane cwd={props.cwd} onClose={overlays.closeOverlay} />
           )}
           {pendingKey && (
             <KeySetOverlay
