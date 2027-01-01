@@ -108,6 +108,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "animations",
   "no-animations",
   "debug-timing",
+  "print-logs",
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
   "no-self-test",
@@ -130,6 +131,7 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  "log-level",
   // dirgha serve: pinned benchmark config file, receipt input path.
   "config",
   "in",
