@@ -22,7 +22,7 @@
 //! Run with: `cargo test -p lokahi-gate`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use dirgha_core::{canonical_sha256_hex, SafetyClass};
 use lokahi_gate::policy_decision::{
@@ -44,11 +44,22 @@ const ARTIFACT_SCHEMA: &str = "dirgha.policy-decision-parity.rust-evidence/v1";
 const UPDATE_ENV: &str = "UPDATE_POLICY_DECISION_PARITY_RUST";
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("repository root resolves from the crate directory")
+    // Cargo sets CARGO_MANIFEST_DIR when it runs the test binary, so resolve
+    // the checkout at runtime: a cached target directory must not pin tests
+    // to a compile-time path that no longer exists.
+    let mut dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|candidate| candidate.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .expect("repository root resolves from the crate directory");
+    loop {
+        if dir.join("crates").join("lokahi-gate").join("Cargo.toml").is_file() {
+            return dir.canonicalize().expect("repository root resolves from the crate directory");
+        }
+        if !dir.pop() {
+            panic!("repository root resolves from the crate directory");
+        }
+    }
 }
 
 fn read_repo_file(relative: &str) -> String {
