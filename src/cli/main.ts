@@ -19,6 +19,7 @@ import type {
   ContextTransformResult,
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
+import { currentLogLevel, logLine, parseLogLevel } from "./log-level.js";
 import { CLI_HELP } from "./help-text.js";
 import {
   redactCliSecrets,
@@ -253,6 +254,25 @@ if (flags.otel === true) {
   }
   if (flags["debug-timing"] === true) {
     process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
+  // Global diagnostics switches (X-15): --log-level DEBUG|INFO|WARN|ERROR and
+  // --print-logs. The level is validated here and exported through the env so
+  // subcommands and child processes inherit the same threshold.
+  if (flags["log-level"] !== undefined) {
+    const level = parseLogLevel(flags["log-level"]);
+    if (!level) {
+      process.stderr.write(
+        `dirgha: invalid --log-level value ${JSON.stringify(flags["log-level"])}. Valid: DEBUG | INFO | WARN | ERROR\n`,
+      );
+      exit(2);
+    }
+    process.env["DIRGHA_LOG_LEVEL"] = level;
+  }
+  if (flags["print-logs"] === true) {
+    process.env["DIRGHA_PRINT_LOGS"] = "1";
+  }
+  if (process.env["DIRGHA_PRINT_LOGS"] === "1") {
+    logLine("INFO", `dirgha ${positionals[0] ?? "(interactive)"} log-level=${currentLogLevel()}`);
   }
 
   // Accessibility flags: propagate through the environment so subcommand
