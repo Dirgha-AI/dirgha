@@ -32,6 +32,7 @@ import {
 } from "../tools/index.js";
 import {
   createHeadlessPermissionEngine,
+  HEADLESS_SHELL_SANDBOX,
   headlessAllowedTools,
 } from "../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
@@ -699,6 +700,7 @@ async function runHeadlessWithStop(
     defaultModel: model,
     cwd,
     parentSessionId: sessionId,
+    sandboxPolicy: HEADLESS_SHELL_SANDBOX,
   });
 
   const events = createEventStream();

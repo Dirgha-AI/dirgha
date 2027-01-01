@@ -17,6 +17,16 @@
  *   4. Lokahi WASM gate verdict (additional layer when the WASM is present)
  *   5. Default deny for tools/actions not needed by a headless run
  *
+ * Shell boundary: the shell-argument check below (the deterministic `shell`
+ * rules) is a first-line deterrent, not the boundary. It inspects literal
+ * argument text and cannot see through command substitution or variable
+ * expansion (`d=$(printf "\\057etc"); cat ${d}/passwd`). The boundary is the
+ * OS sandbox: this engine declares `shellSandbox` (strict, network denied),
+ * the executor forces that policy for every call it runs, and the shell tool
+ * either runs the child inside the platform sandbox adapter or refuses. A
+ * headless run therefore never spawns an unsandboxed shell, even when the
+ * string check lets a command through.
+ *
  * The deterministic checks are authoritative even when the WASM module is
  * unavailable (e.g. a stripped `dist/` deployment); an unavailable gate is
  * reported as an advisory, never as an implicit allow for a dangerous call.
@@ -40,6 +50,19 @@ import {
   type RuntimeDecisionEnforceResult,
 } from "./guard/runtime-receipts.js";
 import type { ExplainLevel, GuardCall } from "./guard/types.js";
+import type { SandboxPolicy } from "./sandbox/policy.js";
+
+/**
+ * The sandbox policy every headless shell command runs under: strict (no
+ * network, ever) with the workspace as the only writable path. The executor
+ * forces this policy whenever the permission engine declares it, overriding
+ * options and environment, and the shell tool fails closed when no real OS
+ * sandbox adapter is available.
+ */
+export const HEADLESS_SHELL_SANDBOX: SandboxPolicy = {
+  mode: "strict",
+  networkAllowed: false,
+};
 
 /** The only tools a headless `verify` / `ask` run may call. */
 export const HEADLESS_ALLOWED_TOOLS = new Set([
@@ -149,6 +172,11 @@ export function shellPathOperands(command: string): string[] {
  * when the command reaches the network, touches agent configuration, or names
  * a path whose canonical (symlink-resolved) location is outside the workspace;
  * null when the command stays inside.
+ *
+ * This reads argument text, so it is a first-line deterrent only — command
+ * substitution and variable expansion can hide a path or program from it.
+ * The enforcement boundary is the OS sandbox the executor forces through the
+ * engine's `shellSandbox` policy.
  */
 export function headlessShellViolation(
   command: string,
@@ -228,6 +256,12 @@ export interface HeadlessPolicyOptions {
 export interface HeadlessPermissionEngine extends PermissionEngine {
   /** Decision log this engine was created with, if any. */
   readonly guardLog?: GuardDecisionLog;
+  /**
+   * Sandbox policy the executor must force for every call this engine
+   * permits. This is the shell boundary; the deterministic string checks are
+   * only a deterrent.
+   */
+  readonly shellSandbox: SandboxPolicy;
   /**
    * Async receipting variant of `check`: one evaluation, then (when the
    * engine was created with `guardLog`) exactly one canonical decision-log
@@ -428,6 +462,7 @@ export function createHeadlessPermissionEngine(
     });
 
   return {
+    shellSandbox: HEADLESS_SHELL_SANDBOX,
     ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
     check(req) {
       return decide(req);

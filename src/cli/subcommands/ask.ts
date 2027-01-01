@@ -35,6 +35,7 @@ import { runAgentLoop } from "../../kernel/agent-loop.js";
 import { renderStreamingEvents } from "../../tui/renderer.js";
 import {
   createHeadlessPermissionEngine,
+  HEADLESS_SHELL_SANDBOX,
   headlessAllowedTools,
 } from "../../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
@@ -424,6 +425,7 @@ export const askSubcommand: Subcommand = {
       defaultModel: model,
       cwd,
       parentSessionId: sessionId,
+      sandboxPolicy: HEADLESS_SHELL_SANDBOX,
     });
 
     let result: AgentResult;

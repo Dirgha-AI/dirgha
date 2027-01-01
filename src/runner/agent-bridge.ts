@@ -13,7 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { selectSandbox } from "../safety/sandbox/select.js";
-import { isSandboxEnabled, resolveSandboxPolicy } from "../safety/sandbox/policy.js";
+import { isSandboxEnabled, resolveSandboxPolicy, type SandboxPolicy } from "../safety/sandbox/policy.js";
 import type { SandboxAdapter as PlatformSandbox } from "../safety/sandbox/iface.js";
 import type { Runner, RunnerEvent, RunnerRunStatus } from "./iface.js";
 import { dedupeRunnerEvents } from "./iface.js";
@@ -38,6 +38,12 @@ export interface AgentRunnerOptions {
   maxConcurrent?: number;
   /** Injected platform sandbox (defaults to selectSandbox). */
   sandbox?: PlatformSandbox | null;
+  /**
+   * Sandbox policy that overrides env resolution (the tool executor passes
+   * the policy it resolved, including a policy forced by the permission
+   * engine). Without it the runner resolves DIRGHA_SANDBOX_* itself.
+   */
+  policy?: SandboxPolicy;
 }
 
 let sharedRunner: Promise<Runner> | null = null;
@@ -56,16 +62,19 @@ async function resolvePlatformSandbox(
 
 export async function getAgentRunner(opts: AgentRunnerOptions = {}): Promise<Runner> {
   const workspaceRoot = opts.workspaceRoot ?? join(process.cwd(), ".dirgha", "runner");
-  if (sharedRunner && sharedKey === workspaceRoot) return sharedRunner;
-  if (sharedRunner && sharedKey !== workspaceRoot) {
+  // The policy is part of the cache key: a strict headless executor must
+  // never reuse a runner created under a looser policy (and vice versa).
+  const key = `${workspaceRoot}|${opts.policy ? `${opts.policy.mode}|${opts.policy.networkAllowed}` : "env"}`;
+  if (sharedRunner && sharedKey === key) return sharedRunner;
+  if (sharedRunner && sharedKey !== key) {
     const previous = sharedRunner;
     sharedRunner = null;
     void previous.then((runner) => runner.close?.()).catch(() => undefined);
   }
-  sharedKey = workspaceRoot;
+  sharedKey = key;
   sharedRunner = (async () => {
     const env = opts.env ?? process.env;
-    const policy = resolveSandboxPolicy({ env });
+    const policy = opts.policy ?? resolveSandboxPolicy({ env });
     const adapter = isSandboxEnabled(policy)
       ? new SandboxAdapter({ adapter: await resolvePlatformSandbox(opts), policy })
       : new InProcessAdapter();

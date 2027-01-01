@@ -173,28 +173,6 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
   const actionContextBuilder = opts.actionContextBuilder;
   const env = opts.env ?? safeEnvironment();
 
-  // Resolve the sandbox policy once per executor: explicit policy >
-  // explicit mode > DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK > default
-  // (off, network denied). Callers that pass neither field (ask, fleet,
-  // daemon, subagents) therefore still honour the env layer, exactly as
-  // they honoured DIRGHA_SANDBOX_MODE before this resolver existed.
-  const sandboxPolicy = resolveSandboxPolicy({
-    mode: opts.sandboxPolicy?.mode ?? opts.sandboxMode,
-    networkAllowed: opts.sandboxPolicy?.networkAllowed,
-    env: process.env,
-  });
-
-  // Resolve the platform sandbox adapter once per executor instance.
-  // Falls back to null if selectSandbox throws (unsupported platform or
-  // misconfigured DIRGHA_SANDBOX override). Tools receive the adapter via
-  // ToolContext.sandbox and may opt in to sandbox execution.
-  let sandboxPromise: Promise<SandboxAdapter | null>;
-  try {
-    sandboxPromise = selectSandbox().catch(() => null);
-  } catch {
-    sandboxPromise = Promise.resolve(null);
-  }
-
   // Defense-in-depth: if the caller did not inject a PermissionEngine explicitly
   // but an enterprise Org Policy Lock or DIRGHA_LOKAHI_MODE env override is active,
   // auto-wire the runtime Lokahi engine so no entry point can bypass org policy.
@@ -221,6 +199,40 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         },
       });
     }
+  }
+
+  // Resolve the sandbox policy once per executor: an engine-declared
+  // requirement first, then explicit policy > explicit mode >
+  // DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK > default (off, network
+  // denied). A permission engine may declare the sandbox policy its calls
+  // require (the headless engine declares strict + network denied: the OS
+  // sandbox is the boundary, the string checks are only a deterrent). That
+  // requirement is forced: caller options and DIRGHA_SANDBOX_* can narrow
+  // the sandbox but never switch it off for an engine that demands it.
+  const engineSandbox = (
+    permission as { shellSandbox?: SandboxPolicy } | undefined
+  )?.shellSandbox;
+  const sandboxPolicy = engineSandbox
+    ? resolveSandboxPolicy({
+        mode: engineSandbox.mode,
+        networkAllowed: engineSandbox.networkAllowed,
+        env: {},
+      })
+    : resolveSandboxPolicy({
+        mode: opts.sandboxPolicy?.mode ?? opts.sandboxMode,
+        networkAllowed: opts.sandboxPolicy?.networkAllowed,
+        env: process.env,
+      });
+
+  // Resolve the platform sandbox adapter once per executor instance.
+  // Falls back to null if selectSandbox throws (unsupported platform or
+  // misconfigured DIRGHA_SANDBOX override). Tools receive the adapter via
+  // ToolContext.sandbox and may opt in to sandbox execution.
+  let sandboxPromise: Promise<SandboxAdapter | null>;
+  try {
+    sandboxPromise = selectSandbox().catch(() => null);
+  } catch {
+    sandboxPromise = Promise.resolve(null);
   }
 
   // The executor is the single receipt owner for executor-level plan-mode
@@ -406,7 +418,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
       const runner =
         opts.runner ??
         (durableRunnerEnabled()
-          ? await getAgentRunner({ workspaceRoot: opts.cwd })
+          ? await getAgentRunner({ workspaceRoot: opts.cwd, policy: sandboxPolicy })
           : undefined);
       const ctx: ToolContext = {
         cwd: opts.cwd,

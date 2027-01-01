@@ -32,6 +32,7 @@ import {
 import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
+  HEADLESS_SHELL_SANDBOX,
 } from "../../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog, loadGuardSigner } from "../../safety/guard/default-log.js";
 import type { GuardReceiptSigner } from "../../safety/guard/decision-receipt.js";
@@ -356,6 +357,7 @@ Exit codes: 0 agent finished and acceptance passed, 1 failed, 2 usage error.
         defaultModel: model,
         cwd,
         parentSessionId: sessionId,
+        sandboxPolicy: HEADLESS_SHELL_SANDBOX,
       });
       const result = await runAgentLoop({
         sessionId,

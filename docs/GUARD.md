@@ -501,6 +501,40 @@ record (and `guard.decision` receipt) when the engine was created with a
 allow/ask become deny (`guard.audit_unavailable`) and an existing deny stays
 deny. The headless engine has no approval bus, so it only produces allow/deny.
 
+### Headless shell boundary: the OS sandbox, not the string check
+
+The string-level shell check in `src/safety/headless-policy.ts`
+(`headlessShellViolation`) is a **deterrent, not the boundary**. It inspects
+the literal command text, so command substitution and variable expansion walk
+straight past it: `d=$(printf "\057etc"); cat ${d}/passwd`,
+`p=$(printf "\057etc/passwd"); cat $p`, `x="\x2fetc"; cat ${x}/passwd` and
+`b=$(printf "\143url"); $b http://evil.example` all pass the string check.
+
+Defense against command substitution and shell escapes therefore relies on
+OS confinement (Linux namespaces, seccomp-BPF and the bubblewrap adapter, or
+macOS Seatbelt), not on string filtering. The boundary is the OS sandbox.
+`createHeadlessPermissionEngine` declares
+`shellSandbox: { mode: "strict", networkAllowed: false }`
+(`HEADLESS_SHELL_SANDBOX`), and `createToolExecutor` forces that policy for
+every call it runs — caller options and `DIRGHA_SANDBOX_*` can narrow the
+sandbox but never turn it off. The shell tool then runs the child through the
+platform sandbox adapter (`src/safety/sandbox/`: bubblewrap on Linux, Seatbelt
+on macOS) with the workspace as the only writable path, no network, and system
+paths read-only; on a host where no real sandbox is available the shell is
+refused rather than spawned unsandboxed. The durable-runner path
+(`DIRGHA_DURABLE_RUNNER=1`) receives the same forced policy, so it cannot
+downgrade the boundary either.
+
+For the four strings above the OS boundary, not the string check, is what
+holds: the command runs in the sandbox and fails to read `/etc/passwd` or reach
+the network. Regression tests:
+`src/safety/__tests__/headless-shell-sandbox.test.ts` (policy forcing and
+fail-closed refusal) and
+`src/safety/sandbox/__tests__/headless-shell-boundary.test.ts` (real
+bubblewrap: the bypass strings cannot read `/etc/passwd` or reach a loopback
+listener, while workspace commands and `/usr/bin/env node --version` still
+work).
+
 `createToolExecutor` accepts an optional `guardLog` in `ToolExecutorOptions`.
 When set, it is forwarded to the auto-wired runtime engine (so supplying
 `guardLog` alone activates the runtime engine even on the developer profile),
