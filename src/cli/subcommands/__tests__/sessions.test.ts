@@ -9,6 +9,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "../../../context/session.js";
 import { sessionsSubcommand } from "../sessions.js";
+import { querySession, registerSession } from "../../../state/index.js";
+import {
+  dbAppendMessage,
+  dbCountSessionMessages,
+  dbOpenSession,
+  dbSearchChatsTrusted,
+} from "../../../state/db.js";
 
 const TS = "2026-12-01T00:00:00.000Z";
 
@@ -156,6 +163,23 @@ describe("dirgha sessions", () => {
     const missing = await run(["delete", "nope"]);
     expect(missing.code).toBe(1);
     expect(missing.err).toContain("No session matches");
+  });
+
+  it("removes the state-index entry and SQLite mirror rows for a deleted session", async () => {
+    await registerSession("grand-c", "parity-model");
+    dbOpenSession("grand-c", "parity-model", workDir);
+    dbAppendMessage("grand-c", { role: "user", content: "mirror-only-token" });
+    expect(await querySession("grand-c")).not.toBeNull();
+    expect(dbCountSessionMessages("grand-c")).toBeGreaterThan(0);
+
+    const deleted = await run(["delete", "grand-c"]);
+    expect(deleted.code).toBe(0);
+
+    expect(await querySession("grand-c")).toBeNull();
+    expect(dbCountSessionMessages("grand-c")).toBe(0);
+    expect(dbSearchChatsTrusted("mirror-only-token", 10).some((row) => row.sessionId === "grand-c")).toBe(
+      false,
+    );
   });
 
   it("prints a session timeline and finds messages across sessions", async () => {

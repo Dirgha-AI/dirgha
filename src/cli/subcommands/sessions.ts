@@ -42,7 +42,8 @@ import {
   writeShareBundle,
   type SessionSelectionKind,
 } from "../../context/session-export.js";
-import { closeSession } from "../../state/index.js";
+import { unregisterSession } from "../../state/index.js";
+import { dbDeleteSession } from "../../state/db.js";
 import {
   loadSessionPins,
   pinSession,
@@ -278,7 +279,8 @@ export const sessionsSubcommand: Subcommand = {
         } catch {
           /* already gone on disk; still drop the state-index entry */
         }
-        await closeSession(id);
+        await unregisterSession(id);
+        dbDeleteSession(id);
         deleted.push(id);
       }
       if (flags.json === true) {
