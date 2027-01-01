@@ -66,6 +66,14 @@
 ## [Unreleased]
 
 ### Added
+- **Session worktree config (X-18).**
+  `src/context/session-worktree.ts` binds a session to its own git worktree:
+  `worktree.directory` config validation/resolution (`parseWorktreeConfig`,
+  `resolveWorktreeRoot`, default `<repo>/.dirgha/worktrees`),
+  `createSessionWorktree` (branch `dirgha/session-<id>`), and the
+  `worktree_session_bound` system entry with `bindSessionWorktree` /
+  `sessionWorktree` read-back. Tests in
+  `src/context/__tests__/session-worktree.test.ts`.
 - **Coverage ratchet for the receipt chain (1 Jan 2027).** `src/receipts/**`
   is now in the coverage gate with thresholds set just under the measured
   baseline, so a regression in receipt signing or chain verification fails CI.
