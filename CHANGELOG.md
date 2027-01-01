@@ -412,16 +412,6 @@
   offline. Docs: `docs/work-items.md`; tests:
   `src/work/__tests__/gitlab-provider.test.ts`,
   `src/cli/subcommands/__tests__/work-gitlab.test.ts`.
-- **Local per-repository Linear Code environments (`dirgha linear-code`).**
-  Adds explicit investigate, implement, and test flows with persistent detached
-  worktrees, one-time or explicitly repeated preparation, issue-bound session
-  resume, and the ordinary internal headless agent. External commands run
-  without a shell with filtered secrets, bounded output, and process-tree
-  timeout cleanup. Test execution is reported only when a configured test
-  command actually runs; no commit, pull request, or hosted environment is
-  created. Docs: `docs/linear-code.md`; tests:
-  `src/integrations/__tests__/linear-code.test.ts` and
-  `src/cli/subcommands/__tests__/linear-code.test.ts`.
 - **`dirgha swarm` CLI bridge: `validate`, `plan`, `run`, `status`, `verify` (`src/swarm/bridge.ts`, `src/cli/subcommands/swarm.ts`).**
   The TypeScript CLI now forwards the Python DAG control plane's SwarmSpec v1
   validation and wave planning, shared-host runtime, run-store status and
