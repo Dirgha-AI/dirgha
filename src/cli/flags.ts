@@ -61,6 +61,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "sandbox-deny-network",
   // Enumerated 2026-12-16: read with `=== true` checks, never as strings.
   "dry-run",
+  // `dirgha run -i/--interactive` split-footer mode.
+  "interactive",
+  "i",
   "require-revocation-list",
   "open-pr",
   "keep-pack",

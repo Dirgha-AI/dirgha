@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
 import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { drainSubagentReports } from "../subagents/reports.js";
 import type { AgentResult, Message, Provider, StopReason, UsageTotal } from "../kernel/types.js";
@@ -1012,4 +1013,112 @@ async function runHeadlessWithStop(
   }
 
   return exitCode;
+}
+
+/**
+ * `--interactive` split-footer mode: output streams above a footer that
+ * accepts the next user message, and each submitted line continues the same
+ * session. `/exit`, `exit`, `quit` or Ctrl-D end the session.
+ */
+export const INTERACTIVE_PROMPT = "dirgha> ";
+export const INTERACTIVE_EXIT_WORDS = ["exit", "quit", "/exit", "/quit"] as const;
+
+export interface InteractiveFooter {
+  /** Resolve with the next submitted line, or null on EOF (Ctrl-D). */
+  ask(): Promise<string | null>;
+  close(): void;
+}
+
+/** Readline footer used by `dirgha run --interactive`. */
+export function createReadlineFooter(
+  options: {
+    input?: NodeJS.ReadableStream;
+    output?: NodeJS.WritableStream;
+    /** Defaults to input.isTTY; tests can force either mode. */
+    terminal?: boolean;
+  } = {},
+): InteractiveFooter {
+  const input = options.input ?? process.stdin;
+  const output = options.output ?? process.stdout;
+  const terminal =
+    options.terminal ?? (input as { isTTY?: boolean }).isTTY === true;
+  const rl = createInterface({
+    input,
+    output,
+    terminal,
+    prompt: INTERACTIVE_PROMPT,
+  });
+  // Lines typed while a run is streaming are buffered so a message written
+  // ahead of the next prompt is not dropped.
+  const pending: string[] = [];
+  const waiters: Array<(line: string | null) => void> = [];
+  let closed = false;
+  rl.on("line", (line) => {
+    const waiter = waiters.shift();
+    if (waiter) waiter(line);
+    else pending.push(line);
+  });
+  rl.on("close", () => {
+    closed = true;
+    while (waiters.length > 0) waiters.shift()!(null);
+  });
+  return {
+    ask: () =>
+      new Promise<string | null>((resolve) => {
+        const queued = pending.shift();
+        if (queued !== undefined) {
+          resolve(queued);
+          return;
+        }
+        if (closed) {
+          resolve(null);
+          return;
+        }
+        if (terminal) rl.prompt();
+        waiters.push(resolve);
+      }),
+    close: () => rl.close(),
+  };
+}
+
+/** Footer rule drawn above the prompt line. */
+export function interactiveFooterRule(width = 72): string {
+  const label = " dirgha run · interactive · type a message, exit to quit ";
+  const rest = Math.max(0, width - label.length - 2);
+  return `──${label}${"─".repeat(rest)}`;
+}
+
+export interface InteractiveLoopOptions {
+  /** First message, run before the footer asks for input. */
+  initialPrompt?: string;
+  /** Run one message to completion; returns the run's exit code. */
+  runPrompt: (prompt: string) => Promise<number>;
+  footer: InteractiveFooter;
+  stdout?: (chunk: string) => void;
+}
+
+export async function runInteractiveLoop(
+  options: InteractiveLoopOptions,
+): Promise<number> {
+  const write =
+    options.stdout ?? ((chunk: string) => process.stdout.write(chunk));
+  let code = 0;
+  const initial = options.initialPrompt?.trim();
+  if (initial) {
+    write("\n");
+    code = await options.runPrompt(initial);
+  }
+  for (;;) {
+    write(`\n${interactiveFooterRule()}\n`);
+    const line = await options.footer.ask();
+    if (line === null) break;
+    const text = line.trim();
+    if (text === "") continue;
+    if ((INTERACTIVE_EXIT_WORDS as readonly string[]).includes(text.toLowerCase())) {
+      break;
+    }
+    code = await options.runPrompt(text);
+  }
+  options.footer.close();
+  return code;
 }
