@@ -340,6 +340,8 @@ const VALUE_FLAGS = new Set<string>([
   "theme",
   "timeout-ms",
   "token",
+  "username",
+  "password",
   "tool",
   "avatar",
   "role",
@@ -498,7 +500,7 @@ const VALUE_FLAGS = new Set<string>([
  * Single-letter flags callers read as strings (-m model, -t temperature,
  * -s system, -a accept alias in verify).
  */
-const VALUE_SHORT_FLAGS = new Set<string>(["a", "m", "t", "s"]);
+const VALUE_SHORT_FLAGS = new Set<string>(["a", "m", "t", "s", "u", "p"]);
 
 /**
  * Value flags whose bare spelling is a meaningful switch (`pr review --step`,

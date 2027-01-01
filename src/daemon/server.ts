@@ -435,6 +435,8 @@ export interface ControlPlaneServerOptions {
   port?: number;
   /** Bearer token; generated when omitted. */
   token?: string;
+  /** Optional HTTP Basic credentials accepted alongside the bearer token. */
+  basicAuth?: { username: string; password: string };
   cwd?: string;
   /** When set, the service descriptor is written here (mode 0600). */
   descriptorPath?: string;
@@ -499,6 +501,9 @@ export async function startControlPlaneServer(
   }
   const token = opts.token ?? randomBytes(24).toString("hex");
   const expectedAuth = `Bearer ${token}`;
+  const expectedBasic = opts.basicAuth
+    ? `Basic ${Buffer.from(`${opts.basicAuth.username}:${opts.basicAuth.password}`).toString("base64")}`
+    : undefined;
 
   const rpc = async (
     res: ServerResponse,
@@ -519,7 +524,11 @@ export async function startControlPlaneServer(
   };
 
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!safeTokenEqual(req.headers.authorization, expectedAuth)) {
+    const authorized =
+      safeTokenEqual(req.headers.authorization, expectedAuth) ||
+      (expectedBasic !== undefined &&
+        safeTokenEqual(req.headers.authorization, expectedBasic));
+    if (!authorized) {
       sendJson(res, 401, { error: "unauthorized" });
       return;
     }
