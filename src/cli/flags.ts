@@ -513,7 +513,30 @@ const OPTIONAL_VALUE_FLAGS = new Set<string>([
   "theme",
 ]);
 
-export function parseFlags(argv: string[]): ParsedFlags {
+/**
+ * Additional flag classifications for one command invocation. These are
+ * additive: command-local options cannot disable or rewrite shared defaults.
+ */
+export interface ParseFlagOptions {
+  booleanFlags?: ReadonlySet<string>;
+  valueFlags?: ReadonlySet<string>;
+  shortValueFlags?: ReadonlySet<string>;
+}
+
+/** Whether a raw option takes a separate value under parseFlags semantics. */
+export function isValueFlagToken(arg: string, options: ParseFlagOptions = {}): boolean {
+  if (arg.startsWith("--") && !arg.includes("=")) {
+    const key = arg.slice(2);
+    return VALUE_FLAGS.has(key) || options.valueFlags?.has(key) === true;
+  }
+  if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 1) {
+    const key = arg.slice(1);
+    return VALUE_SHORT_FLAGS.has(key) || options.shortValueFlags?.has(key) === true;
+  }
+  return false;
+}
+
+export function parseFlags(argv: readonly string[], options: ParseFlagOptions = {}): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
@@ -536,7 +559,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
         }
       } else {
         const key = arg.slice(2);
-        if (BOOLEAN_FLAGS.has(key)) {
+        if (BOOLEAN_FLAGS.has(key) || options.booleanFlags?.has(key) === true) {
           flags[key] = true;
           continue;
         }
@@ -551,7 +574,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
           }
           continue;
         }
-        if (VALUE_FLAGS.has(key)) {
+        if (VALUE_FLAGS.has(key) || options.valueFlags?.has(key) === true) {
           const next = argv[i + 1];
           if (next !== undefined && (!next.startsWith("-") || next === "-")) {
             flags[key] = next;
@@ -573,7 +596,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
         flags[key] = true;
         continue;
       }
-      if (VALUE_SHORT_FLAGS.has(key)) {
+      if (VALUE_SHORT_FLAGS.has(key) || options.shortValueFlags?.has(key) === true) {
         const next = argv[i + 1];
         if (next !== undefined && !next.startsWith("-")) {
           flags[key] = next;
