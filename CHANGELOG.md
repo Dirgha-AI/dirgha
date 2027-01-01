@@ -37,6 +37,13 @@
   button when that action is disabled at the list edge), and removal still
   moves to the next/previous row's primary action. Tests:
   `desktop/src/features/execution/queue/PendingQueue.test.tsx`.
+- **Audit row 208: user-visible diagnostics and config-error copy use the Dirgha name (2027-01-01).**
+  The desktop diagnostics export is named `dirgha-diagnostics.json` (web) and
+  `dirgha-diagnostics-<unix>.json` with the "Export Dirgha diagnostics" dialog
+  title (Tauri), and the upstream config-error copy says "Dirgha is not
+  configured yet ... dirgha init" instead of the internal `deepcode` codename.
+  Test: `desktop/src/rpc/browserRuntime.test.ts` (diagnostics export naming);
+  provenance: `app_server/_upstream/PROVENANCE.json`.
 
 - **Desktop: typed planning artifacts with version history and Markdown export.**
   `desktop/src/features/plan/planningArtifacts.ts` models Spec / Ticket / Story /

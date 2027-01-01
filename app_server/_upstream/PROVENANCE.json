@@ -27,6 +27,10 @@
     {
       "path": "core/harness/permissions.py, core/harness/policy.py",
       "reason": "Phase-2 policy-decision contract: PermissionEngine.evaluate_detailed exposes the deciding rule id and an optional advisory evaluator/sink (both off by default); build_permission_engine attaches the advisory Rust lokahi-gate evaluator only when DIRGHA_RUST_POLICY_DECISION is set. Decisions and reasons are unchanged when the flag is off."
+    },
+    {
+      "path": "cli/config_errors.py",
+      "reason": "User-visible configuration error copy names Dirgha instead of the upstream codename (Dirgha is not configured yet / dirgha init)."
     }
   ]
 }

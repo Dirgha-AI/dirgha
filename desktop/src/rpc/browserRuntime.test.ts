@@ -423,3 +423,28 @@ describe("BrowserRuntime connection and retry contract", () => {
     ).toHaveLength(1);
   });
 });
+
+describe("BrowserRuntime diagnostics export naming", () => {
+  it("downloads the diagnostics report under a Dirgha filename", async () => {
+    const urlApi = URL as unknown as {
+      createObjectURL?: (blob: Blob) => string;
+      revokeObjectURL?: (url: string) => void;
+    };
+    const originalCreate = urlApi.createObjectURL;
+    const originalRevoke = urlApi.revokeObjectURL;
+    const createObjectURL = vi.fn(() => "blob:dirgha-diagnostics");
+    const revokeObjectURL = vi.fn();
+    urlApi.createObjectURL = createObjectURL;
+    urlApi.revokeObjectURL = revokeObjectURL;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const name = await runtime.exportDiagnostics({} as never);
+      expect(name).toBe("dirgha-diagnostics.json");
+      expect(createObjectURL).toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+      urlApi.createObjectURL = originalCreate;
+      urlApi.revokeObjectURL = originalRevoke;
+    }
+  });
+});
