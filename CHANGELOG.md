@@ -139,6 +139,8 @@
   built-in tool set so the agent can keep a live task list.
 
 - **Named subagents: built-in agents, per-agent tool policy and permissions, `subagent` launch decisions and a nesting cap.** `src/agents/definitions.ts` defines the built-in roster (`build`, `plan`, `explore`, `general` plus hidden `compaction`, `summary`, `title`), parses `mode`, `permissions`, `steps`, `hidden`, `color`, `disabled` and `request` on custom agent definitions, and adds `resolveAgentProfile`, `agentsForMode` and `subagentPermission`. The `task` tool accepts an `agent` name; `SubagentDelegator` launches the named profile with its own tools, model, prompt and step budget, intersects a model-supplied `toolAllowlist` with the agent's tools and the safe defaults (never broadening), withholds a tool the agent's permissions deny, enforces `subagent.<id>` deny decisions, and caps nesting at depth 2.
+- **Desktop conversation rewind-to-message (Trae parity DE-13).** `thread/fork` now accepts an optional `fromMessageIndex`, so a fork can keep only the first N messages of the source thread. The Checkpoints panel adds a **Rewind** action that restores the checkpoint (files) and forks the thread at that checkpoint's message boundary, then reports the new thread. Tests: `app_server/test_thread_rewind.py`, `desktop/src/features/inspector/conversation-rewind.test.tsx`.
+
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration

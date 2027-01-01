@@ -44,6 +44,7 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [rewindNotice, setRewindNotice] = useState<string | null>(null);
   const evidenceSync = useDesktopEvidenceSync();
 
   const load = useCallback(async () => {
@@ -114,6 +115,53 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
         setSelectedId(null);
         setPreview(null);
         await load();
+      } catch (cause: unknown) {
+        setActionError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, load, runtime, t, threadId],
+  );
+
+  const rewind = useCallback(
+    async (summary: CheckpointSummary) => {
+      if (!threadId || busy) return;
+      const label = summary.label ? ` "${summary.label}"` : "";
+      const confirmed = await confirmAction(
+        t(
+          "inspector.checkpoints.rewindConfirm",
+          "Rewind to checkpoint{{label}}? Files go back to the snapshot and a new thread is forked with only the messages up to then.",
+          { label },
+        ),
+        {
+          confirmLabel: t("inspector.checkpoints.rewind", "Rewind"),
+        },
+      );
+      if (!confirmed) return;
+      setBusy(true);
+      setActionError(null);
+      setRewindNotice(null);
+      try {
+        await runtime.request("checkpoint/restore", {
+          id: summary.id,
+          sessionId: threadId,
+        });
+        const forked = await runtime.request("thread/fork", {
+          threadId,
+          title: `${summary.label ?? "Rewind"} · rewound`,
+          fromMessageIndex: summary.messageCount,
+        });
+        setSelectedId(null);
+        setPreview(null);
+        await load();
+        setRewindNotice(
+          t(
+            "inspector.checkpoints.rewound",
+            "Rewound — opened new thread {{title}}.",
+            { title: forked.thread.title },
+          ),
+        );
       } catch (cause: unknown) {
         setActionError(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -238,6 +286,11 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
           {actionError}
         </p>
       ) : null}
+      {rewindNotice ? (
+        <p className={styles.artifactNotice} role="status">
+          {rewindNotice}
+        </p>
+      ) : null}
 
       {selected ? (
         <div className={styles.artifactPreview}>
@@ -272,6 +325,13 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
                 onClick={() => void restore(selected)}
               >
                 {t("inspector.checkpoints.restore", "Restore")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void rewind(selected)}
+              >
+                {t("inspector.checkpoints.rewind", "Rewind")}
               </button>
               <button
                 type="button"
