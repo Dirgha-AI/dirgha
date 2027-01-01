@@ -43,6 +43,7 @@ import {
 } from "../stream-json-input.js";
 import type { Message } from "../../kernel/types.js";
 import type { AgentProfile } from "../../agents/definitions.js";
+import { loadFileAttachments, withAttachments } from "../run-attachments.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -68,6 +69,7 @@ export const RUN_USAGE = [
   "  --session <id>                           Continue a saved session by id",
   "  --fork                                   Continue in a new session seeded from that history",
   "  --title <text>                           Name the saved session for later resume",
+  "  -f, --file <path>                        Attach a text file to the prompt (repeatable)",
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
   "  --agent <name>                           Run as a named agent (tools, prompt, model)",
   "",
@@ -105,7 +107,7 @@ export const runSubcommand: Subcommand = {
       stderr.write("dirgha run: --max-wall-clock-ms may only be specified once\n");
       return RUN_EXIT_USAGE;
     }
-    const { flags, positionals, unknownFlags } = parseFlags(argv);
+    const { flags, positionals, unknownFlags, multi } = parseFlags(argv);
     if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(`${RUN_USAGE}\n`);
       return 0;
@@ -145,6 +147,16 @@ export const runSubcommand: Subcommand = {
       stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
       return RUN_EXIT_USAGE;
     }
+    if (flags.file === true) {
+      stderr.write(`dirgha run: --file requires a path\n${RUN_USAGE}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    const attachmentResult = loadFileAttachments(multi.file ?? [], cwd);
+    if ("error" in attachmentResult) {
+      stderr.write(`dirgha run: ${attachmentResult.error}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    const attachmentBlock = attachmentResult.block;
     let maxTurns: number | undefined;
     if (flags["max-turns"] !== undefined) {
       const parsed =
@@ -329,7 +341,7 @@ export const runSubcommand: Subcommand = {
     process.once("SIGTERM", onInterrupt);
     const runOne = (promptText: string): Promise<number> =>
       runHeadless({
-        prompt: promptText,
+        prompt: withAttachments(promptText, attachmentBlock),
         cwd,
         config,
         model,
