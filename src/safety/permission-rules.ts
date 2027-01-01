@@ -944,7 +944,7 @@ export interface DetailedRuleDecision {
 export function evaluatePermissionRulesDetailed(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[]; nowMs?: number },
 ): DetailedRuleDecision {
   if (opts.errors && opts.errors.length > 0) {
     const first = opts.errors[0]!;
@@ -983,10 +983,11 @@ export function evaluatePermissionRulesDetailed(
     req.action === "exec"
       ? [...new Set([req.target, ...shellCommandSegments(req.target)])]
       : [req.target];
+  const nowMs = opts.nowMs ?? Date.now();
   for (let index = 0; index < rules.length; index++) {
     const rule = rules[index]!;
     const matched =
-      !isPermissionRuleExpired(rule) &&
+      !isPermissionRuleExpired(rule, nowMs) &&
       evalTargets.some((target) =>
         ruleMatches(
           rule,
@@ -1047,7 +1048,7 @@ export function evaluatePermissionRulesDetailed(
 export function evaluatePermissionRules(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[]; nowMs?: number },
 ): RuleDecision {
   return evaluatePermissionRulesDetailed(rules, req, opts).decision;
 }

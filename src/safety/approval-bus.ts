@@ -177,7 +177,7 @@ export function createDurableApprovalStore(
       if (state.error) return false;
       const rules = activeRules();
       if (rules.length === 0) return false;
-      return evaluatePermissionRules(rules, { tool, action: "read", target: "" }, { cwd }).allowed;
+      return evaluatePermissionRules(rules, { tool, action: "read", target: "" }, { cwd, nowMs: now() }).allowed;
     },
     saveAllow(tool: string, reason?: string): PermissionRule | undefined {
       if (state.error) return undefined;
