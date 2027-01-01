@@ -41,3 +41,6 @@ package-lock.json -diff
 pnpm-lock.yaml -diff
 yarn.lock -diff
 Cargo.lock -diff
+
+# CHANGELOG keeps both sides when two branches add an Unreleased entry.
+CHANGELOG.md merge=union
