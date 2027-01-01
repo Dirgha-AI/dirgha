@@ -536,6 +536,15 @@
   `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
   rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
 
+- **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
+  `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
+  dispatch the verb with no arguments (`mcp` printed usage and exited 1;
+  `ask hello` sent a prompt; `codemap` built a map). `main.ts` now rewrites a
+  global help flag before the verb to the scoped `<verb> --help` form, so the
+  verb prints usage on stdout and exits 0 with no session, config or listener
+  touched. Test: `src/cli/__tests__/global-help-before-verb.test.ts` (through
+  the real launcher).
+
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
