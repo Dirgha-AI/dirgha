@@ -135,5 +135,7 @@ and revocation), [GA-CHECKLIST.md](GA-CHECKLIST.md).
 - Never commit secrets. Tests may create keys under git-ignored folders only.
 - No new network calls in tests; the offline suite runs without the network.
 - Keep the gate fail-closed and keep receipts verifiable offline.
-- Every change to a user-facing surface gets tests, a changelog entry, and an
-  independent review by someone other than the author.
+- Every change to a user-facing surface gets tests, an independent review by
+  someone other than the author, and a pull request title that names the
+  user-visible change. Changelog entries are generated from those titles at
+  release time, never written inside the pull request.

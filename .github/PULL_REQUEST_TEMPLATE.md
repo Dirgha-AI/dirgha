@@ -25,6 +25,6 @@ npm test
 - [ ] No test was weakened or skipped to make this pass
 - [ ] The Lokahi gate still fails closed where touched
 - [ ] Docs/README updated if behaviour or flags changed
-- [ ] `CHANGELOG.md` / `changelog/` updated for user-facing changes
+- [ ] `CHANGELOG.md` left to the release: entries are generated at release time from merged PR titles, so this PR's title names the user-visible change
 - [ ] Commits are signed off with `git commit -s` (DCO; see `CONTRIBUTING.md`)
 - [ ] No competitor product names in public copy, docs, commits or release notes

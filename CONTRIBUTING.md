@@ -56,6 +56,9 @@ Rust changes need `cargo test --workspace`.
 - Conventional-commit subjects (`fix:`, `feat:`, `docs:`, `test:`, `chore:`).
 - One logical change per pull request; include the test that proves it.
 - Describe the user-visible effect and the commands you ran.
+- Do not edit `CHANGELOG.md` in a pull request. Release notes are generated at
+  release time from the titles of the merged pull requests, so the pull request
+  title has to name the user-visible change.
 - Sign off every commit (`git commit -s`) to certify the
   [Developer Certificate of Origin](https://developercertificate.org/). There is
   no CLA.
@@ -75,7 +78,10 @@ Rust changes need `cargo test --workspace`.
 ## Release process (maintainers)
 
 1. Bump `package.json` and `package-lock.json` to the same version.
-2. Update `CHANGELOG.md` and `changelog/` entries.
+2. Generate the `CHANGELOG.md` entries for the release from the merged pull
+   request titles since the last tag
+   (`node scripts/changelog-bump.mjs <last-tag>`), and write the long-form note
+   in `changelog/<version>.md` if the release needs one.
 3. Tag `vX.Y.Z` and push the tag; `.github/workflows/publish.yml` refuses to
    publish when the tag and `package.json` version differ.
 4. The workflow builds the native hosts and the WASM gate first, publishes to
