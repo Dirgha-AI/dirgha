@@ -6,6 +6,7 @@ name: review-guard
 # (a push moves the head and invalidates the earlier approval).
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   pull_request_review:
     types: [submitted, edited, dismissed]
 
