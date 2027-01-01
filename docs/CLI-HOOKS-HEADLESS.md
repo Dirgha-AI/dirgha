@@ -193,6 +193,11 @@ still pass through the headless permission engine and the Guard decision log
 present). `--no-mcp` disables MCP loading for a run; clean mode never loads
 MCP servers.
 
+In the interactive TUI, `/mcp connect` and `/mcp list` show bridged tools as
+`<server>_<tool>` and prompts as `<server>:<prompt>`. Tool-call transcript lines
+preserve the same bridged tool name, so an MCP tool remains distinguishable from
+a built-in tool even when both names contain underscores.
+
 ### Read-only MCP discovery
 
 ```bash
@@ -273,6 +278,24 @@ three identical assistant turns. Override per run with the `--max-*` flags
 above, `DIRGHA_LOOP_GUARD_*` environment variables, or a `loopGuard` block in
 `~/.dirgha/config.json` / `.dirgha/config.json` (flags win over env, env wins
 over config).
+
+### Tool control signals
+
+Tools can return runtime control signals in `metadata.signal` (or the typed
+`signal` field). A `question` signal carries `question` and optional `options`;
+the agent loop awaits the configured question handler before ending the turn or
+calling the provider again. The answer replaces the pending tool result with
+`The user answered: <answer>`, and the turn resumes with that answer in context.
+If no interactive handler is available, or the handler cannot answer, the loop
+stops with a resumable `question_unanswered` checkpoint; run cancellation still
+uses the normal aborted-stop path.
+
+A `doom_loop` signal carries an optional `reason` and stops the loop immediately
+with `stopReason: "loop"`, a `loop_detected` event, a clear error, and a resumable
+checkpoint plus escalation whose trigger is `doom_loop`. The CLI prints the
+checkpoint resume hint, so the user can continue after changing the repeated
+action. `doom_loop` takes precedence over pending questions in the same tool
+batch.
 
 The provider request timeout defaults to 300 s for OpenRouter (other
 providers keep their own defaults) and is configurable with

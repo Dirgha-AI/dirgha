@@ -184,7 +184,7 @@ export const mcpCommand: SlashCommand = {
         const lines = [
           `Connected to MCP server: ${name}`,
           tools.length > 0
-            ? `Tools available: ${tools.map((t) => t.name).join(", ")}`
+            ? `Tools available: ${tools.map((t) => `${name}_${t.name}`).join(", ")}`
             : "(no tools exposed)",
         ];
         if (prompts.length > 0) {
@@ -205,7 +205,7 @@ export const mcpCommand: SlashCommand = {
       for (const [name, conn] of connections) {
         out += `  ${name}  (${conn.tools.length} tools)\n`;
         for (const tool of conn.tools) {
-          out += `    ${tool.name}: ${tool.description ?? "(no description)"}\n`;
+          out += `    ${name}_${tool.name}: ${tool.description ?? "(no description)"}\n`;
         }
       }
       return out;
