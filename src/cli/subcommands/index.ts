@@ -82,6 +82,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("wiki", async () => (await import("./wiki.js")).wikiSubcommand),
   entry("knowledge", async () => (await import("./knowledge.js")).knowledgeSubcommand),
   entry("rules", async () => (await import("./rules.js")).rulesSubcommand),
+  entry("tools", async () => (await import("./tools.js")).toolsSubcommand),
   entry("skills", async () => (await import("./skills.js")).skillsSubcommand),
   entry("verify", async () => (await import("./verify.js")).verifySubcommand),
   entry("formal", async () => (await import("./formal.js")).formalSubcommand),

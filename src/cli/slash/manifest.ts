@@ -287,6 +287,12 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     load: () => import("./plan.js").then((m) => m.planCommand),
   },
   {
+    name: "spec",
+    description:
+      "Write a specification for a task before implementing: /spec <task>",
+    load: () => import("./spec.js").then((m) => m.specCommand),
+  },
+  {
     name: "background",
     description: "List, attach to or cancel background agent runs: /background [list|attach <id>|cancel <id>]",
     load: () => import("./background.js").then((m) => m.backgroundCommand),

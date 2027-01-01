@@ -87,6 +87,7 @@ Work:
 
 Control:
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
+  tools [list] [--json]               Built-in tools and their descriptions
   spend <status|authorize|commit|release|verify|...>
                                       Shared spend ledger (dry-run default)
   wallet <balance|caps|approvals> ... Wallet balance, caps and approvals
