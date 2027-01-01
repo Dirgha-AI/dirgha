@@ -91,6 +91,10 @@
 - **First-run auto-seed (1 Jan 2027).** With a local Ollama running, `dirgha`
   first run writes that model to `~/.dirgha/config.json` and launches
   straight into the prompt instead of waiting for a wizard choice.
+- **Settings docs: availability table matches the code (1 Jan 2027).**
+  `docs/experience/SCREENS-AND-FLOWS.md` no longer calls Policy, Members,
+  Billing, Activity and Audit log unavailable placeholders; a test compares
+  the table with `settingsSectionMeta.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
