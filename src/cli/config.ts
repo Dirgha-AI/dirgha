@@ -54,7 +54,16 @@ export interface DirghaConfig {
   autoApproveTools: string[];
   skills: { enabled: boolean; explicit?: string[] };
   smartRoute: { enabled: boolean };
-  compaction: { triggerTokens: number; preserveLastTurns: number };
+  compaction: {
+    triggerTokens: number;
+    preserveLastTurns: number;
+    /** Automatic threshold compaction. `false` disables it; `/compact` and overflow recovery still work. */
+    auto?: boolean;
+    /** Recent conversation kept verbatim after a compaction. */
+    keep?: { tokens?: number };
+    /** Headroom tokens held back below the model window when deriving the threshold. */
+    buffer?: number;
+  };
   telemetry: { enabled: boolean };
   /**
    * When true, InputBox honours vim-style NORMAL / INSERT modes. Esc
@@ -379,7 +388,13 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   autoApproveTools: ["fs_read", "fs_ls", "search_grep", "search_glob"],
   skills: { enabled: true },
   smartRoute: { enabled: false },
-  compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
+  compaction: {
+    triggerTokens: 120_000,
+    preserveLastTurns: 6,
+    auto: true,
+    keep: {},
+    buffer: 0,
+  },
   telemetry: { enabled: false },
   kbAutoInject: true,
   autoMemory: false,
@@ -894,6 +909,23 @@ function validate(cfg: DirghaConfig): void {
     cfg.compaction.preserveLastTurns < 1
   ) {
     cfg.compaction.preserveLastTurns = 1;
+  }
+  if (typeof cfg.compaction.auto !== "boolean") {
+    cfg.compaction.auto = true;
+  }
+  if (
+    !Number.isFinite(cfg.compaction.buffer) ||
+    (cfg.compaction.buffer as number) < 0
+  ) {
+    cfg.compaction.buffer = 0;
+  }
+  const keepTokens = cfg.compaction.keep?.tokens;
+  if (
+    typeof keepTokens !== "number" ||
+    !Number.isFinite(keepTokens) ||
+    keepTokens < 0
+  ) {
+    cfg.compaction.keep = {};
   }
   if (!cfg.model || cfg.model.trim() === "") {
     process.stderr.write(

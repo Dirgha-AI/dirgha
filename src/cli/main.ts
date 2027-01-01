@@ -610,7 +610,7 @@ if (flags.otel === true) {
     await import("../hooks/config-bridge.js");
   const { createErrorClassifier } =
     await import("../intelligence/error-classifier.js");
-  const { createCompactionTransform } =
+  const { createCompactionTransform, compactionConfigFields } =
     await import("../context/compaction.js");
   const { ProgressLedgerTracker } =
     await import("../context/progress-ledger.js");
@@ -1339,6 +1339,7 @@ if (flags.otel === true) {
   // Keeps long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     ...compactionBudgetFor(activeModel),
+    ...compactionConfigFields(config.compaction),
     summarizer: plannerProvider,
     summaryModel: plannerResolution.model,
     session,
