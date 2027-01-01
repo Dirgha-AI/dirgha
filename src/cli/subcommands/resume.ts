@@ -131,7 +131,19 @@ export const resumeSubcommand: Subcommand = {
     const json = flags.json === true;
 
     const sessions = createSessionStore();
-    const session = await sessions.open(sessionId);
+    let session = await sessions.open(sessionId);
+    if (!session) {
+      const matches = (await sessions.list()).filter((id) => id.startsWith(sessionId!));
+      if (matches.length === 1) {
+        sessionId = matches[0]!;
+        session = await sessions.open(sessionId);
+      } else if (matches.length > 1) {
+        stderr.write(
+          `Session id ${sessionId} is ambiguous — matches: ${matches.sort().slice(0, 5).join(", ")}\n`,
+        );
+        return 1;
+      }
+    }
     if (!session) {
       stderr.write(`Session ${sessionId} not found in ~/.dirgha/sessions/\n`);
       return 1;

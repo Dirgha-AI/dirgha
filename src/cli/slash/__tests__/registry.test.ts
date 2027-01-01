@@ -150,10 +150,21 @@ describe("CLI-09 slash registry evidence", () => {
     expect(ambiguous.output).toContain("/deploy");
     expect(ambiguous.output).toContain("/describe");
 
-    // Unknown command is an explicit answer, never a silent drop.
-    const unknown = await registry.dispatch("/nope", ctxStub());
-    expect(unknown.handled).toBe(true);
-    expect(unknown.output).toMatch(/Unknown slash command: \/nope/);
+    // Unknown command is an explicit answer, never a silent drop — and it
+    // never leaks the internal dispatch dump to the transcript.
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    try {
+      const unknown = await registry.dispatch("/nope", ctxStub());
+      expect(unknown.handled).toBe(true);
+      expect(unknown.output).toMatch(/Unknown slash command: \/nope/);
+      expect(stderrChunks.join("")).not.toContain("[slash dispatch]");
+    } finally {
+      stderrSpy.mockRestore();
+    }
 
     // Non-slash input is not handled.
     await expect(registry.dispatch("plain prompt", ctxStub())).resolves.toEqual({
