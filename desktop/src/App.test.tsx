@@ -2009,7 +2009,7 @@ describe("desktop command center", () => {
   it("offers onboarding shortcuts to model settings and the control plane", async () => {
     render(<App runtime={new TestRuntime()} />);
     const configure = await screen.findByRole("button", {
-      name: "Configure model / Ollama",
+      name: "Set up a model",
     });
     expect(screen.getByRole("button", { name: "Control plane & receipts" })).toBeTruthy();
     fireEvent.click(configure);
@@ -2147,7 +2147,7 @@ describe("desktop command center", () => {
       name: "Run turn",
     }) as HTMLButtonElement;
     await waitFor(() => expect(send.disabled).toBe(true));
-    expect(await screen.findByText("Connect a model to send.")).toBeTruthy();
+    expect(await screen.findByText("Connect a model to send a message.")).toBeTruthy();
     fireEvent.click(send);
     expect(runtime.calls).not.toContain("turn/start");
   });
