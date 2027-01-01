@@ -97,7 +97,20 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     const { status, stdout, stderr } = run(["--help"]);
     expect(status).toBe(0);
     expect(stdout).toContain("Usage:");
+    expect(stdout).toMatch(/--log-level <level>\s+.*DEBUG \| INFO \| WARN \| ERROR/);
+    expect(stdout).toMatch(/--print-logs\s+.*stderr/);
     expect(stderr).toBe("");
+  });
+
+  it("doctor help lists the global diagnostics options on both help paths", () => {
+    for (const args of [["doctor", "--help"], ["doctor", "--v1", "--help"]]) {
+      const { status, stdout } = run(args);
+      expect(status).toBe(0);
+      expect(stdout).toContain("--log-level <level>");
+      expect(stdout).toContain("DEBUG | INFO | WARN | ERROR");
+      expect(stdout).toContain("--print-logs");
+      expect(stdout).toContain("stderr");
+    }
   });
 
   it("--version exits 0 and prints the package version", () => {

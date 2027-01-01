@@ -2,12 +2,13 @@
  * Session tree: a lineage view over the append-only JSONL session store.
  *
  * Lineage lives in the log itself. A forked/branched child records a
- * `branch` entry whose `parentId` names the parent. The parent log also
- * receives a marker `branch` entry whose `parentId` is the parent itself;
- * self-referential entries are ignored, so a session's parent is the
- * `parentId` of its last non-self branch entry. Sessions with no such
- * entry (including clones, which copy a transcript without a parent link)
- * are roots.
+ * `branch` entry whose `parentId` names the parent; a subagent records a
+ * `system` entry with event `parent_session` and the same parent id.
+ * The parent log also receives a marker `branch` entry whose `parentId`
+ * is the parent itself; self-referential entries are ignored, so a
+ * session's parent is the last recorded non-self parent link. Sessions
+ * with no such entry (including clones, which copy a transcript without
+ * a parent link) are roots.
  *
  * Missing parents and malformed lineage never break the view: a session
  * whose parent file is gone is shown at the root with an `orphan` flag,
@@ -101,13 +102,12 @@ export async function loadSessionForest(store: SessionStore): Promise<SessionFor
           }
           break;
         case "system":
-          // Sub-agent sessions record their parent in a `parent_session`
-          // system entry rather than a branch marker.
-          if (entry.event === "parent_session") {
-            const link = entry.data?.parentId;
-            if (typeof link === "string" && link.length > 0 && link !== id) {
-              parentId = link;
-            }
+          if (
+            entry.event === "parent_session" &&
+            typeof entry.data?.parentId === "string" &&
+            entry.data.parentId !== id
+          ) {
+            parentId = entry.data.parentId;
           }
           break;
         case "message":

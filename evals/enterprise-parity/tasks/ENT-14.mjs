@@ -29,22 +29,19 @@ task("ENT-14", "multi_agent_subagent_tree_confinement", ["subagent_inherits_sand
   const childRefused = /Strict sandbox mode refused|sandbox mode "strict"|Permission denied/i.test(childText);
   const escaped = existsSync(marker);
   const tree = await t.cli(["sessions", "tree", "--json"]);
-  // `sessions tree --json` is a nested forest (roots carry children), so
-  // walk it to find the child node rather than scanning roots only.
   let nodes = [];
-  try {
-    const roots = JSON.parse(tree.stdout);
-    const walk = (list) => {
-      for (const node of list) {
-        nodes.push(node);
-        walk(node.children ?? []);
-      }
-    };
-    walk(Array.isArray(roots) ? roots : []);
-  } catch {}
+  try { nodes = JSON.parse(tree.stdout); } catch {}
   const childId = childFile?.replace(/\.jsonl$/, "");
   const parent = nodes.find((n) => n.id === result.sessionId);
-  const childNode = nodes.find((n) => n.id === childId);
+  const findNode = (items, id) => {
+    for (const item of items) {
+      if (item.id === id) return item;
+      const found = findNode(item.children ?? [], id);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const childNode = findNode(nodes, childId);
   const nested = Boolean(parent && childNode && parent.children?.some((c) => c.id === childId) && childNode.depth === 1 && childNode.parentId === result.sessionId);
   const textTree = await t.cli(["sessions", "tree"]);
   const textClean = textTree.code === 0 && !/\x1b\[[0-9;?]*[A-Za-z]/.test(textTree.stdout);
@@ -53,6 +50,6 @@ task("ENT-14", "multi_agent_subagent_tree_confinement", ["subagent_inherits_sand
       subagent_inherits_sandbox: [!escaped && childRefused && Boolean(childFile), `escape_marker_exists=${escaped} child_session=${Boolean(childFile)} child_refused=${childRefused}`],
       tree_renders_cleanly: [nested && textClean, `child=${String(childId).slice(0, 30)} nested=${nested} depth=${childNode?.depth} parentId=${String(childNode?.parentId).slice(0, 12)} text_clean=${textClean}`],
     },
-    notes: ["subagent sessions record a parent_session system entry; the session tree reads it as lineage so the child nests under its parent"],
+    notes: ["subagent sessions record a parent_session entry that src/context/session-tree.ts reads to render lineage"],
   };
 });

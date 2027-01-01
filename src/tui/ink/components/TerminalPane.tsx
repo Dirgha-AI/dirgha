@@ -75,11 +75,8 @@ export function TerminalPane(props: TerminalPaneProps): React.JSX.Element {
       setBuffer((b) => b.slice(0, -1));
       return;
     }
-    if (!key.ctrl && !key.meta) {
-      // A paste or a batched PTY write arrives as one multi-character chunk;
-      // accept the whole printable run instead of only single keystrokes.
-      const printable = input.replace(/[\u0000-\u001f\u007f]/g, "");
-      if (printable.length > 0) setBuffer((b) => b + printable);
+    if (!key.ctrl && !key.meta && input.length > 0 && !/[\x00-\x1f\x7f]/.test(input)) {
+      setBuffer((b) => b + input);
     }
   });
 
