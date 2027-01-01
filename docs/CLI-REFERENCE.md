@@ -161,8 +161,6 @@ Connect:
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
   linear-code <investigate|implement|test|list>
                                       Local per-repository coding environments
-See [Linear Code environments](./linear-code.md) for issue selection, preparation
-and resumable worktrees. The `linear-agent` webhook receiver remains separate.
   linear-agent <serve|verify|auth|activity|session>
                                       Linear Agent receiver, OAuth, signals, sessions
 
