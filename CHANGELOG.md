@@ -561,6 +561,12 @@
   `atomicWriteSessionLog` in `src/context/session.ts` unlinks its
   `<session>.<uuid>.tmp` file when the write, fsync or final rename fails, and
   rethrows the original error. Tests: `src/context/__tests__/session-atomic-write.test.ts`.
+- **Desktop control-plane listboxes get Arrow/Home/End composite behaviour (audit CTL-04).**
+  The Approval queue and Trace ledger `role="listbox"` lists now move selection
+  and focus with ArrowDown/ArrowUp (wraparound), ArrowLeft/ArrowRight, Home and
+  End, and keep one tab stop (`tabIndex={selected ? 0 : -1}`) via
+  `desktop/src/components/rovingTabs.ts`. Tests:
+  `desktop/src/features/controlplane/ControlPlaneLists.test.tsx`.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
