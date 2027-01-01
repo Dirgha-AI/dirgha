@@ -45,6 +45,12 @@
   writes the key to `cluster/terraform.tfvars` with mode 0600 (stored in Key
   Vault; never echoed). `cerebrium` remains spec-only. Docs:
   `docs/deploy/multi-cloud.md` §5/§7, `deploy/README.md`, `deploy/terraform/README.md`.
+- **Report index over a drive (`scripts/report-index.mjs`).** Walks a folder of
+  Markdown reports and writes `INDEX.md` with a taxonomy (status, benchmark,
+  audit, fix, release, plan, research, general) and a current flag per report
+  (dated within `--current-days`, default 7, of the newest report, or declared
+  in front matter); `--check` fails when the index is stale. Tests:
+  `scripts/report-index.test.mjs`.
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
