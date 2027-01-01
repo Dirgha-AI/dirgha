@@ -350,7 +350,7 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
     async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       const cwd = ctx?.cwd ?? process.cwd();
-      if (flags.help === true || flags.h === true || positionals.length === 0) {
+      if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
         stdout.write(HELP);
         return positionals.length === 0 && flags.help !== true && flags.h !== true ? 1 : 0;
       }

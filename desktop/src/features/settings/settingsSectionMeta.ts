@@ -11,8 +11,8 @@
  * from this list, never re-declared.
  *
  * T-238 maps Capy's flat list onto Dirgha's three-group IA:
- *   Agent        — Instructions, Skills, Plugins, Sessions, Git & PRs
- *   Review       — Repositories, Agent config
+ *   Agent        — Models & providers, Instructions, Skills, Plugins, Sessions, Git & PRs
+ *   Review       — Repositories
  *   Organization — General, Identity & access, Policy, Members, Billing,
  *                  Usage, Activity, Audit log
  * Plugins is Capy-specific and stays under Agent so the working settings
@@ -81,9 +81,17 @@ export interface SettingsSectionMeta {
 
 const SECTION_META: readonly SettingsSectionMeta[] = [
   {
-    id: "instructions",
+    id: "agent-config",
     group: "agent",
     order: 0,
+    labelKey: "settings.section.agentConfig",
+    label: "Models & providers",
+    availability: "available",
+  },
+  {
+    id: "instructions",
+    group: "agent",
+    order: 5,
     labelKey: "settings.section.instructions",
     label: "Instructions",
     availability: "available",
@@ -126,14 +134,6 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 40,
     labelKey: "settings.section.repositories",
     label: "Repositories",
-    availability: "available",
-  },
-  {
-    id: "agent-config",
-    group: "review",
-    order: 50,
-    labelKey: "settings.section.agentConfig",
-    label: "Agent config",
     availability: "available",
   },
   {

@@ -77,6 +77,17 @@ export function createScreenshotRuntime(scene: ScreenshotScene): ClientRuntime {
             truncated: false,
             directory: false,
             nextOffset: null,
+            receipt: {
+              sha256: "0".repeat(64),
+              artifactId: artifact.id,
+              threadId: artifact.threadId,
+              version: 1,
+              name: artifact.name,
+              mediaType: artifact.mediaType,
+              byteSize: artifactHtml.length,
+              storagePath: artifact.storagePath,
+              recordedAt: NOW,
+            },
           });
         }
         case "file/list":

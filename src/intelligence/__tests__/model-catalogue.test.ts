@@ -32,6 +32,31 @@ describe("buildModelCatalogue", () => {
     }
   });
 
+  it("carries reasoning variants and surface metadata from the provider catalogue", () => {
+    const catalogue = buildModelCatalogue();
+    const sonnet = catalogue.find((m) => m.id === "claude-sonnet-4-6");
+    expect(sonnet?.variants).toEqual(["off", "low", "medium", "high"]);
+    expect(sonnet?.thinkingMode).toBe("opt-in");
+    expect(sonnet?.tools).toBe(true);
+    expect(sonnet?.vision).toBe(true);
+    expect(sonnet?.maxOutputTokens).toBeGreaterThan(0);
+    expect(sonnet?.family).toBe("claude");
+    expect(sonnet?.cachedInputPerM).toBeGreaterThan(0);
+  });
+
+  it("gives a model with thinking disabled no reasoning variants", () => {
+    const catalogue = buildModelCatalogue();
+    expect(catalogue.find((m) => m.id === "gpt-5")?.variants).toEqual([]);
+  });
+
+  it("marks favourite models from the caller's list", () => {
+    const catalogue = buildModelCatalogue({
+      favorites: ["claude-sonnet-4-6"],
+    });
+    expect(catalogue.find((m) => m.id === "claude-sonnet-4-6")?.favorite).toBe(true);
+    expect(catalogue.find((m) => m.id === "claude-opus-4-7")?.favorite).toBeUndefined();
+  });
+
   it("marks the default and recently used models", () => {
     const catalogue = buildModelCatalogue({
       defaultModel: "claude-sonnet-4-6",

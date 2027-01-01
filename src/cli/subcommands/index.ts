@@ -26,6 +26,9 @@
  */
 export interface SubcommandCtx {
   cwd: string;
+  /** Offline/integration injectable model factory; production dispatch uses
+   * the normal ProviderRegistry when this is omitted. */
+  providerFactory?: (model: string) => import("../../kernel/types.js").Provider;
 }
 
 export interface Subcommand {
@@ -79,6 +82,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("wiki", async () => (await import("./wiki.js")).wikiSubcommand),
   entry("knowledge", async () => (await import("./knowledge.js")).knowledgeSubcommand),
   entry("rules", async () => (await import("./rules.js")).rulesSubcommand),
+  entry("tools", async () => (await import("./tools.js")).toolsSubcommand),
   entry("skills", async () => (await import("./skills.js")).skillsSubcommand),
   entry("verify", async () => (await import("./verify.js")).verifySubcommand),
   entry("formal", async () => (await import("./formal.js")).formalSubcommand),
@@ -154,6 +158,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
+  entry("deploy", async () => (await import("./deploy.js")).deploySubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */

@@ -14,6 +14,7 @@ version unless a specific one is requested.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Any
 
 from .errors import RpcError
 
-BINARY_MEDIA = ("image/", "application/octet-stream")
+BINARY_MEDIA = ("image/", "application/octet-stream", "model/")
 DEFAULT_MAX_BYTES = 128 * 1024
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
@@ -140,13 +141,48 @@ class ArtifactStore:
         else:
             encoded = window.decode("utf-8", errors="replace")
 
+        receipt = self._record_receipt(
+            artifact_dir,
+            {
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "artifactId": record["id"],
+                "threadId": record["threadId"],
+                "version": requested,
+                "name": record["name"],
+                "mediaType": record["mediaType"],
+                "byteSize": len(content),
+                "storagePath": str(content_path),
+                "recordedAt": _now(),
+            },
+        )
+
         return {
             "artifact": record | {"version": requested},
             "content": encoded,
             "directory": directory,
             "truncated": truncated,
             "nextOffset": next_offset,
+            "receipt": receipt,
         }
+
+    def _record_receipt(
+        self, artifact_dir: Path, receipt: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Append the read receipt once per version digest; return the record."""
+        path = artifact_dir / "receipts.jsonl"
+        if path.exists():
+            for line in path.read_text().splitlines():
+                try:
+                    previous = json.loads(line)
+                except ValueError:
+                    continue
+                if previous.get("sha256") == receipt["sha256"] and previous.get(
+                    "version"
+                ) == receipt["version"]:
+                    return previous
+        with path.open("a") as handle:
+            handle.write(json.dumps(receipt) + "\n")
+        return receipt
 
     # -- helpers -----------------------------------------------------------
 

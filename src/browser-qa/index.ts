@@ -45,6 +45,7 @@ export {
 export {
   chromiumCandidatesForPlatform,
   chromiumLaunchArgs,
+  chromiumLaunchTimeoutMs,
   findChromium,
   pickPageTarget,
   playwrightChromiumCandidates,

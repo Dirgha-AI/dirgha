@@ -219,7 +219,7 @@ function parseFlags(argv: string[], cwd: string): RegisterFlags {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--help' || arg === '-h') {
+    if (arg === '--help' || arg === '-h' || (i === 0 && arg === 'help')) {
       flags.help = true;
     } else if (arg === '--update') {
       flags.update = true;

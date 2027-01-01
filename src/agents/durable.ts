@@ -16,9 +16,13 @@
 
 import {
   appendFileSync,
+  closeSync,
+  fstatSync,
   linkSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   statSync,
@@ -69,6 +73,8 @@ export interface BackgroundJobManifest {
   createdAt: number;
   updatedAt: number;
   checkpointSeq: number;
+  /** Byte offset in the event log just past `checkpointSeq` (tail-read cursor). */
+  checkpointOffset?: number;
   lastLine: string;
   usage: AgentTokenUsage;
   outputTail?: string;
@@ -110,7 +116,9 @@ export interface BackgroundJobStore {
   loadManifest(id: string): BackgroundJobManifest | undefined;
   listManifests(): BackgroundJobManifest[];
   appendEvent(id: string, event: BackgroundJobEvent): void;
-  readEvents(id: string, afterSeq?: number): BackgroundJobEvent[];
+  readEvents(id: string, afterSeq?: number, afterOffset?: number): BackgroundJobEvent[];
+  /** Byte length of the event log, used to advance the tail-read cursor. */
+  eventsSize?(id: string): number;
   /** Serialize manifest/event mutations per job; optional for in-memory stores. */
   withJobLock?<T>(id: string, fn: () => T): T;
 }
@@ -213,6 +221,11 @@ export function normalizeManifest(value: unknown): BackgroundJobManifest | undef
     createdAt: typeof raw.createdAt === "number" ? raw.createdAt : 0,
     updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
     checkpointSeq: typeof raw.checkpointSeq === "number" ? raw.checkpointSeq : 0,
+    ...(typeof raw.checkpointOffset === "number" &&
+    Number.isFinite(raw.checkpointOffset) &&
+    raw.checkpointOffset >= 0
+      ? { checkpointOffset: raw.checkpointOffset }
+      : {}),
     lastLine: typeof raw.lastLine === "string" ? raw.lastLine : "",
     usage: {
       inputTokens: typeof usage?.inputTokens === "number" ? usage.inputTokens : 0,
@@ -408,15 +421,19 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
     // Reconcile a crash between the event append and the manifest save: replay
     // every event the manifest has not yet applied so a terminal outcome in the
     // log is never lost or hidden from the next claim.
-    const unapplied = this.readEvents(id)
+    const offset =
+      typeof manifest.checkpointOffset === "number" && manifest.checkpointOffset >= 0
+        ? manifest.checkpointOffset
+        : 0;
+    const unapplied = this.readEvents(id, manifest.checkpointSeq, offset)
       .filter((event) => event.seq > manifest!.checkpointSeq)
       .sort((a, b) => a.seq - b.seq);
-    if (unapplied.length === 0) return manifest;
     for (const event of unapplied) {
       applyEventToManifest(manifest, event);
       manifest.checkpointSeq = Math.max(manifest.checkpointSeq, event.seq);
       if (event.at > manifest.updatedAt) manifest.updatedAt = event.at;
     }
+    manifest.checkpointOffset = this.eventsSize(id);
     return manifest;
   }
 
@@ -450,10 +467,20 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: "utf8", mode: 0o600 });
   }
 
-  readEvents(id: string, afterSeq = 0): BackgroundJobEvent[] {
+  eventsSize(id: string): number {
+    try {
+      return statSync(this.eventsPath(id)).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  readEvents(id: string, afterSeq = 0, afterOffset = 0): BackgroundJobEvent[] {
     let text: string;
     try {
-      text = readFileSync(this.eventsPath(id), "utf8");
+      text = afterOffset > 0
+        ? readFileTail(this.eventsPath(id), afterOffset)
+        : readFileSync(this.eventsPath(id), "utf8");
     } catch {
       return [];
     }
@@ -470,6 +497,26 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
       if (event && event.seq > afterSeq) events.push(event);
     }
     return events.sort((a, b) => a.seq - b.seq);
+  }
+}
+
+/** Read only the bytes after `offset`, so tail polling stays proportional to new events. */
+function readFileTail(path: string, offset: number): string {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    if (offset >= size) return "";
+    const buffer = Buffer.alloc(size - offset);
+    let total = 0;
+    while (total < buffer.length) {
+      const read = readSync(fd, buffer, total, buffer.length - total, offset + total);
+      if (read <= 0) break;
+      total += read;
+    }
+    return buffer.toString("utf8", 0, total);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -587,13 +634,15 @@ function appendJobEventUnlocked(
       return { ok: false, reason: "lease-lost" };
     }
   }
-  const existing = store.readEvents(id);
-  const lastSeq = Math.max(manifest.checkpointSeq, existing.length > 0 ? existing[existing.length - 1]!.seq : 0);
-  const event = { ...input, seq: lastSeq + 1, at: now } as BackgroundJobEvent;
+  // loadManifest() reconciled the manifest with any unapplied events, so the
+  // checkpoint already carries the highest sequence — no second full-history
+  // read is needed to compute the next event's sequence.
+  const event = { ...input, seq: manifest.checkpointSeq + 1, at: now } as BackgroundJobEvent;
   applyEventToManifest(manifest, event);
   manifest.checkpointSeq = event.seq;
   manifest.updatedAt = now;
   store.appendEvent(id, event);
+  if (typeof store.eventsSize === "function") manifest.checkpointOffset = store.eventsSize(id);
   store.saveManifest(manifest);
   return { ok: true, event, manifest: cloneManifest(manifest) };
 }

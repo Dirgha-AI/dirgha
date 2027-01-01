@@ -120,8 +120,11 @@ export class SubagentDelegator {
     // crash-safe and available via /resume and dirgha export-session.
     const sessions = createSessionStore();
     const subSession = await sessions.create(sessionId);
-    // Append the initial user prompt so the session has a recoverable prefix.
-    void subSession.append({ type: "message", ts: new Date().toISOString(), message: messages[messages.length - 1]! });
+    // Append the initial system (when given) and user prompt so the session
+    // has a recoverable prefix; the loop persists everything it produces.
+    for (const msg of messages) {
+      void subSession.append({ type: "message", ts: new Date().toISOString(), message: msg });
+    }
     // Persist the parent link both in the child's JSONL (durable even if the
     // state index is rebuilt) and in the state index (drives the session tree).
     void subSession.append({
@@ -165,10 +168,8 @@ export class SubagentDelegator {
       ...(req.signal !== undefined ? { signal: req.signal } : {}),
     });
 
-    // Persist any messages the agent loop didn't already append via session.
-    for (const msg of result.messages) {
-      void subSession.append({ type: "message", ts: new Date().toISOString(), message: msg });
-    }
+    // The kernel loop is the single writer of assistant and tool-result
+    // messages; re-appending result.messages here duplicated every turn.
     subSession.close();
 
     const lastAssistant = [...result.messages]

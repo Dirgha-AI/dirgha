@@ -67,6 +67,7 @@ const ARTIFACT: ReviewArtifact = {
 };
 
 const HEAD_SHA = 'b'.repeat(40);
+const BASE_SHA = 'c'.repeat(40);
 
 describe('PR review receipts', () => {
   it('builds a deterministic payload with findings summary and artifact digest', () => {
@@ -74,6 +75,7 @@ describe('PR review receipts', () => {
       artifact: ARTIFACT,
       workItem: { source: 'linear', id: 'ENG-123', external_id: 'ENG-123', title: 'Fix parser' },
       repo: 'Dirgha-AI/dirgha',
+      baseSha: BASE_SHA,
       headSha: HEAD_SHA,
       reviewer: { kind: 'model', name: 'reviewer-1', model: 'model-x', provider: 'provider-y' },
       costUsd: 0.12,
@@ -82,6 +84,8 @@ describe('PR review receipts', () => {
     expect(payload.schema).toBe('dirgha.pr.review-receipt/v1');
     expect(payload.diff_sha256).toBe(ARTIFACT.diffSha256);
     expect(payload.artifact_sha256).toBe(reviewArtifactSha256(ARTIFACT));
+    expect(payload.base_sha).toBe(BASE_SHA);
+    expect(payload.head_sha).toBe(HEAD_SHA);
     expect(payload.findings).toEqual({
       total: 2,
       by_severity: { high: 1, low: 1 },
@@ -119,6 +123,14 @@ describe('PR review receipts', () => {
     const tampered = { ...receipt, payload: { ...receipt.payload, repo: 'evil/repo' } };
     const tamperedResult = verifyPrReviewReceipt(tampered, { publicKey: publicPem });
     expect(tamperedResult.ok).toBe(false);
+  });
+
+  it('takes immutable base and head endpoints from the artifact when present', () => {
+    const artifact = { ...ARTIFACT, baseSha: BASE_SHA, headSha: HEAD_SHA };
+    const payload = buildPrReviewReceiptPayload({
+      artifact, reviewer: { kind: 'agent', name: 'dirgha-b5' }, issuedAt: '2026-12-27T13:00:00.000Z',
+    });
+    expect(payload).toMatchObject({ base: 'main', base_sha: BASE_SHA, head: 'feat/eng-123', head_sha: HEAD_SHA });
   });
 
   it('rejects malformed inputs', () => {

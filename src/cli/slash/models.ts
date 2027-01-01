@@ -226,8 +226,8 @@ async function testModel(id: string): Promise<string> {
     };
   } else if (provider === "gemini") {
     const geminiModel = id.replace(/^google\//, "");
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${apiKey}`;
-    headers = { "Content-Type": "application/json" };
+    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
+    headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
     body = {
       contents: [{ role: "user", parts: [{ text: "hi" }] }],
       generationConfig: { maxOutputTokens: 1 },

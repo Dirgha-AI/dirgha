@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Artifact } from "../../generated/app-server";
+import type { Artifact, ArtifactReceipt } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import {
@@ -15,6 +15,7 @@ import {
   sanitizeArtifactFilename,
 } from "./artifactMedia";
 import { formatBytes } from "./inspectorFormat";
+import { Model3DViewer } from "./Model3DViewer";
 import styles from "./Inspector.module.css";
 
 /**
@@ -35,6 +36,7 @@ type PreviewResult = {
   truncated: boolean;
   /** The preview stopped at its size bound instead of reading everything. */
   bounded: boolean;
+  receipt: ArtifactReceipt;
 };
 
 /** Best-effort read of the artifact id an Item's payload carries. */
@@ -74,7 +76,8 @@ export function ArtifactPreview({
       kind === "markdown" ||
       kind === "image" ||
       kind === "pdf" ||
-      kind === "video"
+      kind === "video" ||
+      kind === "model"
       ? "render"
       : "source",
   );
@@ -86,7 +89,8 @@ export function ArtifactPreview({
         kind === "markdown" ||
         kind === "image" ||
         kind === "pdf" ||
-        kind === "video"
+        kind === "video" ||
+        kind === "model"
         ? "render"
         : "source",
     );
@@ -95,6 +99,7 @@ export function ArtifactPreview({
   useEffect(() => {
     let cancelled = false;
     let accumulated: string | null = null;
+    let receipt: ArtifactReceipt | null = null;
     setLoading(true);
     setError(null);
     setResult(null);
@@ -113,6 +118,7 @@ export function ArtifactPreview({
         return;
       }
       if (cancelled) return;
+      receipt = receipt ?? response.receipt;
       if (response.content != null) {
         accumulated =
           accumulated === null
@@ -125,6 +131,7 @@ export function ArtifactPreview({
         directory: response.directory,
         truncated: response.truncated || bounded.truncated,
         bounded: bounded.truncated,
+        receipt: receipt ?? response.receipt,
       });
       setLoading(false);
       // Stop at the bound (or when the server has nothing more): a huge
@@ -243,6 +250,15 @@ export function ArtifactPreview({
         </div>
       );
     }
+    if (kind === "model") {
+      return (
+        <Model3DViewer
+          content={content}
+          mediaType={artifact.mediaType}
+          name={artifact.name}
+        />
+      );
+    }
     if (kind === "video") {
       return (
         <video className={styles.artifactRender} controls preload="metadata">
@@ -318,6 +334,29 @@ export function ArtifactPreview({
           ) : null}
         </div>
       </div>
+      {result?.receipt ? (
+        <p
+          className={styles.artifactReceipt}
+          data-testid="artifact-receipt"
+          title={result.receipt.sha256}
+        >
+          <span>sha256</span>
+          <code>{result.receipt.sha256}</code>
+          <small>
+            {t(
+              "inspector.artifacts.receipt",
+              "v{{version}} · {{threadId}} · {{name}} · {{bytes}} · read {{at}}",
+              {
+                version: result.receipt.version,
+                threadId: result.receipt.threadId,
+                name: result.receipt.name,
+                bytes: formatBytes(result.receipt.byteSize),
+                at: result.receipt.recordedAt,
+              },
+            )}
+          </small>
+        </p>
+      ) : null}
       {loading ? (
         <p className={styles.artifactNotice} role="status">
           {t("inspector.artifacts.loading", "Loading artifact…")}

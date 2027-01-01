@@ -96,6 +96,8 @@ import {
   type TurnObservation,
 } from "../context/progress-ledger.js";
 
+export const SESSION_WRITE_DRAIN_MS = 2000;
+
 export interface AgentLoopConfig {
   sessionId: string;
   model: string;
@@ -578,7 +580,17 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   };
   const flushSessionWrites = async (): Promise<void> => {
     if (pendingSessionWrites.size === 0) return;
-    await Promise.allSettled([...pendingSessionWrites]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled([...pendingSessionWrites]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SESSION_WRITE_DRAIN_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
   const totals: UsageTotal = {
     inputTokens: 0,
@@ -1533,7 +1545,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       } finally {
         // Clean up per-turn stream timeout resources. The timer and race
         // signal must be disposed every turn regardless of success/failure
-        // to prevent timer leaks across long autonomous sprints.
+        // to prevent timer leaks across long autonomous sprints. The catch
+        // path owns thrown-abort turn completion; normal provider completion
+        // is checked below so each turn emits exactly one terminal event.
         if (streamTimer) clearTimeout(streamTimer);
         if (ttfbTimer) clearTimeout(ttfbTimer);
         cancelStreamRace();
@@ -2014,6 +2028,19 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      const aborted = cfg.signal?.aborted === true || toolResults.some((r) =>
+        r.result.isError === true &&
+        (r.result.metadata?.fatal_to_loop === true || r.result.error?.fatal_to_loop === true));
+      if (aborted) {
+        stopReason = "aborted";
+        events.emit({ type: "turn_end", turnId, stopReason });
+        try {
+          await cfg.hooks?.afterTurn?.(turnIndex, totals);
+        } catch {}
+        void flushAuditEntries(cfg.sessionId);
+        break;
+      }
+
       events.emit({ type: "turn_end", turnId, stopReason: "tool_use" });
       // The model still wants tools but there is no turn budget left: the
       // run was cut off, so report it as a max-turns stop rather than ok.
@@ -2116,6 +2143,23 @@ async function executeToolCalls(
       content: `[BUDGET] ${reason.message}`,
       isError: true,
     };
+    events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+    events.emit({
+      type: "tool_exec_end",
+      id: call.id,
+      output: result.content,
+      isError: true,
+      durationMs: 0,
+    });
+    return { call: { ...call, input }, result };
+  };
+
+  const blockedApprovalResult = (
+    call: ToolCall,
+    input: unknown,
+    content: string,
+  ): { call: ToolCall; result: ToolResult } => {
+    const result: ToolResult = { content, isError: true };
     events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
     events.emit({
       type: "tool_exec_end",
@@ -2254,6 +2298,20 @@ async function executeToolCalls(
 
     let permissionApproved = cfg.autoApprove === true;
     if (approvalRequired && !permissionApproved) {
+      const promptAvailable =
+        cfg.approvalBus !== undefined &&
+        (cfg.approvalBus.canPrompt?.() ?? true);
+      if (!promptAvailable) {
+        return blockedApprovalResult(
+          call,
+          input,
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            false,
+          ),
+        );
+      }
       const removeApprovalAbort: { fn: (() => void) | null } = { fn: null };
       let decision: ApprovalDecision = "deny";
       if (cfg.approvalBus) {
@@ -2291,24 +2349,15 @@ async function executeToolCalls(
       }
       removeApprovalAbort.fn?.();
       if (!isApprovalGrant(decision)) {
-        const result: ToolResult = {
-          content: `[MODE BLOCK] Tool call ${call.name} denied by user.`,
-          isError: true,
-        };
-        events.emit({
-          type: "tool_exec_start",
-          id: call.id,
-          name: call.name,
+        return blockedApprovalResult(
+          call,
           input,
-        });
-        events.emit({
-          type: "tool_exec_end",
-          id: call.id,
-          output: result.content,
-          isError: true,
-          durationMs: 0,
-        });
-        return { call, result };
+          approvalBlockMessage(
+            call.name,
+            permissionDecision?.reason,
+            true,
+          ),
+        );
       }
       permissionApproved = true;
     }
@@ -2381,6 +2430,32 @@ async function executeToolCalls(
     } finally {
       clearTimeout(toolTimer);
       cancelToolRace();
+    }
+
+    // Both deadlines join one AbortSignal for the tool, but only run-signal
+    // cancellation is fatal. Convert the loop's own deadline back to a
+    // recoverable tool error after the executor has settled cooperative
+    // cancellation. An external run abort always takes precedence.
+    if (
+      toolTimeoutCtrl.signal.aborted &&
+      cfg.signal?.aborted !== true &&
+      result.isError &&
+      (result.metadata?.aborted === true || result.error?.kind === "aborted")
+    ) {
+      const message = `[TIMEOUT] Tool exceeded ${toolTimeoutLabel}`;
+      result = {
+        ...result,
+        content: message,
+        error: {
+          ...result.error,
+          kind: "timeout",
+          message,
+          retryable: false,
+          fatal_to_loop: false,
+        },
+        metadata: { ...result.metadata, aborted: false, fatal_to_loop: false },
+      };
+      toolTimedOut = true;
     }
 
     // Tool timeout is final — never auto-retry.
@@ -2550,6 +2625,21 @@ async function recordBudgetEscalation(
   } catch {
     // Audit/escalation emission must never turn a clean budget stop into a crash.
   }
+}
+
+function approvalBlockMessage(
+  toolName: string,
+  reason: string | undefined,
+  promptAvailable: boolean,
+): string {
+  const why = `approval is required${reason ? ` (${reason})` : ""}`;
+  const enable =
+    `To enable it, run interactively so the approval prompt can be shown, ` +
+    `use --yolo (or /mode yolo in the TUI), or add "${toolName}" to ` +
+    `autoApproveTools in ~/.dirgha/config.json.`;
+  return promptAvailable
+    ? `[MODE BLOCK] ${toolName} was not approved: ${why}. ${enable}`
+    : `[MODE BLOCK] ${toolName} was blocked immediately: ${why}, but no approval prompt is available in this run. ${enable}`;
 }
 
 function truncateForSummary(input: unknown, max = 160): string {

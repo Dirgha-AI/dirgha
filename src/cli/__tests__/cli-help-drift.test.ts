@@ -69,6 +69,7 @@ describe("CLI --help drift guard", () => {
   it("does not list a verb that no dispatcher handles", () => {
     const known = new Set<string>([
       ...TOP_LEVEL_VERBS,
+      "config",
       ...SUBCOMMAND_MANIFEST.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]),
     ]);
     const unknown = helpVerbs().filter((verb) => !known.has(verb));

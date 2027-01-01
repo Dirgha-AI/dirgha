@@ -5169,13 +5169,17 @@
                 "null",
                 "number"
               ]
+            },
+            "receipt": {
+              "$ref": "#/definitions/ArtifactReceipt"
             }
           },
           "required": [
             "artifact",
             "content",
             "directory",
-            "truncated"
+            "truncated",
+            "receipt"
           ]
         },
         "checkpoint/list": {
@@ -15727,6 +15731,39 @@
         "receiptRefs",
         "revision"
       ]
+    },
+    "ArtifactReceipt": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "artifactId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "version": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "byteSize": {
+          "type": "number"
+        },
+        "storagePath": {
+          "type": "string"
+        },
+        "recordedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["sha256", "artifactId", "threadId", "version", "name", "mediaType", "byteSize", "storagePath", "recordedAt"]
     }
   }
 }

@@ -2022,7 +2022,7 @@ describe("desktop command center", () => {
     // rail is the unambiguous place to read which section is open.
     expect(
       within(settingsRail(dialog))
-        .getByRole("button", { name: "Agent config" })
+        .getByRole("button", { name: "Models & providers" })
         .getAttribute("data-active"),
     ).toBe("true");
 
@@ -2031,6 +2031,42 @@ describe("desktop command center", () => {
     await waitFor(() =>
       expect(screen.queryByText("Pick project folder")).toBeNull(),
     );
+  });
+
+  it("shows the setup checklist again from Settings after skipping it", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({ ...provider })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 15_000 },
+    );
+    fireEvent.click(
+      within(settingsRail(dialog)).getByRole("button", { name: "General" }),
+    );
+    fireEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Show setup checklist again",
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
   });
 
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
@@ -2047,7 +2083,7 @@ describe("desktop command center", () => {
     }));
     const { unmount } = render(<App runtime={runtime} />);
 
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
     expect(screen.getByText("0 of 3")).toBeTruthy();
     // The checklist is not a modal: the launchpad behind it stays in the DOM.
     expect(
@@ -2057,7 +2093,7 @@ describe("desktop command center", () => {
     ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Configure provider: Connect a model provider",
+        name: "Set up a model: Choose a model",
       }),
     );
     const dialog = await screen.findByRole(
@@ -2067,14 +2103,14 @@ describe("desktop command center", () => {
     );
     expect(
       within(settingsRail(dialog))
-        .getByRole("button", { name: "Agent config" })
+        .getByRole("button", { name: "Models & providers" })
         .getAttribute("data-active"),
     ).toBe("true");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
     expect(
       JSON.parse(
@@ -2085,7 +2121,53 @@ describe("desktop command center", () => {
 
     render(<App runtime={runtime} />);
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
+    );
+  });
+
+  it("disables Send with a reason until a usable provider exists", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    const send = screen.getByRole("button", {
+      name: "Run turn",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(true));
+    expect(await screen.findByText("Connect a model to send.")).toBeTruthy();
+    fireEvent.click(send);
+    expect(runtime.calls).not.toContain("turn/start");
+  });
+
+  it("keeps Send enabled when a provider is usable", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Run turn",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
     );
   });
 
@@ -2116,13 +2198,13 @@ describe("desktop command center", () => {
       ).toEqual(["provider-key", "workspace", "first-message"]),
     );
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
     unmount();
 
     render(<App runtime={runtime} />);
     await waitFor(() =>
-      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+      expect(screen.queryByText("Get to your first chat")).toBeNull(),
     );
   });
 
@@ -2140,7 +2222,7 @@ describe("desktop command center", () => {
     }));
     render(<App runtime={runtime} />);
 
-    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(await screen.findByText("Get to your first chat")).toBeTruthy();
     expect(screen.getByText("0 of 3")).toBeTruthy();
     expect(
       await screen.findByRole("heading", {
@@ -2719,6 +2801,31 @@ describe("desktop command center", () => {
     ).toBe("thread-title");
   });
 
+  it("blocks the workspace on first launch until the local host reports ready", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.status = async () => ({
+      ...readyStatus,
+      phase: "crashed",
+      message: "The App Server output stream closed.",
+    });
+    render(<App runtime={runtime} />);
+
+    const gate = await screen.findByRole("heading", {
+      name: "Local service unavailable",
+    });
+    expect(gate.closest("[data-first-launch-gate]")).not.toBeNull();
+    expect(screen.getByText("The App Server output stream closed.")).toBeTruthy();
+    // The workspace shell, its project opener and its session stay hidden.
+    expect(screen.queryByRole("button", { name: "Open project folder" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recovered task" })).toBeNull();
+    expect(document.getElementById("thread-title")).toBeNull();
+
+    runtime.restart = async () => readyStatus;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { name: "Recovered task" });
+    expect(screen.queryByText("Local service unavailable")).toBeNull();
+  });
+
   it("keeps the workspace region labelled on thread and management destinations", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
@@ -2923,13 +3030,13 @@ describe("desktop command center", () => {
         .getAllByRole("button")
         .map((button) => button.textContent?.replace(/(Not available yet|尚未提供)$/, "")),
     ).toEqual([
+      "模型与提供商",
       "指令",
       "技能",
       "插件",
       "会话",
       "Git 与 PR",
       "仓库",
-      "智能体配置",
       "通用",
       "通知",
       "键盘快捷键",
@@ -3017,7 +3124,7 @@ describe("desktop command center", () => {
     expect(
       within(dialog).getByRole("button", { name: "保存安全设置" }),
     ).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "智能体配置" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "模型与提供商" }));
     expect(
       await within(dialog).findByRole("heading", { name: "AI 提供方" }),
     ).toBeTruthy();
@@ -3046,13 +3153,13 @@ describe("desktop command center", () => {
         .getAllByRole("button")
         .map((button) => button.textContent?.replace(/(Not available yet|尚未提供)$/, "")),
     ).toEqual([
+      "Models & providers",
       "Instructions",
       "Skills",
       "Plugins",
       "Sessions",
       "Git & PRs",
       "Repositories",
-      "Agent config",
       "General",
       "Notifications",
       "Keyboard shortcuts",
@@ -3122,12 +3229,12 @@ describe("desktop command center", () => {
     const input = within(palette).getByRole("combobox");
     expect(document.activeElement).toBe(input);
     expect(screen.getByRole("dialog", { name: "Settings" })).toBe(settings);
-    fireEvent.change(input, { target: { value: "Agent config" } });
+    fireEvent.change(input, { target: { value: "Models & providers" } });
     await waitFor(
-      () => expect(within(palette).getByText("Agent config")).toBeTruthy(),
+      () => expect(within(palette).getByText("Models & providers")).toBeTruthy(),
       { timeout: 10_000 },
     );
-    fireEvent.click(within(palette).getByText("Agent config"));
+    fireEvent.click(within(palette).getByText("Models & providers"));
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
     await within(settings).findByRole(
       "heading",
@@ -3168,7 +3275,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
     expect(screen.queryByRole("note")).toBeNull();
 
@@ -3186,7 +3293,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
     const connectionName = await screen.findByText("OpenAI", {
       selector: "strong",
@@ -3475,7 +3582,7 @@ describe("desktop command center", () => {
     await waitFor(() => expect(saveAccess.disabled).toBe(false));
     expect(access.value).toBe("read_only");
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Agent config" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Models & providers" }));
     const effort = (await within(dialog).findByRole("combobox", {
       name: "Reasoning effort",
     })) as HTMLSelectElement;
@@ -3500,7 +3607,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
     fireEvent.change(
       await screen.findByRole("combobox", { name: "Add provider" }),
@@ -3565,7 +3672,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
 
     // The stubbed openai connection resolves its key from the environment.
@@ -3592,7 +3699,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
 
     const picker = (await screen.findByRole("combobox", {
@@ -3616,7 +3723,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     await screen.findByRole("heading", { name: "AI providers" });
     const connectionName = await screen.findByText("OpenAI", {
       selector: "strong",
@@ -3672,7 +3779,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     const providersHeading = await screen.findByRole("heading", {
       name: "AI providers",
     });
@@ -3711,7 +3818,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models & providers" }));
     const effort = (await screen.findByRole("combobox", {
       name: "Reasoning effort",
     })) as HTMLSelectElement;
@@ -3874,6 +3981,28 @@ describe("desktop command center", () => {
     await waitFor(() => expect(runtime.calls).toContain("project/update"));
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(runtime.calls).toContain("turn/start"));
+  });
+
+  it("disables Send and says so when no model is connected", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    const composer = await screen.findByRole("textbox", {
+      name: "Task instruction",
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("Connect a model to send a message."),
+      ).toBeTruthy(),
+    );
+    fireEvent.change(composer, { target: { value: "Hello" } });
+    const send = screen.getByRole("button", { name: "Run turn" });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(runtime.calls).not.toContain("turn/start");
   });
 
   it("asks before trusting a folder and names the access and hooks that apply", async () => {
@@ -4218,7 +4347,7 @@ describe("desktop command center", () => {
     ).toBeTruthy();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /^Session model/ }),
+      await screen.findByRole("button", { name: /^Model for this chat/ }),
     );
     fireEvent.change(await screen.findByLabelText("Connection"), {
       target: { value: "ollama" },
@@ -4342,7 +4471,7 @@ describe("desktop command center", () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
-    const model = await screen.findByRole("button", { name: /^Session model/ });
+    const model = await screen.findByRole("button", { name: /^Model for this chat/ });
     const permissions = screen.getByRole("combobox", {
       name: "New submissions access",
     });
@@ -4356,7 +4485,7 @@ describe("desktop command center", () => {
     fireEvent.click(highEffort);
     expect(highEffort.getAttribute("aria-checked")).toBe("true");
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Context window cap" }),
+      screen.getByRole("combobox", { name: "Context limit" }),
       { target: { value: "64000" } },
     );
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -4714,7 +4843,7 @@ describe("a Session whose file can't be read", () => {
     expect(screen.queryByText("Start with a task.")).toBeNull();
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /^Session model/ }).textContent,
+        screen.getByRole("button", { name: /^Model for this chat/ }).textContent,
       ).toContain("gpt-5"),
     );
     expect(

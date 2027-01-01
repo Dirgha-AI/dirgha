@@ -28,6 +28,7 @@ import {
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   normalizeSettingsSectionId,
+  SETTINGS_SECTION_META,
   settingsSectionsForGroup,
   type SettingsSectionId,
 } from "./settingsSections";
@@ -198,6 +199,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("settings section registry (T-238 IA)", () => {
+  it("puts Models & providers first under Agent, not Review", () => {
+    const meta = SETTINGS_SECTION_META.find(
+      (section) => section.id === "agent-config",
+    );
+    expect(meta?.group).toBe("agent");
+    expect(meta?.label).toBe("Models & providers");
+    expect(settingsSectionsForGroup("agent")[0]?.id).toBe("agent-config");
+  });
+
   it("groups sections exactly as Agent / Review / Organization", () => {
     expect(SETTINGS_GROUPS.map((group) => group.label)).toEqual([
       "Agent",
@@ -206,10 +216,17 @@ describe("settings section registry (T-238 IA)", () => {
     ]);
     expect(
       settingsSectionsForGroup("agent").map((section) => section.label),
-    ).toEqual(["Instructions", "Skills", "Plugins", "Sessions", "Git & PRs"]);
+    ).toEqual([
+      "Models & providers",
+      "Instructions",
+      "Skills",
+      "Plugins",
+      "Sessions",
+      "Git & PRs",
+    ]);
     expect(
       settingsSectionsForGroup("review").map((section) => section.label),
-    ).toEqual(["Repositories", "Agent config"]);
+    ).toEqual(["Repositories"]);
     expect(
       settingsSectionsForGroup("organization").map(
         (section) => section.label,
@@ -417,9 +434,9 @@ describe("Settings dialog navigation", () => {
     expect(within(dialog).getByText("Demo repo")).toBeTruthy();
     expect(within(dialog).getByText("/workspace/demo-repo")).toBeTruthy();
 
-    // Review > Agent config is the existing Models page under its new name.
+    // Agent > Models & providers is the existing Models page under its new name.
     fireEvent.click(
-      within(rail).getByRole("button", { name: "Agent config" }),
+      within(rail).getByRole("button", { name: "Models & providers" }),
     );
     expect(
       await within(dialog).findByRole("heading", { name: "AI providers" }),

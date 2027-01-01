@@ -11,7 +11,7 @@
  *
  * Two guarantees sit on top of that runtime shape and are enforced on the Rust side:
  * an Ed25519 signature over the envelope, and a receipt chain that
- * `dirgha evidence verify --receipt <ledger> --pubkey <host.pub>` checks with the daemon stopped.
+ * `dirgha-hostd verify-ledger --ledger <ledger> --pubkey <host.pub>` checks with the daemon stopped.
  * The action's canonical signing bytes must stay identical to
  * `ActionEnvelope::signing_message` in `crates/dirgha-core/src/host.rs`.
  */
@@ -189,7 +189,7 @@ export async function signHostAction(
 export const hostExecTool: Tool = {
   name: "host_exec",
   description:
-    "Run one command on a registered Dirgha host through its action execution server (dirgha-hostd, loopback only). Nothing runs in this process: the envelope is signed with the host's registered key, the host verifies it, and the result comes back as an observation with a hash-chained receipt that `dirgha evidence verify` checks offline. `manifest_path` defaults to $DIRGHA_HOSTD_MANIFEST or ~/.dirgha/hostd/manifest.json.",
+    "Run one command on a registered Dirgha host through its action execution server (dirgha-hostd, loopback only). Nothing runs in this process: the envelope is signed with the host's registered key, the host verifies it, and the result comes back as an observation with a hash-chained receipt that `dirgha-hostd verify-ledger` checks offline. `manifest_path` defaults to $DIRGHA_HOSTD_MANIFEST or ~/.dirgha/hostd/manifest.json.",
   inputSchema: {
     type: "object",
     properties: {
@@ -284,7 +284,7 @@ export const hostExecTool: Tool = {
       return fail("OBSERVATION_UNTRUSTED: observation declares no containment tier");
     }
 
-    const verification = `dirgha evidence verify --receipt ${manifest.ledger_path} --pubkey ${manifest.host.manifest_path.replace(/host\.json$/, "host.pub")}`;
+    const verification = `dirgha-hostd verify-ledger --ledger ${manifest.ledger_path} --pubkey ${manifest.host.manifest_path.replace(/host\.json$/, "host.pub")}`;
     return {
       content: JSON.stringify(
         {

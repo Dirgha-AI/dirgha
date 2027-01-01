@@ -213,6 +213,6 @@ test("arms auto-merge without disarming when the current head is eligible", () =
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.eligible, true);
-  assert.ok(calls.some((call) => call === "pr merge 7 --repo o/r --auto --squash --delete-branch"), calls.join("\n"));
+  assert.ok(calls.some((call) => call === "pr merge 7 --repo o/r --auto --squash"), calls.join("\n"));
   assert.ok(!calls.some((call) => call.includes("--disable-auto")), calls.join("\n"));
 });

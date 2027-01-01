@@ -76,32 +76,35 @@ const executingTurn = {
 function renderComposer(
   executing: Turn | null,
   overrides: {
+    runtime?: ClientRuntime;
     onCommand?: (command: ComposerCommand) => Promise<boolean>;
     onSend?: (
       prompt: string,
       skillIds?: string[],
       messageId?: string,
     ) => Promise<InteractiveDelivery | null>;
+    editable?: boolean;
+    disabledReason?: string | null;
   } = {},
 ) {
   const onCommand = overrides.onCommand ?? vi.fn(async () => true);
   const onSend = overrides.onSend ?? vi.fn(async () => null);
   render(
     <Composer
-      editable
+      editable={overrides.editable ?? true}
       canExecute
       busy={false}
       conversationStarted={false}
       executingTurn={executing}
       queuedTurns={[]}
-      runtime={runtime}
+      runtime={overrides.runtime ?? runtime}
       project={project}
       thread={thread}
       settings={null}
       goal={null}
       goalOutcome={null}
       goalTurns={[]}
-      disabledReason={null}
+      disabledReason={overrides.disabledReason ?? null}
       transcriptMode="normal"
       onTranscriptModeChange={vi.fn()}
       onModelChange={vi.fn()}
@@ -252,5 +255,52 @@ describe("Composer slash command keyboard navigation", () => {
     fireEvent.click(screen.getByRole("option", { name: /\/new/ }));
     expect(prompt.value).toBe("/new");
     expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+  });
+});
+
+describe("Composer disabled state", () => {
+  it("looks disabled and stops inviting typing when the composer cannot send", () => {
+    renderComposer(null, {
+      editable: false,
+      disabledReason: "Waiting for the local App Server.",
+    });
+    const prompt = screen.getByLabelText("Task instruction") as HTMLTextAreaElement;
+    expect(prompt.disabled).toBe(true);
+    expect(prompt.getAttribute("placeholder")).toBe("Waiting for the local App Server.");
+    expect(prompt.closest("[data-disabled]")).not.toBeNull();
+    expect(prompt.getAttribute("placeholder")).not.toMatch(/Type \/ for commands/);
+  });
+
+  it("keeps the invitation and has no disabled marker while editable", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText("Task instruction");
+    expect(prompt.getAttribute("placeholder")).toMatch(/Type \/ for commands/);
+    expect(prompt.closest("[data-disabled]")).toBeNull();
+  });
+});
+
+describe("Composer voice input", () => {
+  const dictationRuntime = {
+    request: vi.fn(async (method: string) => {
+      if (method === "dictation/status") {
+        return { available: true, model: "parakeet", maxAudioSeconds: 120 };
+      }
+      throw new Error("offline in test");
+    }),
+    onNotification: vi.fn(async () => () => undefined),
+  } as unknown as ClientRuntime;
+
+  it("shows the mic state and toggles hands-free listening", async () => {
+    renderComposer(null, { runtime: dictationRuntime });
+    const mic = await screen.findByRole("button", {
+      name: "Start voice input",
+    });
+    expect(mic.getAttribute("data-state")).toBe("idle");
+    const handsFree = screen.getByRole("button", {
+      name: "Hands-free listening",
+    });
+    expect(handsFree.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(handsFree);
+    expect(handsFree.getAttribute("aria-pressed")).toBe("true");
   });
 });

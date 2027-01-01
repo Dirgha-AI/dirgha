@@ -355,6 +355,7 @@ export function notifyApprovalBus(
 ): ApprovalBus {
   return {
     requiresApproval: (toolName, input) => bus.requiresApproval(toolName, input),
+    ...(bus.canPrompt ? { canPrompt: () => bus.canPrompt!() } : {}),
     async request(req) {
       void service.notify({
         kind: "approval_needed",

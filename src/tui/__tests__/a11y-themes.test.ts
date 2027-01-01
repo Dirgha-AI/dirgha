@@ -98,7 +98,7 @@ describe("accessibility themes", () => {
 
   it("keeps secondary text aliases at WCAG AA on every selectable primary surface", () => {
     const selectable = Object.entries(PALETTES);
-    expect(selectable).toHaveLength(29);
+    expect(selectable).toHaveLength(35);
 
     // Declared-color geometry only. Terminal background calibration and Ink's
     // dimColor rendering are deliberately outside this test's claim.
@@ -118,7 +118,7 @@ describe("accessibility themes", () => {
 
   it("renders provider control help with every selectable theme", () => {
     const entries = Object.keys(PALETTES);
-    expect(entries).toHaveLength(29);
+    expect(entries).toHaveLength(35);
 
     for (const name of entries) {
       const frame = stripAnsi(renderToString(
@@ -182,6 +182,7 @@ describe("accessibility themes", () => {
     for (const name of NEW_THEMES) {
       expect(resolveThemeByName(name)).toBe(getTheme(name));
     }
+    expect(resolveThemeByName("system")).toBe(getTheme("system"));
   });
 });
 

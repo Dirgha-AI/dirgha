@@ -6,7 +6,11 @@ import type {
   Thread,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
-import { selectProjectId } from "./projects";
+import {
+  applyLocalTrust,
+  selectProjectId,
+  trustProjectOperation,
+} from "./projects";
 import {
   applySettingsOperation,
   updateSettingsOperation,
@@ -145,5 +149,66 @@ describe("workspace settings operations", () => {
       expect.objectContaining({ type: "settings" }),
     );
     expect(test.dispatch).toHaveBeenLastCalledWith({ type: "busy", busy: false });
+  });
+});
+
+describe("local trust before server sync", () => {
+  function memoryStorage() {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
+      removeItem: (key: string) => {
+        values.delete(key);
+      },
+    };
+  }
+
+  it("keeps the folder trusted when the server update fails", async () => {
+    const storage = memoryStorage();
+    const untrusted: Project = { ...project, trustState: "untrusted" };
+    const dispatch = vi.fn();
+    const runtime = {
+      request: vi.fn(async () => {
+        throw new Error("App Server exited unexpectedly");
+      }),
+    } as unknown as ClientRuntime;
+
+    await trustProjectOperation({
+      runtime,
+      dispatch,
+      selectedProject: untrusted,
+      storage,
+      withBusy: (operation) => operation(),
+    });
+
+    expect(runtime.request).toHaveBeenCalledWith("project/update", {
+      projectId: project.id,
+      trustState: "trusted",
+    });
+    const upserts = dispatch.mock.calls
+      .map(([action]) => action)
+      .filter((action) => action.type === "project-upsert");
+    expect(upserts.at(-1)?.project.trustState).toBe("trusted");
+    expect(applyLocalTrust([untrusted], storage)[0]?.trustState).toBe("trusted");
+  });
+
+  it("overlays the recorded trust on a later server list", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      "dirgha.desktop.trustedProjects",
+      JSON.stringify([project.id]),
+    );
+    const listed = applyLocalTrust(
+      [
+        { ...project, trustState: "untrusted" },
+        { ...secondProject, trustState: "untrusted" },
+      ],
+      storage,
+    );
+    expect(listed[0]?.trustState).toBe("trusted");
+    expect(listed[1]?.trustState).toBe("untrusted");
   });
 });

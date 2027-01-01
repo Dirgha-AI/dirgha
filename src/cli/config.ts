@@ -4,11 +4,12 @@
  */
 
 import { readFile, readlink } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
+import { stderr, stdin, stdout } from "node:process";
+import { fail, isJsonFlag, ok, type JsonErrorCode } from "./json.js";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import { isCleanMode } from "./clean-mode.js";
 import { resolveDefaultModel } from "./provider-defaults.js";
@@ -51,9 +52,18 @@ export interface DirghaConfig {
   thinking?: "off" | "low" | "medium" | "high";
   showThinking: boolean;
   autoApproveTools: string[];
-  skills: { enabled: boolean; explicit?: string[] };
+  skills: { enabled: boolean; explicit?: string[]; roots?: string[] };
   smartRoute: { enabled: boolean };
-  compaction: { triggerTokens: number; preserveLastTurns: number };
+  compaction: {
+    triggerTokens: number;
+    preserveLastTurns: number;
+    /** Automatic threshold compaction. `false` disables it; `/compact` and overflow recovery still work. */
+    auto?: boolean;
+    /** Recent conversation kept verbatim after a compaction. */
+    keep?: { tokens?: number };
+    /** Headroom tokens held back below the model window when deriving the threshold. */
+    buffer?: number;
+  };
   telemetry: { enabled: boolean };
   /**
    * When true, InputBox honours vim-style NORMAL / INSERT modes. Esc
@@ -378,7 +388,13 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   autoApproveTools: ["fs_read", "fs_ls", "search_grep", "search_glob"],
   skills: { enabled: true },
   smartRoute: { enabled: false },
-  compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
+  compaction: {
+    triggerTokens: 120_000,
+    preserveLastTurns: 6,
+    auto: true,
+    keep: {},
+    buffer: 0,
+  },
   telemetry: { enabled: false },
   kbAutoInject: true,
   autoMemory: false,
@@ -399,12 +415,16 @@ export const DEFAULT_CONFIG: DirghaConfig = {
 
 // ── Trust store for project-level config ──────────────────────────────
 
-const TRUST_STORE_PATH = join(homedir(), ".dirgha", "trusted-projects.json");
+function trustStorePath(): string {
+  // Resolved per call: a test fixture or subprocess may redirect HOME after
+  // this module is first imported.
+  return join(homedir(), ".dirgha", "trusted-projects.json");
+}
 
 function readTrustStore(): Set<string> {
   try {
-    if (!existsSync(TRUST_STORE_PATH)) return new Set();
-    const raw = JSON.parse(readFileSync(TRUST_STORE_PATH, "utf8"));
+    if (!existsSync(trustStorePath())) return new Set();
+    const raw = JSON.parse(readFileSync(trustStorePath(), "utf8"));
     if (Array.isArray(raw)) return new Set(raw.map(String));
     return new Set();
   } catch {
@@ -412,12 +432,35 @@ function readTrustStore(): Set<string> {
   }
 }
 
+/** The trust-store key for a directory: the symlink target when it is one. */
+function projectTrustKey(dir: string): string {
+  try {
+    return readlinkSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** Whether a directory is a trusted project root or lies inside one. */
+export function isProjectPathTrusted(dir: string): boolean {
+  const trusted = readTrustStore();
+  if (trusted.size === 0) return false;
+  let current = projectTrustKey(dir);
+  for (let i = 0; i < 64; i++) {
+    if (trusted.has(current)) return true;
+    const parent = dirname(current);
+    if (!parent || parent === current) return false;
+    current = parent;
+  }
+  return false;
+}
+
 function writeTrustStore(roots: Set<string>): void {
   try {
     const dir = join(homedir(), ".dirgha");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     writeFileSync(
-      TRUST_STORE_PATH,
+      trustStorePath(),
       JSON.stringify([...roots], null, 2),
       "utf8",
     );
@@ -496,12 +539,23 @@ async function promptTrust(
 export async function loadConfig(
   cwd: string = process.cwd(),
 ): Promise<DirghaConfig> {
-  const userPath = join(homedir(), ".dirgha", "config.json");
-  const projectPath = join(cwd, ".dirgha", "config.json");
+  const userPath = pickConfigPath(
+    join(homedir(), ".dirgha", "config.json"),
+    join(homedir(), ".dirgha", "config.jsonc"),
+  );
+  const projectPath = pickConfigPath(
+    join(cwd, ".dirgha", "config.json"),
+    join(cwd, ".dirgha", "config.jsonc"),
+  );
   const clean = isCleanMode();
+  const managedPath = managedConfigPath();
 
   const userPartial = clean ? {} : await readJson(userPath);
   let projectPartial = clean ? {} : await readJson(projectPath);
+  // Operator-managed layer: read-only, not trust-gated, wins over user and
+  // project settings. Env overrides stay on top as explicit runtime switches.
+  const managedPartial =
+    clean || !managedPath ? {} : await readJson(managedPath);
   const envPartial = readEnvOverrides();
 
   // Gate project-level dangerous keys behind trust
@@ -532,7 +586,13 @@ export async function loadConfig(
     }
   }
 
-  const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  const merged = merge(
+    DEFAULT_CONFIG,
+    userPartial,
+    projectPartial,
+    managedPartial,
+    envPartial,
+  );
   // Provider-aware default: when no layer chose a model, resolve it from the
   // authenticated provider (for example a stored OPENROUTER_API_KEY defaults
   // to a live OpenRouter model instead of failing on DEEPSEEK_API_KEY).
@@ -541,6 +601,7 @@ export async function loadConfig(
     const explicitModel =
       typeof userPartial.model === "string" ||
       typeof projectPartial.model === "string" ||
+      typeof managedPartial.model === "string" ||
       typeof envPartial.model === "string";
     if (!explicitModel) {
       const resolved = resolveDefaultModel(process.env);
@@ -586,11 +647,104 @@ export async function loadConfig(
   return merged;
 }
 
-async function readJson(path: string): Promise<Partial<DirghaConfig>> {
+/**
+ * Path of the operator-managed config file. `DIRGHA_MANAGED_CONFIG` wins
+ * (used by tests and locked-down deployments); otherwise the platform path.
+ * Returns undefined when the platform offers no managed location.
+ */
+export function managedConfigPath(): string | undefined {
+  const override = process.env.DIRGHA_MANAGED_CONFIG?.trim();
+  if (override) return override;
+  if (process.platform === "win32") {
+    const programData = process.env.PROGRAMDATA;
+    if (!programData) return undefined;
+    return pickConfigPath(
+      join(programData, "dirgha", "config.json"),
+      join(programData, "dirgha", "config.jsonc"),
+    );
+  }
+  return pickConfigPath("/etc/dirgha/config.json", "/etc/dirgha/config.jsonc");
+}
+
+function pickConfigPath(jsonPath: string, jsoncPath: string): string {
+  if (existsSync(jsonPath)) return jsonPath;
+  if (existsSync(jsoncPath)) return jsoncPath;
+  return jsonPath;
+}
+
+const MAX_EXTRA_CONFIG_DEPTH = 5;
+
+function expandConfigEntry(entry: string, baseDir: string): string {
+  if (entry === "~") return homedir();
+  if (entry.startsWith("~/")) return join(homedir(), entry.slice(2));
+  return resolve(baseDir, entry);
+}
+
+/** Shallow-merge config partials: later layers win, nested objects merge. */
+function mergePartials(
+  ...partials: Array<Partial<DirghaConfig>>
+): Partial<DirghaConfig> {
+  const out: Record<string, unknown> = {};
+  for (const partial of partials) {
+    if (!partial) continue;
+    for (const [key, value] of Object.entries(partial as Record<string, unknown>)) {
+      if (value === undefined) continue;
+      const current = out[key];
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        current &&
+        typeof current === "object" &&
+        !Array.isArray(current)
+      ) {
+        out[key] = { ...(current as object), ...(value as object) };
+      } else {
+        out[key] = value;
+      }
+    }
+  }
+  return out as Partial<DirghaConfig>;
+}
+
+async function readJson(
+  path: string,
+  seen: Set<string> = new Set(),
+  depth = 0,
+): Promise<Partial<DirghaConfig>> {
+  const resolvedPath = resolve(path);
+  if (depth > MAX_EXTRA_CONFIG_DEPTH || seen.has(resolvedPath)) return {};
+  seen.add(resolvedPath);
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (!text) return {};
   try {
-    return JSON.parse(text) as Partial<DirghaConfig>;
+    const parsed = parseJsonc(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const record = parsed as Record<string, unknown>;
+    delete record.$schema;
+    // `config` lists extra config files merged underneath this one.
+    const extraEntries = Array.isArray(record.config)
+      ? record.config.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    delete record.config;
+    let extras: Partial<DirghaConfig> = {};
+    for (const entry of extraEntries) {
+      const target = expandConfigEntry(entry, dirname(path));
+      extras = mergePartials(extras, await readJson(target, seen, depth + 1));
+    }
+    const own = substituteConfigVars(record, {
+      configDir: dirname(path),
+      onMissing: (kind, name) => {
+        process.stderr.write(
+          `[dirgha] Warning: ${path} references missing ${
+            kind === "env" ? "environment variable" : "file"
+          } "${name}" — using an empty string.\n`,
+        );
+      },
+    }) as Partial<DirghaConfig>;
+    return mergePartials(extras, own);
   } catch {
     process.stderr.write(
       `[dirgha] Warning: ${path} contains malformed JSON — using defaults.\n`,
@@ -840,6 +994,23 @@ function validate(cfg: DirghaConfig): void {
   ) {
     cfg.compaction.preserveLastTurns = 1;
   }
+  if (typeof cfg.compaction.auto !== "boolean") {
+    cfg.compaction.auto = true;
+  }
+  if (
+    !Number.isFinite(cfg.compaction.buffer) ||
+    (cfg.compaction.buffer as number) < 0
+  ) {
+    cfg.compaction.buffer = 0;
+  }
+  const keepTokens = cfg.compaction.keep?.tokens;
+  if (
+    typeof keepTokens !== "number" ||
+    !Number.isFinite(keepTokens) ||
+    keepTokens < 0
+  ) {
+    cfg.compaction.keep = {};
+  }
   if (!cfg.model || cfg.model.trim() === "") {
     process.stderr.write(
       "[dirgha] warn: model is empty; LLM calls will fail\n",
@@ -935,4 +1106,324 @@ function migrateConfigSchema(cfg: DirghaConfig): void {
   //   // v1 → v2: rename field, add default
   // }
   cfg.schemaVersion = CURRENT_SCHEMA;
+}
+
+// ── JSONC and variable substitution ───────────────────────────────────
+
+/**
+ * Parse JSON with comments (`//`, block) and trailing commas, the dialect
+ * config files copied from other agent CLIs use. Throws on malformed input.
+ */
+export function parseJsonc(text: string): unknown {
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  let stripped = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '"') {
+      const start = i;
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '"') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      stripped += src.slice(start, i);
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    stripped += c;
+    i += 1;
+  }
+  let cleaned = "";
+  i = 0;
+  while (i < stripped.length) {
+    const c = stripped[i];
+    if (c === '"') {
+      const start = i;
+      i += 1;
+      while (i < stripped.length) {
+        if (stripped[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === '"') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      cleaned += stripped.slice(start, i);
+      continue;
+    }
+    if (c === ",") {
+      let j = i + 1;
+      while (j < stripped.length && /\s/.test(stripped[j] as string)) j += 1;
+      if (stripped[j] === "}" || stripped[j] === "]") {
+        i += 1;
+        continue;
+      }
+    }
+    cleaned += c;
+    i += 1;
+  }
+  return JSON.parse(cleaned);
+}
+
+const CONFIG_VAR_PATTERN = /\{(env|file):([^}]+)\}/g;
+
+export interface SubstituteConfigOptions {
+  /** Directory `{file:...}` paths resolve against (the config file's dir). */
+  configDir?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Called with the missing var/file NAME only, never a value. */
+  onMissing?: (kind: "env" | "file", name: string) => void;
+}
+
+/** Expand `{env:NAME}` and `{file:path}` placeholders inside config strings. */
+export function substituteConfigVars<T>(
+  value: T,
+  opts: SubstituteConfigOptions = {},
+): T {
+  if (typeof value === "string") {
+    return value.replace(
+      CONFIG_VAR_PATTERN,
+      (_match: string, kind: string, rawName: string) => {
+        const name = rawName.trim();
+        if (kind === "env") {
+          const found = (opts.env ?? process.env)[name];
+          if (found === undefined) {
+            opts.onMissing?.("env", name);
+            return "";
+          }
+          return found;
+        }
+        const target = resolve(opts.configDir ?? process.cwd(), name);
+        try {
+          return readFileSync(target, "utf8");
+        } catch {
+          opts.onMissing?.("file", name);
+          return "";
+        }
+      },
+    ) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) =>
+      substituteConfigVars(entry, opts),
+    ) as unknown as T;
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = substituteConfigVars(entry, opts);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+// ── `dirgha config` command ───────────────────────────────────────────
+
+export const CONFIG_HELP = `usage: dirgha config <command> [options]
+
+Commands:
+  show [--json]          Print the resolved configuration
+  get <key> [--json]     Print one value (dotted path, e.g. compaction.triggerTokens)
+  set <key> <value>      Write a value to ~/.dirgha/config.json
+
+Options:
+  -h, --help             Show this help
+
+Config files accept JSON with comments and trailing commas. Strings may
+contain {env:NAME} or {file:path} (relative to the config file) placeholders.
+`;
+
+export function userConfigPath(): string {
+  return join(homedir(), ".dirgha", "config.json");
+}
+
+export function getConfigValue(config: unknown, dotted: string): unknown {
+  let current: unknown = config;
+  for (const part of dotted.split(".").filter(Boolean)) {
+    if (
+      current === null ||
+      typeof current !== "object" ||
+      !(part in (current as Record<string, unknown>))
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function parseConfigValue(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** Write one dotted key into the user config file, keeping other keys. */
+export function setUserConfigValue(
+  dotted: string,
+  rawValue: string,
+): { path: string; value: unknown } {
+  const path = userConfigPath();
+  const parts = dotted.split(".").filter(Boolean);
+  if (parts.length === 0) throw new Error("config key is empty");
+  let doc: Record<string, unknown> = {};
+  try {
+    const parsed = parseJsonc(readFileSync(path, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      doc = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* missing or unreadable — start a fresh document */
+  }
+  const value = parseConfigValue(rawValue);
+  let cursor = doc;
+  for (const part of parts.slice(0, -1)) {
+    const next = cursor[part];
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      cursor[part] = {};
+    }
+    cursor = cursor[part] as Record<string, unknown>;
+  }
+  cursor[parts[parts.length - 1] as string] = value;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+  return { path, value };
+}
+
+const SECRET_KEY_PATTERN = /(token|secret|password|passwd|api[-_]?key|credential)/i;
+
+/** Mask credential-looking string fields before printing resolved config. */
+export function redactConfigForDisplay(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactConfigForDisplay);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      out[key] =
+        SECRET_KEY_PATTERN.test(key) && typeof entry === "string"
+          ? "[REDACTED]"
+          : redactConfigForDisplay(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+export async function runConfigCommand(
+  argv: string[],
+  ctx: { cwd: string } = { cwd: process.cwd() },
+): Promise<number> {
+  const json = isJsonFlag(argv);
+  const positional = argv.filter((arg) => !arg.startsWith("-"));
+  const sub = positional[0];
+  if (
+    !sub ||
+    sub === "help" ||
+    argv.includes("--help") ||
+    argv.includes("-h")
+  ) {
+    stdout.write(CONFIG_HELP);
+    return 0;
+  }
+  const reportError = (code: JsonErrorCode, message: string): number => {
+    if (json) stderr.write(`${JSON.stringify(fail(code, message))}\n`);
+    else stderr.write(`dirgha config: ${message}\n`);
+    return 1;
+  };
+  if (sub === "show") {
+    const cfg = redactConfigForDisplay(await loadConfig(ctx.cwd));
+    if (json) stdout.write(`${JSON.stringify(ok(cfg))}\n`);
+    else stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);
+    return 0;
+  }
+  if (sub === "get") {
+    const key = positional[1];
+    if (!key) return reportError("INVALID_ARGUMENT", "get requires a key");
+    const cfg = redactConfigForDisplay(await loadConfig(ctx.cwd));
+    const value = getConfigValue(cfg, key);
+    if (value === undefined) {
+      return reportError("NOT_FOUND", `no config value at "${key}"`);
+    }
+    if (json) stdout.write(`${JSON.stringify(ok(value))}\n`);
+    else if (value !== null && typeof value === "object") {
+      stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+    } else stdout.write(`${String(value)}\n`);
+    return 0;
+  }
+  if (sub === "set") {
+    const key = positional[1];
+    const value = positional.slice(2).join(" ");
+    if (!key || value === "") {
+      return reportError("INVALID_ARGUMENT", "set requires a key and a value");
+    }
+    try {
+      const result = setUserConfigValue(key, value);
+      if (json) {
+        stdout.write(`${JSON.stringify(ok({ key, path: result.path }))}\n`);
+      } else {
+        stdout.write(`set ${key} in ${result.path}\n`);
+      }
+      return 0;
+    } catch (err) {
+      return reportError(
+        "INVALID_ARGUMENT",
+        err instanceof Error ? err.message : "could not write config",
+      );
+    }
+  }
+  stderr.write(`dirgha config: unknown command "${sub}"\n\n${CONFIG_HELP}`);
+  return 1;
+}
+
+// ── User-level skill roots ────────────────────────────────────────────
+
+export const USER_SKILL_COMPAT_ROOTS = [".claude/skills", ".agents/skills"] as const;
+
+/**
+ * User-level skill directories that exist on disk, in precedence order:
+ * the dirgha root, the cross-agent compat roots, then `skills.roots`.
+ * The skills loader consumes this list; project roots stay its own business.
+ */
+export function resolveUserSkillRoots(
+  cfg?: Pick<DirghaConfig, "skills">,
+  home: string = homedir(),
+): string[] {
+  const roots: string[] = [];
+  const add = (dir: string): void => {
+    if (existsSync(dir) && !roots.includes(dir)) roots.push(dir);
+  };
+  add(join(home, ".dirgha", "skills"));
+  for (const relative of USER_SKILL_COMPAT_ROOTS) {
+    add(join(home, relative));
+  }
+  for (const raw of cfg?.skills?.roots ?? []) {
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    const expanded = raw.startsWith("~")
+      ? join(home, raw.slice(1))
+      : resolve(raw);
+    add(expanded);
+  }
+  return roots;
 }

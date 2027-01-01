@@ -32,6 +32,9 @@ import { graphTraverseTool } from "./graph-traverse.js";
 import { transactionalWriteTool } from "./transactional-write.js";
 import { dbWorkspaceInfoTool } from "./db-workspace-info.js";
 import { hostExecTool } from "./host-exec.js";
+import { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
+import { webFetchTool } from "./webfetch.js";
+import { webSearchTool } from "./websearch.js";
 
 import { agentServerTool } from "./agent-server.js";
 import { gpuComputeTool } from "./gpu-compute.js";
@@ -43,6 +46,14 @@ export { hostExecTool } from "./host-exec.js";
 export { createCronTool } from "./cron.js";
 export { createCheckpointTool } from "./checkpoint.js";
 export { createTaskTool } from "./task.js";
+import {
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
+} from "./task-manager.js";
+
 export {
   taskCreateTool,
   taskUpdateTool,
@@ -67,6 +78,10 @@ export * from "./lsp-code-actions.js";
 
 export const builtInTools: Tool[] = [
   hostExecTool,
+  listMcpResourcesTool,
+  readMcpResourceTool,
+  webFetchTool,
+  webSearchTool,
   fsReadTool,
   fsWriteTool,
   fsEditTool,
@@ -101,6 +116,11 @@ export const builtInTools: Tool[] = [
   videoGenerateTool,
   audioGenerateTool,
   speechToTextTool,
+  taskCreateTool,
+  taskUpdateTool,
+  taskListTool,
+  taskDeleteTool,
+  taskSummaryTool,
 ];
 
 export {
@@ -108,6 +128,9 @@ export {
   shellBgStatusTool,
   shellBgStopTool,
 } from "./shell-bg.js";
+export { webFetchTool } from "./webfetch.js";
+export { webSearchTool } from "./websearch.js";
+export { listMcpResourcesTool, readMcpResourceTool } from "./mcp-resources.js";
 export {
   fsReadTool,
   fsWriteTool,

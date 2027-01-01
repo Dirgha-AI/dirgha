@@ -187,7 +187,7 @@ docker run -d --name dirgha-control-plane \
   -e DIRGHA_MASTER_KEY="$(openssl rand -hex 32)" \
   -e CORS_ORIGIN=https://console.example.com \
   -e DIRGHA_SECURE_COOKIES=1 \
-  ghcr.io/dirgha/control-plane:2.1.4@sha256:<digest>
+  ghcr.io/dirgha/control-plane:2.2.10@sha256:<digest>
 ```
 
 `scripts/cloud-smoke.sh` runs the same shape, waits for the image healthcheck,

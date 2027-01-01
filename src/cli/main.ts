@@ -20,6 +20,11 @@ import type {
 } from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
 import { CLI_HELP } from "./help-text.js";
+import {
+  redactCliSecrets,
+  reportFatalError,
+  wantsJsonOutput,
+} from "./error-boundary.js";
 import type { Mode } from "../context/mode.js";
 import { createRequire } from "node:module";
 // Manifest-only subcommand barrel (T-395): importing it loads no subcommand
@@ -93,7 +98,32 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  const { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
+  let { flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2));
+
+  // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
+  // start`) is a help request for that verb, not a request to run it with
+  // the flag dropped: normalize it to the scoped form `<verb> --help` so the
+  // verb prints usage and no session, config or listener is touched.
+  if ((flags.help === true || flags.h === true) && positionals.length > 0) {
+    const verb = positionals[0]!;
+    rawArgs.splice(0, rawArgs.length, verb, "--help");
+    argv.splice(2, argv.length - 2, verb, "--help");
+    ({ flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2)));
+  }
+
+  let extraWorkspaceRoots: string[] = [];
+  let toolWritableRoots: string[] = [cwd()];
+  const addDirs = multi["add-dir"] ?? [];
+  if (addDirs.length > 0) {
+    const { resolveAddDirs, workspaceRoots } = await import("./workspace-roots.js");
+    const addDirResult = resolveAddDirs(cwd(), addDirs);
+    if (!addDirResult.ok) {
+      process.stderr.write(`${addDirResult.error}\n`);
+      exit(1);
+    }
+    extraWorkspaceRoots = addDirResult.roots;
+    toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
+  }
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
@@ -117,11 +147,24 @@ async function main(): Promise<void> {
   {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
-      const suggestion = suggestCommand(verb);
+      const knownVerb =
+        verb === "config" || findSubcommandManifest(verb) !== undefined;
+      const suggestion = knownVerb ? undefined : suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
           `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n` +
             `To send it as a prompt instead: dirgha ask "${verb}"\n\n`
+        );
+        exit(1);
+      }
+      const asksForHelp =
+        rawArgs.includes("--help") ||
+        rawArgs.includes("-h") ||
+        rawArgs[1] === "help";
+      if (!knownVerb && !suggestion && asksForHelp) {
+        process.stderr.write(
+          `dirgha: unknown command "${verb}" — no help is available for it.\n\n` +
+            `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
       }
@@ -391,7 +434,7 @@ if (flags.otel === true) {
       config,
       model: fleetModel.model,
       json: flags.json === true,
-      verbose: flags.verbose === true,
+      verbose: flags.verbose === true || flags.verbose === "true",
       maxTurns:
         typeof flags["max-turns"] === "string"
           ? Number.parseInt(flags["max-turns"], 10)
@@ -434,6 +477,16 @@ if (flags.otel === true) {
       "./subcommands/completion.js"
     );
     exit(await completionSubcommand.run(tail, { cwd: cwd() }));
+  }
+
+  if (positionals[0] === "config") {
+    // Dispatched here (not via the barrel) so config edits never load the
+    // agent graph or run Stage-1 hydration.
+    const verbIdx = rawArgs.indexOf("config");
+    const tail =
+      verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    const { runConfigCommand } = await import("./config.js");
+    exit(await runConfigCommand(tail, { cwd: cwd() }));
   }
 
   // Generic subcommand dispatch. Covers: doctor, audit, stats, status,
@@ -571,7 +624,7 @@ if (flags.otel === true) {
     await import("../hooks/config-bridge.js");
   const { createErrorClassifier } =
     await import("../intelligence/error-classifier.js");
-  const { createCompactionTransform } =
+  const { createCompactionTransform, compactionConfigFields } =
     await import("../context/compaction.js");
   const { ProgressLedgerTracker } =
     await import("../context/progress-ledger.js");
@@ -681,6 +734,7 @@ if (flags.otel === true) {
   const guardLog = createDefaultGuardDecisionLog();
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
+    extraRoots: extraWorkspaceRoots,
     modules: config.modules,
     guardLog,
     onAdvisory: (msg) => {
@@ -994,6 +1048,8 @@ if (flags.otel === true) {
         systemPrompt: system,
         taskDelegatorRef,
         guardLog,
+        writableRoots: toolWritableRoots,
+        extraRoots: extraWorkspaceRoots,
       });
       await Promise.race([
         getLspManager().shutdown(),
@@ -1155,6 +1211,7 @@ if (flags.otel === true) {
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
+    writableRoots: toolWritableRoots,
     sessionId,
     permission: permissionEngine,
     guardLog,
@@ -1300,6 +1357,7 @@ if (flags.otel === true) {
   // Keeps long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     ...compactionBudgetFor(activeModel),
+    ...compactionConfigFields(config.compaction),
     summarizer: plannerProvider,
     summaryModel: plannerResolution.model,
     session,
@@ -1540,38 +1598,23 @@ const _restoreRawModeOnCrash = (): void => {
 process.on("uncaughtException", (e: NodeJS.ErrnoException) => {
   if (e.code === "EPIPE" || e.code === "EIO") process.exit(0);
   _restoreRawModeOnCrash();
-  process.stderr.write(`\nuncaughtException: ${e.stack ?? e.message}\n`);
+  process.stderr.write(`\nuncaughtException: ${redactCliSecrets(e.stack ?? e.message)}\n`);
   process.exit(1);
 });
 process.on("unhandledRejection", (reason: unknown) => {
   _restoreRawModeOnCrash();
   const msg = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-  process.stderr.write(`\nunhandledRejection: ${msg}\n`);
+  process.stderr.write(`\nunhandledRejection: ${redactCliSecrets(msg)}\n`);
   process.exit(1);
 });
 
 rotateCrashLog();
 
 main().catch(async (err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  if (
-    err instanceof Error &&
-    err.name === "ProviderError" &&
-    message.includes("_API_KEY is required")
-  ) {
-    const { enrichProviderKeyError, authenticatedProviderEnvs } =
-      await import("./provider-defaults.js");
-    const enriched = enrichProviderKeyError(message);
-    if (authenticatedProviderEnvs().length > 0) {
-      stdout.write(`\nFatal: ${enriched}\n`);
-    } else {
-      const { firstRunHint } = await import("./first-run.js");
-      stdout.write(`\nFatal: ${enriched}\n${firstRunHint()}\n`);
-    }
-  } else {
-    stdout.write(`\nFatal: ${message}\n`);
-  }
-  exit(2);
+  const code = await reportFatalError(err, {
+    json: wantsJsonOutput(argv.slice(2)),
+  });
+  exit(code);
 });
 
 function rotateCrashLog(): void {

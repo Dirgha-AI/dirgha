@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trustProject } from "../../__tests__/fixtures/project-trust.js";
 
 const hoisted = vi.hoisted(() => ({
   clientOpts: [] as Array<{ requestTimeoutMs?: number }>,
@@ -125,6 +126,7 @@ describe("mcp-config timeoutMs preservation", () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "dirgha-mcp-timeout-"));
+    trustProject(dir);
   });
 
   afterEach(async () => {

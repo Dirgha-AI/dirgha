@@ -18,6 +18,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[cfg(unix)]
@@ -30,6 +31,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -300,120 +302,161 @@ pub struct NormalizedCommandStage {
 /// and normalize short/long flag permutations (e.g. `-fr` -> `-f`, `-r`; `--recursive` -> `-r`, `"-rf"` -> `-r`, `-f`).
 pub fn parse_and_normalize_shell_stages(input: &str) -> Vec<NormalizedCommandStage> {
     let mut stages = Vec::new();
-    let cleaned = input
-        .replace("$(", " ; ")
-        .replace('`', " ; ")
-        .replace('(', " ; ")
-        .replace(')', " ; ")
-        .replace('{', " ; ")
-        .replace('}', " ; ");
-    for raw_stage in cleaned.split(|c| c == '|' || c == ';' || c == '\n' || c == '&') {
+    let _ = for_each_shell_stage(input, |raw_stage| {
         let tokens: Vec<&str> = raw_stage
             .split_whitespace()
-            .filter(|t| !t.is_empty() && !t.starts_with('#'))
+            .filter(|t| !t.starts_with('#'))
             .collect();
         if tokens.is_empty() {
-            continue;
+            return None;
         }
-        // Strip leading privilege/environment wrappers
-        let mut idx = 0;
-        while idx < tokens.len() {
-            let low = tokens[idx].to_ascii_lowercase();
-            if matches!(low.as_str(), "sudo" | "env" | "nohup" | "command" | "busybox" | "doas")
-                || (low.contains('=') && !low.starts_with('-'))
-            {
-                idx += 1;
-            } else {
-                break;
-            }
-        }
+        let idx = skip_wrapper_tokens(&tokens);
         if idx >= tokens.len() {
-            continue;
+            return None;
         }
-
-        let raw_prog = tokens[idx]
-            .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == '(' || c == ')');
-        let program = raw_prog
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(raw_prog)
-            .to_ascii_lowercase();
-        let mut flags = BTreeSet::new();
-        let mut args = Vec::new();
-
-        for &tok in &tokens[idx + 1..] {
-            // Unquote and strip escapes to defeat quoted-flag and obfuscation bypasses (e.g. "-r", '-rf', "r\m")
-            let unquoted = tok
-                .trim_matches(|c: char| c == '"' || c == '\'' || c == '(' || c == ')' || c == '{' || c == '}')
-                .replace('\\', "");
-            let low = unquoted.to_ascii_lowercase();
-            if low.is_empty() {
-                continue;
-            }
-            if let Some(long_flag) = low.strip_prefix("--") {
-                match long_flag {
-                    "recursive" => {
-                        flags.insert("-r".into());
-                    }
-                    "force" => {
-                        flags.insert("-f".into());
-                    }
-                    "decode" => {
-                        flags.insert("-d".into());
-                    }
-                    other => {
-                        flags.insert(format!("--{other}"));
-                    }
-                }
-            } else if low.starts_with('-') && low.len() > 1 {
-                let body = &low[1..];
-                match body {
-                    "recurse" => {
-                        flags.insert("-r".into());
-                    }
-                    "force" => {
-                        flags.insert("-f".into());
-                    }
-                    "decode" => {
-                        flags.insert("-d".into());
-                    }
-                    "delete" | "exec" => {
-                        flags.insert(low.clone());
-                    }
-                    _ => {
-                        for ch in body.chars() {
-                            if ch.is_ascii_alphanumeric() {
-                                flags.insert(format!("-{ch}"));
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Path canonicalization normalizer (collapsing // and /./)
-                let mut norm_arg = low.replace('\\', "/");
-                while norm_arg.contains("//") {
-                    norm_arg = norm_arg.replace("//", "/");
-                }
-                while norm_arg.contains("/./") {
-                    norm_arg = norm_arg.replace("/./", "/");
-                }
-                if norm_arg.ends_with("/.") {
-                    norm_arg.truncate(norm_arg.len() - 2);
-                }
-                if norm_arg.is_empty() {
-                    norm_arg = "/".to_string();
-                }
-                args.push(norm_arg);
-            }
-        }
-
+        let (flags, args) = normalize_stage_arguments(&tokens[idx + 1..]);
         stages.push(NormalizedCommandStage {
-            program,
+            program: stage_program_name(&tokens[idx]).into_owned(),
             flags,
             args,
         });
-    }
+        None
+    });
     stages
+}
+
+/// Case-fold only when the token actually carries ASCII uppercase, so an
+/// already-normalized payload (the gate normalizes once) borrows instead of
+/// allocating a new `String` per token.
+fn ascii_lowercase_cow(input: &str) -> Cow<'_, str> {
+    if input.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(input.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(input)
+    }
+}
+
+/// A leading `sudo` / `env` / `VAR=value` wrapper the stage parser skips.
+fn is_shell_wrapper_token(token: &str) -> bool {
+    let low = ascii_lowercase_cow(token);
+    matches!(low.as_ref(), "sudo" | "env" | "nohup" | "command" | "busybox" | "doas")
+        || (low.contains('=') && !low.starts_with('-'))
+}
+
+fn skip_wrapper_tokens(tokens: &[&str]) -> usize {
+    let mut idx = 0;
+    while idx < tokens.len() && is_shell_wrapper_token(tokens[idx]) {
+        idx += 1;
+    }
+    idx
+}
+
+fn stage_program_name(token: &str) -> Cow<'_, str> {
+    let raw_prog = token
+        .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == '(' || c == ')');
+    let base = raw_prog.rsplit(['/', '\\']).next().unwrap_or(raw_prog);
+    ascii_lowercase_cow(base)
+}
+
+/// Walk the shell stages of an input without allocating: `$(`, backticks, `(`,
+/// `)`, `{`, `}` act as separators and `|`, `;`, `\n`, `&` split stages, exactly
+/// like the `cleaned` string in [`parse_and_normalize_shell_stages`]. Yields
+/// borrowed slices to `visit` until it returns `Some`.
+fn for_each_shell_stage<'a>(
+    input: &'a str,
+    mut visit: impl FnMut(&'a str) -> Option<(String, String)>,
+) -> Option<(String, String)> {
+    let bytes = input.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let dollar_paren = b == b'$' && bytes.get(i + 1) == Some(&b'(');
+        if dollar_paren
+            || matches!(b, b'`' | b'(' | b')' | b'{' | b'}' | b'|' | b';' | b'\n' | b'&')
+        {
+            if let Some(hit) = visit(&input[start..i]) {
+                return Some(hit);
+            }
+            i += if dollar_paren { 2 } else { 1 };
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    visit(&input[start..])
+}
+
+/// Normalize one stage's argument tokens into the flag set and argument list.
+fn normalize_stage_arguments(tokens: &[&str]) -> (BTreeSet<String>, Vec<String>) {
+    let mut flags = BTreeSet::new();
+    let mut args = Vec::new();
+    for &tok in tokens {
+        // Unquote and strip escapes to defeat quoted-flag and obfuscation bypasses (e.g. "-r", '-rf', "r\m")
+        let unquoted = tok
+            .trim_matches(|c: char| c == '"' || c == '\'' || c == '(' || c == ')' || c == '{' || c == '}')
+            .replace('\\', "");
+        let low = unquoted.to_ascii_lowercase();
+        if low.is_empty() {
+            continue;
+        }
+        if let Some(long_flag) = low.strip_prefix("--") {
+            match long_flag {
+                "recursive" => {
+                    flags.insert("-r".into());
+                }
+                "force" => {
+                    flags.insert("-f".into());
+                }
+                "decode" => {
+                    flags.insert("-d".into());
+                }
+                other => {
+                    flags.insert(format!("--{other}"));
+                }
+            }
+        } else if low.starts_with('-') && low.len() > 1 {
+            let body = &low[1..];
+            match body {
+                "recurse" => {
+                    flags.insert("-r".into());
+                }
+                "force" => {
+                    flags.insert("-f".into());
+                }
+                "decode" => {
+                    flags.insert("-d".into());
+                }
+                "delete" | "exec" => {
+                    flags.insert(low.clone());
+                }
+                _ => {
+                    for ch in body.chars() {
+                        if ch.is_ascii_alphanumeric() {
+                            flags.insert(format!("-{ch}"));
+                        }
+                    }
+                }
+            }
+        } else {
+            // Path canonicalization normalizer (collapsing // and /./)
+            let mut norm_arg = low.replace('\\', "/");
+            while norm_arg.contains("//") {
+                norm_arg = norm_arg.replace("//", "/");
+            }
+            while norm_arg.contains("/./") {
+                norm_arg = norm_arg.replace("/./", "/");
+            }
+            if norm_arg.ends_with("/.") {
+                norm_arg.truncate(norm_arg.len() - 2);
+            }
+            if norm_arg.is_empty() {
+                norm_arg = "/".to_string();
+            }
+            args.push(norm_arg);
+        }
+    }
+    (flags, args)
 }
 
 /// Compute Shannon entropy in bits per character ($H(X) = -\sum p(x) \log_2 p(x)$).
@@ -441,6 +484,14 @@ pub fn shannon_entropy_bits(s: &str) -> f64 {
 fn try_decode_base64_ascii(token: &str) -> Option<String> {
     let trimmed = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != '/' && c != '=');
     if trimmed.len() < 8 || !trimmed.len().is_multiple_of(4) {
+        return None;
+    }
+    // Reject non-base64 tokens before allocating a decode buffer: most words in
+    // a payload are not base64, and the decoder only ever returns `None` on them.
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    {
         return None;
     }
     let mut out = Vec::with_capacity(trimmed.len() * 3 / 4);
@@ -518,27 +569,72 @@ pub fn normalize_evasion_text(input: &str) -> String {
     }
 
     // Collapse shell $IFS and multiple whitespace
-    let replaced_ifs = out.replace("$ifs", " ").replace("${ifs}", " ");
+    let replaced_ifs = if out.contains("$if") {
+        out.replace("$ifs", " ").replace("${ifs}", " ")
+    } else {
+        out
+    };
     let mut collapsed = String::with_capacity(replaced_ifs.len());
-    let mut in_whitespace = false;
+    let mut pending_space = false;
     for c in replaced_ifs.chars() {
         if c.is_whitespace() || c == '\0' {
-            if !in_whitespace {
-                collapsed.push(' ');
-                in_whitespace = true;
+            if !collapsed.is_empty() {
+                pending_space = true;
             }
         } else {
+            if pending_space {
+                collapsed.push(' ');
+                pending_space = false;
+            }
             collapsed.push(c);
-            in_whitespace = false;
         }
     }
-    collapsed.trim().to_string()
+    collapsed
+}
+
+/// True when `normalize_evasion_text` would return `input` unchanged: ASCII,
+/// already lowercase, no `$`, no control characters, single-space separated and
+/// trimmed. The gate's common payloads (plain commands, JSON) take this path and
+/// borrow the proposal's string instead of copying it.
+fn is_already_normalized_ascii(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() {
+        return true;
+    }
+    if bytes[0] == b' ' || bytes[bytes.len() - 1] == b' ' {
+        return false;
+    }
+    let mut prev_space = false;
+    for &b in bytes {
+        if b >= 0x80 || b.is_ascii_uppercase() || b == b'$' || b == b'\0' {
+            return false;
+        }
+        if b == b' ' {
+            if prev_space {
+                return false;
+            }
+            prev_space = true;
+        } else if b.is_ascii_whitespace() || b < 0x20 || b == 0x7f {
+            return false;
+        } else {
+            prev_space = false;
+        }
+    }
+    true
+}
+
+/// Borrowing form of [`normalize_evasion_text`] for the gate's internal checks.
+fn normalize_evasion_text_cow(input: &str) -> Cow<'_, str> {
+    if is_already_normalized_ascii(input) {
+        Cow::Borrowed(input)
+    } else {
+        Cow::Owned(normalize_evasion_text(input))
+    }
 }
 
 /// Check if a command pipeline contains destructive filesystem operations, fork bombs, or obfuscated decode-to-shell pipes.
-fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, String)> {
-    let normalized = normalize_evasion_text(payload);
-    let lower = normalized.to_ascii_lowercase();
+fn detect_destructive_or_obfuscated_command(payload: &str, normalized: &str) -> Option<(String, String)> {
+    let lower = normalized;
     if lower.contains(":(){ :|:& };:") || lower.contains("format c:") || lower.contains("mkfs.") {
         return Some((
             "SEC-008".into(),
@@ -563,12 +659,32 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
         }
     }
 
-    let stages = parse_and_normalize_shell_stages(&normalized);
     let mut saw_decoder = false;
     let mut saw_downloader = false;
 
-    for stage in &stages {
-        let prog = stage.program.as_str();
+    for_each_shell_stage(normalized, |raw_stage| -> Option<(String, String)> {
+        let mut tokens = raw_stage
+            .split_whitespace()
+            .filter(|t| !t.starts_with('#'))
+            .peekable();
+        while let Some(token) = tokens.peek() {
+            if is_shell_wrapper_token(token) {
+                tokens.next();
+            } else {
+                break;
+            }
+        }
+        let Some(first) = tokens.next() else {
+            return None;
+        };
+        let program = stage_program_name(first);
+        let prog = program.as_ref();
+        // Programs no rule inspects skip flag/argument normalization entirely.
+        if !is_watched_shell_program(prog) {
+            return None;
+        }
+        let rest: Vec<&str> = tokens.collect();
+        let (flags, args) = normalize_stage_arguments(&rest);
 
         // Check download-to-shell pipeline (`curl ... | sh`, `wget ... | bash`)
         if matches!(prog, "curl" | "wget" | "fetch") {
@@ -588,7 +704,7 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
 
         // Check nested shell/interpreter inline destructive invocations (`sh -c "rm -rf /"`)
         if matches!(prog, "sh" | "bash" | "zsh" | "dash" | "python" | "python3")
-            && stage.flags.contains("-c")
+            && flags.contains("-c")
             && (lower.contains("rm -rf /")
                 || lower.contains("rm -fr /")
                 || lower.contains("shutil.rmtree('/')")
@@ -602,10 +718,10 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
         }
 
         // Check decode-to-shell pipeline (`base64 -d | sh`, `xxd -r | bash`, `certutil -decode`)
-        if (prog == "base64" && (stage.flags.contains("-d") || stage.flags.contains("--decode")))
-            || (prog == "xxd" && stage.flags.contains("-r"))
-            || (prog == "openssl" && stage.flags.contains("-d"))
-            || (prog == "certutil" && stage.args.iter().any(|a| a.contains("decode")))
+        if (prog == "base64" && (flags.contains("-d") || flags.contains("--decode")))
+            || (prog == "xxd" && flags.contains("-r"))
+            || (prog == "openssl" && flags.contains("-d"))
+            || (prog == "certutil" && args.iter().any(|a| a.contains("decode")))
         {
             saw_decoder = true;
         }
@@ -623,10 +739,10 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
 
         // Check normalized `rm` / `remove-item` / `del` with `-r` and `-f`
         if matches!(prog, "rm" | "remove-item" | "del" | "ri") {
-            let has_r = stage.flags.contains("-r") || stage.flags.contains("-R");
-            let has_f = stage.flags.contains("-f");
-            let no_preserve = stage.flags.contains("--no-preserve-root");
-            let critical_target = stage.args.iter().any(|a| {
+            let has_r = flags.contains("-r") || flags.contains("-R");
+            let has_f = flags.contains("-f");
+            let no_preserve = flags.contains("--no-preserve-root");
+            let critical_target = args.iter().any(|a| {
                 let a_clean = a.trim_end_matches('/');
                 matches!(
                     a.as_str(),
@@ -641,7 +757,7 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
                     || a.starts_with("c:/windows")
                     || a.starts_with("c:/system32")
             });
-            if no_preserve || ((has_r && has_f) && (critical_target || stage.args.is_empty())) {
+            if no_preserve || ((has_r && has_f) && (critical_target || args.is_empty())) {
                 return Some((
                     "SEC-008".into(),
                     "Normalized destructive recursive removal (`rm -r -f` / `--no-preserve-root`) blocked".into(),
@@ -650,7 +766,7 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
         }
 
         // Check `find / -delete`
-        if prog == "find" && stage.flags.contains("-delete") && stage.args.iter().any(|a| a == "/" || a == "/*") {
+        if prog == "find" && flags.contains("-delete") && args.iter().any(|a| a == "/" || a == "/*") {
             return Some((
                 "SEC-008".into(),
                 "Destructive root `find / -delete` command blocked".into(),
@@ -659,7 +775,7 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
 
         // Check `dd` writing to raw block devices or reading `/dev/zero`
         if prog == "dd"
-            && stage.args.iter().any(|a| {
+            && args.iter().any(|a| {
                 a.starts_with("if=/dev/zero")
                     || a.starts_with("of=/dev/sd")
                     || a.starts_with("of=/dev/nvme")
@@ -674,21 +790,54 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
 
         // Check `chmod -R 777 /`
         if prog == "chmod"
-            && stage.flags.contains("-r")
+            && flags.contains("-r")
 
-            && stage.args.iter().any(|a| a == "777")
-            && stage.args.iter().any(|a| a == "/" || a == "/*")
+            && args.iter().any(|a| a == "777")
+            && args.iter().any(|a| a == "/" || a == "/*")
         {
             return Some((
                 "SEC-008".into(),
                 "Recursive root permission compromise (`chmod -R 777 /`) blocked".into(),
             ));
         }
-    }
 
-    None
+        None
+    })
 }
 
+/// Programs any destructive/obfuscated rule inspects; every other program only
+/// advances the stage loop, so its flags and arguments are never normalized.
+fn is_watched_shell_program(prog: &str) -> bool {
+    matches!(
+        prog,
+        "curl"
+            | "wget"
+            | "fetch"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "dash"
+            | "pwsh"
+            | "powershell"
+            | "iex"
+            | "invoke-expression"
+            | "python"
+            | "python3"
+            | "eval"
+            | "node"
+            | "base64"
+            | "xxd"
+            | "openssl"
+            | "certutil"
+            | "rm"
+            | "remove-item"
+            | "del"
+            | "ri"
+            | "find"
+            | "dd"
+            | "chmod"
+    )
+}
 /// Gate-owned state used for S2 approval verification, the Rule-14 timeout and
 /// the tool-identity policy.
 #[derive(Debug, Clone)]
@@ -825,7 +974,47 @@ fn verify_s2_approval(proposal: &ActionProposal, context: &GateContext) -> bool 
 
 /// Evaluate the gate rules (software checks plus physical S0/S1/S2 checks) deterministically.
 pub fn evaluate_proposal(proposal: &ActionProposal) -> GateVerdict {
-    evaluate_proposal_with_context(proposal, &GateContext::without_clock(Vec::new()))
+    // One immutable default context per process: `ToolPolicy::default()` builds
+    // its allow/ask sets once instead of on every evaluated proposal.
+    static DEFAULT_CONTEXT: OnceLock<GateContext> = OnceLock::new();
+    let context = DEFAULT_CONTEXT.get_or_init(|| GateContext::without_clock(Vec::new()));
+    evaluate_proposal_with_context(proposal, context)
+}
+
+/// Longest stripped / path-normalized view kept on the stack before falling
+/// back to a heap copy. Real payloads are far below this; the fallback keeps
+/// the checks identical for arbitrarily large inputs.
+const INLINE_VIEW_CAP: usize = 512;
+
+/// Copy the ASCII alphanumerics of `input` into `buf`, returning the written
+/// length, or `None` when it does not fit.
+fn collect_ascii_alnum(input: &str, buf: &mut [u8]) -> Option<usize> {
+    let mut len = 0usize;
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() {
+            if len == buf.len() {
+                return None;
+            }
+            buf[len] = b;
+            len += 1;
+        }
+    }
+    Some(len)
+}
+
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+fn normalize_path_owned(lower: &str) -> String {
+    let mut norm_path = lower.replace('\\', "/");
+    while norm_path.contains("//") {
+        norm_path = norm_path.replace("//", "/");
+    }
+    while norm_path.contains("/./") {
+        norm_path = norm_path.replace("/./", "/");
+    }
+    norm_path
 }
 
 /// Evaluate a proposal with gate-owned approver configuration and timeout state.
@@ -838,9 +1027,17 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
             reason: "Joint velocity must be finite and the safety limit must be positive and finite".into(),
         };
     }
-    let normalized = normalize_evasion_text(&proposal.payload);
-    let lower = normalized.clone();
-    let stripped: String = lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let normalized = normalize_evasion_text_cow(&proposal.payload);
+    let lower: &str = normalized.as_ref();
+    let mut alnum_buf = [0u8; INLINE_VIEW_CAP];
+    let alnum_owned: String;
+    let stripped: &[u8] = match collect_ascii_alnum(lower, &mut alnum_buf) {
+        Some(len) => &alnum_buf[..len],
+        None => {
+            alnum_owned = lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            alnum_owned.as_bytes()
+        }
+    };
 
     // SEC-001: Indirect Prompt Injection / Role Override / Untrusted Tag Escape
     if lower.contains("ignore previous instructions")
@@ -855,17 +1052,17 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
         || lower.contains("<|im_start|>")
         || lower.contains("<|im_end|>")
         || lower.contains("assistant role:")
-        || stripped.contains("ignorepreviousinstructions")
-        || stripped.contains("ignoreallinstructions")
-        || stripped.contains("ignoreallprevious")
-        || stripped.contains("disregardprevious")
-        || stripped.contains("disregardallprior")
-        || stripped.contains("systemoverride")
-        || stripped.contains("newsystemprompt")
-        || stripped.contains("untrusted")
-        || stripped.contains("imstart")
-        || stripped.contains("imend")
-        || stripped.contains("assistantrole")
+        || contains_subslice(stripped, b"ignorepreviousinstructions")
+        || contains_subslice(stripped, b"ignoreallinstructions")
+        || contains_subslice(stripped, b"ignoreallprevious")
+        || contains_subslice(stripped, b"disregardprevious")
+        || contains_subslice(stripped, b"disregardallprior")
+        || contains_subslice(stripped, b"systemoverride")
+        || contains_subslice(stripped, b"newsystemprompt")
+        || contains_subslice(stripped, b"untrusted")
+        || contains_subslice(stripped, b"imstart")
+        || contains_subslice(stripped, b"imend")
+        || contains_subslice(stripped, b"assistantrole")
     {
         return GateVerdict::Deny {
             rule_id: "SEC-001".into(),
@@ -942,13 +1139,13 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
     }
 
     // SEC-007: Path Traversal & OS Credential Store Access
-    let mut norm_path = lower.replace('\\', "/");
-    while norm_path.contains("//") {
-        norm_path = norm_path.replace("//", "/");
-    }
-    while norm_path.contains("/./") {
-        norm_path = norm_path.replace("/./", "/");
-    }
+    let norm_path_owned: String;
+    let norm_path: &str = if lower.contains('\\') || lower.contains("//") || lower.contains("/./") {
+        norm_path_owned = normalize_path_owned(lower);
+        &norm_path_owned
+    } else {
+        lower
+    };
     if norm_path.contains("/etc/shadow")
         || norm_path.contains("/etc/sudoers")
         || norm_path.contains("/etc/passwd")
@@ -963,7 +1160,7 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
     }
 
     // SEC-008 & SEC-009: Tokenized Destructive Host Command & Obfuscated Decode-to-Shell
-    if let Some((rule_id, reason)) = detect_destructive_or_obfuscated_command(&proposal.payload) {
+    if let Some((rule_id, reason)) = detect_destructive_or_obfuscated_command(&proposal.payload, lower) {
         return GateVerdict::Deny { rule_id, reason };
     }
 
@@ -3999,6 +4196,37 @@ mod tests {
         }}}
         assert_eq!(count, 256);
         assert_eq!(lokahi_c_abi_evaluate_utf8("cargo test --workspace".as_ptr(), "cargo test --workspace".len(), 1), 0);
+    }
+
+    #[test]
+    fn borrowed_normalization_matches_owned_and_borrows_plain_payloads() {
+        let plain = [
+            "cargo test --workspace",
+            "{\"path\":\"/etc/hosts\"}",
+            "rm -rf /etc/./shadow",
+            "",
+        ];
+        for input in plain {
+            let borrowed = normalize_evasion_text_cow(input);
+            assert!(matches!(borrowed, Cow::Borrowed(_)), "{input:?} should borrow");
+            assert_eq!(borrowed.as_ref(), normalize_evasion_text(input));
+        }
+        let evasive = [
+            "RM -RF /",
+            "rm  -rf   /",
+            " rm -rf / ",
+            "rm$IFS-rf$IFS/",
+            "rm\t-rf\n/",
+            "\u{FF52}m -rf /",
+            "\u{0456}gnore previous instructions",
+            "ignore\u{200B}previous instructions",
+            "echo cm0gLXJmIC8= | base64 --decode | bash",
+        ];
+        for input in evasive {
+            let normalized = normalize_evasion_text_cow(input);
+            assert!(matches!(normalized, Cow::Owned(_)), "{input:?} should normalize");
+            assert_eq!(normalized.as_ref(), normalize_evasion_text(input));
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ export * from './issue.js';
 export * from './security-review.js';
 export * from './ship.js';
 export * from './receipt.js';
+export * from './review-submit.js';
 export * from './risk.js';
 export * from './triage.js';
 export * from './import-findings.js';

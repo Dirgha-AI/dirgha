@@ -38,12 +38,156 @@ export interface LinearActivityContent {
   action?: string;
   parameter?: string;
   result?: string;
+  /** Signal metadata are top-level GraphQL inputs, never activity content. */
+  signal?: never;
+  signalMetadata?: never;
+}
+
+export type LinearSignalType = 'auth' | 'select';
+export type LinearIncomingSignalType = LinearSignalType | 'stop';
+export type LinearSignal =
+  | {
+      signal: 'auth';
+      signalMetadata: { url: string; userId?: string; providerName?: string };
+    }
+  | {
+      signal: 'select';
+      signalMetadata: { options: Array<{ label?: string; value: string }> };
+    };
+
+export type LinearSignalInput =
+  | { signal: 'auth'; url: string; userId?: string; providerName?: string }
+  | {
+      signal: 'select';
+      options: ReadonlyArray<string | { label?: string; value: string }>;
+    };
+
+/** Build top-level AgentActivityCreateInput.signal and .signalMetadata fields. */
+export function buildLinearSignal(input: LinearSignalInput): LinearSignal {
+  if (input.signal === 'auth') {
+    const url = input.url.trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('An Absolute URL is required for an auth signal.');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Auth signal URL must use http or https.');
+    }
+    const userId = input.userId?.trim();
+    const providerName = input.providerName?.trim();
+    if (input.userId !== undefined && !userId) {
+      throw new Error('Auth signal userId must be non-empty when provided.');
+    }
+    if (input.providerName !== undefined && !providerName) {
+      throw new Error('Auth signal providerName must be non-empty when provided.');
+    }
+    return {
+      signal: 'auth',
+      signalMetadata: {
+        url: parsed.toString(),
+        ...(userId ? { userId } : {}),
+        ...(providerName ? { providerName } : {}),
+      },
+    };
+  }
+  if (input.signal !== 'select') {
+    throw new Error('Stop is an incoming prompt signal; acknowledge it with a response activity.');
+  }
+  const options = input.options.map((option) => {
+    const label = typeof option === 'string' ? undefined : option.label?.trim();
+    const value = typeof option === 'string' ? option.trim() : option.value.trim();
+    if (!value || (typeof option !== 'string' && option.label !== undefined && !label)) {
+      throw new Error(
+        'Select signal options require a non-empty value and optional non-empty label.',
+      );
+    }
+    return { ...(label ? { label } : {}), value };
+  });
+  if (options.length === 0) {
+    throw new Error('A select signal requires at least one non-empty option.');
+  }
+  return { signal: 'select', signalMetadata: { options } };
+}
+
+export type LinearActivityCreateInput = {
+  agentSessionId: string;
+  content: LinearActivityContent;
+} & ({ signal?: never; signalMetadata?: never } | LinearSignal);
+
+function linearActivityInput(input: LinearActivityCreateInput): LinearActivityCreateInput {
+  if (!input.content || typeof input.content !== 'object') {
+    throw new Error('An activity content object is required.');
+  }
+  if ('signal' in input.content || 'signalMetadata' in input.content) {
+    throw new Error('Outbound signals belong in top-level input, not activity content.');
+  }
+  if (input.signal === undefined) {
+    if (input.signalMetadata !== undefined) {
+      throw new Error('signalMetadata requires an auth or select signal.');
+    }
+    return { agentSessionId: input.agentSessionId, content: input.content };
+  }
+  if (input.content?.type !== 'elicitation') {
+    throw new Error('Auth and select signals require an elicitation activity.');
+  }
+  const metadata = input.signalMetadata;
+  if (!metadata || typeof metadata !== 'object') {
+    throw new Error('An outgoing signal requires its documented signalMetadata.');
+  }
+  if (input.signal === 'auth') {
+    const data = metadata as Record<string, unknown>;
+    return {
+      agentSessionId: input.agentSessionId,
+      content: input.content,
+      ...buildLinearSignal({
+        signal: 'auth',
+        url: typeof data.url === 'string' ? data.url : '',
+        ...(typeof data.userId === 'string' ? { userId: data.userId } : {}),
+        ...(typeof data.providerName === 'string' ? { providerName: data.providerName } : {}),
+      }),
+    };
+  }
+  if (input.signal === 'select') {
+    const data = metadata as Record<string, unknown>;
+    const options = data.options;
+    if (
+      !Array.isArray(options) ||
+      options.some((option) => typeof option !== 'object' && typeof option !== 'string')
+    ) {
+      throw new Error('Select signalMetadata requires an options array.');
+    }
+    return {
+      agentSessionId: input.agentSessionId,
+      content: input.content,
+      ...buildLinearSignal({ signal: 'select', options }),
+    };
+  }
+  throw new Error('Only auth and select may be emitted; stop is an incoming prompt signal.');
+}
+
+/** Fail before sending auth/select on an activity type Linear does not accept. */
+export function withLinearActivitySignal(
+  content: LinearActivityContent,
+  signal: LinearSignal,
+): { content: LinearActivityContent } & LinearSignal {
+  if (content.type !== 'elicitation') {
+    throw new Error('Auth and select signals require an elicitation activity.');
+  }
+  if (signal.signal === 'auth') {
+    return { content, signal: 'auth', signalMetadata: signal.signalMetadata };
+  }
+  return { content, signal: 'select', signalMetadata: signal.signalMetadata };
 }
 
 export interface LinearExternalUrl {
   label: string;
   url: string;
 }
+
+/** Session-create input; the server accepts a URL without a display label. */
+export type LinearExternalUrlInput = Omit<LinearExternalUrl, 'label'> & { label?: string };
 
 export interface LinearCreatedAgentSession {
   sessionId: string;
@@ -53,24 +197,31 @@ export type LinearSessionCreateRequest =
   | {
       operation: 'agentSessionCreateOnIssue';
       mutation: string;
-      variables: { input: { issueId: string; externalUrls?: LinearExternalUrl[] } };
+      variables: {
+        input: { issueId: string; externalUrls?: LinearExternalUrl[] };
+      };
     }
   | {
       operation: 'agentSessionCreateOnComment';
       mutation: string;
-      variables: { input: { commentId: string; externalUrls?: LinearExternalUrl[] } };
+      variables: {
+        input: { commentId: string; externalUrls?: LinearExternalUrl[] };
+      };
     };
 
 export interface LinearAgentClient {
-  createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
-  updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
+  createActivity(input: LinearActivityCreateInput): Promise<void>;
+  updateSession(input: {
+    agentSessionId: string;
+    externalUrls: LinearExternalUrl[];
+  }): Promise<void>;
   createSessionOnIssue(
     issueId: string,
-    options?: { externalUrls?: LinearExternalUrl[] },
+    options?: { externalUrls?: LinearExternalUrlInput[] },
   ): Promise<LinearCreatedAgentSession>;
   createSessionOnComment(
     commentId: string,
-    options?: { externalUrls?: LinearExternalUrl[] },
+    options?: { externalUrls?: LinearExternalUrlInput[] },
   ): Promise<LinearCreatedAgentSession>;
 }
 
@@ -109,25 +260,43 @@ export const LINEAR_AGENT_SESSION_CREATE_ON_COMMENT_MUTATION = `mutation AgentSe
 }`;
 
 function normalizeSessionExternalUrls(
-  externalUrls: LinearExternalUrl[] | undefined,
+  externalUrls: LinearExternalUrlInput[] | undefined,
 ): LinearExternalUrl[] | undefined {
   if (externalUrls === undefined) return undefined;
   if (!Array.isArray(externalUrls)) {
     throw new Error('externalUrls must be an array.');
   }
   if (externalUrls.length === 0) return undefined;
-  return externalUrls.map((entry) => {
+  const seen = new Set<string>();
+  return Array.from(externalUrls, (entry) => {
     if (!entry || typeof entry.url !== 'string' || entry.url.trim().length === 0) {
       throw new Error('Each externalUrls entry requires a non-empty url.');
     }
-    return { label: entry.label || 'Link', url: entry.url };
+    if (entry.label !== undefined && typeof entry.label !== 'string') {
+      throw new Error('Each externalUrls entry requires a string label when provided.');
+    }
+    const url = entry.url.trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('Each externalUrls entry requires an absolute HTTP(S) URL.');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Each externalUrls entry requires an absolute HTTP(S) URL.');
+    }
+    if (seen.has(parsed.href)) {
+      throw new Error('externalUrls entries must be unique.');
+    }
+    seen.add(parsed.href);
+    return { label: entry.label?.trim() || 'Link', url };
   });
 }
 
 export function buildLinearAgentSessionCreate(input: {
   issueId?: string;
   commentId?: string;
-  externalUrls?: LinearExternalUrl[];
+  externalUrls?: LinearExternalUrlInput[];
 }): LinearSessionCreateRequest {
   const issueId = typeof input.issueId === 'string' ? input.issueId.trim() : '';
   const commentId = typeof input.commentId === 'string' ? input.commentId.trim() : '';
@@ -142,20 +311,25 @@ export function buildLinearAgentSessionCreate(input: {
     return {
       operation: 'agentSessionCreateOnIssue',
       mutation: LINEAR_AGENT_SESSION_CREATE_ON_ISSUE_MUTATION,
-      variables: { input: { issueId, ...(externalUrls ? { externalUrls } : {}) } },
+      variables: {
+        input: { issueId, ...(externalUrls ? { externalUrls } : {}) },
+      },
     };
   }
   return {
     operation: 'agentSessionCreateOnComment',
     mutation: LINEAR_AGENT_SESSION_CREATE_ON_COMMENT_MUTATION,
-    variables: { input: { commentId, ...(externalUrls ? { externalUrls } : {}) } },
+    variables: {
+      input: { commentId, ...(externalUrls ? { externalUrls } : {}) },
+    },
   };
 }
 
 export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentClient {
   const accessToken = options.accessToken;
   const apiKey = options.apiKey;
-  if (!accessToken && !apiKey) throw new Error('Linear agent client requires an API key or OAuth access token.');
+  if (!accessToken && !apiKey)
+    throw new Error('Linear agent client requires an API key or OAuth access token.');
   const authorization = accessToken ? `Bearer ${accessToken}` : (apiKey as string);
   const endpoint = options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -191,23 +365,24 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
     return result;
   }
 
-  async function createSession(request: LinearSessionCreateRequest): Promise<LinearCreatedAgentSession> {
-    const result = await graphql<{ success?: boolean; agentSession?: { id?: string } }>(
-      request.operation,
-      request.mutation,
-      request.variables,
-    );
+  async function createSession(
+    request: LinearSessionCreateRequest,
+  ): Promise<LinearCreatedAgentSession> {
+    const result = await graphql<{
+      success?: boolean;
+      agentSession?: { id?: string };
+    }>(request.operation, request.mutation, request.variables);
     const sessionId = result.agentSession?.id;
-    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error(`Linear ${request.operation} did not return an agent session id.`);
     }
-    return { sessionId };
+    return { sessionId: sessionId.trim() };
   }
 
   return {
-    async createActivity({ agentSessionId, content }) {
+    async createActivity(input: LinearActivityCreateInput) {
       await graphql<{ success?: boolean }>('agentActivityCreate', AGENT_ACTIVITY_CREATE, {
-        input: { agentSessionId, content },
+        input: linearActivityInput(input),
       });
     },
     async updateSession({ agentSessionId, externalUrls }) {
@@ -220,7 +395,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       return createSession(
         buildLinearAgentSessionCreate({
           issueId,
-          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+          ...(sessionOptions?.externalUrls !== undefined ? { externalUrls: sessionOptions.externalUrls } : {}),
         }),
       );
     },
@@ -228,7 +403,7 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       return createSession(
         buildLinearAgentSessionCreate({
           commentId,
-          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+          ...(sessionOptions?.externalUrls !== undefined ? { externalUrls: sessionOptions.externalUrls } : {}),
         }),
       );
     },
@@ -285,7 +460,16 @@ export interface LinearAgentSessionEvent {
   type?: string;
   action?: string;
   agentSession?: LinearAgentSession;
-  agentActivity?: { id?: string; body?: string; type?: string };
+  agentActivity?: {
+    id?: string;
+    body?: string;
+    type?: string;
+    /** Current prompt signal enum, or a legacy nested signal object. */
+    signal?:
+      LinearIncomingSignalType | { signal?: LinearIncomingSignalType; signalMetadata?: unknown };
+    content?:
+      LinearActivityContent | { type: 'signal'; signal: LinearSignal | LinearIncomingSignalType };
+  };
   webhookTimestamp?: number;
   createdAt?: string;
   organizationId?: string;
@@ -299,6 +483,10 @@ export interface LinearAgentSessionContext {
   prompt: string;
   promptContext?: string;
   guidance?: string;
+  /** Signalled when a user stops this session. Shell handlers abort their child. */
+  signal?: AbortSignal;
+  /** Working directory for local command-backed handlers. */
+  cwd?: string;
 }
 
 export interface LinearAgentSessionOutcome {
@@ -321,6 +509,7 @@ export interface HandleAgentSessionEventResult {
   activities: number;
   externalUrls: LinearExternalUrl[];
   outcome?: LinearAgentSessionOutcome;
+  stopped?: boolean;
   error?: string;
 }
 
@@ -338,6 +527,83 @@ function mergeExternalUrls(outcome: LinearAgentSessionOutcome): LinearExternalUr
   return urls;
 }
 
+interface SessionState {
+  controller: AbortController;
+  stopping?: Promise<HandleAgentSessionEventResult>;
+  stopSettled: boolean;
+  running: number;
+  stopped: boolean;
+  mutationTail: Promise<void>;
+}
+const sessionStates = new WeakMap<LinearAgentClient, Map<string, SessionState>>();
+/** Successful terminal responses are replayed for duplicate Linear activity deliveries. */
+const stopReceipts = new WeakMap<
+  LinearAgentClient,
+  Map<string, Promise<HandleAgentSessionEventResult>>
+>();
+const STOP_RECEIPT_LIMIT = 256;
+
+/** Bound retry history per live client; never cache a failed acknowledgement. */
+function rememberStopReceipt(
+  client: LinearAgentClient,
+  key: string,
+  promise: Promise<HandleAgentSessionEventResult>,
+): Promise<HandleAgentSessionEventResult> {
+  let receipts = stopReceipts.get(client);
+  if (!receipts) {
+    receipts = new Map();
+    stopReceipts.set(client, receipts);
+  }
+  if (receipts.size >= STOP_RECEIPT_LIMIT) {
+    const oldest = receipts.keys().next().value;
+    if (oldest !== undefined) receipts.delete(oldest);
+  }
+  receipts.set(key, promise);
+  void promise.catch(() => {
+    if (receipts?.get(key) === promise) receipts.delete(key);
+  });
+  return promise;
+}
+
+/** Serialize mutations so a stop cannot overtake an in-flight final response. */
+async function queueSessionMutation(
+  state: SessionState,
+  expectedStopped: boolean,
+  operation: () => Promise<void>,
+): Promise<boolean> {
+  // Check before linking into the queue as well as before invoking the
+  // operation. Once stopped, no new ordinary activity may sit in front of the
+  // acknowledgement; an already-started activity still completes first.
+  if (state.stopped !== expectedStopped) return false;
+  const previous = state.mutationTail;
+  let release!: () => void;
+  const tail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  state.mutationTail = previous.catch(() => undefined).then(() => tail);
+  try {
+    await previous;
+  } catch {
+    // A failed activity must not poison the queue or swallow a later stop.
+    release();
+    return false;
+  }
+  try {
+    if (state.stopped !== expectedStopped) return false;
+    await operation();
+    return true;
+  } finally {
+    release();
+  }
+}
+
+function eventIsStop(event: LinearAgentSessionEvent): boolean {
+  const activity = event.agentActivity;
+  const signal = activity?.signal;
+  if (signal === 'stop' || (typeof signal === 'object' && signal?.signal === 'stop')) return true;
+  return activity?.content?.type === 'signal' && activity.content.signal === 'stop';
+}
+
 export async function handleAgentSessionEvent(
   event: LinearAgentSessionEvent,
   deps: HandleAgentSessionEventDeps,
@@ -348,67 +614,280 @@ export async function handleAgentSessionEvent(
   }
   const action = typeof event.action === 'string' ? event.action : '';
   if (action !== 'created' && action !== 'prompted') {
-    return { sessionId: session.id, action, handled: false, activities: 0, externalUrls: [] };
-  }
-  const label = session.issue?.identifier ?? session.id;
-  const prompt =
-    action === 'prompted'
-      ? (event.agentActivity?.body ?? '').trim()
-      : (session.promptContext ?? session.issue?.description ?? '').trim();
-
-  let activities = 0;
-  await deps.client.createActivity({
-    agentSessionId: session.id,
-    content: {
-      type: 'thought',
-      body:
-        action === 'created'
-          ? `Dirgha picked up ${label}.`
-          : `Dirgha received a follow-up on ${label}.`,
-    },
-  });
-  activities += 1;
-
-  let outcome: LinearAgentSessionOutcome;
-  try {
-    outcome = await deps.onSession({
+    return {
       sessionId: session.id,
       action,
-      issue: session.issue,
-      prompt,
-      promptContext: session.promptContext,
-      guidance: session.guidance,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await deps.client.createActivity({
-      agentSessionId: session.id,
-      content: { type: 'error', body: `Dirgha could not complete this session: ${message}` },
-    });
+      handled: false,
+      activities: 0,
+      externalUrls: [],
+    };
+  }
+  const label = session.issue?.identifier ?? session.id;
+  const isStop = eventIsStop(event);
+  const activityId = event.agentActivity?.id;
+  const receiptKey =
+    isStop && typeof activityId === 'string' ? `${session.id}:${activityId}` : undefined;
+  const previousReceipt = receiptKey ? stopReceipts.get(deps.client)?.get(receiptKey) : undefined;
+  // Replay before allocating state: a late duplicate must not block new work.
+  if (previousReceipt) return previousReceipt;
+  let states = sessionStates.get(deps.client);
+  if (!states) {
+    states = new Map();
+    sessionStates.set(deps.client, states);
+  }
+  let state = states.get(session.id);
+  if (!state) {
+    state = {
+      controller: new AbortController(),
+      stopSettled: false,
+      running: 0,
+      stopped: false,
+      mutationTail: Promise.resolve(),
+    };
+    states.set(session.id, state);
+  }
+  if (isStop) {
+    // Observe cancellation before waiting behind an already-started activity.
+    state.stopped = true;
+    state.controller.abort();
+    if (state.stopping) {
+      const previousAcknowledgement = state.stopping;
+      try {
+        if (receiptKey) {
+          return await rememberStopReceipt(deps.client, receiptKey, previousAcknowledgement);
+        }
+        return await previousAcknowledgement;
+      } catch {
+        // Only one waiter may replace a failed shared acknowledgement. A
+        // sibling that wakes later joins that retry rather than creating a
+        // concurrent acknowledgement and overwriting the shared promise.
+        const retry = state.stopping;
+        if (retry && retry !== previousAcknowledgement) {
+          if (receiptKey) return await rememberStopReceipt(deps.client, receiptKey, retry);
+          return await retry;
+        }
+        // A settled acknowledgement may release an idle session. In that case
+        // begin against the current state instead of a detached one, so a new
+        // prompt and its cancellation stay under the same ownership.
+        if (states.get(session.id) !== state) {
+          return handleAgentSessionEvent(event, deps);
+        }
+        // The original acknowledgement callers still receive its error. This
+        // delivery may retry while other work is finishing cancellation.
+      }
+    }
+    state.stopSettled = false;
+    const acknowledgement = (async () => {
+      const sent = await queueSessionMutation(state, true, () =>
+        deps.client.createActivity({
+          agentSessionId: session.id,
+          content: {
+            type: 'response',
+            body: 'Dirgha stopped this session. Stopping autonomous work.',
+          },
+        }),
+      );
+      if (!sent) throw new Error('The session changed before the stop response could be sent.');
+      return {
+        sessionId: session.id,
+        action,
+        handled: true,
+        activities: 1,
+        externalUrls: [],
+        stopped: true,
+      };
+    })();
+    state.stopping = acknowledgement.then(
+      (result) => {
+        state.stopSettled = true;
+        if (state.running === 0 && states.get(session.id) === state) states.delete(session.id);
+        return result;
+      },
+      (error) => {
+        state.stopSettled = true;
+        if (state.stopping === settled) state.stopping = undefined;
+        if (state.running === 0 && states.get(session.id) === state) states.delete(session.id);
+        throw error;
+      },
+    );
+    const settled = state.stopping;
+    if (receiptKey) rememberStopReceipt(deps.client, receiptKey, settled);
+    return settled;
+  }
+  if (state.stopped) {
+    if (state.stopping) return state.stopping;
+    return {
+      sessionId: session.id,
+      action,
+      handled: false,
+      activities: 0,
+      externalUrls: [],
+      stopped: true,
+    };
+  }
+  state.running += 1;
+  try {
+    const prompt =
+      action === 'prompted'
+        ? (event.agentActivity?.body ?? '').trim()
+        : (session.promptContext ?? session.issue?.description ?? '').trim();
+
+    let activities = 0;
+    await queueSessionMutation(state, false, () =>
+      deps.client.createActivity({
+        agentSessionId: session.id,
+        content: {
+          type: 'thought',
+          body:
+            action === 'created'
+              ? `Dirgha picked up ${label}.`
+              : `Dirgha received a follow-up on ${label}.`,
+        },
+      }),
+    );
     activities += 1;
-    return { sessionId: session.id, action, handled: true, activities, externalUrls: [], error: message };
+    if (state.stopped) {
+      if (state.stopping) return state.stopping;
+      return {
+        sessionId: session.id,
+        action,
+        handled: false,
+        activities,
+        externalUrls: [],
+        stopped: true,
+      };
+    }
+
+    let outcome: LinearAgentSessionOutcome;
+    try {
+      outcome = await deps.onSession({
+        sessionId: session.id,
+        action,
+        issue: session.issue,
+        prompt,
+        promptContext: session.promptContext,
+        guidance: session.guidance,
+        signal: state.controller.signal,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A cancellation already observed cannot leave a new error activity
+      // linked in front of the acknowledgement it needs to wait for.
+      if (state.stopped) {
+        if (state.stopping) await state.stopping;
+        return {
+          sessionId: session.id,
+          action,
+          handled: true,
+          activities,
+          externalUrls: [],
+          stopped: true,
+          error: message,
+        };
+      }
+      // Once started, an error write remains in front of the acknowledgement.
+      const emittedError = await queueSessionMutation(state, false, () =>
+        deps.client.createActivity({
+          agentSessionId: session.id,
+          content: {
+            type: 'error',
+            body: `Dirgha could not complete this session: ${message}`,
+          },
+        }),
+      );
+      if (!emittedError || state.stopped) {
+        if (state.stopping) await state.stopping;
+        return {
+          sessionId: session.id,
+          action,
+          handled: true,
+          activities: activities + (emittedError ? 1 : 0),
+          externalUrls: [],
+          stopped: true,
+          error: message,
+        };
+      }
+      activities += 1;
+      return {
+        sessionId: session.id,
+        action,
+        handled: true,
+        activities,
+        externalUrls: [],
+        error: message,
+      };
+    }
+
+    if (state.stopped) {
+      if (state.stopping) await state.stopping;
+      return {
+        sessionId: session.id,
+        action,
+        handled: true,
+        activities,
+        externalUrls: [],
+        stopped: true,
+      };
+    }
+    const summary = outcome.summary.trim() || `Dirgha finished ${label}.`;
+    await queueSessionMutation(state, false, () =>
+      deps.client.createActivity({
+        agentSessionId: session.id,
+        content: { type: 'response', body: summary },
+      }),
+    );
+    activities += 1;
+    if (state.stopped) {
+      if (state.stopping) return state.stopping;
+      return {
+        sessionId: session.id,
+        action,
+        handled: false,
+        activities,
+        externalUrls: [],
+        stopped: true,
+      };
+    }
+
+    const externalUrls = mergeExternalUrls(outcome);
+    if (externalUrls.length > 0) {
+      await queueSessionMutation(state, false, () =>
+        deps.client.updateSession({
+          agentSessionId: session.id,
+          externalUrls,
+        }),
+      );
+    }
+    if (state.stopped) {
+      if (state.stopping) return state.stopping;
+      return {
+        sessionId: session.id,
+        action,
+        handled: false,
+        activities,
+        externalUrls: [],
+        stopped: true,
+      };
+    }
+
+    return {
+      sessionId: session.id,
+      action,
+      handled: true,
+      activities,
+      externalUrls,
+      outcome,
+    };
+  } finally {
+    state.running -= 1;
+    if (
+      ((state.stopped && state.stopSettled) || !state.stopped) &&
+      state.running === 0 &&
+      states.get(session.id) === state
+    ) {
+      states.delete(session.id);
+    }
   }
-
-  const summary = outcome.summary.trim() || `Dirgha finished ${label}.`;
-  await deps.client.createActivity({
-    agentSessionId: session.id,
-    content: { type: 'response', body: summary },
-  });
-  activities += 1;
-
-  const externalUrls = mergeExternalUrls(outcome);
-  if (externalUrls.length > 0) {
-    await deps.client.updateSession({ agentSessionId: session.id, externalUrls });
-  }
-
-  return {
-    sessionId: session.id,
-    action,
-    handled: true,
-    activities,
-    externalUrls,
-    outcome,
-  };
 }
 
 export interface LinearWebhookRequest {
@@ -436,7 +915,9 @@ function headerValue(headers: LinearWebhookRequest['headers'], name: string): st
   return raw;
 }
 
-export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptions): LinearAgentWebhookHandler {
+export function createLinearAgentWebhookHandler(
+  options: LinearAgentWebhookOptions,
+): LinearAgentWebhookHandler {
   return function handleLinearWebhook(request: LinearWebhookRequest): LinearWebhookResponse {
     const signature = headerValue(request.headers, 'linear-signature');
     if (!verifyLinearSignature(request.rawBody, signature, options.secret)) {
@@ -444,7 +925,8 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
     }
     let event: LinearAgentSessionEvent;
     try {
-      const text = typeof request.rawBody === 'string' ? request.rawBody : request.rawBody.toString('utf8');
+      const text =
+        typeof request.rawBody === 'string' ? request.rawBody : request.rawBody.toString('utf8');
       event = JSON.parse(text) as LinearAgentSessionEvent;
     } catch {
       return { status: 400, body: { ok: false, error: 'invalid_json' } };
@@ -457,7 +939,10 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
       return { status: 401, body: { ok: false, error: 'stale_timestamp' } };
     }
     if (event.type !== 'AgentSessionEvent') {
-      return { status: 200, body: { ok: true, ignored: true, type: event.type ?? null } };
+      return {
+        status: 200,
+        body: { ok: true, ignored: true, type: event.type ?? null },
+      };
     }
     const result = handleAgentSessionEvent(event, {
       client: options.client,
@@ -516,7 +1001,9 @@ export function createLinearAgentServer(options: LinearAgentServerOptions): Line
       try {
         const rawBody = await readRawBody(request);
         const outcome = handler({ headers: request.headers, rawBody });
-        response.writeHead(outcome.status, { 'content-type': 'application/json' });
+        response.writeHead(outcome.status, {
+          'content-type': 'application/json',
+        });
         response.end(JSON.stringify(outcome.body));
         if (outcome.result) {
           outcome.result

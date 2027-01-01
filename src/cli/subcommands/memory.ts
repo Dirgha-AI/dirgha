@@ -73,22 +73,51 @@ interface ProjectArgs {
   tags: string[];
   limit?: number;
   positionals: string[];
+  error?: string;
 }
 
-function parseProjectArgs(args: readonly string[]): ProjectArgs {
+export function parseProjectArgs(args: readonly string[]): ProjectArgs {
   const out: ProjectArgs = { json: false, paths: [], tags: [], positionals: [] };
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === '--json') out.json = true;
-    else if (arg === '--path' && args[i + 1] !== undefined) out.paths.push(args[++i]);
-    else if (arg.startsWith('--path=')) out.paths.push(arg.slice('--path='.length));
-    else if (arg === '--tag' && args[i + 1] !== undefined) out.tags.push(args[++i]);
-    else if (arg.startsWith('--tag=')) out.tags.push(arg.slice('--tag='.length));
-    else if (arg === '--limit' && args[i + 1] !== undefined) {
-      out.limit = Number.parseInt(args[++i], 10);
-    } else if (arg.startsWith('--limit=')) {
-      out.limit = Number.parseInt(arg.slice('--limit='.length), 10);
-    } else out.positionals.push(arg);
+    const arg = args[i]!;
+    if (arg === '--') {
+      out.positionals.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+      const inline = eq > 0 ? arg.slice(eq + 1) : undefined;
+      if (name === 'json') {
+        if (inline !== undefined) { out.error = `flag_takes_no_value: --json does not take a value`; return out; }
+        out.json = true;
+      } else if (name === 'path' || name === 'tag') {
+        const value = inline ?? args[i + 1];
+        if (value === undefined || (inline === undefined && value.startsWith('--'))) {
+          out.error = `flag_requires_value: --${name}`;
+          return out;
+        }
+        if (inline === undefined) i += 1;
+        (name === 'path' ? out.paths : out.tags).push(value);
+      } else if (name === 'limit') {
+        const value = inline ?? args[i + 1];
+        if (value === undefined || (inline === undefined && value.startsWith('--'))) {
+          out.error = `flag_requires_value: --limit`;
+          return out;
+        }
+        if (inline === undefined) i += 1;
+        out.limit = Number.parseInt(value, 10);
+      } else {
+        out.error = `unknown_option: --${name}`;
+        return out;
+      }
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      out.error = `unknown_option: ${arg}`;
+      return out;
+    }
+    out.positionals.push(arg);
   }
   return out;
 }
@@ -100,6 +129,10 @@ async function runProjectMemory(args: string[], cwd: string): Promise<number> {
     return 0;
   }
   const parsed = parseProjectArgs(args.slice(1));
+  if (parsed.error) {
+    stderr.write(`dirgha memory project: ${parsed.error}\n${HELP}\n`);
+    return 2;
+  }
   const store = createProjectMemoryStore({ cwd });
   try {
     // Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md) inspection.

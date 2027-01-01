@@ -31,7 +31,7 @@ function attr(text: string, name: string): string { return new RegExp(`\\b${name
 function finiteNumber(value: string): number | null { if (value === "") return null; const n = Number(value); return Number.isFinite(n) ? n : null; }
 function parseArgs(argv: string[], allowed: Set<string>, label: string): { flags: Flags } | number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) { stdout.write(HELP + "\n"); return 0; }
+  if (flags.help === true || flags.h === true || argv[0] === "help") { stdout.write(HELP + "\n"); return 0; }
   if (positionals.length > 0) { stderr.write(`dirgha robotics ${label}: unexpected argument "${positionals[0]}"\n\n${HELP}\n`); return 2; }
   for (const key of Object.keys(flags)) {
     if (!allowed.has(key)) { stderr.write(`dirgha robotics ${label}: unknown flag --${key}\n\n${HELP}\n`); return 2; }
@@ -392,7 +392,7 @@ function runPolicyCheck(argv: string[], ctx: SubcommandCtx): number {
 }
 export function runRobotics(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
-  if (flags.help === true || flags.h === true) { stdout.write(HELP + "\n"); return 0; }
+  if (flags.help === true || flags.h === true || argv[0] === "help") { stdout.write(HELP + "\n"); return 0; }
   const sub = positionals[0];
   if (sub === "ros2-check") return runRos2Check(withoutFirstPositional(argv), ctx);
   if (sub === "policy-check") return runPolicyCheck(withoutFirstPositional(argv), ctx);

@@ -127,6 +127,8 @@ export interface ReviewFinding extends Required<Omit<FindingInput, 'side' | 'sou
 export interface ReviewStep {
   index: number;
   file: string;
+  /** Old path when this hunk belongs to a renamed file; needed for LEFT comments. */
+  oldFile?: string;
   hunk: number;
   header: string;
   newStart: number;
@@ -140,6 +142,9 @@ export interface ReviewArtifact {
   version: 1;
   base: string;
   head: string;
+  /** Immutable Git endpoints when the artifact came from collectReviewDiff. */
+  baseSha?: string;
+  headSha?: string;
   diffSha256: string;
   files: Array<{ path: string; hunks: number; additions: number; deletions: number }>;
   steps: ReviewStep[];

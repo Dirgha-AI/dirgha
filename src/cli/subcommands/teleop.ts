@@ -50,7 +50,7 @@ export const teleopSubcommand: Subcommand = {
   description: "Verify robot-demo provenance bundles offline (signed telemetry only; video is never evidence)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(HELP + "\n");
       return 0;
     }

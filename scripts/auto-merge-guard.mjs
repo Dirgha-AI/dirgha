@@ -9,7 +9,7 @@
  *                   (warnings are still printed and summarised).
  *   --mode merge    (auto-merge.yml) evaluate, apply labels, update the
  *                   branch when behind and enable `gh pr merge --auto
- *                   --squash --delete-branch` when eligible; disarm an armed
+ *                   --squash` when eligible; disarm an armed
  *                   auto-merge when the current head is not eligible. Prints JSON.
  *   --mode bounce   (auto-merge.yml) post the failing check + exact log tail
  *                   back to the PR, count attempts (max 3), then label
@@ -80,7 +80,7 @@ export const GENERATED_FIXTURE_PATTERNS = [
 
 const TEST_PATTERNS = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "tests/**", "test/**"];
 const LOGIC_ROOTS = ["src/", "scripts/", "bin/", "crates/", "packages/", "desktop/"];
-const REQUIRED_CHECKS = ["lint", "typecheck", "unit", "drift", "secret-scan", "review-guard"];
+const REQUIRED_CHECKS = ["lint", "typecheck", "unit", "sdk", "integrations", "drift", "secret-scan", "review-guard"];
 const REVIEW_CONTEXT = "river-review";
 const MAX_FILES = 15;
 const MAX_LOC = 800;
@@ -551,9 +551,9 @@ function runMerge(args) {
       const updated = ghTry(["pr", "update-branch", String(input.pr), "--repo", args.repo]);
       result.actions.push(updated.ok ? "gh pr update-branch" : `update-branch failed: ${updated.stderr}`);
     }
-    const merged = ghTry(["pr", "merge", String(input.pr), "--repo", args.repo, "--auto", "--squash", "--delete-branch"]);
+    const merged = ghTry(["pr", "merge", String(input.pr), "--repo", args.repo, "--auto", "--squash"]);
     result.merged = merged.ok;
-    result.actions.push(merged.ok ? "gh pr merge --auto --squash --delete-branch" : `merge failed: ${merged.stderr}`);
+    result.actions.push(merged.ok ? "gh pr merge --auto --squash" : `merge failed: ${merged.stderr}`);
   } else {
     if (!hardBlocked && failedChecks.length > 0) {
       result.bounce = true;

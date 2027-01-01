@@ -64,6 +64,37 @@ dirgha work close local-1 --message "shipped"
 
 `start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
 
+## Triage queue and responsibility
+
+Read the tracker-reported triage queue with `dirgha work list --status triage`.
+Use `--provider linear` to read the external tracker or the default `local`
+provider for local work. Optional filters such as `--assignee`, `--team`, and
+`--project` narrow the same queue. Human-readable rows include the assignee as
+`@name` (or `@unassigned`); JSON retains the complete `assignee` field.
+
+The source work-item provider remains the authority for the issue's status and
+responsibility. The displayed assignee describes that provider's record; it is
+not a user registry, authorization grant, or locally claimed triage role.
+Dirgha does not pull triage rules, automatic assignment, or duplicate detection
+into this queue.
+
+A triage decision records the proposed action, decision, reason code, rationale,
+and actor in a signed receipt, not an execution or ownership change. It does
+not move the item out of `triage` or assign it to the actor. The work-item
+owner tracks and completes any resulting responsibility change in the tracker
+through its normal integration workflow.
+
+```bash
+dirgha work decide local:local-1 --decision ESCALATE \
+  --reason-code triage.review --rationale "Needs a human owner" \
+  --actor triage-reviewer --json
+dirgha work decisions --item local:local-1 --verify --json
+```
+
+`work decide` signs with the workspace audit key or the supplied key;
+`work decisions --verify` verifies offline, exits `1` on tampering or a wrong
+key, and does not trust the receipt as proof that the proposed action ran.
+
 ## Sync
 
 `dirgha work sync` closes the GitHub loop in both directions. Every mode is

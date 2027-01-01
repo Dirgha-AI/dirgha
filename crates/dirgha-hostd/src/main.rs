@@ -1,5 +1,5 @@
 //! `dirgha-hostd` CLI: `init`, `serve`, `host`, `head`, `anchor`, `fingerprint`, `pair`, `connect`,
-//! `rotate-key`, `revoke`, `scrub-env`, `policy-decision`.
+//! `rotate-key`, `revoke`, `verify-ledger`, `scrub-env`, `policy-decision`.
 //!
 //! `serve` is loopback only. `connect` is dial-out only: it opens one outbound connection and no
 //! listening socket. `scrub-env` and `policy-decision` are pure JSON transforms on stdin/stdout
@@ -8,12 +8,14 @@
 use dirgha_hostd::dialout::{dial_out, DialOutConfig};
 use dirgha_hostd::session::ReconnectPolicy;
 use dirgha_hostd::{
-    bind, load_or_create_channel_key, revoke_channel_peer, rotate_channel_key, serve, HostState, LOOPBACK,
+    bind, load_or_create_channel_key, revoke_channel_peer, rotate_channel_key, serve,
+    verify_ledger_file, HostState, LOOPBACK,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -173,6 +175,19 @@ fn main() {
                 Err(e) => fail(&format!("cannot load host state from {}: {e}", state_dir.display())),
             };
             println!("{}", state.manifest.host.to_json().unwrap_or_default());
+        }
+        "verify-ledger" => {
+            let ledger = flag("--ledger").unwrap_or_else(|| fail("verify-ledger requires --ledger <path>"));
+            let pubkey_path =
+                flag("--pubkey").unwrap_or_else(|| fail("verify-ledger requires --pubkey <host.pub>"));
+            let pubkey_hex = match fs::read_to_string(&pubkey_path) {
+                Ok(text) => text.trim().to_string(),
+                Err(e) => fail(&format!("cannot read {pubkey_path}: {e}")),
+            };
+            match verify_ledger_file(Path::new(&ledger), &pubkey_hex) {
+                Ok(count) => println!("verified {count} receipt(s) in {ledger}"),
+                Err(e) => fail(&format!("ledger verification failed: {e}")),
+            }
         }
         "head" => {
             let state = match HostState::load(&state_dir) {
@@ -337,7 +352,7 @@ fn policy_decision_fail(message: &str) -> ! {
 
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {{env, appdir?, pathSeparator?}} JSON on stdin, write {{remove, set}} delta on stdout\n  dirgha-hostd policy-decision  # read a dirgha.policy-decision.request/v1 JSON on stdin, write a dirgha.policy-decision/v1 JSON on stdout"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd verify-ledger --ledger <ledger.jsonl> --pubkey <host.pub>\n  dirgha-hostd scrub-env  # read {{env, appdir?, pathSeparator?}} JSON on stdin, write {{remove, set}} delta on stdout\n  dirgha-hostd policy-decision  # read a dirgha.policy-decision.request/v1 JSON on stdin, write a dirgha.policy-decision/v1 JSON on stdout"
     );
 }
 

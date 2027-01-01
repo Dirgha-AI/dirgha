@@ -162,7 +162,7 @@ export const askSubcommand: Subcommand = {
   description: "Headless one-shot agent (with tools, --max-turns 30 default)",
   async run(argv, ctx): Promise<number> {
     const { flags, positionals, unknownFlags } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(`${ASK_USAGE}\n`);
       return 0;
     }

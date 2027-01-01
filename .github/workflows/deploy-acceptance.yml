@@ -1,0 +1,59 @@
+# Deploy acceptance: render every cloud target with the real CLI, validate the
+# Terraform modules and rendered stages, and dry-run the Helm chart per cloud.
+# No cloud credentials and no cloud resources: terraform runs fmt/init/validate
+# only, helm runs lint/template only.
+name: Deploy acceptance
+
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - "src/deploy/**"
+      - "src/cli/subcommands/deploy.ts"
+      - "src/cli/subcommands/__tests__/deploy.test.ts"
+      - "scripts/acceptance-deploy.mjs"
+      - ".github/workflows/deploy-acceptance.yml"
+      - "docs/deploy/**"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "src/deploy/**"
+      - "src/cli/subcommands/deploy.ts"
+      - "scripts/acceptance-deploy.mjs"
+      - ".github/workflows/deploy-acceptance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    name: Render, terraform validate and helm template per cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - name: Install Helm
+        run: |
+          curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+      - name: Render each target, terraform fmt/validate, helm dry-run per cloud
+        run: node scripts/acceptance-deploy.mjs --require-tools

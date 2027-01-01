@@ -361,7 +361,7 @@ describe("desktop e2e journeys", () => {
 
       fireEvent.click(
         screen.getByRole("button", {
-          name: "Configure provider: Connect a model provider",
+          name: "Set up a model: Choose a model",
         }),
       );
       fireEvent.click(

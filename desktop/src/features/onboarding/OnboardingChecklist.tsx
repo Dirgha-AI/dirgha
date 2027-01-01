@@ -89,7 +89,7 @@ export function OnboardingChecklist({
           <p className={styles.eyebrow}>
             {t("onboarding.checklist.eyebrow", "First run")}
           </p>
-          <h2>{t("onboarding.checklist.title", "Get to your first Turn")}</h2>
+          <h2>{t("onboarding.checklist.title", "Get to your first chat")}</h2>
         </div>
         <span className={styles.count}>
           {t("onboarding.checklist.count", "{{done}} of {{total}}", {

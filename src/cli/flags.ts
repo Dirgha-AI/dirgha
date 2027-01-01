@@ -25,7 +25,12 @@ export interface ParsedFlags {
   positionals: string[];
   /** Flags not in BOOLEAN_FLAGS or VALUE_FLAGS, in argv order, without dashes. */
   unknownFlags: string[];
+  /** Repeatable value flags (for example `--add-dir`), in argv order. */
+  multi: Record<string, string[]>;
 }
+
+/** Value flags that may be repeated; each occurrence is kept in `multi`. */
+const MULTI_VALUE_FLAGS = new Set<string>(["add-dir"]);
 
 const BOOLEAN_FLAGS = new Set<string>([
   "json",
@@ -62,8 +67,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   "fixture",
   "keep-worktree",
   "apply",
-  // PR loop switches: posting and pre-approval.
+  // PR loop switches: posting, formal review decisions and pre-approval.
   "post",
+  "inline",
+  "request-changes",
   "yes",
   "no-post",
   // Work board / agent switches (SANC-373).
@@ -101,7 +108,13 @@ const BOOLEAN_FLAGS = new Set<string>([
   "configured-only",
   "active",
   "user",
-  "verify",]);
+  "verify",
+  // dirgha deploy: plan/render switches (never apply).
+  "render",
+  "terraform-plan",
+  "list-targets",
+  "existing-namespace",
+]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -129,6 +142,9 @@ const VALUE_FLAGS = new Set<string>([
   "overlap",
   "missed",
   "max-retries",
+  "prompt",
+  "command-file",
+  "payload-file",
 
   // dirgha pr route/train: changed files, author, owner map, rules and plan.
   "files",
@@ -174,6 +190,11 @@ const VALUE_FLAGS = new Set<string>([
   "note",
   "repo",
   "url",
+  // Linear Agent Signals (C11).
+  "signal",
+  "options",
+  "parameter",
+  "result",
   "burst-window-ms",
   "proposal",
   "rules-file",
@@ -220,6 +241,7 @@ const VALUE_FLAGS = new Set<string>([
   "days",
   "diff",
   "email",
+  "event",
   "endpoint",
   "expected-count",
   "expected-head",
@@ -249,6 +271,7 @@ const VALUE_FLAGS = new Set<string>([
   "max-attempts",
   "max-findings",
   "max-bytes",
+  "interval-ms",
   "max-cost-usd",
   "max-identical-content-repeats",
   "max-identical-errors",
@@ -284,6 +307,7 @@ const VALUE_FLAGS = new Set<string>([
   "profile",
   "provider",
   "provider-timeout-ms",
+  "max-wall-clock-ms",
   "pubkey",
   "reason",
   "release-version",
@@ -381,7 +405,18 @@ const VALUE_FLAGS = new Set<string>([
   "merge",
   "cost-usd",
   "head-sha",
+  "as-agent",
   "reviewer-kind",
+  // dirgha work transition/review/history: workflow state-machine inputs.
+  "event",
+  "actor-kind",
+  "verdict",
+  "run-id",
+  "dag-node",
+  "dag-run",
+  "artifact-sha256",
+  // dirgha work transition: signed pr.merge.decision receipt for the merge guard.
+  "merge-decision",
 
   "proposals",
   "policy-reason",
@@ -438,6 +473,14 @@ const VALUE_FLAGS = new Set<string>([
   "expected-state",
   "issue",
   "region",
+  // dirgha deploy: target request fields.
+  "cluster-name",
+  "namespace",
+  "image-digest",
+  "master-key-env",
+  "master-key-secret",
+  "project-id",
+  "subscription-id",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
@@ -449,6 +492,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
+  const multi: Record<string, string[]> = {};
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -459,16 +503,31 @@ export function parseFlags(argv: string[]): ParsedFlags {
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       if (eq >= 0) {
-        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+        const key = arg.slice(2, eq);
+        flags[key] = arg.slice(eq + 1);
+        if (MULTI_VALUE_FLAGS.has(key)) {
+          multi[key] = [...(multi[key] ?? []), arg.slice(eq + 1)];
+        }
       } else {
         const key = arg.slice(2);
         if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
           continue;
         }
-        if (VALUE_FLAGS.has(key)) {
+        if (MULTI_VALUE_FLAGS.has(key)) {
           const next = argv[i + 1];
           if (next !== undefined && !next.startsWith("-")) {
+            multi[key] = [...(multi[key] ?? []), next];
+            flags[key] = next;
+            i++;
+          } else {
+            flags[key] = true;
+          }
+          continue;
+        }
+        if (VALUE_FLAGS.has(key)) {
+          const next = argv[i + 1];
+          if (next !== undefined && (!next.startsWith("-") || next === "-")) {
             flags[key] = next;
             i++;
           } else {
@@ -504,5 +563,5 @@ export function parseFlags(argv: string[]): ParsedFlags {
     }
   }
 
-  return { flags, positionals, unknownFlags };
+  return { flags, positionals, unknownFlags, multi };
 }

@@ -72,7 +72,11 @@ export type ThemeName =
   // Google Material 3 surfaces.
   | 'google-light' | 'google-dark'
   // Dirgha Warm Mono (generated from design/tokens.json).
-  | 'mono-dark' | 'mono-light';
+  | 'mono-dark' | 'mono-light'
+  // T-02 breadth additions (truecolor palettes).
+  | 'catppuccin-mocha' | 'gruvbox-dark' | 'rose-pine' | 'everforest' | 'kanagawa'
+  // Follow the terminal background (light/dark) at resolution time.
+  | 'system';
 
 /**
  * Hex-colour palette for Ink components and downstream renderers that
@@ -186,6 +190,32 @@ function buildPalette(
     borderIdle: b,
     logoA: logo[0],
     logoB: logo[1],
+  };
+}
+
+function ansiForeground(hex: string, bold = false): string {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+  if (!m) return bold ? "\x1b[1m" : "";
+  const n = Number.parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `\x1b[${bold ? "1;" : ""}38;2;${r};${g};${b}m`;
+}
+
+function ansiThemeFromPalette(palette: Palette): Theme {
+  return {
+    userPrompt: ansiForeground(palette.text.accent, true),
+    assistant: ansiForeground(palette.text.primary),
+    thinking: ansiForeground(palette.text.secondary),
+    tool: ansiForeground(palette.ui.active),
+    toolError: ansiForeground(palette.status.error),
+    systemNotice: ansiForeground(palette.status.warning),
+    muted: ansiForeground(palette.textMuted),
+    accent: ansiForeground(palette.text.accent),
+    warning: ansiForeground(palette.status.warning),
+    danger: ansiForeground(palette.status.error),
+    success: ansiForeground(palette.status.success),
   };
 }
 
@@ -457,9 +487,66 @@ export const PALETTES: Record<ThemeName, Palette> = {
     MONO_LIGHT_ARGS.logo,
     MONO_LIGHT_ARGS.link,
   ),
+  // T-02 breadth additions.
+  'catppuccin-mocha': buildPalette(
+    ['#CDD6F4', '#A6ADC8', '#F5C2E7'],
+    ['#A6E3A1', '#F9E2AF', '#F38BA8'],
+    ['#89B4FA', '#6C7086', '#A6ADC8', '#89B4FA', '#181825'],
+    '#313244',
+    ['#1E1E2E', '#24312B', '#3A1F2B'],
+    ['#89B4FA', '#CBA6F7'],
+    '#89B4FA',
+  ),
+  'gruvbox-dark': buildPalette(
+    ['#EBDBB2', '#D5C4A1', '#FABD2F'],
+    ['#B8BB26', '#FABD2F', '#FB4934'],
+    ['#83A598', '#928374', '#D5C4A1', '#83A598', '#1D2021'],
+    '#3C3836',
+    ['#282828', '#2C3A2E', '#3C2020'],
+    ['#83A598', '#FABD2F'],
+    '#83A598',
+  ),
+  'rose-pine': buildPalette(
+    ['#E0DEF4', '#908CAA', '#EBBCBA'],
+    ['#9CCFD8', '#F6C177', '#EB6F92'],
+    ['#C4A7E7', '#6E6A86', '#908CAA', '#C4A7E7', '#1F1D2E'],
+    '#26233A',
+    ['#191724', '#1E2B28', '#331C24'],
+    ['#C4A7E7', '#EBBCBA'],
+    '#9CCFD8',
+  ),
+  everforest: buildPalette(
+    ['#D3C6AA', '#9DA9A0', '#A7C080'],
+    ['#A7C080', '#DBBC7F', '#E67E80'],
+    ['#7FBBA3', '#859289', '#9DA9A0', '#A7C080', '#272E33'],
+    '#414B50',
+    ['#2F383E', '#293B2C', '#3F2A2A'],
+    ['#A7C080', '#7FBBA3'],
+    '#7FBBA3',
+  ),
+  kanagawa: buildPalette(
+    ['#DCD7BA', '#C8C093', '#E6C384'],
+    ['#98BB6C', '#E6C384', '#E46876'],
+    ['#7E9CD8', '#727169', '#C8C093', '#7E9CD8', '#16161D'],
+    '#54546D',
+    ['#1F1F28', '#29352A', '#3A2224'],
+    ['#7E9CD8', '#E6C384'],
+    '#7E9CD8',
+  ),
+  // Static placeholder for the inspectable palette table; paletteFor('system')
+  // resolves the current terminal background instead of reading this entry.
+  system: buildPalette(
+    ['#E5E7EB', '#9CA3AF', '#F59E0B'],
+    ['#22C55E', '#F59E0B', '#EF4444'],
+    ['#22C55E', '#6B7280', '#9CA3AF', '#22C55E', '#1F2937'],
+    '#374151',
+    ['#0F172A', '#15803D', '#991B1B'],
+    ['#22C55E', '#60A5FA'],
+  ),
 };
 
 export function paletteFor(name: string | undefined): Palette {
+  if (name === 'system') return PALETTES[terminalBackground(process.env) === 'light' ? 'light' : 'dark'];
   if (name && Object.hasOwn(PALETTES, name)) return PALETTES[name as ThemeName];
   return PALETTES.dark;
 }
@@ -558,11 +645,20 @@ export const themes: Record<ThemeName, Theme> = {
   'google-dark': darkTheme,
   'mono-dark': MONO_DARK_ANSI,
   'mono-light': MONO_LIGHT_ANSI,
+  'catppuccin-mocha': ansiThemeFromPalette(PALETTES['catppuccin-mocha']),
+  'gruvbox-dark': ansiThemeFromPalette(PALETTES['gruvbox-dark']),
+  'rose-pine': ansiThemeFromPalette(PALETTES['rose-pine']),
+  everforest: ansiThemeFromPalette(PALETTES.everforest),
+  kanagawa: ansiThemeFromPalette(PALETTES.kanagawa),
+  system: darkTheme,
 };
 
 /** Look up a theme by name; unknown names fall back to dark. */
 export function getTheme(name: string | undefined): Theme {
-  if (name && Object.hasOwn(themes, name)) return themes[name as ThemeName];
+  if (name === 'system') {
+    return themes[terminalBackground(process.env) === 'light' ? 'light' : 'dark'];
+  }
+  if (name && name !== 'system' && Object.hasOwn(themes, name)) return themes[name as ThemeName];
   return darkTheme;
 }
 
@@ -575,6 +671,27 @@ export interface ColorEnv {
   TERM?: string;
   DIRGHA_PLAIN?: string;
   DIRGHA_SCREEN_READER?: string;
+  COLORFGBG?: string;
+  TERM_BACKGROUND?: string;
+}
+
+/**
+ * Terminal background from the environment only (no terminal I/O):
+ * explicit TERM_BACKGROUND first, then the last COLORFGBG field
+ * (7 and 9-15 are light backgrounds). Defaults to dark.
+ */
+export function terminalBackground(
+  env: ColorEnv | undefined = typeof process !== 'undefined' ? process.env : undefined,
+): 'dark' | 'light' {
+  if (!env) return 'dark';
+  const declared = (env.TERM_BACKGROUND ?? '').toLowerCase();
+  if (declared === 'light' || declared === 'dark') return declared;
+  if (env.COLORFGBG) {
+    const fields = env.COLORFGBG.split(';');
+    const bg = Number.parseInt(fields[fields.length - 1] ?? '', 10);
+    if (Number.isFinite(bg) && (bg === 7 || (bg >= 9 && bg <= 15))) return 'light';
+  }
+  return 'dark';
 }
 
 function envTruthy(value: string | undefined): boolean {
@@ -619,6 +736,7 @@ export function effectiveThemeName(
   isTTY: boolean | undefined = typeof process !== 'undefined' ? Boolean(process.stdout?.isTTY) : false,
 ): ThemeName {
   if (!isColorEnabled(env, isTTY)) return 'none';
+  if (name === 'system') return terminalBackground(env) === 'light' ? 'light' : 'dark';
   if (name && Object.hasOwn(themes, name)) return name as ThemeName;
   return 'dark';
 }

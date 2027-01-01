@@ -74,6 +74,12 @@ function resolveBuiltinSkillsRoot(): string | undefined {
   return undefined;
 }
 
+/**
+ * Project-level compatibility roots other agent tools read. Losing to
+ * `.dirgha/skills` on a name clash keeps Dirgha's own root authoritative.
+ */
+const COMPAT_SKILL_ROOTS = ['.agents/skills', '.claude/skills'];
+
 export async function loadSkills(opts: LoadSkillsOptions = {}): Promise<Skill[]> {
   if (opts.clean ?? isCleanMode()) return [];
   const cwd = opts.cwd ?? process.cwd();
@@ -84,11 +90,14 @@ export async function loadSkills(opts: LoadSkillsOptions = {}): Promise<Skill[]>
   const builtinRoot = includeBuiltin ? resolveBuiltinSkillsRoot() : undefined;
   const builtinSkills = builtinRoot ? await discover(builtinRoot, 'builtin') : [];
   const projectSkills = await discover(join(cwd, '.dirgha', 'skills'), 'project');
+  const compatSkills = (await Promise.all(
+    COMPAT_SKILL_ROOTS.map(root => discover(join(cwd, root), 'project')),
+  )).flat();
   const userSkills = await discover(join(home, '.dirgha', 'skills'), 'user');
   const packageSkills = (await Promise.all(packageRoots.map(root => discover(root, 'package')))).flat();
 
   const byName = new Map<string, Skill>();
-  for (const skill of [...builtinSkills, ...packageSkills, ...userSkills, ...projectSkills]) {
+  for (const skill of [...builtinSkills, ...packageSkills, ...userSkills, ...compatSkills, ...projectSkills]) {
     byName.set(skill.meta.name, skill);
   }
   return [...byName.values()];

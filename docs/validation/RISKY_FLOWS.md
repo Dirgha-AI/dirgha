@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **268**
-- Risky flows: **146**
-- Dry-run covered: **12**
-- Accepted risk: **134** (111 from documented root defaults)
+- Scanned files: **274**
+- Risky flows: **148**
+- Dry-run covered: **13**
+- Accepted risk: **135** (111 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -20,6 +20,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | ID | Entry point | Categories | Dry-run | Guard | Test |
 |---|---|---|---|---|---|
 | `cli:agent` | dirgha agent send --dry-run | send | `dry-run` | `planMailboxSend` | `src/state/__tests__/mailbox-dry-run.test.ts` |
+| `cli:deploy` | dirgha deploy --target: plan + Terraform render only; --apply refused | deploy | `render` | `never applies` | `src/cli/subcommands/__tests__/deploy.test.ts` |
 | `cli:jobs` | dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter | spend | `dry-run` | `requireYes` | `src/cli/subcommands/__tests__/jobs.test.ts` |
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
@@ -105,6 +106,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `fleet:cli-command` | dirgha fleet CLI front-end | dispatch | Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN. | registry-entry |
 | `fleet:dag-plane` | dag-plane.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
+| `fleet:gpu-launch` | dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease) | spend | Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend. | registry-entry |
 | `fleet:host-session` | authenticated host session | dispatch, send | The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan. | registry-entry |
 | `fleet:instabox-host` | fleet InstaBox host transport | dispatch | Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated. | registry-entry |
 | `fleet:scratchpad` | scratchpad.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |

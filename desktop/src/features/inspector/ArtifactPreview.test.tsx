@@ -41,6 +41,18 @@ function runtimeWith(response: unknown): {
   return { request, runtime: { request } as unknown as ClientRuntime };
 }
 
+const RECEIPT = {
+  sha256: "a".repeat(64),
+  artifactId: "art-1",
+  threadId: "thread-1",
+  version: 1,
+  name: "result.html",
+  mediaType: "text/html",
+  byteSize: 42,
+  storagePath: "runs/wf-1/result.html",
+  recordedAt: "2026-12-31T00:00:00Z",
+};
+
 function readResult(overrides: Record<string, unknown> = {}) {
   return {
     artifact: artifact(),
@@ -48,6 +60,7 @@ function readResult(overrides: Record<string, unknown> = {}) {
     directory: false,
     truncated: false,
     nextOffset: null,
+    receipt: RECEIPT,
     ...overrides,
   };
 }
@@ -350,5 +363,16 @@ describe("ArtifactPreview security", () => {
     expect(
       await screen.findByRole("button", { name: "Path copied" }),
     ).toBeTruthy();
+  });
+
+  it("shows the sha256 read receipt with its provenance", async () => {
+    const { runtime } = runtimeWith(readResult());
+    render(<ArtifactPreview runtime={runtime} artifact={artifact()} />);
+    const receipt = await screen.findByTestId("artifact-receipt");
+    expect(receipt.textContent).toContain("a".repeat(64));
+    expect(receipt.textContent).toContain("v1");
+    expect(receipt.textContent).toContain("thread-1");
+    expect(receipt.textContent).toContain("result.html");
+    expect(receipt.textContent).toContain("2026-12-31T00:00:00Z");
   });
 });

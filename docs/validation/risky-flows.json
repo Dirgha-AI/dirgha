@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 268,
-    "riskyFlows": 146,
-    "dryRunCovered": 12,
-    "acceptedRisk": 134,
+    "scannedFiles": 274,
+    "riskyFlows": 148,
+    "dryRunCovered": 13,
+    "acceptedRisk": 135,
     "acceptedRiskFromDefaults": 111,
     "unclassified": 0
   },
@@ -193,6 +193,21 @@
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:deploy",
+      "file": "src/cli/subcommands/deploy.ts",
+      "riskCategories": [
+        "deploy"
+      ],
+      "entryPoint": "dirgha deploy --target: plan + Terraform render only; --apply refused",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "render",
+        "guard": "never applies",
+        "test": "src/cli/subcommands/__tests__/deploy.test.ts"
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:desktop",
@@ -1022,6 +1037,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:gpu-launch",
+      "file": "src/fleet/gpu-launch.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend."
       },
       "classificationSource": "registry-entry"
     },

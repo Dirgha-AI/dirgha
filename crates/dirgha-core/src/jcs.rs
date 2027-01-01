@@ -46,8 +46,34 @@ pub enum JcsError {
 /// Fails closed: a number that is not a finite binary64 is an error, never a
 /// best-effort string.
 pub fn canonicalize(value: &Value) -> Result<String, JcsError> {
-    let mut out = String::new();
+    // Receipt payloads are small; one capacity guess avoids the repeated
+    // grow-and-reallocate cycle a zero-capacity String would pay.
+    let mut out = String::with_capacity(256);
     write_value(&mut out, value)?;
+    Ok(out)
+}
+
+/// Canonicalize a JSON object while omitting one top-level field, without
+/// cloning the object. This is the `JCS(receipt without "signature")` message a
+/// `dirgha.receipt/v1` signature covers: the remaining keys are sorted exactly
+/// as [`canonicalize`] sorts them. A non-object value canonicalizes unchanged.
+pub fn canonicalize_without_field(value: &Value, field: &str) -> Result<String, JcsError> {
+    let Value::Object(map) = value else {
+        return canonicalize(value);
+    };
+    let mut keys: Vec<&String> = map.keys().filter(|key| key.as_str() != field).collect();
+    keys.sort_by(|a, b| utf16_cmp(a, b));
+    let mut out = String::with_capacity(256);
+    out.push('{');
+    for (idx, key) in keys.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_string(&mut out, key);
+        out.push(':');
+        write_value(&mut out, &map[key])?;
+    }
+    out.push('}');
     Ok(out)
 }
 
@@ -288,6 +314,32 @@ mod tests {
             format_number(u64::MAX as f64).unwrap(),
             "18446744073709552000",
             "u64::MAX rounds to binary64 exactly as JavaScript does"
+        );
+    }
+
+    #[test]
+    fn canonicalize_without_field_matches_clone_and_remove() {
+        let value = json!({
+            "b": 2,
+            "signature": "abc",
+            "a": {"z": 1, "y": [true, null]},
+            "\u{20ac}": 3,
+            "\u{1f600}": 4,
+            "\u{e000}": 5
+        });
+        let mut expected = value.clone();
+        expected.as_object_mut().unwrap().remove("signature");
+        assert_eq!(
+            canonicalize_without_field(&value, "signature").unwrap(),
+            canonicalize(&expected).unwrap()
+        );
+        assert_eq!(
+            canonicalize_without_field(&value, "missing").unwrap(),
+            canonicalize(&value).unwrap()
+        );
+        assert_eq!(
+            canonicalize_without_field(&json!([1, 2]), "signature").unwrap(),
+            "[1,2]"
         );
     }
 

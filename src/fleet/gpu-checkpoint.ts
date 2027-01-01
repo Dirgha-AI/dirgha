@@ -91,7 +91,16 @@ export function verifyAttemptChain(receipts: AttemptReceipt[]): ChainVerificatio
     } else {
       if (r.parent_receipt_sha256 !== prior.receipt_sha256) { links = false; errors.push(`attempt ${r.attempt}: parent receipt does not link to attempt ${prior.attempt}`); }
       if (prior.status === "completed") { links = false; errors.push(`attempt ${r.attempt}: resumes after attempt ${prior.attempt} already completed`); }
-      if (!r.resumed_from) {
+      if (
+        r.status === "failed" &&
+        r.resumed_from === null &&
+        r.resume_ack === null &&
+        r.first_step === null &&
+        r.last_step === null &&
+        r.checkpoints.length === 0
+      ) {
+        // A failed attempt that recorded no progress: it links to its parent and claims nothing else.
+      } else if (!r.resumed_from) {
         links = false; steps = false; loss = false;
         errors.push(`attempt ${r.attempt}: missing resumed_from`);
       } else {

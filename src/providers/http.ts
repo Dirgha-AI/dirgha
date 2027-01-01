@@ -141,6 +141,39 @@ function timeoutError(providerName: string, timeoutMs: number): ProviderError {
   );
 }
 
+/** Query parameter names that carry a credential and never belong in an error. */
+const CREDENTIAL_QUERY_PARAM =
+  /^(?:key|api[-_]?key|access[-_]?key|token|access[-_]?token|refresh[-_]?token|auth|authorization|secret|client[-_]?secret|password|passwd|sig|signature)$/i;
+
+/**
+ * A request URL for error text: userinfo removed and credential-like query
+ * parameters dropped, so a key carried in the URL never reaches a user-facing
+ * error, log line or copied report. The key is removed, not masked.
+ */
+export function redactUrlForError(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return raw.replace(/([?&][^=&#\s]+=)[^&#\s]*/g, "$1[redacted]");
+  }
+  parsed.username = "";
+  parsed.password = "";
+  for (const name of [...parsed.searchParams.keys()]) {
+    if (CREDENTIAL_QUERY_PARAM.test(name)) parsed.searchParams.delete(name);
+  }
+  return parsed.toString();
+}
+
+/** Strip the request URL and the API key (raw or URL-encoded) from error text. */
+function redactErrorText(text: string, url: string, apiKey: string): string {
+  let out = url ? text.split(url).join(redactUrlForError(url)) : text;
+  for (const secret of new Set([apiKey, apiKey ? encodeURIComponent(apiKey) : ""])) {
+    if (secret.length >= 6) out = out.split(secret).join("[redacted]");
+  }
+  return out;
+}
+
 /**
  * POST a body and yield `data: ...` payload strings from a Server-Sent
  * Events response body. Does not attempt JSON parsing; the caller owns
@@ -168,9 +201,9 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
     // an abort; our own connect/headers timer is a retryable timeout.
     if (req.signal?.aborted) throw err;
     if (linked.timedOut()) throw timeoutError(req.providerName, timeoutMs);
-    const msg = (err as Error)?.message ?? String(err);
+    const msg = redactErrorText((err as Error)?.message ?? String(err), req.url, req.apiKey);
     const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)
-      ? ` — check your internet connection (target: ${req.url})`
+      ? ` — check your internet connection (target: ${redactUrlForError(req.url)})`
       : '';
     throw new ProviderError(`Network error: ${msg}${hint}`, req.providerName, undefined, true);
   }
@@ -286,9 +319,9 @@ export async function postJSON<T>(req: JsonRequest): Promise<T> {
     cancel();
     if (req.signal?.aborted) throw err;
     if (linked.timedOut()) throw timeoutError(req.providerName, timeoutMs);
-    const msg = (err as Error)?.message ?? String(err);
+    const msg = redactErrorText((err as Error)?.message ?? String(err), req.url, req.apiKey);
     const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)
-      ? ` — check your internet connection (target: ${req.url})`
+      ? ` — check your internet connection (target: ${redactUrlForError(req.url)})`
       : '';
     throw new ProviderError(`Network error: ${msg}${hint}`, req.providerName, undefined, true);
   }

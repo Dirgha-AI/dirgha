@@ -24,7 +24,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { PermissionCheck } from "../tools/permission.js";
+import {
+  commandEscapesWorkspace,
+  isAbsoluteEscape,
+  type PermissionCheck,
+} from "../tools/permission.js";
 import { canonicalizePath } from "../utils/fs.js";
 import { isSecretTarget } from "./secret-paths.js";
 
@@ -48,6 +52,8 @@ export type RuleSource = (typeof RULE_SOURCES)[number];
 
 export interface PermissionConditions {
   outsideCwd?: boolean;
+  /** Target (or a command token) is an absolute path resolving outside cwd. */
+  absoluteOutsideCwd?: boolean;
   commandMatches?: string;
   startsWith?: string;
   secretTarget?: boolean;
@@ -165,6 +171,15 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     source: "builtin",
   },
   {
+    id: "exec-absolute-outside-workspace",
+    action: "exec",
+    resource: "**",
+    effect: "deny",
+    reason: "shell access to absolute paths outside the working directory is forbidden by default",
+    source: "builtin",
+    conditions: { absoluteOutsideCwd: true },
+  },
+  {
     id: "read-inside-cwd",
     action: "read",
     resource: "**",
@@ -179,6 +194,15 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     effect: "ask",
     reason: "reading outside the working directory requires approval",
     source: "builtin",
+  },
+  {
+    id: "read-absolute-outside-workspace",
+    action: "read",
+    resource: "**",
+    effect: "deny",
+    reason: "absolute paths outside the working directory are forbidden by default",
+    source: "builtin",
+    conditions: { absoluteOutsideCwd: true },
   },
   {
     id: "write-inside-cwd",
@@ -429,6 +453,12 @@ function validateConditions(
     }
     out.outsideCwd = conditions.outsideCwd;
   }
+  if (conditions.absoluteOutsideCwd !== undefined) {
+    if (typeof conditions.absoluteOutsideCwd !== "boolean") {
+      throw new Error("conditions.absoluteOutsideCwd must be a boolean");
+    }
+    out.absoluteOutsideCwd = conditions.absoluteOutsideCwd;
+  }
   if (conditions.commandMatches !== undefined) {
     if (typeof conditions.commandMatches !== "string") {
       throw new Error("conditions.commandMatches must be a string");
@@ -583,14 +613,23 @@ interface CanonicalTarget {
   inside: boolean;
 }
 
-function canonicalTarget(cwd: string, target: string): CanonicalTarget {
+function canonicalTarget(
+  cwd: string,
+  target: string,
+  extraRoots: readonly string[] = [],
+): CanonicalTarget {
   const canonicalCwd = canonicalizePath(resolve(cwd));
   // Treat both separators as separators everywhere so Windows-style traversal
   // (`..\\..\\`) is rejected on POSIX too.
   const normalizedInput = (target || ".").replace(/\\/g, "/");
   const abs = canonicalizePath(resolve(cwd, normalizedInput));
-  let rel = relative(canonicalCwd, abs).replace(/\\/g, "/");
-  let inside = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  const roots = [canonicalCwd, ...extraRoots.map((root) => canonicalizePath(resolve(cwd, root)))];
+  const root = roots.find((candidate) => {
+    const relTo = relative(candidate, abs).replace(/\\/g, "/");
+    return relTo === "" || (!relTo.startsWith("..") && !isAbsolute(relTo));
+  });
+  let rel = relative(root ?? canonicalCwd, abs).replace(/\\/g, "/");
+  let inside = root !== undefined;
   if (!inside && isAbsolute(rel)) {
     // Different drive on Windows: synthesize a parent-relative form so the
     // outside-cwd deny patterns still match.
@@ -610,10 +649,11 @@ export function pathMatches(
   cwd: string,
   pattern: string,
   target: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   try {
     const normalizedPattern = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
-    const { rel, abs } = canonicalTarget(cwd, target);
+    const { rel, abs } = canonicalTarget(cwd, target, extraRoots);
     const isAbsPattern = normalizedPattern.startsWith("/") ||
       /^[A-Za-z]:\//.test(normalizedPattern);
     const caseInsensitive = process.platform === "win32";
@@ -632,10 +672,6 @@ export function pathMatches(
   } catch {
     return false;
   }
-}
-
-function isInsideCwd(cwd: string, target: string): boolean {
-  return canonicalTarget(cwd, target).inside;
 }
 
 /**
@@ -675,10 +711,87 @@ export function isAuditCredentialTarget(
   return a === b || a.startsWith(p);
 }
 
+function closingParen(command: string, openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < command.length; i++) {
+    if (command[i] === "(") depth++;
+    else if (command[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Split a shell command line into the simple commands it runs, so exec rules
+ * are matched per subcommand instead of against the raw line. Splits on
+ * top-level `&&`, `||`, `;`, `|`, `&` and newlines, and also yields commands
+ * inside `$(...)` and backtick substitutions. Quoted text stays intact.
+ */
+export function shellCommandSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  const push = (text: string): void => {
+    const trimmed = text.trim();
+    if (trimmed.length > 0) segments.push(trimmed);
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote !== null) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      current += ch + command[++i]!;
+      continue;
+    }
+    if (ch === "$" && command[i + 1] === "(") {
+      const end = closingParen(command, i + 1);
+      if (end !== -1) {
+        for (const part of shellCommandSegments(command.slice(i + 2, end))) push(part);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      const end = command.indexOf("`", i + 1);
+      if (end !== -1) {
+        for (const part of shellCommandSegments(command.slice(i + 1, end))) push(part);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "&" || ch === "|" || ch === ";" || ch === "\n") {
+      push(current);
+      current = "";
+      if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
+      continue;
+    }
+    current += ch;
+  }
+  push(current);
+  return segments;
+}
+
 function matchRuleResource(
   rule: PermissionRule,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   const action = req.action as string;
   // A wildcard-action rule may target the tool name (MCP / other tools).
@@ -690,7 +803,7 @@ function matchRuleResource(
     case "write":
     case "edit":
     case "delete":
-      return pathMatches(cwd, rule.resource, req.target);
+      return pathMatches(cwd, rule.resource, req.target, extraRoots);
     case "exec":
       return compileExecMatcher(rule.resource)(req.target);
     case "network":
@@ -709,6 +822,7 @@ function ruleMatches(
   rule: PermissionRule,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   if (rule.action !== "*" && rule.action !== (req.action as PermissionAction)) {
     return false;
@@ -717,9 +831,17 @@ function ruleMatches(
   const cond = rule.conditions;
   if (cond) {
     if (cond.outsideCwd !== undefined) {
-      const inside = isInsideCwd(cwd, req.target);
+      const inside = canonicalTarget(cwd, req.target, extraRoots).inside;
       if (cond.outsideCwd && inside) return false;
       if (!cond.outsideCwd && !inside) return false;
+    }
+    if (cond.absoluteOutsideCwd !== undefined) {
+      const escapes =
+        (req.action as string) === "exec"
+          ? commandEscapesWorkspace(cwd, req.target)
+          : isAbsoluteEscape(cwd, req.target);
+      if (cond.absoluteOutsideCwd && !escapes) return false;
+      if (!cond.absoluteOutsideCwd && escapes) return false;
     }
     if (cond.commandMatches !== undefined) {
       let rx: RegExp;
@@ -740,7 +862,7 @@ function ruleMatches(
     }
   }
   try {
-    return matchRuleResource(rule, req, cwd);
+    return matchRuleResource(rule, req, cwd, extraRoots);
   } catch {
     return false;
   }
@@ -807,7 +929,7 @@ export interface DetailedRuleDecision {
 export function evaluatePermissionRulesDetailed(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
 ): DetailedRuleDecision {
   if (opts.errors && opts.errors.length > 0) {
     const first = opts.errors[0]!;
@@ -842,9 +964,26 @@ export function evaluatePermissionRulesDetailed(
   const denies: Array<{ rule: PermissionRule; index: number }> = [];
   const asks: Array<{ rule: PermissionRule; index: number }> = [];
   const allows: Array<{ rule: PermissionRule; index: number }> = [];
+  const evalTargets =
+    req.action === "exec"
+      ? [...new Set([req.target, ...shellCommandSegments(req.target)])]
+      : [req.target];
   for (let index = 0; index < rules.length; index++) {
     const rule = rules[index]!;
-    const matched = ruleMatches(rule, req, opts.cwd);
+    let matched = false;
+    for (const target of evalTargets) {
+      if (
+        ruleMatches(
+          rule,
+          target === req.target ? req : { ...req, target },
+          opts.cwd,
+          opts.extraRoots ?? [],
+        )
+      ) {
+        matched = true;
+        break;
+      }
+    }
     steps.push({ rule, index, matched });
     if (!matched) continue;
     if (rule.effect === "deny") denies.push({ rule, index });
@@ -897,7 +1036,7 @@ export function evaluatePermissionRulesDetailed(
 export function evaluatePermissionRules(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
 ): RuleDecision {
   return evaluatePermissionRulesDetailed(rules, req, opts).decision;
 }
@@ -906,10 +1045,12 @@ export function evaluateLoadedRules(
   loaded: LoadedPermissionRules,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): RuleDecision {
   return evaluatePermissionRules(loaded.rules, req, {
     cwd,
     errors: loaded.failClosed ? loaded.errors : undefined,
+    extraRoots,
   });
 }
 

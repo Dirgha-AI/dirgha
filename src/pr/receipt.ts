@@ -76,6 +76,7 @@ export interface PrReviewReceiptPayload {
   repo?: string;
   base: string;
   head: string;
+  base_sha?: string;
   head_sha?: string;
   diff_sha256: string;
   artifact_sha256: string;
@@ -89,6 +90,7 @@ export interface PrReviewReceiptInput {
   artifact: ReviewArtifact;
   workItem?: PrWorkItemRef;
   repo?: string;
+  baseSha?: string;
   headSha?: string;
   reviewer: PrReviewer;
   costUsd?: number;
@@ -212,6 +214,7 @@ export function buildPrReviewReceiptPayload(input: PrReviewReceiptInput): PrRevi
     schema: PR_REVIEW_RECEIPT_SCHEMA,
     base: artifact.base,
     head: artifact.head,
+    ...(artifact.baseSha || input.baseSha ? { base_sha: input.baseSha ?? artifact.baseSha } : {}),
     diff_sha256: artifact.diffSha256,
     artifact_sha256: reviewArtifactSha256(artifact),
     findings: summarizeFindings(artifact.findings),
@@ -220,7 +223,7 @@ export function buildPrReviewReceiptPayload(input: PrReviewReceiptInput): PrRevi
   };
   if (input.workItem) payload.work_item = input.workItem;
   if (input.repo) payload.repo = input.repo;
-  if (input.headSha) payload.head_sha = input.headSha;
+  if (input.headSha ?? artifact.headSha) payload.head_sha = input.headSha ?? artifact.headSha;
   if (input.costUsd !== undefined) payload.cost_usd = input.costUsd;
   return payload;
 }

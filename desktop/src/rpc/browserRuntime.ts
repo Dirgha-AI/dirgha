@@ -596,9 +596,9 @@ export class BrowserRuntime implements ClientRuntime {
       new Blob([JSON.stringify(snapshot, null, 2)], {
         type: "application/json",
       }),
-      "deepcode-diagnostics.json",
+      "dirgha-diagnostics.json",
     );
-    return "deepcode-diagnostics.json";
+    return "dirgha-diagnostics.json";
   }
   async openPath(path: string): Promise<void> {
     await navigator.clipboard.writeText(path);

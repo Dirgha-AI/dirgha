@@ -305,18 +305,6 @@ export function DesktopSidebar({
   const activeGroupKey =
     projectGroups.find((group) => group.active)?.key ?? null;
   const disclosure = useProjectDisclosure(activeGroupKey);
-  const destinationGroups = DESTINATION_GROUPS.map((group) => {
-    if (group.id !== "workspace") return group;
-    return {
-      ...group,
-      destinations: [
-        ...(onOpenCommandPalette
-          ? [{ id: "command-palette" as const, label: t("sidebar.commandPalette", "Command palette"), icon: Search }]
-          : []),
-        ...group.destinations,
-      ],
-    };
-  });
 
   useEffect(() => {
     // Reveal a deep-linked or final grouped destination without moving focus.
@@ -436,7 +424,7 @@ export function DesktopSidebar({
       />
 
       <nav ref={destinationsRef} className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
-        {destinationGroups.map((group) => {
+        {DESTINATION_GROUPS.map((group) => {
           const headingId = `destination-group-${group.id}`;
           return (
             <section className={styles.destinationGroup} key={group.id} aria-labelledby={headingId}>
@@ -445,13 +433,12 @@ export function DesktopSidebar({
               </h2>
               {group.destinations.map((entry) => {
                 const Icon = entry.icon;
-                const isCommand = entry.id === "command-palette";
                 const isMarketplace = entry.id === "marketplace";
                 const activeSection = marketplaceRoute?.section ?? "hub";
                 const marketplaceOpen = destination === "marketplace";
                 const current = isMarketplace
                   ? marketplaceOpen && activeSection === "hub"
-                  : !isCommand && destination === entry.id;
+                  : destination === entry.id;
                 const button = (
                   <button
                     type="button"
@@ -461,20 +448,12 @@ export function DesktopSidebar({
                     aria-current={current ? "page" : undefined}
                     aria-expanded={isMarketplace ? marketplaceOpen : undefined}
                     aria-controls={isMarketplace ? "marketplace-subnav" : undefined}
-                    aria-keyshortcuts={isCommand ? paletteShortcut : undefined}
-                    title={isCommand ? `${modKey()}K` : undefined}
-                    onClick={() => {
-                      if (entry.id === "command-palette") onOpenCommandPalette?.();
-                      else onDestination(entry.id);
-                    }}
+                    onClick={() => onDestination(entry.id)}
                   >
                     <Icon size={16} aria-hidden={true} />
                     {entry.id === "control-plane"
                       ? t("sidebar.controlPlane", entry.label)
-                      : entry.id === "command-palette"
-                        ? entry.label
-                        : t(`sidebar.${entry.id}`, entry.label)}
-                    {isCommand ? <kbd className={styles.shortcutHint}>{modKey()}K</kbd> : null}
+                      : t(`sidebar.${entry.id}`, entry.label)}
                   </button>
                 );
                 if (!isMarketplace) return button;
@@ -613,6 +592,23 @@ export function DesktopSidebar({
           })
         )}
       </nav>
+
+      {onOpenCommandPalette ? (
+        <button
+          type="button"
+          className={styles.pinnedSettings}
+          data-destination="command-palette"
+          aria-keyshortcuts={paletteShortcut}
+          title={`${modKey()}K`}
+          onClick={onOpenCommandPalette}
+        >
+          <Search size={16} aria-hidden={true} />
+          <span className={styles.pinnedLabel}>
+            {t("sidebar.commandPalette", "Command palette")}
+            <kbd className={styles.shortcutHint}>{modKey()}K</kbd>
+          </span>
+        </button>
+      ) : null}
 
       <button
         type="button"

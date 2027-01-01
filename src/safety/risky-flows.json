@@ -63,6 +63,15 @@
   },
   "entries": [
     {
+      "file": "src/fleet/gpu-launch.ts",
+      "category": "spend",
+      "entryPoint": "dirgha fleet launch --gpu (provisions an InstaBox GPU box via the instabox CLI and holds a DAG GPU lease)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit operator GPU launch: requires a GPU spec, a checkpoint interval and a checkpoint-aware workload command; provisions a grant-credit InstaBox GPU box with --queue and tears it down (lease release + box stop, verified; a failed teardown is recorded as teardown_failed and retried by the stale-run reaper). Tests drive a FakeProvisioner and scripts/acceptance-gpu-resume.mjs drives the real CLI against a fake instabox CLI, so no GPU spend."
+      }
+    },
+    {
       "file": "src/tools/gpu-compute.ts",
       "category": "spend",
       "entryPoint": "gpu_compute tool: provision/stop actions",
@@ -136,6 +145,17 @@
         "flag": "dryRun",
         "guard": "assertRealDispatchAllowed",
         "test": "src/fleet/__tests__/apply-back-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/deploy.ts",
+      "category": "deploy",
+      "entryPoint": "dirgha deploy --target: plan + Terraform render only; --apply refused",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "render",
+        "guard": "never applies",
+        "test": "src/cli/subcommands/__tests__/deploy.test.ts"
       }
     },
     {

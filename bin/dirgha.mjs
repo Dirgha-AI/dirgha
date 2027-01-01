@@ -262,7 +262,20 @@ export function parseGatewayHost(args, fallback = "127.0.0.1") {
   return fallback;
 }
 
-/** Turn a listen failure into a clean message naming the --port flag. */
+/** Strip credentials from a gateway error detail before it is printed. */
+function redactGatewayDetail(text) {
+  return String(text)
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/(x-api-key|authorization)\s*[:=]\s*\S+/gi, "$1: [redacted]")
+    .replace(/\b(sk|pk|key|tok)-[A-Za-z0-9_-]{8,}/g, "[redacted]");
+}
+
+/**
+ * Turn a gateway startup failure into a message with the remediation that
+ * actually applies: an occupied port gets --port advice, a remote bind with no
+ * credential gets the token env var, and configuration errors keep their own
+ * message instead of a misleading port suggestion.
+ */
 export function formatGatewayListenError(error, { port, host }) {
   const code = error && typeof error === "object" ? error.code : undefined;
   if (code === "EADDRINUSE") {
@@ -271,8 +284,93 @@ export function formatGatewayListenError(error, { port, host }) {
       `Choose a different port with --port=<n> (or --port <n>).`
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return `Cannot start gateway on ${host}:${port}: ${message} (choose another port with --port=<n>)`;
+  if (code === "EACCES") {
+    return (
+      `Cannot start gateway on ${host}:${port}: permission denied (EACCES). ` +
+      `Choose an unprivileged port above 1024 with --port=<n>.`
+    );
+  }
+  const raw = error instanceof Error ? error.message : String(error);
+  const message = redactGatewayDetail(raw.replace(/\s+/g, " ").trim());
+  if (/DIRGHA_GATEWAY_(TOKEN|KEY)|non-loopback/i.test(message)) {
+    return (
+      `Cannot start gateway on ${host}:${port}: ${message} ` +
+      `Set DIRGHA_GATEWAY_TOKEN (or DIRGHA_GATEWAY_KEY) and retry, or bind to loopback with --host 127.0.0.1.`
+    );
+  }
+  return `Cannot start gateway on ${host}:${port}: ${message}`;
+}
+
+/**
+ * Turn a readiness health-check failure into the next step an operator needs,
+ * using only the response's safe error fields (never the whole body).
+ */
+export function formatGatewayHealthError(status, body, { port, host }) {
+  let detail = "";
+  try {
+    const parsed = typeof body === "string" ? JSON.parse(body) : body;
+    const reason = parsed && typeof parsed === "object" ? parsed.error ?? parsed.message : null;
+    if (typeof reason === "string" && reason.trim()) {
+      detail = ` (${redactGatewayDetail(reason.trim())})`;
+    }
+  } catch {
+    // Non-JSON health responses carry no message worth echoing.
+  }
+  const target = `http://${host}:${port}/v1/health`;
+  if (status === 401 || status === 403) {
+    return (
+      `Gateway started on ${host}:${port}, but its health check at ${target} requires authentication (HTTP ${status})${detail}. ` +
+      `Set DIRGHA_GATEWAY_TOKEN (or DIRGHA_GATEWAY_KEY) for both the gateway and the client, or bind to loopback with --host 127.0.0.1.`
+    );
+  }
+  if (status >= 500) {
+    return (
+      `Gateway started on ${host}:${port}, but its health check at ${target} failed (HTTP ${status})${detail}. ` +
+      `Check the gateway's provider configuration (dirgha keys set OPENROUTER_API_KEY <key>), then restart.`
+    );
+  }
+  return (
+    `Gateway started on ${host}:${port}, but its health check at ${target} failed (HTTP ${status})${detail}. ` +
+    `Choose another port with --port=<n> and retry.`
+  );
+}
+
+/**
+ * Guard the object returned by startGatewayServer. Listen failures surface as
+ * async 'error' events on the server, so a return value without `.on` has no
+ * failure path at all — treat it as a boot failure instead of a silent exit 0.
+ */
+export function handleGatewayServer(server, { port, host, onError }) {
+  if (!server || typeof server.on !== "function") {
+    onError(
+      `Cannot start gateway on ${host}:${port}: startGatewayServer did not return a listening server. ` +
+        `The TypeScript CLI may be stale; run: npm run build`,
+    );
+    return false;
+  }
+  server.on("error", (error) => onError(formatGatewayListenError(error, { port, host })));
+  return true;
+}
+
+/** Probe the gateway's own /v1/health after it listens; null when ready. */
+async function probeGatewayHealth(server, { port, host }) {
+  const address = typeof server.address === "function" ? server.address() : null;
+  const boundPort = address && typeof address === "object" ? address.port : port;
+  const rawHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const urlHost = rawHost.includes(":") ? `[${rawHost}]` : rawHost;
+  const token = process.env.DIRGHA_GATEWAY_TOKEN || process.env.DIRGHA_GATEWAY_KEY;
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  try {
+    const response = await fetch(`http://${urlHost}:${boundPort}/v1/health`, {
+      headers,
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.ok) return null;
+    return formatGatewayHealthError(response.status, await response.text(), { port: boundPort, host });
+  } catch (error) {
+    const message = redactGatewayDetail(error instanceof Error ? error.message : String(error));
+    return `Gateway started on ${host}:${boundPort}, but its health check could not be reached: ${message}. Check the gateway logs, then retry with --port=<n>.`;
+  }
 }
 
 /** Minimal ANSI palette for the human doctor summary (no dependency). */
@@ -841,6 +939,30 @@ Exit codes: 1 refused to start (port in use, missing build); the server keeps
 running until interrupted.
 `;
 
+/** Usage for native-kernel verbs, printed before the optional host is resolved. */
+const NATIVE_VERB_USAGE = {
+  "--self-test": "Usage: dirgha --self-test\n  Run the Lokahi 50-case red-team self-test and report PASS/FAIL.",
+  "--mcp": "Usage: dirgha --mcp\n  Serve the native-host MCP tool surface on stdio.",
+  "--native-messaging": "Usage: dirgha --native-messaging\n  Serve the native-messaging stdio bridge.",
+  app: "Usage: dirgha app [--port <port>] [--host <host>]\n  Serve the native cockpit app.",
+  cockpit: "Usage: dirgha cockpit [--serve] [--app] [--port <port>] [--host <host>] [--once]\n  Serve or open the native cockpit (non-loopback binds need a token).",
+  acceptance: "Usage: dirgha acceptance\n  Run the robot acceptance dossier.",
+  "eval-robot": "Usage: dirgha eval-robot\n  Evaluate a robot episode.",
+  "gateway-demo": "Usage: dirgha gateway-demo\n  Run the offline gateway demo.",
+  "sbom-vex": "Usage: dirgha sbom-vex\n  Emit a CycloneDX VEX attestation (requires DIRGHA_DTRACK_SIGNING_KEY).",
+  "scan-repo": "Usage: dirgha scan-repo\n  Scan a repository with the native audit engine.",
+  flywheel: "Usage: dirgha flywheel\n  Run the flywheel engine.",
+  benchmark: "Usage: dirgha benchmark\n  Run the native benchmark suite.",
+  "live-llm": "Usage: dirgha live-llm [mode]\n  Run the live LLM harness.",
+  providers: "Usage: dirgha providers\n  List native host providers.",
+  evidence: "Usage: dirgha evidence\n  Native evidence command; canonical export/verify/path are TypeScript commands.",
+  db: "Usage: dirgha db <plan|check> [--db <path>] [--dir <migrations>] [--approve <hash>] [--json]\n  Plan or check datastore migrations; 'dirgha db migrate' is the TypeScript store migration.",
+};
+
+function nativeVerbUsage(cmd) {
+  return `${NATIVE_VERB_USAGE[cmd] ?? `Usage: dirgha ${cmd}`}\n`;
+}
+
 async function printTopLevelHelp() {
   try {
     const helpPath = path.join(rootDir, "dist", "cli", "help-text.js");
@@ -1035,7 +1157,10 @@ async function main() {
         env: { ...process.env, DIRGHA_INSTALL_ROOT: rootDir },
       });
       if (res.error) {
-        console.error(`Cannot start native gateway: ${res.error.message}`);
+        console.error(
+          `Cannot start native gateway: ${redactGatewayDetail(res.error.message)}. ` +
+            `Check the native host build (${nativeBuildRemediation()}) or rerun with --engine typescript.`
+        );
         process.exit(1);
       }
       process.exit(res.status ?? 1);
@@ -1056,10 +1181,27 @@ async function main() {
         // Listen failures (EADDRINUSE) surface as an async 'error' event on
         // the returned server, not a sync throw — wrap them cleanly and name
         // the --port flag instead of dying on a raw Node stack.
-        if (server && typeof server.on === "function") {
-          server.on("error", (error) => {
-            console.error(formatGatewayListenError(error, { port, host }));
+        handleGatewayServer(server, {
+          port,
+          host,
+          onError: (message) => {
+            console.error(message);
             process.exit(1);
+          },
+        });
+        // Once bound, confirm the gateway itself reports ready; a refusal
+        // (auth or provider configuration) gets its own remediation.
+        if (typeof server?.once === "function") {
+          server.once("listening", () => {
+            probeGatewayHealth(server, { port, host }).then(
+              (failure) => {
+                if (failure) {
+                  console.error(failure);
+                  process.exit(1);
+                }
+              },
+              () => {}
+            );
           });
         }
       } catch (error) {
@@ -1096,6 +1238,12 @@ async function main() {
 
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
   if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand && !canonicalDbCommand) {
+    // Scoped help describes; it must never resolve, spawn or refuse on the
+    // optional native runtime (and must not run the verb to answer --help).
+    if (args.slice(1).some((a) => a === "--help" || a === "-h" || a === "help")) {
+      process.stdout.write(nativeVerbUsage(cmd));
+      return;
+    }
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
       const { spawnSync } = await loadChildProcess();

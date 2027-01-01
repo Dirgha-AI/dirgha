@@ -1,0 +1,39 @@
+name: ci-local
+
+# Actions side of local CI: `make ci-local` maps a change's files to the checks
+# it owes and runs them locally, then `gh signoff` posts the `signoff` commit
+# status. This runs the same mapping on the PR (`checks` output) and reports
+# the head commit's signoff status.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  plan:
+    name: ci-local-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Map the changed files to the checks this change owes
+        id: map
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: |
+          node scripts/ci-local.mjs --map --base "$BASE" | tee checks.txt
+          echo "checks=$(paste -sd, checks.txt)" >> "$GITHUB_OUTPUT"
+      - name: gh-signoff status on the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci-local.mjs --status --commit "$COMMIT" || echo "not signed off — run: make ci-local"

@@ -4,7 +4,8 @@
  * cat -n style numbering so the model can cite line numbers reliably.
  */
 
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Tool } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import { isValidCwdPath, isBinary } from "../utils/fs.js";
@@ -31,7 +32,7 @@ function resolvePath(raw: Record<string, unknown>): string {
 export const fsReadTool: Tool = {
   name: "fs_read",
   description:
-    "Read a text file from disk. Returns contents with 1-based line numbers. Use offset/limit to page through large files.",
+    "Read a text file from disk. Returns contents with 1-based line numbers. Use offset/limit to page through large files. When given a directory, lists its entries instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -63,14 +64,32 @@ export const fsReadTool: Tool = {
   ): Promise<ToolResult<{ lines: number; truncated: boolean }>> {
     const input = rawInput as Input;
     const resolvedPath = resolvePath(rawInput as Record<string, unknown>);
-    const check = isValidCwdPath(ctx.cwd, resolvedPath, { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null) });
+    const check = isValidCwdPath(ctx.cwd, resolvedPath, { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null), extraRoots: ctx.writableRoots });
     if (!check.valid) return { content: check.error, isError: true };
     const abs = check.resolved;
 
     const info = await stat(abs).catch(() => undefined);
     if (!info) return { content: `No such file: ${resolvedPath}`, isError: true };
+    if (info.isDirectory()) {
+      const names = await readdir(abs);
+      names.sort();
+      const rows: string[] = [];
+      for (const name of names) {
+        if (name.startsWith(".")) continue;
+        const child = await stat(resolve(abs, name)).catch(() => undefined);
+        if (!child) continue;
+        if (child.isDirectory()) rows.push(`dir   ${name}/`);
+        else if (child.isFile()) rows.push(`file  ${name}\t${child.size}`);
+        else rows.push(`other ${name}`);
+      }
+      return {
+        content: rows.length > 0 ? rows.join("\n") : "(empty directory)",
+        data: { lines: rows.length, truncated: false },
+        isError: false,
+      };
+    }
     if (!info.isFile())
-      return { content: `Not a file: ${resolvedPath}`, isError: true };
+      return { content: `Not a file or directory: ${resolvedPath}`, isError: true };
     if (info.size > MAX_BYTES) {
       return {
         content: `File too large (${info.size} bytes, max ${MAX_BYTES}). Use offset/limit.`,

@@ -74,6 +74,12 @@ def test_read_binary_is_base64(store):
     assert base64.b64decode(result["content"]) == b"\x89PNG\r\n"
 
 
+def test_read_gltf_model_is_base64(store):
+    put(store, name="robot.glb", media_type="model/gltf-binary", content=b"glTF\x02")
+    result = store.read("art-1")
+    assert base64.b64decode(result["content"]) == b"glTF\x02"
+
+
 def test_server_initialize_and_roundtrip(store):
     sink = io.StringIO()
     server = AppServer(store, sink, enable_upstream=False)
@@ -210,3 +216,28 @@ def test_serve_loop_line_framing(store, capsys):
     assert json.loads(lines[0])["result"]["serverInfo"]["name"] == "dirgha-app-server"
     assert json.loads(lines[1])["error"]["code"] == -32700
     assert json.loads(lines[2])["result"]["artifacts"] == []
+
+
+def test_read_records_sha256_receipt_with_provenance(store):
+    import hashlib
+    put(store, content=b"<p>receipt</p>")
+    result = store.read("art-1")
+    receipt = result["receipt"]
+    assert receipt["sha256"] == hashlib.sha256(b"<p>receipt</p>").hexdigest()
+    assert receipt["artifactId"] == "art-1"
+    assert receipt["threadId"] == "thread-1"
+    assert receipt["version"] == 1
+    assert receipt["name"] == "result.html"
+    assert receipt["mediaType"] == "text/html"
+    assert receipt["byteSize"] == len(b"<p>receipt</p>")
+    assert receipt["storagePath"] == result["artifact"]["versions"][0]["storagePath"]
+    recorded = store.root / "thread-1" / "art-1" / "receipts.jsonl"
+    lines = [json.loads(line) for line in recorded.read_text().splitlines()]
+    assert lines == [receipt]
+    assert store.read("art-1")["receipt"] == receipt
+    assert len(recorded.read_text().splitlines()) == 1
+    put(store, content=b"<p>receipt v2</p>")
+    second = store.read("art-1")["receipt"]
+    assert second["version"] == 2
+    assert second["sha256"] == hashlib.sha256(b"<p>receipt v2</p>").hexdigest()
+    assert len(recorded.read_text().splitlines()) == 2

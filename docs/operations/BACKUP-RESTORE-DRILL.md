@@ -151,7 +151,7 @@ dirgha evidence verify --in <evidence-bundle.json> --key <trusted-public.pem>
 Per-host receipts, which stay verifiable with the daemon stopped:
 
 ```bash
-dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub
+dirgha-hostd verify-ledger --ledger <dir>/ledger.jsonl --pubkey <dir>/host.pub
 ```
 
 `dirgha evidence verify` exits 0 only when the chain is unbroken and every

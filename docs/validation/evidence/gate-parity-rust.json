@@ -9,7 +9,7 @@
   },
   "wasm_evidence": {
     "path": "docs/validation/evidence/gate-parity.json",
-    "sha256": "6447d72df8818a668a0ef544836a8c0348a42153136c41658f2ca170cda60b10"
+    "sha256": "6e2fe8f5451a3ad23480cb287c6cc349e56e1282ef5f7049e2156a25ed94f9c6"
   },
   "engines": {
     "rust_gate": {

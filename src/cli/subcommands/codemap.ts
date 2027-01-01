@@ -36,7 +36,7 @@ export const codemapSubcommand: Subcommand = {
   description: "Deterministic repository map (modules, edges, entry points, tests, cycles)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags } = parseFlags(argv);
-    if (flags.help === true || flags.h === true) {
+    if (flags.help === true || flags.h === true || argv[0] === "help") {
       stdout.write(HELP);
       return 0;
     }

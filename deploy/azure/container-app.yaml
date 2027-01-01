@@ -29,7 +29,7 @@ properties:
   template:
     containers:
       - name: control-plane
-        image: ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST
+        image: ghcr.io/dirgha/control-plane:2.2.10@sha256:REPLACE_WITH_IMAGE_DIGEST
         resources:
           cpu: 0.5
           memory: 1Gi

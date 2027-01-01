@@ -19,6 +19,15 @@ describe("createApprovalBus defaults", () => {
     expect(await createApprovalBus().request(req("exec"))).toBe("deny");
   });
 
+  it("reports whether a prompt subscriber is attached", () => {
+    const bus = createApprovalBus();
+    expect(bus.canPrompt()).toBe(false);
+    const unsubscribe = bus.subscribe(async () => "approve_once");
+    expect(bus.canPrompt()).toBe(true);
+    unsubscribe();
+    expect(bus.canPrompt()).toBe(false);
+  });
+
   it("uses the first defined subscriber answer", async () => {
     const bus = createApprovalBus();
     const first = vi.fn().mockResolvedValue(undefined);

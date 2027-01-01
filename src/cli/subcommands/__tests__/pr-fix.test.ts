@@ -180,10 +180,17 @@ describe('dirgha pr fix CLI', () => {
 
   it('applies an approved patch, re-reviews with the model, and reports the finding fixed', async () => {
     const calls: string[][] = [];
+    const headSha = 'a'.repeat(40);
+    const baseSha = 'c'.repeat(40);
     const runner: CommandRunner = async (command, args) => {
       calls.push([command, ...args]);
-      if (command === 'git' && args[0] === 'diff') return { exitCode: 0, stdout: DIFF, stderr: '' };
-      if (command === 'git' && args[0] === 'rev-parse') return { exitCode: 0, stdout: 'abc123\n', stderr: '' };
+      if (command === 'git' && args[0] === 'rev-parse') {
+        const sha = args[3] === 'feat/x^{commit}' ? headSha : baseSha;
+        return { exitCode: 0, stdout: `${sha}\n`, stderr: '' };
+      }
+      if (command === 'git' && args[0] === 'diff' && args[4] === `${baseSha}...${headSha}`) {
+        return { exitCode: 0, stdout: DIFF, stderr: '' };
+      }
       return { exitCode: 0, stdout: '', stderr: '' };
     };
     let reviewCalls = 0;
@@ -196,18 +203,20 @@ describe('dirgha pr fix CLI', () => {
     const cmd = createPrFixSubcommand({ runner, client, model: 'fake-model' });
     const cap = captureOutput();
     try {
-      expect(
-        await cmd.run(
+      const exitCode = await cmd.run(
           ['--artifact', join(directory, 'artifact.json'), '--proposals', join(directory, 'proposals.json'), '--approve', 'f1', '--apply', '--json'],
           { cwd: directory },
-        ),
-      ).toBe(0);
+        );
+      expect({ exitCode, stderr: cap.stderr }).toEqual({ exitCode: 0, stderr: '' });
       const result = JSON.parse(cap.stdout) as { dry_run: boolean; applied_count: number; re_reviews: number; outcomes: Array<{ finding_id: string; status: string }> };
       expect(result.dry_run).toBe(false);
       expect(result.applied_count).toBe(1);
       expect(result.re_reviews).toBe(1);
       expect(result.outcomes[0]).toMatchObject({ finding_id: 'f1', status: 'fixed' });
       expect(reviewCalls).toBe(1);
+      expect(calls).toContainEqual(['git', 'rev-parse', '--verify', '--end-of-options', 'feat/x^{commit}']);
+      expect(calls).toContainEqual(['git', 'rev-parse', '--verify', '--end-of-options', 'main^{commit}']);
+      expect(calls).toContainEqual(['git', 'diff', '--no-color', '--unified=3', '--end-of-options', `${baseSha}...${headSha}`]);
       expect(calls.some((call) => call[0] === 'git' && call[1] === 'apply' && call[2] === '--check')).toBe(true);
       expect(calls.some((call) => call[0] === 'git' && call[1] === 'apply' && call[2] !== '--check')).toBe(true);
     } finally {

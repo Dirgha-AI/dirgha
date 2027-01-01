@@ -290,7 +290,7 @@ export async function runVoice(argv: string[], ctx: unknown, deps: VoiceCommandD
     writeErr(deps, `❌ ${args.error}\nRun dirgha voice --help for usage.\n`);
     return 1;
   }
-  if (args.help) {
+  if (args.help || argv[0] === "help") {
     writeOut(deps, `${VOICE_USAGE}\n`);
     return 0;
   }

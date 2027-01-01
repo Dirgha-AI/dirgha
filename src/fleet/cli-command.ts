@@ -25,6 +25,9 @@
 
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { GpuLaunchError, parseCheckpointEvery, parseGpuSpec, runGpuLaunch } from "./gpu-launch.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { runFleet } from "./runner.js";
 import { runTripleshot } from "./tripleshot.js";
@@ -80,7 +83,13 @@ export async function fleetCommand(
   argv: string[],
   opts: FleetCommandOptions = {},
 ): Promise<number> {
-  const [sub, ...rest] = argv;
+  // `--verbose` and `--json` are top-level switches main.ts already merged
+  // into `opts`; they may sit between the verb and its subcommand
+  // (`dirgha fleet --verbose launch`), so drop them before choosing the
+  // subcommand instead of reading one as the subcommand.
+  const [sub, ...rest] = argv.filter(
+    (token) => token !== "--verbose" && token !== "--json",
+  );
   switch (sub) {
     case undefined:
     case "--help":
@@ -135,6 +144,11 @@ async function doLaunch(
     "--strategy",
     "--timeout-ms",
     "--template",
+    "--gpu",
+    "--checkpoint",
+    "--gpu-cmd",
+    "--steps",
+    "--run-id",
   ]);
   const positional: string[] = [];
   let single = false;
@@ -143,6 +157,21 @@ async function doLaunch(
   let dagStateDir: string | undefined = process.env.DIRGHA_DAG_STATE_DIR;
   let dagBox: string | undefined = process.env.DIRGHA_DAG_BOX;
   const hosts: string[] = [];
+  let gpuSpec: string | undefined;
+  let checkpointFlag: string | undefined;
+  let gpuCommand: string | undefined;
+  let gpuSteps: number | undefined;
+  let runIdOverride: string | undefined;
+  let resumeRunId: string | undefined;
+  let flagError: string | undefined;
+  const valueAfter = (flag: string, index: number): string | undefined => {
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith("-")) {
+      flagError = flagError ?? `${flag} takes a value`;
+      return undefined;
+    }
+    return next;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--single") {
@@ -193,6 +222,18 @@ async function doLaunch(
     if (a === "--verbose" || a === "--json" || a === "--auto-merge") {
       continue;
     }
+    if (a.startsWith("--gpu=")) { gpuSpec = a.slice("--gpu=".length); continue; }
+    if (a === "--gpu") { const v = valueAfter("--gpu", i); if (v !== undefined) { gpuSpec = v; i++; } continue; }
+    if (a.startsWith("--checkpoint=")) { checkpointFlag = a.slice("--checkpoint=".length); continue; }
+    if (a === "--checkpoint") { const v = valueAfter("--checkpoint", i); if (v !== undefined) { checkpointFlag = v; i++; } continue; }
+    if (a.startsWith("--gpu-cmd=")) { gpuCommand = a.slice("--gpu-cmd=".length); continue; }
+    if (a === "--gpu-cmd") { const v = valueAfter("--gpu-cmd", i); if (v !== undefined) { gpuCommand = v; i++; } continue; }
+    if (a.startsWith("--steps=")) { gpuSteps = Number(a.slice("--steps=".length)); continue; }
+    if (a === "--steps") { const v = valueAfter("--steps", i); if (v !== undefined) { gpuSteps = Number(v); i++; } continue; }
+    if (a.startsWith("--run-id=")) { runIdOverride = a.slice("--run-id=".length); continue; }
+    if (a === "--run-id") { const v = valueAfter("--run-id", i); if (v !== undefined) { runIdOverride = v; i++; } continue; }
+    if (a.startsWith("--resume=")) { resumeRunId = a.slice("--resume=".length); continue; }
+    if (a === "--resume") { const v = valueAfter("--resume", i); if (v !== undefined) { resumeRunId = v; i++; } continue; }
     if (FLAG_TAKES_VALUE.has(a)) {
       i++;
       continue;
@@ -202,7 +243,32 @@ async function doLaunch(
     } // unknown flag, drop
     positional.push(a);
   }
+  if (gpuSpec === undefined && resumeRunId === undefined) {
+    const gpuOnly = [
+      checkpointFlag !== undefined ? "--checkpoint" : null,
+      gpuCommand !== undefined ? "--gpu-cmd" : null,
+      gpuSteps !== undefined ? "--steps" : null,
+      runIdOverride !== undefined ? "--run-id" : null,
+    ].filter((flag): flag is string => flag !== null);
+    if (gpuOnly.length > 0) flagError = flagError ?? `${gpuOnly.join(", ")} require --gpu or --resume`;
+  }
+  if (flagError) {
+    process.stderr.write(`fleet launch: ${flagError}\n`);
+    return 1;
+  }
   const goal = positional.join(" ").trim();
+  if (gpuSpec !== undefined || resumeRunId !== undefined) {
+    return doGpuLaunch({
+      gpuSpec,
+      checkpointFlag,
+      gpuCommand,
+      gpuSteps,
+      runIdOverride,
+      resumeRunId,
+      dagStateDir,
+      opts,
+    });
+  }
   if (!goal) {
     process.stderr.write(
       "usage: dirgha fleet launch [--single] [--branch=<name>] <goal>\n",
@@ -253,6 +319,70 @@ async function doLaunch(
   const result = await runFleet(config);
   emitResult("launch", result, opts);
   return result.failCount > 0 && result.successCount === 0 ? 1 : 0;
+}
+
+async function doGpuLaunch(input: {
+  gpuSpec: string | undefined;
+  checkpointFlag: string | undefined;
+  gpuCommand: string | undefined;
+  gpuSteps: number | undefined;
+  runIdOverride: string | undefined;
+  resumeRunId: string | undefined;
+  dagStateDir: string | undefined;
+  opts: FleetCommandOptions;
+}): Promise<number> {
+  try {
+    let every: number | undefined;
+    if (input.checkpointFlag !== undefined) every = parseCheckpointEvery(input.checkpointFlag);
+    if (input.gpuSpec !== undefined) parseGpuSpec(input.gpuSpec);
+    if (input.gpuSteps !== undefined && (!Number.isInteger(input.gpuSteps) || input.gpuSteps < 1)) {
+      throw new GpuLaunchError("invalid_steps", "--steps takes a positive integer");
+    }
+    if (every === undefined && input.resumeRunId === undefined) {
+      throw new GpuLaunchError("checkpoint_interval_required", "--checkpoint every=N is required with --gpu");
+    }
+    const stateDir = input.dagStateDir ?? join(homedir(), ".dirgha", "fleet-dag");
+    const controller = new AbortController();
+    const onSignal = () => controller.abort();
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    let result;
+    try {
+      result = await runGpuLaunch({
+        stateDir,
+        ...(input.gpuSpec !== undefined ? { gpu: input.gpuSpec } : {}),
+        ...(every !== undefined ? { checkpointEvery: every } : {}),
+        ...(input.gpuCommand !== undefined ? { workload: input.gpuCommand } : {}),
+        ...(input.gpuSteps !== undefined ? { totalSteps: input.gpuSteps } : {}),
+        ...(input.resumeRunId !== undefined ? { resumeRunId: input.resumeRunId } : {}),
+        ...(input.runIdOverride !== undefined ? { runId: input.runIdOverride } : {}),
+        repoRoot: input.opts.cwd ?? process.cwd(),
+        signal: controller.signal,
+        log: input.opts.json ? undefined : (line) => process.stderr.write(`${line}\n`),
+      });
+    } finally {
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
+    }
+    if (input.opts.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `GPU run ${result.run_id} attempt ${result.attempt}: ${result.status} on ${result.box} (${result.gpu})\n`,
+      );
+      process.stdout.write(
+        `  receipt chain: ${result.chain.ok ? "verified" : "UNVERIFIED"} (${result.chain.attempts} attempt(s), head ${result.chain.head ?? "none"})\n`,
+      );
+      process.stdout.write(
+        `  teardown: ${result.teardown.verified ? "verified" : "FAILED"} (lease_released=${result.teardown.lease_released} box_stopped=${result.teardown.box_stopped})\n`,
+      );
+      process.stdout.write(`  checkpoints: ${result.checkpoint_dir}\n`);
+    }
+    return result.status === "completed" && result.chain.ok && result.teardown.verified ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`fleet launch: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
 }
 
 async function doResume(
@@ -824,6 +954,12 @@ Options (applicable where relevant):
   --session <id>       Session a dag sends from and receives replies on
   --auto-merge         Auto-apply the winner in tripleshot
   --strategy <kind>    3way (default) | merge | cherry-pick
+  --gpu <type:count>   Launch on an InstaBox GPU box (e.g. a100:1) with a DAG GPU lease
+  --checkpoint every=N Checkpoint the GPU workload every N steps
+  --gpu-cmd <cmd>      Checkpoint-aware command run on the GPU box (env: DIRGHA_RUN_DIR, DIRGHA_CHECKPOINT_EVERY)
+  --steps <n>          Total training steps passed to the GPU workload as DIRGHA_TOTAL_STEPS
+  --resume <run-id>    Resume a GPU run from its last checkpoint on a fresh box
+  --run-id <id>        Stable run id for a GPU launch (default: random)
   --dag-state-dir <d>  Schedule the launch through the Task DAG (one node + lease per worker)
   --box <id>           Host box id recorded on the lease (default: this hostname)
   --host <box>         Dispatch to an InstaBox host (repeat or comma-list to spread subtasks)

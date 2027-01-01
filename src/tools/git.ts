@@ -57,7 +57,7 @@ export const gitTool: Tool = {
     const full = [...base, ...(input.args ?? [])];
     let cwd = ctx.cwd;
     if (input.cwd) {
-      const check = isValidCwdPath(ctx.cwd, input.cwd);
+      const check = isValidCwdPath(ctx.cwd, input.cwd, { extraRoots: ctx.writableRoots });
       if (!check.valid) return { content: check.error, isError: true };
       cwd = check.resolved;
     }
