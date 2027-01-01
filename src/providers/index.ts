@@ -113,7 +113,7 @@ export class ProviderRegistry {
     if (slash !== -1) {
       const prefix = modelId.slice(0, slash);
       const custom = CUSTOM_PROVIDERS.get(prefix);
-      if (custom) return custom;
+      if (custom) return custom.withDefaultTimeout(this.config.timeoutMs);
     }
     let id = routeModel(modelId);
     // `deepseek/<model>` is also an OpenRouter model id. Without a native

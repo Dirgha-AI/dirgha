@@ -305,9 +305,9 @@ export const fsEditTool: Tool = {
           metadata: { occurrences: exactCount, occurrenceLines: lines.slice(0, 10) },
         };
       }
-      after = input.replaceAll
-        ? splitJoin(before, oldString, newString)
-        : before.replace(oldString, newString);
+      // Literal replacement: String.replace would interpret `$&`, `$$` and
+      // friends in newString, silently corrupting code that contains them.
+      after = splitJoin(before, oldString, newString);
       replacements = input.replaceAll ? exactCount : 1;
     } else if (input.replaceAll) {
       // replaceAll is exact-only: no fuzzy normalisation on the bulk path.

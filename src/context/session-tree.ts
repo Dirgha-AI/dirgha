@@ -100,6 +100,16 @@ export async function loadSessionForest(store: SessionStore): Promise<SessionFor
             branchName = entry.name;
           }
           break;
+        case "system":
+          // Sub-agent sessions record their parent in a `parent_session`
+          // system entry rather than a branch marker.
+          if (entry.event === "parent_session") {
+            const link = entry.data?.parentId;
+            if (typeof link === "string" && link.length > 0 && link !== id) {
+              parentId = link;
+            }
+          }
+          break;
         case "message":
           messageCount += 1;
           break;

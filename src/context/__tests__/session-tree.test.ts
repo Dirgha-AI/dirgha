@@ -172,6 +172,27 @@ describe("session lineage tree", () => {
     expect(forest.roots.map((node) => node.id)).toEqual(["origin", "clone-of-origin"]);
   });
 
+  it("links a sub-agent session through its parent_session system entry", async () => {
+    writeSession("parent-session", [message("parent", "2026-12-01T00:00:00.000Z")]);
+    writeSession("parent-session-sub-1", [
+      {
+        type: "system",
+        ts: "2026-12-01T00:01:00.000Z",
+        event: "parent_session",
+        data: { parentId: "parent-session", kind: "subagent" },
+      },
+      message("child", "2026-12-01T00:01:01.000Z"),
+    ]);
+    const forest = await loadSessionForest(new SessionStore(tmpDir));
+    const child = forest.byId.get("parent-session-sub-1")!;
+    expect(child.parentId).toBe("parent-session");
+    expect(child.depth).toBe(1);
+    expect(forest.byId.get("parent-session")!.children.map((node) => node.id)).toEqual([
+      "parent-session-sub-1",
+    ]);
+    expect(sessionForestJson(forest, NOW)).toHaveLength(1);
+  });
+
   it("ignores self-referential branch markers written to the parent", () => {
     const metas: SessionTreeMeta[] = [
       {
