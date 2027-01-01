@@ -1,0 +1,63 @@
+{
+  "schema": "dirgha.compatibility.v1",
+  "releasedAt": "2027-01-01",
+  "dirgha": {
+    "version": "2.2.10",
+    "tag": "v2.2.10",
+    "lokahiGateWasmSha256": "a37b5d36399e15d3b7916bf75eb0da2688d94d84e6f919433f79ce7cb054be1d",
+    "nativeDesktopE2E": "linux-pass",
+    "web": "0.1.24"
+  },
+  "products": {
+    "arniko": {
+      "packageVersion": "0.4.1",
+      "cargoWorkspaceVersion": "0.4.1",
+      "latestTag": "v0.4.1",
+      "status": "tagged",
+      "note": "package.json and Cargo.toml agree at 0.4.1; tag v0.4.1 and npm @dirgha/arniko 0.4.1 published 30 December 2026 07:39 UTC. External compatibility was not re-run for this manifest."
+    },
+    "lokahi": {
+      "packageVersion": "1.3.4",
+      "latestTag": "v1.3.4",
+      "status": "tagged",
+      "note": "Tagged and released; PyPI lokahi 1.3.4. Dirgha embeds its own pinned gate WASM; external Lokahi compatibility is not claimed by this manifest."
+    },
+    "savvy": {
+      "packageVersion": "0.2.1",
+      "latestTag": "v0.2.1",
+      "status": "tagged",
+      "note": "Tagged and released; PyPI dirgha-savvy 0.2.1. External compatibility was not re-run for this manifest."
+    },
+    "abundance": {
+      "packageVersion": "0.1.1",
+      "latestTag": "v0.1.1",
+      "status": "tagged",
+      "note": "Optional payment rail. Dirgha mock billing is test-only and does not imply live settlement."
+    }
+  },
+  "upgradeOrder": [
+    "backup-control-plane",
+    "upgrade-dirgha",
+    "upgrade-arniko",
+    "upgrade-lokahi",
+    "upgrade-abundance",
+    "run-dirgha-demo",
+    "verify-old-receipts",
+    "run-native-desktop-e2e"
+  ],
+  "claims": {
+    "dirghaStandalone": true,
+    "embeddedLokahiGate": true,
+    "arnikoExternalCompatibility": false,
+    "lokahiExternalCompatibility": false,
+    "abundanceLiveSettlement": false
+  },
+  "sources": {
+    "dirgha": "Dirgha-AI/dirgha package.json 2.2.10, tag v2.2.10 (30 Dec 2026 11:58 UTC), npm @dirgha/code 2.2.10",
+    "arniko": "Dirgha-AI/arniko package.json and Cargo.toml 0.4.1, tag v0.4.1 (30 Dec 2026 07:39 UTC), npm @dirgha/arniko 0.4.1",
+    "lokahi": "Dirgha-AI/lokahi pyproject.toml 1.3.4, tag v1.3.4 (28 Dec 2026 03:24 UTC), PyPI lokahi 1.3.4",
+    "savvy": "Dirgha-AI/savvy pyproject.toml 0.2.1, tag v0.2.1 (28 Dec 2026 10:27 UTC), PyPI dirgha-savvy 0.2.1",
+    "abundance": "Dirgha-AI/abundance package.json 0.1.1, tag v0.1.1 (27 Dec 2026 04:48 UTC)",
+    "combinations": "No cross-product test run was executed for this manifest; it records the versions each repository publishes at the time stated."
+  }
+}
