@@ -330,6 +330,18 @@ const make: Record<string, () => unknown> = {
       },
       "inference.generation",
     ),
+  ["serve.benchmark"]: () =>
+    signCanonical(
+      {
+        schema: "dirgha.serve.benchmark/v1",
+        benchmark_id: "loopback-fixture",
+        model: "Qwen/Qwen3-8B",
+        quantisation: "bf16",
+        config_digest: `sha256:${"e".repeat(64)}`,
+        endpoint: "http://127.0.0.1:8000/v1",
+      },
+      "serve.benchmark",
+    ),
 };
 
 describe("canonical receipt kinds verify offline", () => {

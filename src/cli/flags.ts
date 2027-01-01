@@ -123,6 +123,9 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha serve: pinned benchmark config file, receipt input path.
+  "config",
+  "in",
   // dirgha db migrate sqlite→postgres: source store and target connection.
   "sqlite",
   "postgres-url",

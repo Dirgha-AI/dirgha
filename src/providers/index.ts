@@ -15,6 +15,7 @@ import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
 import { OllamaProvider } from "./ollama.js";
 import { LlamaCppProvider } from "./llamacpp.js";
+import { VllmProvider } from "./vllm.js";
 import { Machine1Provider } from "./machine1.js";
 import { DirghaProvider } from "./dirgha.js";
 import { FireworksProvider } from "./fireworks.js";
@@ -44,6 +45,7 @@ export { AnthropicProvider } from "./anthropic.js";
 export { GeminiProvider } from "./gemini.js";
 export { OllamaProvider } from "./ollama.js";
 export { LlamaCppProvider } from "./llamacpp.js";
+export { VllmProvider, normalizeVllmBaseUrl } from "./vllm.js";
 export { Machine1Provider } from "./machine1.js";
 export { ClusterProvider } from "./cluster.js";
 export { FireworksProvider } from "./fireworks.js";
@@ -64,6 +66,7 @@ export interface ProviderRegistryConfig {
   gemini?: ProviderConfig;
   ollama?: ProviderConfig;
   llamacpp?: ProviderConfig;
+  vllm?: ProviderConfig;
   fireworks?: ProviderConfig;
   deepseek?: ProviderConfig;
   mistral?: ProviderConfig;
@@ -172,6 +175,8 @@ export class ProviderRegistry {
         return new OllamaProvider(this.withDefaultTimeout(this.config.ollama ?? {}));
       case "llamacpp":
         return new LlamaCppProvider(this.withDefaultTimeout(this.config.llamacpp ?? {}));
+      case "vllm":
+        return new VllmProvider(this.withDefaultTimeout(this.config.vllm ?? {}));
       case "fireworks":
         return new FireworksProvider(this.withDefaultTimeout(this.config.fireworks ?? {}));
       case "deepseek":

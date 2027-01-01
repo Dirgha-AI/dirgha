@@ -54,6 +54,8 @@ const PR_MERGE_DECISION_SCHEMA = "dirgha.pr.merge-decision/v1";
 const PR_DOSSIER_SCHEMA = "dirgha.pr.dossier/v1";
 /** `src/db/receipt.ts` — DB_MIGRATION_SCHEMA. */
 const DB_MIGRATION_SCHEMA = "dirgha.db.migration/v1";
+/** `src/serving/receipt.ts` — SERVING_BENCHMARK_SCHEMA. */
+const SERVING_BENCHMARK_SCHEMA = "dirgha.serve.benchmark/v1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -412,6 +414,35 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
     title: "Store migration (sqlite→postgres)",
     matches: (payload) => payload.schema === DB_MIGRATION_SCHEMA,
     summarize: (payload) => pick(payload, ["migration", "dry_run", "diff", "verification"]),
+  },
+  {
+    kind: "serve.benchmark",
+    title: "Serving throughput and cost benchmark",
+    matches: (payload) => payload.schema === SERVING_BENCHMARK_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "benchmark_id",
+        "model",
+        "quantisation",
+        "config_digest",
+        "endpoint",
+      ]),
+      ...(isRecord(payload.batching)
+        ? {
+            concurrency: payload.batching.concurrency,
+            max_num_seqs: payload.batching.max_num_seqs,
+          }
+        : {}),
+      ...(isRecord(payload.hardware) && isRecord(payload.hardware.gpu)
+        ? { gpu: payload.hardware.gpu.model, gpu_count: payload.hardware.gpu.count }
+        : {}),
+      ...(isRecord(payload.metrics) && isRecord(payload.metrics.throughput)
+        ? {
+            output_tokens_per_second: payload.metrics.throughput.output_tokens_per_second,
+            requests_per_second: payload.metrics.throughput.requests_per_second,
+          }
+        : {}),
+    }),
   },
   {
     kind: "inference.generation",

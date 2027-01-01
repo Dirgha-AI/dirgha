@@ -49,7 +49,7 @@ import { runModelPickerDetached } from '../model-picker.js';
 import type { Subcommand } from './index.js';
 
 // Providers that need no API key (local runtimes and the hosted account).
-const NO_KEY_PROVIDERS = new Set(['ollama', 'llamacpp', 'cluster', 'machine1', 'dirgha']);
+const NO_KEY_PROVIDERS = new Set(['ollama', 'llamacpp', 'vllm', 'cluster', 'machine1', 'dirgha']);
 
 function configPath(): string {
   return join(homedir(), '.dirgha', 'config.json');

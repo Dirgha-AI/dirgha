@@ -1,9 +1,10 @@
 # Running Dirgha against a local LLM
 
-Dirgha CLI works with any OpenAI-compatible endpoint, including local model runners. Two officially-tested paths:
+Dirgha CLI works with any OpenAI-compatible endpoint, including local model runners. Three local paths:
 
 - **Ollama** (recommended for most users — easiest to install)
 - **llama.cpp** (server mode — bare-metal, smaller footprint)
+- **vLLM** (high-throughput serving on a GPU; `vllm/` provider prefix, benchmarked with `dirgha serve bench` — see [serving-benchmark.md](serving-benchmark.md))
 
 `dirgha doctor` prints a short summary on a terminal (model provider, policy gate, tools, workspace) and JSON on a pipe or with `--json` (`status`, `checks[]`, `next_steps`); `--verbose` adds the internal details. It does not print a line per local endpoint. Probe the server directly instead:
 
@@ -147,3 +148,20 @@ sudo strace -e network -p $(pgrep -f 'dirgha\b' | head -1)
 
 **Out of memory**
 → Pick a smaller quantization (`:q4_K_M` instead of `:q8_0` GGUF) or a smaller param count (3b instead of 7b).
+
+## Quick start — vLLM
+
+vLLM serves an OpenAI-compatible API on port 8000 by default. Dirgha routes
+`vllm/<model>` to it, reading `VLLM_BASE_URL` (default
+`http://127.0.0.1:8000`; a trailing `/v1` is optional) and `VLLM_API_KEY` when
+the server was started with `--api-key`.
+
+```bash
+vllm serve Qwen/Qwen3-8B --max-model-len 8192 --max-num-seqs 16 \
+  --gpu-memory-utilization 0.9 --block-size 16
+dirgha --model vllm/Qwen/Qwen3-8B "explain this function"
+dirgha serve probe --base-url http://127.0.0.1:8000
+```
+
+To measure throughput and cost under a pinned configuration and get a signed
+`dirgha.receipt/v1` artifact, use [`dirgha serve bench`](serving-benchmark.md).
