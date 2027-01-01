@@ -217,7 +217,7 @@ it("reads No model selected when a usable provider exists but no model is chosen
 
   const trigger = await screen.findByRole("button", {
     name: (name) =>
-      name.startsWith("Session model:") && name.includes("No model selected"),
+      name.startsWith("Model for this chat:") && name.includes("No model selected"),
   });
   expect(trigger.textContent).toContain("No model selected");
   expect(trigger.textContent).not.toContain("Configured model");
