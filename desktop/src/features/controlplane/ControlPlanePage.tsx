@@ -1,7 +1,8 @@
 import { Activity, PlugZap, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { nextTabIndex } from "../../components/rovingTabs";
 import { ControlPlaneClient, targetOf, targetKey } from "./controlPlaneClient";
 import {
   EMPTY_CONNECTION,
@@ -24,11 +25,21 @@ import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
 type Tab = "approvals" | "traces" | "policies" | "automations";
+const TABS: readonly Tab[] = ["approvals", "traces", "policies", "automations"];
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
   const [connection, setConnection] = useState<ControlPlaneConnection>(() => loadConnection());
   const [tab, setTab] = useState<Tab>("approvals");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextTabIndex(event.key, index, TABS.length);
+    const nextTab = next === null ? undefined : TABS[next];
+    if (next === null || nextTab === undefined) return;
+    event.preventDefault();
+    setTab(nextTab);
+    tabRefs.current[next]?.focus();
+  };
   const [setupOpen, setSetupOpen] = useState(() => !connectionUsable(loadConnection()));
   const [event, setEvent] = useState<ControlPlaneEvent | null>(null);
 
@@ -243,11 +254,16 @@ export function ControlPlanePage() {
         <>
           <div className={styles.tabs} role="tablist">
             <button
+              ref={(node) => {
+                tabRefs.current[0] = node;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "approvals"}
+              tabIndex={tab === "approvals" ? 0 : -1}
               data-active={tab === "approvals"}
               onClick={() => setTab("approvals")}
+              onKeyDown={(event) => onTabKeyDown(event, 0)}
             >
               {t("controlPlane.tab.approvals", "Approvals")}
               <span className={styles.tabCount} data-tone={pendingCount > 0 ? "escalate" : undefined}>
@@ -255,31 +271,46 @@ export function ControlPlanePage() {
               </span>
             </button>
             <button
+              ref={(node) => {
+                tabRefs.current[1] = node;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "traces"}
+              tabIndex={tab === "traces" ? 0 : -1}
               data-active={tab === "traces"}
               onClick={() => setTab("traces")}
+              onKeyDown={(event) => onTabKeyDown(event, 1)}
             >
               {t("controlPlane.tab.traces", "Traces")}
               <span className={styles.tabCount}>{traceCount}</span>
             </button>
             <button
+              ref={(node) => {
+                tabRefs.current[2] = node;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "policies"}
+              tabIndex={tab === "policies" ? 0 : -1}
               data-active={tab === "policies"}
               onClick={() => setTab("policies")}
+              onKeyDown={(event) => onTabKeyDown(event, 2)}
             >
               {t("controlPlane.tab.policies", "Policies")}
               <span className={styles.tabCount}>{policyCount}</span>
             </button>
             <button
+              ref={(node) => {
+                tabRefs.current[3] = node;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "automations"}
+              tabIndex={tab === "automations" ? 0 : -1}
               data-active={tab === "automations"}
               onClick={() => setTab("automations")}
+              onKeyDown={(event) => onTabKeyDown(event, 3)}
             >
               {t("controlPlane.tab.automations", "Automations")}
             </button>

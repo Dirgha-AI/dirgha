@@ -34,6 +34,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -58,6 +59,7 @@ import {
   type RefreshIntervalMs,
 } from "./agentAutoRefresh";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
+import { nextTabIndex } from "../../components/rovingTabs";
 import {
   MultiAgentBoard,
   type BoardAgent,
@@ -125,6 +127,15 @@ export function AgentPanelPage({
   // W92: the read-only board mounts behind this flag only; inbox stays default.
   // Wave 1: the Avatars surface is a third tab over the same transport.
   const [view, setView] = useState<"panel" | "board" | "avatars">("panel");
+  const viewTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onViewTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const next = nextTabIndex(event.key, index, 3);
+    const nextView = next === null ? undefined : (["panel", "board", "avatars"] as const)[next];
+    if (next === null || nextView === undefined) return;
+    event.preventDefault();
+    setView(nextView);
+    viewTabRefs.current[next]?.focus();
+  };
   const [messages, setMessages] = useState<InboxMessage[] | null>(null);
   const [tasks, setTasks] = useState<AgentTaskSummary[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -387,26 +398,41 @@ export function AgentPanelPage({
 
       <div className={styles.transitionRow} role="tablist" aria-label={t("agents.view.label", "Agent views")}>
         <button
+          ref={(node) => {
+            viewTabRefs.current[0] = node;
+          }}
           type="button"
           role="tab"
           aria-selected={view === "panel"}
+          tabIndex={view === "panel" ? 0 : -1}
           onClick={() => setView("panel")}
+          onKeyDown={(event) => onViewTabKeyDown(event, 0)}
         >
           {t("agents.view.panel", "Inbox")}
         </button>
         <button
+          ref={(node) => {
+            viewTabRefs.current[1] = node;
+          }}
           type="button"
           role="tab"
           aria-selected={view === "board"}
+          tabIndex={view === "board" ? 0 : -1}
           onClick={() => setView("board")}
+          onKeyDown={(event) => onViewTabKeyDown(event, 1)}
         >
           {t("agents.view.board", "Board")}
         </button>
         <button
+          ref={(node) => {
+            viewTabRefs.current[2] = node;
+          }}
           type="button"
           role="tab"
           aria-selected={view === "avatars"}
+          tabIndex={view === "avatars" ? 0 : -1}
           onClick={() => setView("avatars")}
+          onKeyDown={(event) => onViewTabKeyDown(event, 2)}
         >
           {t("agents.view.avatars", "Avatars")}
         </button>
