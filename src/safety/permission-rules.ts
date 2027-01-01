@@ -13,6 +13,7 @@
  *     `..` and symlinks via `canonicalizePath` — never raw string prefix.
  *   - exec: command glob or `/regex/flags` pattern.
  *   - network: URL/domain glob.
+ *   - question / doom_loop: tool-name or target glob (like `spend`).
  *   - other / `*`: tool-name or target glob.
  *
  * Invalid rules are rejected at load time and the rule set fails closed
@@ -40,6 +41,8 @@ export const PERMISSION_ACTIONS = [
   "exec",
   "network",
   "spend",
+  "question",
+  "doom_loop",
   "*",
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
@@ -244,6 +247,23 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     resource: "**",
     effect: "ask",
     reason: "deletions require approval",
+    source: "builtin",
+  },
+  {
+    id: "question-default",
+    action: "question",
+    resource: "**",
+    effect: "allow",
+    reason:
+      "asking the user a question is permitted; deny `question` to stop an agent prompting",
+    source: "builtin",
+  },
+  {
+    id: "doom-loop-default",
+    action: "doom_loop",
+    resource: "**",
+    effect: "ask",
+    reason: "a repeated identical action needs approval before it continues",
     source: "builtin",
   },
   {
@@ -511,6 +531,8 @@ export function validateResource(
       compileNetworkMatcher(resource);
       return;
     case "spend":
+    case "question":
+    case "doom_loop":
     case "*":
       compileGenericMatcher(resource);
       return;
