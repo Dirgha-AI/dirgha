@@ -641,6 +641,19 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:prompt",
+      "file": "src/cli/subcommands/prompt.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "prompt.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:receipt",
       "file": "src/cli/subcommands/receipt.ts",
       "riskCategories": [
