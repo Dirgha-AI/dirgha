@@ -129,6 +129,11 @@
   Windows or when no wrapper is on `PATH`). Alias `pty`, `--json` envelope,
   child exit code propagated. Docs in `docs/CLI-SHELL.md`; tests in
   `src/cli/__tests__/pty.test.ts`.
+- **`dirgha shell -c` records command history (`src/cli/shell-history.ts`).**
+  Each one-shot command appends timestamp, cwd, command, exit code, duration and
+  PTY flag to `~/.dirgha/shell-history.jsonl` (mode 0600); `dirgha shell history
+  [--limit <n>] [--json]` lists them newest first. `DIRGHA_SHELL_HISTORY=off`
+  disables recording. Tests in `src/cli/__tests__/shell-history.test.ts`.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
