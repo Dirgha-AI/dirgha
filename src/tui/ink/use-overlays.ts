@@ -17,6 +17,7 @@ export type OverlayKind =
   | "theme"
   | "sandbox"
   | "terminal"
+  | "agents"
   | null;
 
 export interface OverlayApi {
@@ -26,7 +27,7 @@ export interface OverlayApi {
   setAtQuery: (q: string | null) => void;
   slashQuery: string | null;
   setSlashQuery: (q: string | null) => void;
-  openOverlay: (k: "models" | "help" | "theme" | "sandbox" | "terminal") => void;
+  openOverlay: (k: "models" | "help" | "theme" | "sandbox" | "terminal" | "agents") => void;
   closeOverlay: () => void;
   /**
    * Splice a selected @-file path back into `value`, replacing the
@@ -72,7 +73,7 @@ export function useOverlays(): OverlayApi {
   }, [atQuery, slashQuery]);
 
   const openOverlay = React.useCallback(
-    (k: "models" | "help" | "theme" | "sandbox" | "terminal"): void => {
+    (k: "models" | "help" | "theme" | "sandbox" | "terminal" | "agents"): void => {
       setActive(k);
     },
     [],

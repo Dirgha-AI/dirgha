@@ -104,6 +104,42 @@ export function transcriptJson(transcript: Transcript): string {
   return `${JSON.stringify(transcript, null, 2)}\n`;
 }
 
+export interface TranscriptFile {
+  filename: string;
+  mimeType: string;
+  content: string;
+}
+
+/** The file bytes for one export: Markdown or JSON, named from the title. */
+export function transcriptFile(
+  transcript: Transcript,
+  format: "md" | "json",
+): TranscriptFile {
+  return {
+    filename: transcriptFilename(transcript.title, format),
+    mimeType: format === "md" ? "text/markdown" : "application/json",
+    content:
+      format === "md" ? transcriptMarkdown(transcript) : transcriptJson(transcript),
+  };
+}
+
+/** Save the transcript to a local file (no cloud handoff target). */
+export function downloadTranscript(
+  transcript: Transcript,
+  format: "md" | "json",
+): void {
+  const file = transcriptFile(transcript, format);
+  const href = URL.createObjectURL(
+    new Blob([file.content], { type: file.mimeType }),
+  );
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = file.filename;
+  anchor.rel = "noopener";
+  anchor.click();
+  URL.revokeObjectURL(href);
+}
+
 /** Suggested file name for an exported transcript. */
 export function transcriptFilename(
   title: string,

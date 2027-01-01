@@ -26,6 +26,8 @@ export const GUARD_ACTIONS: readonly GuardAction[] = [
   "exec",
   "network",
   "spend",
+  "question",
+  "doom_loop",
 ] as const;
 
 export type ExplainLevel = "notes" | "fails" | "full";
@@ -56,6 +58,8 @@ export const GUARD_FROZEN_RULE_IDS = [
   "exec-danger-force",
   "exec-default",
   "network-default",
+  "question-default",
+  "doom-loop-default",
   "invalid_permission_rule",
   "guard.default_deny",
   "guard.invalid_call",

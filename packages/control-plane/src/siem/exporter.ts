@@ -380,7 +380,8 @@ export async function replaySiemDeadLetter(
 
 export interface SiemScheduler {
   intervalMs: number;
-  stop(): void;
+  /** Clear the timer and resolve once any in-flight flush has finished. */
+  stop(): Promise<void>;
 }
 
 export interface SiemSchedulerContext {
@@ -392,6 +393,9 @@ export interface SiemSchedulerContext {
  * Periodic flush for every enabled workspace sink. `intervalMs <= 0` disables
  * the timer and returns null. Overlapping ticks are skipped, and a failed
  * workspace is logged without stopping the others.
+ *
+ * `stop()` clears the timer and waits for the in-flight run, so a caller that
+ * closes the database right after stopping never leaves a flush racing it.
  */
 export function startSiemScheduler(
   ctx: SiemSchedulerContext,
@@ -400,10 +404,11 @@ export function startSiemScheduler(
   const runtime = siemRuntime(ctx.config);
   if (runtime.intervalMs <= 0) return null;
   let running = false;
+  let inflight: Promise<void> | null = null;
   const run = (): void => {
     if (running) return;
     running = true;
-    void (async () => {
+    inflight = (async () => {
       try {
         for (const cfg of ctx.repo.listEnabledSiemConfigs()) {
           try {
@@ -427,18 +432,25 @@ export function startSiemScheduler(
             });
           }
         }
+      } catch (error) {
+        logger.error?.("siem scheduler run aborted", {
+          error: error instanceof Error ? error.message : String(error),
+        });
       } finally {
         running = false;
       }
-    })();
+    })().finally(() => {
+      inflight = null;
+    });
   };
   run();
   const timer = setInterval(run, runtime.intervalMs);
   timer.unref?.();
   return {
     intervalMs: runtime.intervalMs,
-    stop() {
+    async stop() {
       clearInterval(timer);
+      await inflight;
     },
   };
 }

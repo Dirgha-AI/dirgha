@@ -265,4 +265,16 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     });
     expect(doc.error.message.length).toBeGreaterThan(0);
   });
+
+  it("--log-level rejects an unknown level with exit 2", () => {
+    const { status, stdout, stderr } = run(["--log-level", "TRACE", "status"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain('invalid --log-level value "TRACE"');
+  });
+
+  it("--log-level DEBUG --print-logs writes a log line to stderr", () => {
+    const { stderr } = run(["--log-level", "DEBUG", "--print-logs", "doctor", "--json"]);
+    expect(stderr).toContain("[INFO] dirgha doctor log-level=DEBUG");
+  });
 });

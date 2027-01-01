@@ -86,6 +86,11 @@ export const KEYMAP_COMMANDS: readonly KeymapCommandInfo[] = [
     defaults: [{ spec: "ctrl+h", mode: "insert" }],
   },
   {
+    command: "agent.picker",
+    description: "Open the agent picker (leader a)",
+    defaults: [{ spec: "leader a", mode: "insert" }],
+  },
+  {
     command: "paste.toggle",
     description: "Expand or collapse a pasted block",
     defaults: [{ spec: "ctrl+e", mode: "insert" }],

@@ -37,6 +37,8 @@ export const KEYBOARD_SHORTCUTS: ReadonlyArray<{ key: string; desc: string }> = 
   { key: 'Enter',         desc: 'submit prompt' },
   { key: 'Ctrl+C',        desc: 'clear draft · ×2 exit · abort turn' },
   { key: 'Ctrl+M',        desc: 'model picker' },
+  { key: 'Ctrl+X A',      desc: 'agent picker' },
+  { key: 'Shift+Tab',     desc: 'cycle active agent' },
   { key: 'Ctrl+H',        desc: 'this help' },
   { key: '?',             desc: 'help (when input empty)' },
   { key: 'Ctrl+U',        desc: 'self-upgrade' },

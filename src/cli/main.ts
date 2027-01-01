@@ -56,6 +56,21 @@ const PKG_VERSION: string = (() => {
   }
 })();
 
+// Global `--log-level` threshold (X-15). The same table lives in
+// src/cli/log-level.ts; it is inlined here so `main.ts` keeps its static
+// imports to builtins plus the four modules the startup-laziness guard
+// allows (flags, help text, error boundary, manifest barrel).
+const LOG_LEVEL_NAMES = ["DEBUG", "INFO", "WARN", "ERROR"] as const;
+type CliLogLevel = (typeof LOG_LEVEL_NAMES)[number];
+
+function parseCliLogLevel(value: unknown): CliLogLevel | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  return (LOG_LEVEL_NAMES as readonly string[]).includes(upper)
+    ? (upper as CliLogLevel)
+    : null;
+}
+
 async function main(): Promise<void> {
   // First-run wizard: when the user runs `dirgha` with no arguments and
   // no provider API keys are configured at all, show the welcome wizard.
@@ -253,6 +268,30 @@ if (flags.otel === true) {
   }
   if (flags["debug-timing"] === true) {
     process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
+  // Global diagnostics switches (X-15): --log-level DEBUG|INFO|WARN|ERROR and
+  // --print-logs. The level is validated here and exported through the env so
+  // subcommands and child processes inherit the same threshold.
+  if (flags["log-level"] !== undefined) {
+    const level = parseCliLogLevel(flags["log-level"]);
+    if (!level) {
+      process.stderr.write(
+        `dirgha: invalid --log-level value ${JSON.stringify(flags["log-level"])}. Valid: DEBUG | INFO | WARN | ERROR\n`,
+      );
+      exit(2);
+    }
+    process.env["DIRGHA_LOG_LEVEL"] = level;
+  }
+  if (flags["print-logs"] === true) {
+    process.env["DIRGHA_PRINT_LOGS"] = "1";
+  }
+  if (process.env["DIRGHA_PRINT_LOGS"] === "1") {
+    const threshold = parseCliLogLevel(process.env["DIRGHA_LOG_LEVEL"]) ?? "INFO";
+    if (LOG_LEVEL_NAMES.indexOf("INFO") >= LOG_LEVEL_NAMES.indexOf(threshold)) {
+      process.stderr.write(
+        `[INFO] dirgha ${positionals[0] ?? "(interactive)"} log-level=${threshold}\n`,
+      );
+    }
   }
 
   // Accessibility flags: propagate through the environment so subcommand

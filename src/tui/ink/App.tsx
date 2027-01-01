@@ -138,6 +138,14 @@ import { AtFileComplete } from "./components/AtFileComplete.js";
 import { SlashComplete } from "./components/SlashComplete.js";
 import { ThemePicker } from "./components/ThemePicker.js";
 import { SessionSidebar } from "./components/SessionSidebar.js";
+import { AgentPicker } from "./components/AgentPicker.js";
+import {
+  agentPromptFor,
+  buildAgentChoices,
+  cycleAgentChoice,
+  type AgentChoice,
+} from "../agent-picker.js";
+import { loadAgentDefinitions } from "../../agents/definitions.js";
 import { SandboxPicker } from "./components/SandboxPicker.js";
 import { ThemeProvider, useTheme } from "./theme-context.js";
 import { SpinnerContext } from "./spinner-context.js";
@@ -232,6 +240,30 @@ export function App(props: AppProps): React.JSX.Element {
   const sessionTabs = useSessionTabs(sessionIdRef.current);
   const [sidebarSessions, setSidebarSessions] =
     React.useState<SessionSummary[] | null>(null);
+  // Active agent for this TUI session (T-13): Shift+Tab cycles the primary
+  // agents, leader-A opens the picker. `null` keeps the default `build` agent.
+  const [activeAgent, setActiveAgent] = React.useState<string | null>(null);
+  const [agentChoices, setAgentChoices] = React.useState<AgentChoice[]>(() =>
+    buildAgentChoices(),
+  );
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const loaded = await loadAgentDefinitions({ cwd: props.cwd });
+        if (!cancelled) setAgentChoices(buildAgentChoices(loaded.agents));
+      } catch {
+        // Built-in agents only when the definitions fail to load.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [props.cwd]);
+  const agentPrompt = agentPromptFor(activeAgent, agentChoices);
+  const userSystemWithAgent = [props.systemPrompt, agentPrompt]
+    .filter((part): part is string => typeof part === "string" && part.length > 0)
+    .join("\n\n");
   const historyRef = React.useRef<Message[]>(initialHistory(props));
   const abortRef = React.useRef<AbortController | null>(null);
   // Stores the user-facing cancellation message so the finally block can
@@ -789,7 +821,7 @@ export function App(props: AppProps): React.JSX.Element {
               ledgerContext: props.ledgerContext,
               lspContext: props.lspContext,
               gitState: renderGitState(probeGitState(props.cwd)),
-              userSystem: props.systemPrompt,
+              userSystem: userSystemWithAgent,
               firstTurn: false,
             });
             historyRef.current = [
@@ -1278,7 +1310,7 @@ export function App(props: AppProps): React.JSX.Element {
                 kbContext: kbCtx,
                 lspContext: props.lspContext,
                 gitState: renderGitState(probeGitState(props.cwd)),
-                userSystem: props.systemPrompt,
+                userSystem: userSystemWithAgent,
               });
               historyRef.current = [
                 { role: "system", content: refreshedSystem },
@@ -1596,14 +1628,21 @@ export function App(props: AppProps): React.JSX.Element {
     }
   });
 
-  // Tab / Shift+Tab cycles the recommendation cards while the input is empty.
-  // ink-text-input ignores Tab, so this cannot fight the editable field.
+  // Shift+Tab cycles the active agent (T-13); Tab cycles the recommendation
+  // cards while the input is empty. ink-text-input ignores Tab, so neither
+  // can fight the editable field.
   useInput((_ch, key) => {
     if (!key.tab || key.ctrl) return;
+    if (overlays.active !== null) return;
+    if (key.shift) {
+      if (busy) return;
+      setActiveAgent((current) => cycleAgentChoice(current, agentChoices, 1));
+      return;
+    }
     if (busy || recommendations.length === 0) return;
-    if (overlays.active !== null || input.length > 0) return;
+    if (input.length > 0) return;
     const n = recommendations.length;
-    setRecommendationIndex((i) => (i + (key.shift ? -1 : 1) + n) % n);
+    setRecommendationIndex((i) => (i + 1) % n);
   });
 
   // Ctrl-C handler: if a turn is running, abort it and show "[Interrupted]"
@@ -2231,6 +2270,25 @@ export function App(props: AppProps): React.JSX.Element {
             <SandboxPicker
               current={sandboxModeRef.current}
               onPick={handleSandboxPick}
+              onCancel={overlays.closeOverlay}
+            />
+          )}
+          {overlays.active === "agents" && (
+            <AgentPicker
+              choices={agentChoices}
+              activeAgent={activeAgent}
+              onPick={(name) => {
+                setActiveAgent(name);
+                overlays.closeOverlay();
+                setTranscript((prev) => [
+                  ...prev,
+                  {
+                    kind: "notice",
+                    id: randomUUID(),
+                    text: `Agent set to ${name}`,
+                  },
+                ]);
+              }}
               onCancel={overlays.closeOverlay}
             />
           )}

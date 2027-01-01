@@ -110,6 +110,10 @@ function printPrHelp(): void {
 Stacked pull requests, guided diff review, bounded autofix and ship.
 
 Commands:
+  <number> [--dry-run] [--no-launch] [--json]
+      Fetch and check out a pull request branch (gh pr checkout), then launch
+      the interactive agent in the current directory. --no-launch stops after
+      the checkout; --dry-run prints the checkout without running it.
   stack status [--base=<branch>] [--from=<file>] [--json]
       Show PR stacks oldest -> newest with per-PR state.
   stack restack [--apply] [--base=<branch>] [--from=<file>] [--json]
@@ -1128,6 +1132,84 @@ export interface PrCliDeps {
   reviewGhRunner?: GhRunner;
   reviewGitRunner?: CommandRunner;
   merge?: Subcommand;
+  checkoutGhRunner?: GhRunner;
+  /** Launch the interactive agent after checkout (overridable in tests). */
+  launchAgent?: (cwd: string) => Promise<number>;
+}
+
+async function defaultLaunchAgent(cwd: string): Promise<number> {
+  const { spawn } = await import('node:child_process');
+  const entry = process.argv[1];
+  if (!entry) return 1;
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [entry], { cwd, stdio: 'inherit' });
+    child.on('exit', (code) => resolve(code ?? 0));
+    child.on('error', () => resolve(1));
+  });
+}
+
+interface PrCheckoutInfo {
+  number: number;
+  title?: string;
+  headRefName?: string;
+  url?: string;
+  state?: string;
+}
+
+async function runPrCheckout(
+  rawNumber: string,
+  flags: Record<string, string | boolean>,
+  cwd: string,
+  deps: { ghRunner?: GhRunner; launchAgent?: (cwd: string) => Promise<number> } = {},
+): Promise<number> {
+  const gh = deps.ghRunner ?? defaultGhRunner;
+  const view = await gh(
+    ['pr', 'view', rawNumber, '--json', 'number,title,headRefName,url,state'],
+    { cwd },
+  );
+  if (view.exitCode !== 0) {
+    stderr.write(
+      `dirgha pr: cannot read pull request ${rawNumber}: ${(view.stderr || view.stdout).trim()}\n`,
+    );
+    return 1;
+  }
+  let info: PrCheckoutInfo;
+  try {
+    info = JSON.parse(view.stdout) as PrCheckoutInfo;
+  } catch {
+    stderr.write(`dirgha pr: unexpected gh output for pull request ${rawNumber}\n`);
+    return 1;
+  }
+  if (flags['dry-run'] === true) {
+    stdout.write(
+      `Dry run: would run 'gh pr checkout ${rawNumber}' (${info.headRefName ?? 'branch'})${flags['no-launch'] === true ? '' : ' and launch the agent'}.\n`,
+    );
+    return 0;
+  }
+  const checkout = await gh(['pr', 'checkout', rawNumber], { cwd });
+  if (checkout.exitCode !== 0) {
+    stderr.write(
+      `dirgha pr: gh pr checkout ${rawNumber} failed: ${(checkout.stderr || checkout.stdout).trim()}\n`,
+    );
+    return 1;
+  }
+  const payload = {
+    number: info.number,
+    title: info.title ?? '',
+    branch: info.headRefName ?? '',
+    url: info.url ?? '',
+    checkedOut: true,
+  };
+  if (flags.json === true) {
+    stdout.write(`${JSON.stringify({ ok: true, data: payload })}\n`);
+    return 0;
+  }
+  stdout.write(
+    `Checked out PR #${payload.number}${payload.title ? ` — ${payload.title}` : ''} (branch ${payload.branch}).\n`,
+  );
+  if (flags['no-launch'] === true) return 0;
+  const launch = deps.launchAgent ?? defaultLaunchAgent;
+  return launch(cwd);
 }
 
 export function createPrSubcommand(deps: PrCliDeps = {}): Subcommand {
@@ -1147,6 +1229,12 @@ export function createPrSubcommand(deps: PrCliDeps = {}): Subcommand {
         return 1;
       }
       const sub = positionals[0];
+      if (/^\d+$/.test(sub)) {
+        return runPrCheckout(sub, flags, cwd, {
+          ...(deps.checkoutGhRunner ? { ghRunner: deps.checkoutGhRunner } : {}),
+          ...(deps.launchAgent ? { launchAgent: deps.launchAgent } : {}),
+        });
+      }
       if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
       if (sub === 'route') return runRoute(flags, cwd);
       if (sub === 'train') return runTrain(flags, cwd);

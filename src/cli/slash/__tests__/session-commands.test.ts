@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,6 +23,7 @@ import { recordTurnCheckpoint } from "../../../context/workspace-checkpoints.js"
 import { resumeCommand } from "../resume.js";
 import { renameCommand } from "../rename.js";
 import { sessionCommand } from "../session.js";
+import { querySession, registerSession } from "../../../state/index.js";
 import { forkCommand, cloneCommand } from "../fork.js";
 import { rewindCommand } from "../rewind.js";
 import { builtinSlashCommands } from "../index.js";
@@ -118,6 +120,26 @@ describe("session slash commands", () => {
     expect(summaries.find((s) => s.id === "named-1")?.title).toBe("My Feature Work");
     expect(summaries.find((s) => s.id === "named-2")?.title).toBe("Second Session");
     expect(await other.messages()).toEqual([]);
+  });
+
+  it("/session delete removes a saved session and its state index entry, but not the active one", async () => {
+    const session = await store.create("active-1");
+    await store.create("drop-1");
+    await registerSession("drop-1");
+    expect(await querySession("drop-1")).not.toBeNull();
+    const ctx = makeCtx({ session, store });
+
+    const deleted = await sessionCommand.execute(["delete", "drop-1"], ctx);
+    expect(deleted).toContain('Deleted session "drop-1"');
+    expect(existsSync(join(store.directory, "drop-1.jsonl"))).toBe(false);
+    expect(await querySession("drop-1")).toBeNull();
+
+    const refused = await sessionCommand.execute(["delete", "active-1"], ctx);
+    expect(refused).toContain("Cannot delete the active session");
+    expect(existsSync(join(store.directory, "active-1.jsonl"))).toBe(true);
+
+    const missing = await sessionCommand.execute(["delete", "ghost"], ctx);
+    expect(missing).toContain('Session "ghost" not found');
   });
 
   it("/resume without an id prints a picker with name, id and updated", async () => {

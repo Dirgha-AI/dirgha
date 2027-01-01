@@ -246,6 +246,7 @@ export const ZH_CN: Record<string, string> = {
   "settings.updates.idle":
     "仅在手动请求时检查更新。开发版本可能未配置发布通道。",
   "settings.updates.checkingNote": "正在检查签名发布通道。",
+  "settings.updates.autoCheck": "每天自动检查一次更新",
   // Diagnostics card
   "settings.diagnostics.title": "诊断",
   "settings.diagnostics.export": "导出报告",

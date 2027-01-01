@@ -102,6 +102,27 @@ test("db migrate routes to TypeScript when the native host is absent", () => {
   assert.match(raw, /Usage: dirgha db migrate sqlite→postgres/);
 });
 
+test("db path and db query route to TypeScript when the native host is absent", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-db-bin-"));
+  const dbPath = path.join(dir, "dirgha.db");
+  try {
+    const out = execFileSync(process.execPath, [cliPath, "db", "path"], {
+      encoding: "utf8",
+      timeout: 120_000,
+      env: { ...process.env, DIRGHA_DB_PATH: dbPath },
+    });
+    assert.equal(out.trim(), dbPath);
+    const help = execFileSync(process.execPath, [cliPath, "db", "--help"], {
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    assert.match(help, /Usage: dirgha db \[query\]/);
+    assert.doesNotMatch(help, /native_host_missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("swarm routes to TypeScript when the native host is absent", () => {
   const raw = execFileSync(process.execPath, [cliPath, "swarm", "--help"], {
     encoding: "utf8",

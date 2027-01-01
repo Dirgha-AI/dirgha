@@ -58,7 +58,7 @@ export interface InputBoxProps {
   /** Parent wants to know when the leading `/<token>` changes (null = none active). */
   onSlashQueryChange?: (query: string | null) => void;
   /** Parent wants to know when to surface a modal overlay. */
-  onRequestOverlay?: (kind: "models" | "help") => void;
+  onRequestOverlay?: (kind: "models" | "help" | "agents") => void;
   /** Parent owns the focus so it can be stolen when an overlay is up. */
   inputFocus?: boolean;
   /** Parent wants to toggle YOLO mode (Ctrl+Y). */
@@ -410,6 +410,9 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       case "overlay.help":
         props.onRequestOverlay?.("help");
         return;
+      case "agent.picker":
+        props.onRequestOverlay?.("agents");
+        return;
       case "paste.toggle":
         // Bump the key so ink-text-input remounts with the cursor at
         // value.length (its internal cursorOffset can drift otherwise).
@@ -474,6 +477,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       if (editorDraftRef.current !== null) {
         const draft = editorDraftRef.current;
         editorDraftRef.current = null;
+        // Ctrl+X then A opens the agent picker (T-13).
+        if (inputCh.toLowerCase() === "a" && !key.ctrl) {
+          props.onRequestOverlay?.("agents");
+          return;
+        }
         if (inputCh.toLowerCase() === "e" && !key.ctrl) {
           props.onRequestEditor?.(draft);
           setTimeout(() => {

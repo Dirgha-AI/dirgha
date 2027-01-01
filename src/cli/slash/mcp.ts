@@ -66,6 +66,7 @@ const connections = new Map<string, McpConnection>();
 
 export const mcpCommand: SlashCommand = {
   name: "mcp",
+  aliases: ["mcps"],
   description:
     "Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved",
   async execute(args, ctx) {
