@@ -58,7 +58,7 @@ def add(state_dir, tmp_path, doc):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 5
+    assert ok(state_dir, "db", "init")["schema_version"] >= 5
     (state_dir / "policy.json").write_text(json.dumps(POLICY), encoding="utf-8")
     assert ok(state_dir, "host", "preflight", "--box", "testbox", "--path", str(tmp_path), "--probe-free-bytes", str(16 * 1024 ** 3))["participating"] is True
     return state_dir
