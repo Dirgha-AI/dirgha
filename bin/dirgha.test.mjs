@@ -110,6 +110,26 @@ test("swarm routes to TypeScript when the native host is absent", () => {
   assert.match(raw, /Usage: dirgha swarm <validate\|plan\|run\|status\|verify>/);
 });
 
+test("native-verb help prints usage instead of resolving or running the native host", () => {
+  for (const verb of ["benchmark", "cockpit", "--mcp", "db", "app", "live-llm"]) {
+    for (const helpArg of ["--help", "-h", "help"]) {
+      const raw = execFileSync(process.execPath, [cliPath, verb, helpArg], {
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+      assert.match(raw, new RegExp(`^Usage: dirgha ${verb}\\b`), `${verb} ${helpArg}: ${raw}`);
+      assert.doesNotMatch(raw, /native_host_missing/);
+    }
+  }
+  // `--self-test --help` used to run the WASM self-test before answering.
+  const selfTest = execFileSync(process.execPath, [cliPath, "--self-test", "--help"], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.match(selfTest, /^Usage: dirgha --self-test/);
+  assert.doesNotMatch(selfTest, /lokahi_50_red_team|PORTABLE_WASM_FALLBACK/);
+});
+
 test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names --port", () => {
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
