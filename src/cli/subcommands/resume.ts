@@ -32,6 +32,11 @@ import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
 import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
 import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
+import {
+  continuityFlagError,
+  resolveContinuity,
+  type ContinuityFlags,
+} from '../session-continuity.js';
 
 export const resumeSubcommand: Subcommand = {
   name: 'resume',
@@ -40,10 +45,45 @@ export const resumeSubcommand: Subcommand = {
     const { flags, positionals } = parseFlags(argv);
     if (flags.help === true || flags.h === true) {
       stdout.write('usage: dirgha resume [<session-id>] [new prompt]\n');
+      stdout.write('       dirgha resume --continue [new prompt]        Continue the most recent session\n');
+      stdout.write('       dirgha resume --session <id> [new prompt]    Continue a session by id\n');
+      stdout.write('       dirgha resume <id> --fork [new prompt]       Continue in a new session\n');
       stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
       return 0;
     }
-    const sessionId = positionals[0];
+    if (flags.session === true) {
+      stderr.write('dirgha resume: --session requires a session id\n');
+      return 2;
+    }
+    const continuity: ContinuityFlags = {
+      continue: flags.continue === true,
+      session: typeof flags.session === 'string' ? flags.session : undefined,
+      fork: flags.fork === true,
+    };
+    const positionalId = positionals[0];
+    if (positionalId && continuity.session) {
+      stderr.write('dirgha resume: give the session id once (positional or --session)\n');
+      return 2;
+    }
+    if (positionalId && continuity.continue) {
+      stderr.write('dirgha resume: use --continue or a session id, not both\n');
+      return 2;
+    }
+    if (positionalId && !continuity.session) continuity.session = positionalId;
+    let sessionId = continuity.session;
+    if (continuity.continue || continuity.fork) {
+      const flagError = continuityFlagError(continuity);
+      if (flagError) {
+        stderr.write(`dirgha resume: ${flagError}\n`);
+        return 2;
+      }
+      const resolved = await resolveContinuity(continuity);
+      if (!resolved.ok) {
+        stderr.write(`dirgha resume: ${resolved.error}\n`);
+        return 1;
+      }
+      sessionId = resolved.sessionId;
+    }
     if (!sessionId) {
       const store = createSessionStore();
       const summaries = await store.listSummaries();
@@ -58,7 +98,9 @@ export const resumeSubcommand: Subcommand = {
       }
       return 0;
     }
-    const newPrompt = positionals.slice(1).join(' ').trim();
+    const newPrompt = (positionalId !== undefined ? positionals.slice(1) : positionals)
+      .join(' ')
+      .trim();
     const json = flags.json === true;
 
     const sessions = createSessionStore();

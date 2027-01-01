@@ -30,6 +30,13 @@ import {
   parseProviderTimeoutFlag,
 } from "../headless-options.js";
 import { hasDuplicateRunMaxWallClock, parseRunMaxWallClockMs } from "../run-stop.js";
+import {
+  continuityFlagError,
+  continuityRequested,
+  resolveContinuity,
+  type ContinuityFlags,
+} from "../session-continuity.js";
+import type { Message } from "../../kernel/types.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -49,6 +56,9 @@ export const RUN_USAGE = [
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
   "  --max-wall-clock-ms <ms>                  Stop the entire run after this wall-clock budget",
   "  --no-mcp                                 Do not load configured MCP servers",
+  "  --continue                               Continue the most recently saved session",
+  "  --session <id>                           Continue a saved session by id",
+  "  --fork                                   Continue in a new session seeded from that history",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -158,6 +168,31 @@ export const runSubcommand: Subcommand = {
       return RUN_EXIT_USAGE;
     }
     const mcpEnabled = flags["no-mcp"] !== true;
+    if (flags.session === true) {
+      stderr.write("dirgha run: --session requires a session id\n");
+      return RUN_EXIT_USAGE;
+    }
+    const continuity: ContinuityFlags = {
+      continue: flags.continue === true,
+      session: typeof flags.session === "string" ? flags.session : undefined,
+      fork: flags.fork === true,
+    };
+    let continuedSessionId: string | undefined;
+    let history: Message[] | undefined;
+    if (continuityRequested(continuity)) {
+      const flagError = continuityFlagError(continuity);
+      if (flagError) {
+        stderr.write(`dirgha run: ${flagError}\n${RUN_USAGE}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      const resolved = await resolveContinuity(continuity);
+      if (!resolved.ok) {
+        stderr.write(`dirgha run: ${resolved.error}\n`);
+        return RUN_EXIT_USAGE;
+      }
+      continuedSessionId = resolved.sessionId;
+      history = resolved.history;
+    }
 
     let config;
     try {
@@ -233,6 +268,8 @@ export const runSubcommand: Subcommand = {
           : {}),
         ...(maxWallClockMs !== undefined ? { maxWallClockMs } : {}),
         ...(mcpEnabled ? {} : { mcp: false }),
+        ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
+        ...(history !== undefined ? { history } : {}),
       });
     } finally {
       process.removeListener("SIGINT", onInterrupt);
