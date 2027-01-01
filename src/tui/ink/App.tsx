@@ -156,6 +156,9 @@ import { useDeclinedVersions } from "./use-declined-versions.js";
 import { useStartupHealth, type HealthResult } from "./use-startup-health.js";
 import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
+import { useSessionTabs } from "./use-session-tabs.js";
+import type { SessionTab } from "../session-tabs.js";
+import { loadSessionPins, resolveQuickSlot } from "../../context/session-pins.js";
 import { useResizeReplay } from "./use-resize-replay.js";
 import { MotionProvider } from "./motion-context.js";
 import { resolveAnimations } from "../motion.js";
@@ -224,6 +227,7 @@ export function App(props: AppProps): React.JSX.Element {
     [props.config.keymap],
   );
   const sessionIdRef = React.useRef<string>(randomUUID());
+  const sessionTabs = useSessionTabs(sessionIdRef.current);
   const historyRef = React.useRef<Message[]>(initialHistory(props));
   const abortRef = React.useRef<AbortController | null>(null);
   // Stores the user-facing cancellation message so the finally block can
@@ -1493,10 +1497,65 @@ export function App(props: AppProps): React.JSX.Element {
     if (input.length > 0 && props.config.vimMode !== true) setInput("");
   });
 
+  // Session tabs: Ctrl+Shift+T opens a tab, Ctrl+Tab / Ctrl+Shift+Tab move
+  // between tabs, Ctrl+Shift+W closes the active tab and focuses its neighbour.
+  const activateSessionTab = React.useCallback(
+    (tab: SessionTab | null): void => {
+      if (!tab || tab.sessionId === sessionIdRef.current) return;
+      try {
+        sessionRef.current?.close();
+      } catch {
+        /* the previous session handle may already be closed */
+      }
+      sessionIdRef.current = tab.sessionId;
+      historyRef.current = [];
+      projection.clear();
+      setTranscript([
+        {
+          kind: "notice",
+          id: randomUUID(),
+          text: `Tab ${tab.name} → session ${tab.sessionId.slice(0, 8)}`,
+        },
+      ]);
+      void props.sessions
+        .open(tab.sessionId)
+        .then((session) => {
+          if (!session) return;
+          sessionRef.current = session;
+          if (props.sessionHandle) props.sessionHandle.session = session;
+        })
+        .catch(() => {});
+    },
+    [projection, props.sessions, props.sessionHandle],
+  );
+
+  useInput((ch, key) => {
+    if (key.ctrl && (ch === "t" || ch === "T")) {
+      activateSessionTab(sessionTabs.openNew());
+      return;
+    }
+    if (key.ctrl && key.shift && (ch === "w" || ch === "W")) {
+      activateSessionTab(sessionTabs.closeActive());
+      return;
+    }
+    if (key.tab && key.ctrl) {
+      activateSessionTab(sessionTabs.cycle(key.shift ? -1 : 1));
+      return;
+    }
+    // Alt+1..9 jumps to the session pinned in that quick slot.
+    if (key.meta && /^[1-9]$/.test(ch)) {
+      const slot = Number.parseInt(ch, 10);
+      void loadSessionPins().then((pins) => {
+        const id = resolveQuickSlot(pins, slot);
+        if (id) activateSessionTab(sessionTabs.openSession(`slot ${slot}`, id));
+      });
+    }
+  });
+
   // Tab / Shift+Tab cycles the recommendation cards while the input is empty.
   // ink-text-input ignores Tab, so this cannot fight the editable field.
   useInput((_ch, key) => {
-    if (!key.tab) return;
+    if (!key.tab || key.ctrl) return;
     if (busy || recommendations.length === 0) return;
     if (overlays.active !== null || input.length > 0) return;
     const n = recommendations.length;
@@ -1917,7 +1976,14 @@ export function App(props: AppProps): React.JSX.Element {
               onPicker={onPickerFailover}
             />
           )}
-          <SubagentPanel events={props.events} />
+          <SubagentPanel
+            events={props.events}
+            onOpenChild={(sessionId) => {
+              activateSessionTab(
+                sessionTabs.openSession(`child ${sessionId.slice(0, 6)}`, sessionId),
+              );
+            }}
+          />
           <SubagentDashboard events={props.events} />
           <GPUJobIndicator />
           <PromptQueueIndicator queued={promptQueue} />
@@ -1925,6 +1991,11 @@ export function App(props: AppProps): React.JSX.Element {
             recommendations={recommendations}
             selectedIndex={recommendationIndex}
           />
+          {sessionTabs.tabs.length > 0 ? (
+            <Box paddingX={1}>
+              <Text dimColor>{sessionTabs.strip}</Text>
+            </Box>
+          ) : null}
           <Divider />
           <InputBox
             value={input}

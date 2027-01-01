@@ -4,6 +4,12 @@
  *
  *   sessions tree [--json]
  *   sessions jump <#n|id|prefix> [--json]
+ *   sessions delete <#n|id|prefix> [--subtree] [--json]
+ *   sessions timeline <#n|id|prefix> [--limit N] [--json]
+ *   sessions find <query> [--session <ref>] [--limit N] [--json]
+ *   sessions pin <#n|id|prefix> [--slot 1-9]
+ *   sessions unpin <#n|id|prefix>
+ *   sessions pins [--json]
  *   sessions export [id] [--selection single|subtree|all] [--out <dir>]
  *                    [--stdout] [--format html|jsonl|json]
  *   sessions share [id] [--selection single|subtree|all] [--out <file>]
@@ -14,7 +20,7 @@
  * owner-gated infrastructure and is not performed by this command.
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import { createSessionStore, parseSessionEntries, type SessionEntry } from "../../context/session.js";
@@ -36,15 +42,35 @@ import {
   writeShareBundle,
   type SessionSelectionKind,
 } from "../../context/session-export.js";
+import { closeSession } from "../../state/index.js";
+import {
+  loadSessionPins,
+  pinSession,
+  unpinSession,
+  QUICK_SLOT_MAX,
+  QUICK_SLOT_MIN,
+} from "../../context/session-pins.js";
+import {
+  buildSessionTimeline,
+  findInEntries,
+  type SessionFindHit,
+} from "../../context/session-timeline.js";
 import { style, defaultTheme } from "../../tui/theme.js";
 import { searchSessionTranscripts } from "../../context/session-search.js";
 import type { Subcommand } from "./index.js";
 
 const USAGE = [
-  "usage: dirgha sessions <tree|jump|search|export|share|verify> ...",
+  "usage: dirgha sessions <tree|jump|search|delete|timeline|find|pin|unpin|pins|export|share|verify> ...",
   "  sessions tree [--json]                     Session lineage tree",
   "  sessions search <query> [--json] [--limit n]  Transcript search across saved sessions",
   "  sessions jump <#n|id|prefix> [--json]       Inspect a tree entry",
+  "  sessions timeline <#n|id|prefix> [--limit N] Message timeline of a session",
+  "  sessions find <query> [--session <ref>]     Search messages across sessions",
+  "  sessions pin <#n|id|prefix> [--slot 1-9]    Pin a session (optional quick slot)",
+  "  sessions unpin <#n|id|prefix>               Unpin a session",
+  "  sessions pins                                     List pinned sessions",
+  "  sessions delete <#n|id|prefix> [--subtree]  Delete a session (and, with",
+  "                  [--json]                     --subtree, its child sessions)",
   "  sessions export [id] [--selection single|subtree|all] [--out <dir>]",
   "                  [--stdout --format html|jsonl|json]",
   "                                             JSONL + HTML + manifest bundle",
@@ -209,6 +235,230 @@ export const sessionsSubcommand: Subcommand = {
       stdout.write(`  path     ${join(store.directory, `${node.id}.jsonl`)}\n`);
       stdout.write(`  continue dirgha resume ${node.id} "<prompt>"\n`);
       stdout.write(`  in REPL  /session jump ${resolved.index}\n\n`);
+      return 0;
+    }
+
+    if (op === "delete") {
+      const { positionals, flags } = parseArgs(rest, []);
+      const ref = positionals[0];
+      if (!ref) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        stderr.write(
+          resolved.reason === "ambiguous"
+            ? `Ambiguous session ref "${ref}": ${resolved.matches.join(", ")}\n`
+            : `No session matches "${ref}".\n`,
+        );
+        return 1;
+      }
+      const node = resolved.node;
+      const descendants: string[] = [];
+      const collect = (id: string): void => {
+        for (const child of forest.nodes.filter((n) => n.parentId === id)) {
+          descendants.push(child.id);
+          collect(child.id);
+        }
+      };
+      collect(node.id);
+      if (descendants.length > 0 && flags.subtree !== true) {
+        stderr.write(
+          `Session ${node.id} has ${descendants.length} child session(s); pass --subtree to delete them too.\n`,
+        );
+        return 1;
+      }
+      const ids = flags.subtree === true ? [node.id, ...descendants] : [node.id];
+      const deleted: string[] = [];
+      for (const id of ids) {
+        try {
+          await unlink(join(store.directory, `${id}.jsonl`));
+        } catch {
+          /* already gone on disk; still drop the state-index entry */
+        }
+        await closeSession(id);
+        deleted.push(id);
+      }
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify({ deleted, count: deleted.length }, null, 2)}\n`);
+        return 0;
+      }
+      stdout.write(
+        `${style(defaultTheme.success, "✓")} deleted ${deleted.length} session(s): ${deleted.join(", ")}\n`,
+      );
+      return 0;
+    }
+
+    if (op === "timeline") {
+      const { positionals, flags } = parseArgs(rest, ["limit"]);
+      const ref = positionals[0];
+      if (!ref) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        stderr.write(
+          resolved.reason === "ambiguous"
+            ? `Ambiguous session ref "${ref}": ${resolved.matches.join(", ")}\n`
+            : `No session matches "${ref}".\n`,
+        );
+        return 1;
+      }
+      const raw = await readFile(join(store.directory, `${resolved.node.id}.jsonl`), "utf8");
+      const limitRaw =
+        typeof flags.limit === "string" ? Number.parseInt(flags.limit, 10) : Number.NaN;
+      const items = buildSessionTimeline(
+        parseSessionEntries(raw),
+        Number.isFinite(limitRaw) ? limitRaw : undefined,
+      );
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify(items, null, 2)}\n`);
+        return 0;
+      }
+      stdout.write(
+        `\n${style(defaultTheme.accent, `Timeline ${resolved.node.id} (${items.length} entries)`)}\n\n`,
+      );
+      for (const item of items) {
+        const label = item.role ? `${item.kind}/${item.role}` : item.kind;
+        stdout.write(`  ${item.ts}  ${label.padEnd(16)} ${item.preview}\n`);
+      }
+      return 0;
+    }
+
+    if (op === "find") {
+      const { positionals, flags } = parseArgs(rest, ["limit", "session"]);
+      const query = positionals.join(" ").trim();
+      if (!query) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const limitRaw =
+        typeof flags.limit === "string" ? Number.parseInt(flags.limit, 10) : 20;
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 20;
+      const forest = await loadSessionForest(store);
+      let nodes: SessionTreeNode[];
+      if (typeof flags.session === "string") {
+        const resolved = resolveSessionRef(forest, flags.session);
+        if (!resolved.ok) {
+          stderr.write(
+            resolved.reason === "ambiguous"
+              ? `Ambiguous session ref "${flags.session}": ${resolved.matches.join(", ")}\n`
+              : `No session matches "${flags.session}".\n`,
+          );
+          return 1;
+        }
+        nodes = [resolved.node];
+      } else {
+        nodes = forest.nodes;
+      }
+      const hits: SessionFindHit[] = [];
+      for (const node of nodes) {
+        if (hits.length >= limit) break;
+        let raw: string;
+        try {
+          raw = await readFile(join(store.directory, `${node.id}.jsonl`), "utf8");
+        } catch {
+          continue;
+        }
+        hits.push(...findInEntries(node.id, parseSessionEntries(raw), query, limit - hits.length));
+      }
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify(hits, null, 2)}\n`);
+        return 0;
+      }
+      if (hits.length === 0) {
+        stdout.write(`No messages match "${query}".\n`);
+        return 0;
+      }
+      for (const hit of hits) {
+        stdout.write(`  ${hit.sessionId}  ${hit.ts}  ${hit.role}  ${hit.snippet}\n`);
+      }
+      return 0;
+    }
+
+    if (op === "pin") {
+      const { positionals, flags } = parseArgs(rest, ["slot"]);
+      const ref = positionals[0];
+      if (!ref) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        stderr.write(
+          resolved.reason === "ambiguous"
+            ? `Ambiguous session ref "${ref}": ${resolved.matches.join(", ")}\n`
+            : `No session matches "${ref}".\n`,
+        );
+        return 1;
+      }
+      let slot: number | undefined;
+      if (flags.slot !== undefined) {
+        slot = typeof flags.slot === "string" ? Number.parseInt(flags.slot, 10) : Number.NaN;
+        if (!Number.isInteger(slot) || slot < QUICK_SLOT_MIN || slot > QUICK_SLOT_MAX) {
+          stderr.write(`--slot must be an integer between ${QUICK_SLOT_MIN} and ${QUICK_SLOT_MAX}\n`);
+          return 1;
+        }
+      }
+      const pins = await pinSession(resolved.node.id, { slot });
+      const pin = pins.find((entry) => entry.sessionId === resolved.node.id);
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify(pin, null, 2)}\n`);
+        return 0;
+      }
+      stdout.write(
+        `${style(defaultTheme.success, "✓")} pinned ${resolved.node.id}${pin?.slot != null ? ` (slot ${pin.slot})` : ""}\n`,
+      );
+      return 0;
+    }
+
+    if (op === "unpin") {
+      const { positionals } = parseArgs(rest, []);
+      const ref = positionals[0];
+      if (!ref) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        stderr.write(
+          resolved.reason === "ambiguous"
+            ? `Ambiguous session ref "${ref}": ${resolved.matches.join(", ")}\n`
+            : `No session matches "${ref}".\n`,
+        );
+        return 1;
+      }
+      const removed = await unpinSession(resolved.node.id);
+      if (!removed) {
+        stderr.write(`Session ${resolved.node.id} is not pinned.\n`);
+        return 1;
+      }
+      stdout.write(`${style(defaultTheme.success, "✓")} unpinned ${resolved.node.id}\n`);
+      return 0;
+    }
+
+    if (op === "pins") {
+      const { flags } = parseArgs(rest, []);
+      const pins = await loadSessionPins();
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify(pins, null, 2)}\n`);
+        return 0;
+      }
+      if (pins.length === 0) {
+        stdout.write("No pinned sessions.\n");
+        return 0;
+      }
+      for (const pin of pins) {
+        stdout.write(
+          `  ${pin.slot !== null ? `[${pin.slot}]` : "   "} ${pin.sessionId}  ${pin.pinnedAt}\n`,
+        );
+      }
       return 0;
     }
 

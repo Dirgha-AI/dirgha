@@ -4,7 +4,7 @@
  * session store in the hermetic HOME.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "../../../context/session.js";
@@ -131,6 +131,89 @@ describe("dirgha sessions", () => {
     const missing = await run(["jump", "nope"]);
     expect(missing.code).toBe(1);
     expect(missing.err).toContain("No session matches");
+  });
+
+
+  it("deletes a session, refuses to orphan its children, and can drop a subtree", async () => {
+    const refused = await run(["delete", "root-a"]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("child session");
+    expect(existsSync(join(sessionsDir, "root-a.jsonl"))).toBe(true);
+
+    const leaf = await run(["delete", "grand-c"]);
+    expect(leaf.code).toBe(0);
+    expect(leaf.out).toContain("deleted 1 session(s)");
+    expect(existsSync(join(sessionsDir, "grand-c.jsonl"))).toBe(false);
+
+    const subtree = await run(["delete", "root-a", "--subtree", "--json"]);
+    expect(subtree.code).toBe(0);
+    const parsed = JSON.parse(subtree.out) as { deleted: string[]; count: number };
+    expect(parsed.count).toBe(2);
+    expect(parsed.deleted.sort()).toEqual(["child-b", "root-a"]);
+    expect(existsSync(join(sessionsDir, "root-a.jsonl"))).toBe(false);
+    expect(existsSync(join(sessionsDir, "child-b.jsonl"))).toBe(false);
+
+    const missing = await run(["delete", "nope"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("No session matches");
+  });
+
+  it("prints a session timeline and finds messages across sessions", async () => {
+    const timeline = await run(["timeline", "root-a", "--json"]);
+    expect(timeline.code).toBe(0);
+    const items = JSON.parse(timeline.out) as Array<{ kind: string; role?: string; preview: string }>;
+    expect(items[0]).toEqual({ ts: TS, kind: "title", preview: "Root A" });
+    expect(items.find((i) => i.kind === "message" && i.role === "user")?.preview).toContain(
+      "hello <world>",
+    );
+
+    const limited = await run(["timeline", "root-a", "--limit", "1"]);
+    expect(limited.code).toBe(0);
+    expect(limited.out).toContain("Timeline root-a (1 entries)");
+
+    const found = await run(["find", "child", "--json"]);
+    expect(found.code).toBe(0);
+    const hits = JSON.parse(found.out) as Array<{ sessionId: string; role: string; snippet: string }>;
+    expect(hits.map((h) => h.sessionId)).toContain("child-b");
+    expect(hits[0]?.snippet).toContain("child");
+
+    const scoped = await run(["find", "child", "--session", "root-a", "--json"]);
+    expect(scoped.code).toBe(0);
+    expect(JSON.parse(scoped.out)).toEqual([]);
+
+    const none = await run(["find", "zzz-nothing"]);
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("No messages match");
+  });
+
+  it("pins sessions into quick slots and unpins them", async () => {
+    const pinned = await run(["pin", "root-a", "--slot", "1", "--json"]);
+    expect(pinned.code).toBe(0);
+    expect(JSON.parse(pinned.out)).toMatchObject({ sessionId: "root-a", slot: 1 });
+
+    const auto = await run(["pin", "grand-c"]);
+    expect(auto.code).toBe(0);
+    expect(auto.out).toContain("slot 2");
+
+    const list = await run(["pins", "--json"]);
+    const pins = JSON.parse(list.out) as Array<{ sessionId: string; slot: number | null }>;
+    expect(pins.map((p) => [p.sessionId, p.slot])).toEqual([
+      ["root-a", 1],
+      ["grand-c", 2],
+    ]);
+
+    const text = await run(["pins"]);
+    expect(text.out).toContain("[1] root-a");
+
+    const bad = await run(["pin", "root-a", "--slot", "12"]);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("--slot");
+
+    const unpinned = await run(["unpin", "grand-c"]);
+    expect(unpinned.code).toBe(0);
+    const again = await run(["unpin", "grand-c"]);
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("not pinned");
   });
 
   it("streams a lossless JSONL export to stdout", async () => {
