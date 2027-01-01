@@ -3,10 +3,15 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BUILTIN_AGENTS,
+  agentsForMode,
   effectiveAgentTools,
   findAgentDefinition,
   loadAgentDefinitions,
   parseAgentDefinition,
+  permissionFor,
+  resolveAgentProfile,
+  subagentPermission,
 } from "../definitions.js";
 
 const KNOWN = ["fs_read", "fs_write", "fs_edit", "shell", "search_grep", "git"];
@@ -206,5 +211,131 @@ describe("findAgentDefinition", () => {
     expect(findAgentDefinition(agents, "review")).toBeUndefined();
     expect(findAgentDefinition(agents, "review-a")?.name).toBe("review-a");
     expect(findAgentDefinition(agents, "nope")).toBeUndefined();
+  });
+});
+
+describe("agent mode, permissions and launch metadata", () => {
+  it("parses mode, permissions, steps, hidden, color, disabled and request", () => {
+    const definition = parseAgentDefinition(
+      agentFile({
+        mode: "subagent",
+        tools: "[fs_read, shell]",
+        permissions: "\n  shell: deny\n  subagent.explore: allow\n  subagent.general: deny",
+        steps: "5",
+        hidden: "true",
+        color: "#00ff00",
+        disabled: "false",
+        request: "low-latency",
+      }),
+      "/x/a.md",
+      "project",
+      KNOWN,
+    );
+    expect(definition.mode).toBe("subagent");
+    expect(definition.permissions).toEqual({
+      shell: "deny",
+      "subagent.explore": "allow",
+      "subagent.general": "deny",
+    });
+    expect(definition.steps).toBe(5);
+    expect(definition.hidden).toBe(true);
+    expect(definition.color).toBe("#00ff00");
+    expect(definition.disabled).toBe(false);
+    expect(definition.request).toBe("low-latency");
+    expect(permissionFor(definition.permissions, "shell")).toBe("deny");
+  });
+
+  it("defaults mode to all and the flags to false when omitted", () => {
+    const definition = parseAgentDefinition(agentFile(), "/x/a.md", "project", KNOWN);
+    expect(definition.mode).toBe("all");
+    expect(definition.permissions).toEqual({});
+    expect(definition.hidden).toBe(false);
+    expect(definition.disabled).toBe(false);
+  });
+
+  it("refuses an unknown mode", () => {
+    expect(() =>
+      parseAgentDefinition(agentFile({ mode: "background" }), "/x/a.md", "project", KNOWN),
+    ).toThrow(/invalid mode "background": expected primary, subagent or all/);
+  });
+
+  it("refuses a malformed permission decision and an unknown tool", () => {
+    expect(() =>
+      parseAgentDefinition(agentFile({ permissions: "\n  shell: maybe" }), "/x/a.md", "project", KNOWN),
+    ).toThrow(/invalid permission for "shell"/);
+    expect(() =>
+      parseAgentDefinition(agentFile({ permissions: "\n  teleport: deny" }), "/x/a.md", "project", KNOWN),
+    ).toThrow(/unknown tool "teleport" in permissions/);
+  });
+
+  it("refuses a non-positive or fractional steps budget", () => {
+    expect(() =>
+      parseAgentDefinition(agentFile({ steps: "0" }), "/x/a.md", "project", KNOWN),
+    ).toThrow(/steps must be a positive integer/);
+    expect(() =>
+      parseAgentDefinition(agentFile({ steps: "2.5" }), "/x/a.md", "project", KNOWN),
+    ).toThrow(/steps must be a positive integer/);
+  });
+
+  it("resolves subagent launch permission: exact id, then * then blanket", () => {
+    expect(subagentPermission(undefined, "explore")).toBe("allow");
+    expect(subagentPermission({ "subagent.explore": "deny" }, "explore")).toBe("deny");
+    expect(subagentPermission({ "subagent.explore": "deny" }, "general")).toBe("allow");
+    expect(subagentPermission({ "subagent.*": "deny", "subagent.general": "allow" }, "general")).toBe("allow");
+    expect(subagentPermission({ "subagent.*": "deny" }, "explore")).toBe("deny");
+    expect(subagentPermission({ subagent: "deny" }, "explore")).toBe("deny");
+  });
+});
+
+describe("built-in agents", () => {
+  it("ships build, plan, explore, general and the three hidden maintenance agents", () => {
+    expect(BUILTIN_AGENTS.map((agent) => agent.name).sort()).toEqual([
+      "build",
+      "compaction",
+      "explore",
+      "general",
+      "plan",
+      "summary",
+      "title",
+    ]);
+    const byName = new Map(BUILTIN_AGENTS.map((agent) => [agent.name, agent]));
+    expect(byName.get("build")?.mode).toBe("primary");
+    expect(byName.get("plan")?.mode).toBe("primary");
+    expect(byName.get("explore")?.mode).toBe("subagent");
+    expect(byName.get("general")?.mode).toBe("subagent");
+    expect(byName.get("title")?.hidden).toBe(true);
+  });
+
+  it("explore has no write tool and cannot spawn; general can", () => {
+    const known = ["fs_read", "fs_write", "shell", "search_grep", "task"];
+    const explore = resolveAgentProfile("explore");
+    expect(explore).toBeDefined();
+    expect(effectiveAgentTools(explore!, known)).toEqual(["fs_read", "search_grep"]);
+    const general = resolveAgentProfile("general");
+    expect(effectiveAgentTools(general!, known)).toContain("task");
+  });
+
+  it("lists agents by mode and leaves hidden maintenance profiles out by default", () => {
+    expect(agentsForMode("primary").map((agent) => agent.name)).toEqual(["build", "plan"]);
+    expect(agentsForMode("subagent").map((agent) => agent.name)).toEqual(["explore", "general"]);
+    expect(agentsForMode("subagent", [], { includeHidden: true }).map((agent) => agent.name)).toEqual([
+      "compaction",
+      "explore",
+      "general",
+      "summary",
+      "title",
+    ]);
+  });
+
+  it("a custom definition overrides a built-in of the same name", () => {
+    const custom = parseAgentDefinition(
+      agentFile({ name: "explore", description: "My explore", tools: "[fs_read]" }),
+      "/x/explore.md",
+      "project",
+      KNOWN,
+    );
+    const profile = resolveAgentProfile("explore", [custom]);
+    expect(profile?.description).toBe("My explore");
+    expect(profile?.tools.allow).toEqual(["fs_read"]);
   });
 });

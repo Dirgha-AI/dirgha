@@ -169,3 +169,19 @@ button:disabled {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Windows/OS forced colors: selected and current states keep a system-color
+   boundary instead of relying on theme backgrounds alone. */
+@media (forced-colors: active) {
+  :root {
+    --forced-selection-bg: Highlight;
+    --forced-selection-fg: HighlightText;
+  }
+  [data-active="true"] {
+    border: 1px solid var(--forced-selection-bg);
+    outline: 1px solid var(--forced-selection-bg);
+    outline-offset: -1px;
+    background: var(--forced-selection-bg);
+    color: var(--forced-selection-fg);
+  }
+}

@@ -11,6 +11,7 @@ import type { SubagentDelegator } from '../subagents/delegator.js';
 interface Input {
   prompt: string;
   system?: string;
+  agent?: string;
   toolAllowlist?: string[];
   maxTurns?: number;
   model?: string;
@@ -19,12 +20,13 @@ interface Input {
 export function createTaskTool(delegator: SubagentDelegator): Tool {
   return {
     name: 'task',
-    description: 'Delegate a sub-problem to a fresh agent with its own conversation, tool set, and budget. Returns only the sub-agent\'s final text answer.',
+    description: 'Delegate a sub-problem to a fresh agent with its own conversation, tool set, and budget. Optionally launch a named agent (built-in explore or general, or a custom agent from .dirgha/agents) which brings its own tools, model and permissions. Returns only the sub-agent\'s final text answer.',
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'The sub-agent\'s goal.' },
         system: { type: 'string', description: 'System prompt for the sub-agent (optional).' },
+        agent: { type: 'string', description: 'Named agent to launch: a built-in (explore, general) or a custom agent from .dirgha/agents. Omit for the default subagent tool set.' },
         toolAllowlist: { type: 'array', items: { type: 'string' }, description: 'Optional subset of tool names the sub-agent may use.' },
         maxTurns: { type: 'integer', minimum: 1, maximum: 24 },
         model: { type: 'string' },

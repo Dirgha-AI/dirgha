@@ -419,9 +419,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   };
   const createThreadWithGuard = (mode?: ThreadMode) => {
     void (async () => {
-      if (await ui.confirmDiscardInspectorDraft()) {
-        await controller.createThread(mode);
+      if (!(await ui.confirmDiscardInspectorDraft())) return;
+      if (!selectedProject) {
+        await controller.openProject();
+        return;
       }
+      await controller.createThread(mode);
     })();
   };
   const selectedThreadId = selectedThread?.id ?? null;
@@ -857,11 +860,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         }}
         onCreateThread={() => {
           closeNavigation();
-          void (async () => {
-            if (await ui.confirmDiscardInspectorDraft()) {
-              await controller.createThread();
-            }
-          })();
+          createThreadWithGuard();
         }}
         onSelectThread={(threadId) => {
           closeNavigation();
