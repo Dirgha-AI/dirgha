@@ -31,6 +31,11 @@ import {
 import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
 import { isProviderConfigured } from '../../providers/catalogues.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
+import {
+  fetchModelsDev,
+  writeCache as writeModelsDevCache,
+  type ModelsDevCatalog,
+} from '../../intelligence/models-dev-sync.js';
 import { findProviderById, listProviders } from '../../auth/providers.js';
 import { routeModel as providerForModel } from '../../providers/dispatch.js';
 import { style, defaultTheme } from '../../tui/theme.js';
@@ -338,6 +343,7 @@ function usage(): string {
     '  dirgha models default [modelId] [--json]',
     '  dirgha models info <modelId> [--json]',
     '  dirgha models refresh [--json]           Fetch live model ids from configured providers',
+    '  dirgha models catalogue [--json]         Refresh the public models.dev catalogue used by list',
     '  dirgha models cache [--json]             Show the cached live catalogue',
     '  dirgha models route [--task code|review|plan|chat|vision|long-context|tools]',
     '                      [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]',
@@ -493,6 +499,43 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
 const CACHE_PATH = join(homedir(), '.dirgha', 'models-cache.json');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** Refresh the public models.dev catalogue cache; null when the fetch fails. */
+async function refreshModelsDevCache(): Promise<ModelsDevCatalog | null> {
+  try {
+    const fresh = await fetchModelsDev(15_000);
+    await writeModelsDevCache(fresh);
+    return fresh;
+  } catch {
+    return null;
+  }
+}
+
+/** `models catalogue` — refresh the public models.dev catalogue used by `models list`. */
+async function runCatalogueRefresh(jsonOut: boolean): Promise<number> {
+  const fresh = await refreshModelsDevCache();
+  if (!fresh) {
+    if (jsonOut) {
+      emitJson(fail('ENGINE_UNAVAILABLE', 'could not fetch the models.dev catalogue', 'check network access, then retry'));
+    } else {
+      stderr.write(style(defaultTheme.muted, '(could not fetch the models.dev catalogue — check network access)\n'));
+    }
+    return 1;
+  }
+  if (jsonOut) {
+    emitJson(ok({
+      modelsDev: {
+        providers: fresh.providerCount,
+        models: fresh.modelCount,
+        fetchedAt: fresh.fetchedAt,
+      },
+    }));
+    return 0;
+  }
+  stdout.write(style(defaultTheme.accent, `models.dev: ${fresh.modelCount} models across ${fresh.providerCount} providers\n`));
+  stdout.write(style(defaultTheme.muted, 'cached for `dirgha models list`\n'));
+  return 0;
+}
+
 async function runRefresh(jsonOut: boolean): Promise<number> {
   const targets = listProviders().map(p => ({
     name: p.id,
@@ -606,6 +649,7 @@ export const modelsSubcommand: Subcommand = {
       return runInfo(arg, json);
     }
     if (op === 'refresh') return runRefresh(json);
+    if (op === 'catalogue') return runCatalogueRefresh(json);
     if (op === 'cache')   return runCacheShow(json);
     // Single bare model id? treat it as a shorthand for `info <id>`.
     if (!arg) {
