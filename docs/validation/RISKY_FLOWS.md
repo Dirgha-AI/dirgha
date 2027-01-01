@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **276**
-- Risky flows: **149**
+- Scanned files: **277**
+- Risky flows: **150**
 - Dry-run covered: **13**
-- Accepted risk: **136** (112 from documented root defaults)
+- Accepted risk: **137** (113 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -154,6 +154,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `subagent:isolation` | isolation.ts module | dispatch | Subagent delegation bounded by pool caps and the parent's sandbox/approval context. | root-default |
 | `subagent:workspace` | workspace.ts module | dispatch | Subagent delegation bounded by pool caps and the parent's sandbox/approval context. | root-default |
 | `tool:agent-server` | agent-server.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
+| `tool:ask-user` | ask-user.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:browser` | browser.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:browserProof` | browserProof.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:checkpoint` | checkpoint.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |

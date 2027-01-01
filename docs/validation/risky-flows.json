@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 276,
-    "riskyFlows": 149,
+    "scannedFiles": 277,
+    "riskyFlows": 150,
     "dryRunCovered": 13,
-    "acceptedRisk": 136,
-    "acceptedRiskFromDefaults": 112,
+    "acceptedRisk": 137,
+    "acceptedRiskFromDefaults": 113,
     "unclassified": 0
   },
   "flows": [
@@ -1718,6 +1718,19 @@
         "exec"
       ],
       "entryPoint": "agent-server.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:ask-user",
+      "file": "src/tools/ask-user.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "ask-user.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
