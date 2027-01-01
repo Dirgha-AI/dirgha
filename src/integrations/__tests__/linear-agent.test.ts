@@ -1,6 +1,5 @@
 import { createServer } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createShellSessionHandler } from '../../cli/subcommands/linear-agent.js';
 import {
