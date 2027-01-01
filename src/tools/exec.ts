@@ -64,6 +64,14 @@ import {
 
 export type { ToolExecutor } from "../kernel/types.js";
 
+/**
+ * Per-tool deadline applied when a tool declares neither `timeoutMs` nor
+ * `resolveTimeoutMs`. Without it a hung tool (an npx install, a stuck
+ * network call) stalls the run until the loop-level abort signal, which
+ * tools that spawn children never honour on their own.
+ */
+export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+
 export interface ToolExecutorOptions {
   registry: ToolRegistry;
   cwd: string;
@@ -485,7 +493,7 @@ async function runTool(
   callId?: string,
 ): Promise<ToolResult> {
   const started = Date.now();
-  const deadlineMs = tool.resolveTimeoutMs?.(input) ?? tool.timeoutMs ?? 0;
+  const deadlineMs = tool.resolveTimeoutMs?.(input) ?? tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
 
   // Link caller AbortSignal to a per-call AbortController so that tool timeouts
   // also abort underlying child processes / HTTP requests cleanly.

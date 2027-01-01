@@ -78,7 +78,8 @@ export interface Tool {
   inputSchema: JsonSchema;
   /** Runtime dependencies checked once when the registry is built. */
   dependencies?: readonly ToolDependency[];
-  /** Maximum milliseconds before the executor aborts this tool. 0 = no limit. */
+  /** Maximum milliseconds before the executor aborts this tool. 0 = no
+   *  limit; omitted = the executor's 120 s default (DEFAULT_TOOL_TIMEOUT_MS). */
   timeoutMs?: number;
   /**
    * Optional per-call deadline resolver. When present the executor uses its
