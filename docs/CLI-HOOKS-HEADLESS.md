@@ -193,6 +193,76 @@ still pass through the headless permission engine and the Guard decision log
 present). `--no-mcp` disables MCP loading for a run; clean mode never loads
 MCP servers.
 
+### Read-only MCP discovery
+
+```bash
+dirgha mcp list [--json]
+dirgha mcp list <server> [tools|resources|prompts|templates] [--json]
+dirgha mcp read <server> <uri> [--json]
+dirgha mcp discover [server] [tools|resources|prompts|templates] [--json]
+dirgha mcp inspect <server> [--json]
+dirgha mcp list-tools [--json]
+dirgha mcp list-prompts [--json]
+# Equivalent aliases: --discover, --inspect, --list-tools, --list-prompts
+dirgha mcp serve-review
+```
+
+Without a server name, `mcp list` reports configured server names and sources.
+With a name, it opens the configured stdio or HTTP transport and returns the
+server's real initialization information and selected tools, resources, prompts,
+or resource templates. `read` returns only `resources/read` contents; discovery
+does not invoke a tool or render a prompt into an agent turn. The lower-level
+client also supports `prompts/get` for explicit callers. These inspection
+commands always emit one standard JSON `ok`/`error` envelope; a missing server
+is `NOT_FOUND`. Server diagnostics stay on stderr and transports close on both
+success and error.
+
+The typed `discover`/`inspect` summary contains `servers`, `inspections`,
+`plugins: []` (MCP has no plugin transport), init/server metadata and
+capabilities, and operation/connection failures by method/server. Tool projections carry the
+actual bridged `<server>_<tool>` name, schema and `mcp-bridge` class. This
+describes registration, not permission to execute: an agent still checks an
+exact allowed name and its Guard policy. The summary exposes the client roots
+list (`[]` by default), root-list-change support (`false`) and elicitation
+support (`false`). Discovery observes initialize/list methods, never
+`tools/call`; disabled servers do not spawn. A rejected/unsupported/timeout
+inspection is an error with bounded diagnostics, not an empty success.
+
+`mcp serve-review` serves only `pull_request_review.list`,
+`pull_request_review.get`, and `pull_request_review.route`. `list`/`get` read
+PR reviews and inline review comments through the repository's existing review
+adapter. `route` selects a review plan locally from explicitly supplied files;
+it does not submit it. Forge access uses the existing `gh`
+CLI with explicit `GET` calls, argument arrays, a 10-second deadline, bounded
+response capture and strict repository selectors. Review and inline-comment
+reads paginate explicitly, with a 1,000-record bound per kind; an incomplete
+inventory is refused rather than returned as complete. A namespaced review or
+comment ID is read directly instead of searching only the first page. This is
+a separate reviewer-only registry, not a widened built-in execution server.
+
+Use `--mcp-config <path>` to overlay an explicit JSON `mcpServers` file on the
+ambient registry; an explicit server entry overrides the same-named ambient
+entry. `--timeout-ms <ms>` sets a per-request deadline from 1 to 2147483647 ms,
+including response-body reading, rather than allowing a stalled stream to
+survive the request. `--strict-mcp-config` requires the config flag and excludes
+ambient persisted/project servers. `--strict-config` is its exact alias.
+Normally discovery resolves the same
+persisted, project and application configuration sources as a headless run.
+Sensitive configuration is not emitted.
+The client sends `notifications/initialized` and waits for its write before any
+discovery request. Read-only client startup has a separate 5-second deadline;
+`--timeout-ms` remains the individual request deadline. The client supplies no
+filesystem roots by default, advertises no elicitation capability, and refuses
+every server-to-client request except returning its explicitly empty roots
+list. `--list-tools` and `--list-prompts` bound discovery to tools or prompts;
+`--inspect <server>` selects one explicit configured server.
+
+Each discovery response and accumulated list is bounded to 64 KiB; cursors stop
+after 100 pages, and the emitted JSON envelope has the same byte ceiling.
+Oversized results fail with a bounded error instead of an unbounded JSON
+response. These discovery limits do not change persistent tool-session defaults
+or the served-tool inventory.
+
 ### Loop guard and provider timeout
 
 The loop guard's identical-failure thresholds default to 6 (`repeated_refusal`,
