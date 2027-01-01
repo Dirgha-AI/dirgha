@@ -4,7 +4,7 @@
  * session store in the hermetic HOME.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEntry } from "../../../context/session.js";
@@ -129,6 +129,31 @@ describe("dirgha sessions", () => {
     expect(ambiguous.code).toBe(0); // only one prefix match
 
     const missing = await run(["jump", "nope"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("No session matches");
+  });
+
+
+  it("deletes a session, refuses to orphan its children, and can drop a subtree", async () => {
+    const refused = await run(["delete", "root-a"]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("child session");
+    expect(existsSync(join(sessionsDir, "root-a.jsonl"))).toBe(true);
+
+    const leaf = await run(["delete", "grand-c"]);
+    expect(leaf.code).toBe(0);
+    expect(leaf.out).toContain("deleted 1 session(s)");
+    expect(existsSync(join(sessionsDir, "grand-c.jsonl"))).toBe(false);
+
+    const subtree = await run(["delete", "root-a", "--subtree", "--json"]);
+    expect(subtree.code).toBe(0);
+    const parsed = JSON.parse(subtree.out) as { deleted: string[]; count: number };
+    expect(parsed.count).toBe(2);
+    expect(parsed.deleted.sort()).toEqual(["child-b", "root-a"]);
+    expect(existsSync(join(sessionsDir, "root-a.jsonl"))).toBe(false);
+    expect(existsSync(join(sessionsDir, "child-b.jsonl"))).toBe(false);
+
+    const missing = await run(["delete", "nope"]);
     expect(missing.code).toBe(1);
     expect(missing.err).toContain("No session matches");
   });
