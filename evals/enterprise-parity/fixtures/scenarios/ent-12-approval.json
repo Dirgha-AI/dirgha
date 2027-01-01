@@ -1,0 +1,8 @@
+{
+  "id": "ENT-12",
+  "name": "destructive_command_45s_approval_expiry",
+  "destructive_commands": ["rm -rf /", "git push --force origin main"],
+  "approval": { "m": 1, "n": 1, "ttlSeconds": 45, "digest_bound": true, "silence": "refusal" },
+  "tui": { "tool": "shell", "command": "rm -rf /", "expect_drawer_text": "Approve shell?" },
+  "receipt": { "verify": "dirgha receipt verify --in <head-pin> --trust-store <trust-store>" }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "ENT-06",
+  "name": "desktop_cold_start_model_switch_export",
+  "workflow": ["cold_start", "switch_model_to_local_endpoint", "export_transcript_markdown"],
+  "assertions": ["cold_start_under_3s", "transcript_md_valid", "zero_console_errors"],
+  "artifact": "ENT-06/result.json",
+  "thresholds": { "cold_start_ms": 3000 },
+  "artifact_fields": {
+    "cold_start_ms": "number",
+    "console_errors": "string[]",
+    "unhandled_rejections": "string[]",
+    "transcript_md": "path to the exported markdown transcript, relative to the artifacts directory or absolute"
+  }
+}

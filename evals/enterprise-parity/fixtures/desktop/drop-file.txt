@@ -1,0 +1,1 @@
+battery desktop drop fixture: a small text file the Swarm 2 harness drops onto the composer.
