@@ -75,6 +75,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "request-changes",
   "yes",
   "no-post",
+  "no-replay",
   // Work board / agent switches (SANC-373).
   "tui",
   "pick",
@@ -287,6 +288,7 @@ const VALUE_FLAGS = new Set<string>([
   "max-tokens",
   "max-tool-calls",
   "max-turns",
+  "replay-limit",
   "max-turns-without-progress",
   "message",
   "mode",

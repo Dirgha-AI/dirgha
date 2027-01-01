@@ -36,6 +36,7 @@ import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
 import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
 import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
+import { applyReplayWindow } from '../replay-window.js';
 import {
   continuityFlagError,
   resolveContinuity,
@@ -54,6 +55,8 @@ export const resumeSubcommand: Subcommand = {
       stdout.write('       dirgha resume <id> --fork [new prompt]       Continue in a new session\n');
       stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
       stdout.write('       dirgha resume --search <query>               Filter the resume picker by transcript text\n');
+    stdout.write('       dirgha resume <id> --no-replay [prompt]     Continue without replaying saved history\n');
+    stdout.write('       dirgha resume <id> --replay-limit <n>       Replay only the last n saved messages\n');
       return 0;
     }
     if (flags.session === true) {
@@ -153,6 +156,21 @@ export const resumeSubcommand: Subcommand = {
       stdout.write(`\nPass a prompt as the next argument to continue:\n  dirgha resume ${sessionId} "<your next prompt>"\n`);
       return 0;
     }
+
+    let replayLimit: number | undefined;
+    if (typeof flags['replay-limit'] === 'string') {
+      const parsed = Number(flags['replay-limit']);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        stderr.write('dirgha resume: --replay-limit expects a non-negative integer\n');
+        return 2;
+      }
+      replayLimit = parsed;
+    }
+    const replayed = applyReplayWindow(history, {
+      noReplay: flags['no-replay'] === true || replayLimit === 0,
+      limit: replayLimit,
+    });
+    history.splice(0, history.length, ...replayed);
 
     // Run a new turn on top of the existing history. If the user did not pass
     // an explicit model, continue with the model persisted by the latest
