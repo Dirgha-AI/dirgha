@@ -146,13 +146,13 @@ function runGuardWithFakeGh(
     [
       "#!/usr/bin/env bash",
       'printf "%s\\n" "$*" >> "$GH_LOG"',
-      'case "$1 $2" in',
-      '  "pr view") cat "$GH_VIEW" ;;',
-      '  "pr diff") cat "$GH_DIFF" ;;',
-      '  "api repos/"*/commits/*/status) cat "$GH_STATUS" ;;',
-      '  "api repos/"*/pulls/*/reviews*) cat "$GH_REVIEWS" ;;',
-      '  "api repos/"*/issues/*/comments*) cat "$GH_ISSUE_COMMENTS" ;;',
-      '  "api repos/"*/pulls/*/comments*) cat "$GH_REVIEW_COMMENTS" ;;',
+      'case "$*" in',
+      '  "pr view"*) cat "$GH_VIEW" ;;',
+      '  "pr diff"*) cat "$GH_DIFF" ;;',
+      '  "api "*"/commits/"*"/status"*) cat "$GH_STATUS" ;;',
+      '  "api "*"/pulls/"*"/reviews"*) cat "$GH_REVIEWS" ;;',
+      '  "api "*"/issues/"*"/comments"*) cat "$GH_ISSUE_COMMENTS" ;;',
+      '  "api "*"/pulls/"*"/comments"*) cat "$GH_REVIEW_COMMENTS" ;;',
       "  *) echo '{}' ;;",
       "esac",
       "",
@@ -272,15 +272,79 @@ test("fails green checks when the latest independent review requested changes", 
 });
 
 test("a later approval from the same reviewer clears their request for changes", () => {
+  const head = "a".repeat(40);
   const signals = reviewSignals({
     author: "worker",
+    headSha: head,
     reviews: [
-      { id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" }, submitted_at: "2027-01-01T08:20:00Z" },
-      { id: 2, state: "APPROVED", user: { login: "reviewer" }, submitted_at: "2027-01-01T09:00:00Z" },
+      { id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" }, commit_id: head, submitted_at: "2027-01-01T08:20:00Z" },
+      { id: 2, state: "APPROVED", user: { login: "reviewer" }, commit_id: head, submitted_at: "2027-01-01T09:00:00Z" },
     ],
   });
   assert.deepEqual(signals.changesRequestedBy, []);
   assert.deepEqual(signals.approvedBy, ["reviewer"]);
+});
+
+test("an approval only counts on the current head, never on a newer push", () => {
+  const oldHead = "a".repeat(40);
+  const newHead = "b".repeat(40);
+  const approvals = [{ id: 1, state: "APPROVED", user: { login: "reviewer" }, commit_id: oldHead, submitted_at: "2027-01-01T09:00:00Z" }];
+  const verdict = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "founder-gate"],
+    author: "worker",
+    headSha: newHead,
+    reviews: approvals,
+  });
+  assert.equal(verdict.founderGateApproved, false);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.findings.some((finding) => finding.rule === "founder_gate_approval_missing"));
+
+  const sameHead = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "founder-gate"],
+    author: "worker",
+    headSha: oldHead,
+    reviews: approvals,
+  });
+  assert.equal(sameHead.founderGateApproved, true);
+  assert.equal(sameHead.ok, true);
+});
+
+test("a COMMENTED review body starting with REQUEST_CHANGES blocks, and a later approval clears it", () => {
+  const head = "a".repeat(40);
+  const commented = [{ id: 1, state: "COMMENTED", user: { login: "reviewer" }, commit_id: head, body: "REQUEST_CHANGES: two blocking findings", submitted_at: "2027-01-01T09:00:00Z" }];
+  const blocked = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge"],
+    author: "worker",
+    headSha: head,
+    reviews: commented,
+  });
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.changesRequestedBy, ["reviewer"]);
+
+  const cleared = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge"],
+    author: "worker",
+    headSha: head,
+    reviews: [
+      ...commented,
+      { id: 2, state: "APPROVED", user: { login: "reviewer" }, commit_id: head, submitted_at: "2027-01-01T10:00:00Z" },
+    ],
+  });
+  assert.equal(cleared.ok, true);
+  assert.deepEqual(cleared.changesRequestedBy, []);
+  assert.deepEqual(cleared.approvedBy, ["reviewer"]);
 });
 
 test("an independent REQUEST_CHANGES comment blocks, and the author's own is ignored", () => {
@@ -325,13 +389,15 @@ test("a founder-gate label without approval fails even with green checks", () =>
 });
 
 test("a founder-gate label passes with an approving review from a non-author", () => {
-  const reviewerApproval = [{ id: 1, state: "APPROVED", user: { login: "reviewer" }, submitted_at: "2027-01-01T09:00:00Z" }];
+  const head = "a".repeat(40);
+  const reviewerApproval = [{ id: 1, state: "APPROVED", user: { login: "reviewer" }, commit_id: head, submitted_at: "2027-01-01T09:00:00Z" }];
   const verdict = evaluate({
     files: CLEAN_FILES,
     diffText: "",
     body: BODY,
     labels: ["auto-merge", "founder-gate"],
     author: "worker",
+    headSha: head,
     reviews: reviewerApproval,
   });
   assert.equal(verdict.ok, true);
@@ -350,7 +416,8 @@ test("a founder-gate label passes with an approving review from a non-author", (
     body: BODY,
     labels: ["auto-merge", "founder-gate"],
     author: "worker",
-    reviews: [{ id: 1, state: "APPROVED", user: { login: "worker" }, submitted_at: "2027-01-01T09:00:00Z" }],
+    headSha: head,
+    reviews: [{ id: 1, state: "APPROVED", user: { login: "worker" }, commit_id: head, submitted_at: "2027-01-01T09:00:00Z" }],
   });
   assert.equal(authorSelfApproval.ok, false);
   assert.equal(authorSelfApproval.founderGateApproved, false);

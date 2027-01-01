@@ -252,47 +252,79 @@ export function classifyChanges(files, options = {}) {
 
 /**
  * Independent review signals from the forge: each non-author reviewer's latest
- * review state, and non-author comments whose body starts with REQUEST_CHANGES.
- * Author reviews and comments never count as independent.
+ * review state, non-author comments (issue, inline and review bodies) whose
+ * body starts with REQUEST_CHANGES, and approvals pinned to the current head.
+ * Author reviews and comments never count as independent. An approval only
+ * counts when its commit_id equals headSha; a newer approval on the current
+ * head clears an earlier REQUEST_CHANGES from the same reviewer.
  */
-export function reviewSignals({ reviews = [], comments = [], author = null } = {}) {
+export function reviewSignals({ reviews = [], comments = [], author = null, headSha = null } = {}) {
   const authorLogin = author ? String(author).toLowerCase() : null;
   const isIndependent = (login) => !authorLogin || !login || String(login).toLowerCase() !== authorLogin;
+  const head = headSha ? String(headSha).toLowerCase() : null;
   const latestByReviewer = new Map();
+  const requests = [];
   for (const review of reviews ?? []) {
     if (!review || typeof review !== "object") continue;
     const state = String(review.state ?? "").toUpperCase();
-    if (!state || state === "PENDING") continue;
     const login = review.user?.login ?? review.author?.login ?? null;
+    const at = String(review.submitted_at ?? review.created_at ?? "");
+    const commit = review.commit_id ? String(review.commit_id).toLowerCase() : null;
     if (!isIndependent(login)) continue;
-    const key = login ?? "(unknown)";
-    const stamp = String(review.submitted_at ?? review.created_at ?? "");
-    const id = Number(review.id ?? 0);
-    const prev = latestByReviewer.get(key);
-    if (!prev || stamp > prev.stamp || (stamp === prev.stamp && id >= prev.id)) {
-      latestByReviewer.set(key, { reviewer: login, state, stamp, id });
+    if (state && state !== "PENDING") {
+      const key = login ?? "(unknown)";
+      const id = Number(review.id ?? 0);
+      const prev = latestByReviewer.get(key);
+      if (!prev || at > prev.at || (at === prev.at && id >= prev.id)) {
+        latestByReviewer.set(key, { reviewer: login, state, at, id, commit });
+      }
+    }
+    if (state !== "PENDING" && /^\s*REQUEST_CHANGES\b/.test(String(review.body ?? ""))) {
+      requests.push({ reviewer: login ?? "(unknown)", at });
     }
   }
   const states = [...latestByReviewer.values()];
-  const reviewChangesRequested = states.filter((entry) => entry.state === "CHANGES_REQUESTED").map((entry) => entry.reviewer ?? "(unknown)");
-  const approvedBy = states.filter((entry) => entry.state === "APPROVED").map((entry) => entry.reviewer ?? "(unknown)");
-  const commentChangesRequested = [];
+  const latestStateByReviewer = new Map(states.map((entry) => [entry.reviewer ?? "(unknown)", entry.state]));
+  const approvals = new Map();
+  for (const review of reviews ?? []) {
+    if (!review || typeof review !== "object") continue;
+    if (String(review.state ?? "").toUpperCase() !== "APPROVED") continue;
+    const login = review.user?.login ?? review.author?.login ?? null;
+    if (!isIndependent(login)) continue;
+    const key = login ?? "(unknown)";
+    if (latestStateByReviewer.get(key) === "CHANGES_REQUESTED") continue;
+    const commit = review.commit_id ? String(review.commit_id).toLowerCase() : null;
+    if (!head || !commit || commit !== head) continue;
+    const at = String(review.submitted_at ?? review.created_at ?? "");
+    const prev = approvals.get(key);
+    if (!prev || at > prev.at) approvals.set(key, { reviewer: key, at });
+  }
+  const approvalList = [...approvals.values()];
   for (const comment of comments ?? []) {
     if (!comment || typeof comment !== "object") continue;
     const login = comment.user?.login ?? comment.author?.login ?? null;
     if (!isIndependent(login)) continue;
-    if (/^\s*REQUEST_CHANGES\b/.test(String(comment.body ?? ""))) commentChangesRequested.push(login ?? "(unknown)");
+    if (/^\s*REQUEST_CHANGES\b/.test(String(comment.body ?? ""))) {
+      requests.push({ reviewer: login ?? "(unknown)", at: String(comment.created_at ?? comment.submitted_at ?? "") });
+    }
   }
+  const commentRequestedBy = [];
+  for (const request of requests) {
+    const approval = approvals.get(request.reviewer);
+    if (approval && approval.at > request.at) continue;
+    if (!commentRequestedBy.includes(request.reviewer)) commentRequestedBy.push(request.reviewer);
+  }
+  const reviewChangesRequested = states.filter((entry) => entry.state === "CHANGES_REQUESTED").map((entry) => entry.reviewer ?? "(unknown)");
   return {
-    changesRequestedBy: [...new Set([...reviewChangesRequested, ...commentChangesRequested])],
-    approvedBy: [...new Set(approvedBy)],
+    changesRequestedBy: [...new Set([...reviewChangesRequested, ...commentRequestedBy])],
+    approvedBy: approvalList.map((entry) => entry.reviewer),
   };
 }
 
-export function evaluate({ files, diffText, body, labels, reviews, comments, author, reviewSignalError, maxFiles, maxLoc }) {
+export function evaluate({ files, diffText, body, labels, reviews, comments, author, headSha, reviewSignalError, maxFiles, maxLoc }) {
   const normalizedLabels = (labels ?? []).map((label) => label.toLowerCase());
   const classification = classifyChanges(files, { diffText, maxFiles, maxLoc });
-  const signals = reviewSignals({ reviews, comments, author });
+  const signals = reviewSignals({ reviews, comments, author, headSha });
   const declared = [...new Set([...parseScopeFromText(body), ...scopeFromLabels(normalizedLabels)])];
   const scopeDeclared = declared.length > 0;
   const outOfScope = scopeDeclared
@@ -490,10 +522,10 @@ function fetchPr(repo, pr) {
   let reviews = [];
   let comments = [];
   try {
-    reviews = fetchApiList(["api", `repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
+    reviews = fetchApiList([`repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
     comments = [
-      ...fetchApiList(["api", `repos/${repo}/issues/${pr}/comments?per_page=100`]),
-      ...fetchApiList(["api", `repos/${repo}/pulls/${pr}/comments?per_page=100`]),
+      ...fetchApiList([`repos/${repo}/issues/${pr}/comments?per_page=100`]),
+      ...fetchApiList([`repos/${repo}/pulls/${pr}/comments?per_page=100`]),
     ];
   } catch (error) {
     reviewSignalError = error instanceof Error ? error.message.slice(0, 300) : String(error);
@@ -502,7 +534,9 @@ function fetchPr(repo, pr) {
 }
 
 function fetchApiList(args) {
-  const parsed = JSON.parse(gh(args));
+  const out = gh(["api", "--paginate", ...args]).trim();
+  if (!out) return [];
+  const parsed = JSON.parse(out.replace(/\]\s*\[/g, ","));
   if (!Array.isArray(parsed)) throw new Error("forge review endpoint did not return a JSON array");
   return parsed;
 }
@@ -577,6 +611,9 @@ function runReview(args) {
   if ((autoMerge && !verdict.ok) || blocking) process.exitCode = 1;
 }
 
+// The merge-mode run from auto-merge.yml checks out the default branch, so the
+// guard code that gates a merge cannot be changed by the pull request under
+// review. The review-guard check runs the head's copy for early signal only.
 function runMerge(args) {
   const input = loadInputs(args);
   const verdict = evaluate(input);
