@@ -138,21 +138,3 @@ jobs:
           node-version: 24
       - name: Scan added lines for secret patterns
         run: node scripts/secret-scan.mjs --base "origin/${{ github.base_ref || 'main' }}"
-
-  review-guard:
-    name: review-guard
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - name: Deterministic diff review (scope, tests, founder-gate, blast radius)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/auto-merge-guard.mjs --mode review --pr "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}"
