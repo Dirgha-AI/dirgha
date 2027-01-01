@@ -230,12 +230,6 @@
   `shutdown` over newline-delimited JSON-RPC 2.0 on stdio. Listed in the CLI
   help and `docs/CLI-REFERENCE.md`; tests in
   `src/cli/subcommands/__tests__/acp.test.ts`.
-
-  Lists `arniko_scan_sarif` on `dirgha-native-host --mcp` and the seven `savvy mcp` tools, with
-  copy-ready `opencode.json`, `~/.hermes/config.yaml` and `~/.codex/config.toml` blocks that
-  register both stdio servers. Drift guard: `src/mcp/__tests__/mcp-guides.test.ts` pins the tool
-  names to the native-host tool table and parses each config block.
->>>>>>> 83f45dcb (docs(mcp): changelog entry for the MCP guides)
 - **Azure AKS cluster Terraform module (`deploy/terraform/azure-aks/`).**
   Creates the resource group (`<cluster>-rg`), VNet and AKS subnet, a private
   AKS cluster (system-assigned identity, Azure CNI, private API server by
