@@ -407,3 +407,62 @@ test("re-reads the capability when the saved dictation config changes", async ()
   expect(result.current.available).toBe(true);
   expect(backend.methods.filter((method) => method === "dictation/status")).toHaveLength(2);
 });
+
+test("reports the mic button state as idle, listening and then transcribing", async () => {
+  const backend = new DictationRuntime();
+  backend.holdTranscribe = true;
+  const { result } = await ready(backend);
+  expect(result.current.state).toBe("idle");
+  await act(async () => result.current.toggle());
+  await flush();
+  expect(result.current.state).toBe("listening");
+  await act(async () => result.current.toggle());
+  await flush();
+  expect(result.current.state).toBe("transcribing");
+  await act(async () => {
+    backend.releaseTranscribe();
+  });
+  await flush();
+  expect(result.current.state).toBe("idle");
+});
+
+test("hands-free keeps listening after each transcript until toggled off", async () => {
+  const backend = new DictationRuntime();
+  backend.status = { available: true, model: MODEL, maxAudioSeconds: 2 };
+  const { result, onTranscript } = await ready(backend);
+  await act(async () => result.current.setHandsFree(true));
+  await flush();
+  expect(result.current.handsFree).toBe(true);
+  expect(result.current.state).toBe("listening");
+  expect(FakeRecorder.created).toHaveLength(1);
+  // The clip reaches the cap and transcribes; hands-free starts a new one.
+  await act(async () => {
+    vi.advanceTimersByTime(3000);
+  });
+  await flush();
+  expect(onTranscript).toHaveBeenCalledWith("olá mundo");
+  expect(result.current.handsFree).toBe(true);
+  expect(result.current.state).toBe("listening");
+  expect(FakeRecorder.created).toHaveLength(2);
+  await act(async () => result.current.setHandsFree(false));
+  await flush();
+  expect(result.current.handsFree).toBe(false);
+  expect(result.current.recording).toBe(false);
+  expect(FakeRecorder.created).toHaveLength(2);
+});
+
+test("hands-free ends on a transcription error instead of looping", async () => {
+  const backend = new DictationRuntime();
+  backend.status = { available: true, model: MODEL, maxAudioSeconds: 2 };
+  backend.transcribeError = new Error("Voice input could not be transcribed.");
+  const { result } = await ready(backend);
+  await act(async () => result.current.setHandsFree(true));
+  await flush();
+  await act(async () => {
+    vi.advanceTimersByTime(3000);
+  });
+  await flush();
+  expect(result.current.handsFree).toBe(false);
+  expect(result.current.state).toBe("idle");
+  expect(FakeRecorder.created).toHaveLength(1);
+});

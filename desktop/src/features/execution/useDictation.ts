@@ -37,15 +37,24 @@ export interface UseDictationOptions {
   refreshKey?: string;
 }
 
+/** The three faces of the microphone button. */
+export type DictationState = "idle" | "listening" | "transcribing";
+
 export interface UseDictationResult {
   /** True only when the app server reports a configured endpoint. */
   available: boolean;
   recording: boolean;
   transcribing: boolean;
+  /** Single state for the microphone button: idle, listening or transcribing. */
+  state: DictationState;
+  /** Hands-free keeps listening: each transcript restarts the microphone. */
+  handsFree: boolean;
   elapsedSeconds: number;
   error: string | null;
   /** Start recording, or stop and transcribe when already recording. */
   toggle(): void;
+  /** Turn hands-free listening on (starts now) or off (stops now). */
+  setHandsFree(enabled: boolean): void;
   /** Stop recording and throw the clip away without transcribing it. */
   cancel(): void;
 }
@@ -109,6 +118,7 @@ export function useDictation({
   const [status, setStatus] = useState<DictationStatusResult | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [handsFree, setHandsFreeState] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +131,9 @@ export function useDictation({
   const startedAtRef = useRef(0);
   const maxSecondsRef = useRef<number | null>(null);
   const transcriptRef = useRef(onTranscript);
+  const handsFreeRef = useRef(false);
+  const startRef = useRef<() => void>(() => undefined);
+  const stopRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     transcriptRef.current = onTranscript;
@@ -173,9 +186,11 @@ export function useDictation({
     }
     if (!chunks.length || !mimeType) {
       setError("The recording was empty; nothing was transcribed.");
+      if (handsFreeRef.current) void startRef.current();
       return;
     }
     setTranscribing(true);
+    let resume = false;
     try {
       const audio = await blobToBase64(new Blob(chunks, { type: mimeType }));
       const result = await runtime.request("dictation/transcribe", {
@@ -190,11 +205,18 @@ export function useDictation({
       const text = result.text.trim();
       if (text) transcriptRef.current(text);
       else setError("No speech was detected in the recording.");
+      resume = true;
     } catch (cause) {
-      if (!discardRef.current) setError(messageOf(cause));
+      if (!discardRef.current) {
+        setError(messageOf(cause));
+        // Keep a broken endpoint from looping: hands-free ends on an error.
+        handsFreeRef.current = false;
+        setHandsFreeState(false);
+      }
     } finally {
       discardRef.current = false;
       setTranscribing(false);
+      if (resume && handsFreeRef.current) void startRef.current();
     }
   }, [releaseStream, runtime, stopTimer]);
 
@@ -272,6 +294,8 @@ export function useDictation({
 
   const cancel = useCallback(() => {
     discardRef.current = true;
+    handsFreeRef.current = false;
+    setHandsFreeState(false);
     stopTimer();
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== "inactive") {
@@ -306,18 +330,54 @@ export function useDictation({
     [],
   );
 
+  // The finish path needs to restart the recorder after a transcript, and
+  // the toggle path needs to turn hands-free off when it stops a recording.
+  // Refs keep those callbacks out of each other's dependency list.
+  useEffect(() => {
+    startRef.current = () => void start();
+    stopRef.current = stop;
+  }, [start, stop]);
+
   const toggle = useCallback(() => {
-    if (recording) stop();
-    else void start();
+    if (recording) {
+      handsFreeRef.current = false;
+      setHandsFreeState(false);
+      stop();
+    } else {
+      void start();
+    }
   }, [recording, start, stop]);
+
+  const setHandsFree = useCallback(
+    (enabled: boolean) => {
+      if (enabled && !available) return;
+      handsFreeRef.current = enabled;
+      setHandsFreeState(enabled);
+      if (enabled) {
+        if (!recording && !transcribing) void start();
+      } else if (recorderRef.current?.state === "recording") {
+        stopRef.current();
+      }
+    },
+    [available, recording, transcribing, start],
+  );
+
+  const state: DictationState = recording
+    ? "listening"
+    : transcribing
+      ? "transcribing"
+      : "idle";
 
   return {
     available,
     recording,
     transcribing,
+    state,
+    handsFree,
     elapsedSeconds,
     error,
     toggle,
+    setHandsFree,
     cancel,
   };
 }

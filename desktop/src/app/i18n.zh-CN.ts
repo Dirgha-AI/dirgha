@@ -365,6 +365,7 @@ export const ZH_CN: Record<string, string> = {
   "composer.dictation.cancel": "丢弃录音",
   "composer.dictation.recording": "正在录音 {{seconds}} 秒 · 停止后转写",
   "composer.dictation.transcribing": "正在转写…",
+  "composer.dictation.handsFree": "免提收听",
   // Thread header
   "thread.startThread": "开始本地编码会话",
   "thread.folderUnavailable": "文件夹不可用",
