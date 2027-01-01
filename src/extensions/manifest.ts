@@ -299,18 +299,34 @@ export class PluginManager {
     }
     const validation = validatePluginManifest(raw);
     if (!validation.ok) throw new PluginManifestError(validation.errors);
-    const manifest = validation.manifest;
+    return this.installResolved(validation.manifest, manifestPath);
+  }
 
+  /**
+   * Install an already-validated manifest. `source` records where the
+   * manifest came from (a file path, or `npm:<name>@<version>`).
+   * Reinstalling keeps the previous enabled flag only when the new
+   * manifest's permissions are still allowed; otherwise it lands disabled.
+   */
+  async installResolved(
+    manifest: PluginManifest,
+    source: string,
+  ): Promise<InstalledPlugin> {
     const existing = await this.readPlugin(manifest.name);
     const permissionsOk = this.missingPermissions(manifest).length === 0;
     const enabled = permissionsOk && (existing?.enabled ?? true);
     const state: PluginState = {
       enabled,
       installedAt: existing?.installedAt ?? this.now().toISOString(),
-      source: manifestPath,
+      source,
     };
     await this.writePlugin(manifest, state);
     return { manifest, enabled, installedAt: state.installedAt, source: state.source };
+  }
+
+  /** Directory holding one installed plugin (validates the name). */
+  pluginRoot(name: string): string {
+    return this.pluginDir(name);
   }
 
   async get(name: string): Promise<InstalledPlugin | undefined> {
