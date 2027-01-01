@@ -5,6 +5,12 @@
   is being closed (os error 232)") in the outage banner to "The local service
   stopped answering. Restart the service to reconnect.", leaving the technical
   detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
+- **Audit row 100: direct tests for the approval-email notifier (2027-01-01).**
+  `packages/control-plane/test/approval-email-notify.test.ts` stubs `fetch`
+  and asserts `sendApprovalEmail` directly: one `/emails` POST with the
+  bearer key in the header, every recipient, action/target/expiry text and
+  `sent`; `skipped`/`no_recipients` with no provider call; `timeout`,
+  `network_error` and `http_<status>` with the provider body suppressed.
 
 - **Desktop: the session row's action button appears on keyboard focus (KBD-01).**
   `SessionRow.module.css` reveals the ellipsis action button on `.row:focus-within`
