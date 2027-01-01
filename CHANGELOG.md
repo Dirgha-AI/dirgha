@@ -6,6 +6,11 @@
   stopped answering. Restart the service to reconnect.", leaving the technical
   detail to diagnostics. Tests: `desktop/src/components/runtimeNoticeText.test.ts`.
 
+- **Desktop: the session row's action button appears on keyboard focus (KBD-01).**
+  `SessionRow.module.css` reveals the ellipsis action button on `.row:focus-within`
+  and `.moreButton:focus-visible`, so Tab no longer lands on a control that is
+  still at `opacity: 0`. Test: `desktop/src/features/navigation/SessionRow.test.tsx`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,

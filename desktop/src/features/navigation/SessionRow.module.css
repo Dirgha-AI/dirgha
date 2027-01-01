@@ -130,7 +130,9 @@
 }
 
 .row:hover .moreButton,
+.row:focus-within .moreButton,
 .row[data-active="true"] .moreButton,
+.moreButton:focus-visible,
 .moreButton[aria-expanded="true"] {
   opacity: 1;
 }
