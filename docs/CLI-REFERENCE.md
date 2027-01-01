@@ -110,6 +110,10 @@ Control:
                                       Anchored comment threads on an artifact
                                       (.comments/<id>.md); send prints the
                                       send-to-bot draft
+  server [--port <n>] [--host 127.0.0.1]
+                                      Loopback HTTP/SSE session control plane,
+                                      one shared service per user
+  attach <session-id> [--url <url>]   Follow a running session's events (SSE)
 
 Automation:
   automations <list|add|remove|pause|resume|run|emit|tick|serve>
