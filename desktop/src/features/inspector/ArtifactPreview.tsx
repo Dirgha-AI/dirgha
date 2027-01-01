@@ -6,11 +6,13 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import {
   ARTIFACT_HTML_SANDBOX,
+  ARTIFACT_PREVIEW_MAX_BYTES,
   ARTIFACT_PREVIEW_MAX_CHARS,
   artifactDataUrl,
   boundPreview,
   classifyArtifact,
   normalizeMediaType,
+  officeFormat,
   planArtifactDownload,
   sanitizeArtifactFilename,
 } from "./artifactMedia";
@@ -77,7 +79,8 @@ export function ArtifactPreview({
       kind === "image" ||
       kind === "pdf" ||
       kind === "video" ||
-      kind === "model"
+      kind === "model" ||
+      kind === "office"
       ? "render"
       : "source",
   );
@@ -90,7 +93,8 @@ export function ArtifactPreview({
         kind === "image" ||
         kind === "pdf" ||
         kind === "video" ||
-        kind === "model"
+        kind === "model" ||
+        kind === "office"
         ? "render"
         : "source",
     );
@@ -259,6 +263,23 @@ export function ArtifactPreview({
         />
       );
     }
+    if (kind === "office") {
+      return (
+        <div className={styles.artifactEmbed}>
+          <p className={styles.artifactNotice}>
+            {t(
+              "inspector.artifacts.officeFallback",
+              "{{format}} cannot be previewed here. Download it to open it in its own application.",
+              {
+                format:
+                  officeFormat(artifact.mediaType, artifact.name) ??
+                  "This document",
+              },
+            )}
+          </p>
+        </div>
+      );
+    }
     if (kind === "video") {
       return (
         <video className={styles.artifactRender} controls preload="metadata">
@@ -276,7 +297,9 @@ export function ArtifactPreview({
     return null;
   };
 
-  const renderFrame = renderBody();
+  const oversized =
+    artifact.byteSize !== null && artifact.byteSize > ARTIFACT_PREVIEW_MAX_BYTES;
+  const renderFrame = oversized ? null : renderBody();
 
   return (
     <div className={styles.artifactPreview} data-media-kind={kind}>
@@ -363,6 +386,14 @@ export function ArtifactPreview({
         </p>
       ) : null}
       {error ? <p className={styles.panelError}>{error}</p> : null}
+      {oversized ? (
+        <p className={styles.artifactNotice}>
+          {t(
+            "inspector.artifacts.tooLarge",
+            "This file is larger than the 25 MB preview cap. Download it to open it.",
+          )}
+        </p>
+      ) : null}
       {!loading && !error && result ? (
         <>
           {result.directory ? (

@@ -15,6 +15,7 @@ export type ArtifactMediaKind =
   | "pdf"
   | "video"
   | "model"
+  | "office"
   | "text"
   | "unknown";
 
@@ -31,7 +32,56 @@ export const ARTIFACT_RENDERER_BY_MEDIA_TYPE: Readonly<
   "model/gltf-binary": "model",
   "model/gltf+json": "model",
   "model/gltf": "model",
+  "application/msword": "office",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    "office",
+  "application/vnd.ms-excel": "office",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+    "office",
+  "application/vnd.ms-powerpoint": "office",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    "office",
+  "application/vnd.oasis.opendocument.text": "office",
+  "application/vnd.oasis.opendocument.spreadsheet": "office",
+  "application/vnd.oasis.opendocument.presentation": "office",
 };
+
+const OFFICE_EXTENSIONS = new Set([
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ppt",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+]);
+
+// A plain name for the format, so the fallback card says what was opened.
+const OFFICE_FORMATS: Record<string, string> = {
+  "application/msword": "Word document",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    "Word document",
+  "application/vnd.ms-excel": "Excel workbook",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+    "Excel workbook",
+  "application/vnd.ms-powerpoint": "PowerPoint presentation",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    "PowerPoint presentation",
+  "application/vnd.oasis.opendocument.text": "OpenDocument text",
+  "application/vnd.oasis.opendocument.spreadsheet": "OpenDocument spreadsheet",
+  "application/vnd.oasis.opendocument.presentation":
+    "OpenDocument presentation",
+};
+
+/** The office format an artifact is, or null when it is not one. */
+export function officeFormat(mediaType: string, name = ""): string | null {
+  const mime = normalizeMediaType(mediaType);
+  if (OFFICE_FORMATS[mime]) return OFFICE_FORMATS[mime];
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  return OFFICE_EXTENSIONS.has(extension) ? "Office document" : null;
+}
 
 const RENDERER_BY_EXTENSION: Readonly<Record<string, ArtifactMediaKind>> = {
   md: "markdown",
@@ -54,6 +104,9 @@ export const ARTIFACT_HTML_SANDBOX = "allow-scripts";
 
 /** How much artifact text the preview keeps in memory and renders. */
 export const ARTIFACT_PREVIEW_MAX_CHARS = 128 * 1024;
+
+/** Files above this size are offered for download rather than previewed. */
+export const ARTIFACT_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 
 const TEXTUAL_APPLICATION_TYPES = new Set([
   "application/json",
@@ -86,6 +139,7 @@ export function classifyArtifact(
   const byExtension = RENDERER_BY_EXTENSION[extension];
   const generic = mime === "" || mime === "application/octet-stream";
   if (byExtension === "model" && generic) return "model";
+  if (generic && OFFICE_EXTENSIONS.has(extension)) return "office";
   if (byExtension === "markdown" && (generic || mime.startsWith("text/"))) {
     return "markdown";
   }
