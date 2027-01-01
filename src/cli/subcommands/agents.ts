@@ -108,8 +108,10 @@ resume only replays existing session history; it never starts a new turn.
 Exit codes: 0 ok, 1 refused/failed, 2 wait timeout.
 
 Agent files are Markdown with frontmatter:
-  .dirgha/agents/<name>.md   project agents
-  ~/.dirgha/agents/<name>.md  user agents
+  .dirgha/agents/<name>.md            project agents
+  ~/.dirgha/agents/<name>.md          user agents
+  .opencode/agents/<name>.md          project agents (OpenCode compat; .dirgha wins)
+  ~/.config/opencode/agents/<name>.md user agents (OpenCode compat)
 `,
   );
 }
