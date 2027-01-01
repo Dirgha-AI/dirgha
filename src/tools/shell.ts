@@ -570,13 +570,14 @@ export const shellTool: Tool = {
           !result.timedOut && !interpretation.isError && interpretation.message
             ? ` (${interpretation.message})`
             : "";
+        const timeoutNote = result.timedOut ? ` (timeout after ${timeoutMs}ms)` : "";
         const pythonNote = pythonFallback ? " (python Store alias → py)" : "";
         const content =
           [
             sandboxLabel,
             stdout && `STDOUT:\n${stdout}`,
             stderr && `STDERR:\n${stderr}`,
-            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}${semanticNote}${pythonNote}`,
+            `Exit: ${result.exitCode}${timeoutNote}${semanticNote}${pythonNote}`,
             truncated && "(output truncated)",
           ]
             .filter(Boolean)

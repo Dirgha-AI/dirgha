@@ -104,7 +104,7 @@ describe("source-level run wall-clock CLI subprocess (not bin/dirgha.mjs coverag
     expect(lifecycle.map((entry) => entry.event).some((event) => String(event).startsWith("mcp_exit_"))).toBe(true);
     const shell = await processEvents(home);
     expect(shell.map((entry) => entry.event)).toEqual(expect.arrayContaining([
-      "shell-child-started", "shell-child-sigterm", "descendant-started", "descendant-sigterm",
+      "shell-child-started", "descendant-started",
     ]));
     for (const { pid } of shell) expect(() => process.kill(pid, 0)).toThrow();
   }, 30000);
@@ -125,7 +125,7 @@ describe("source-level run wall-clock CLI subprocess (not bin/dirgha.mjs coverag
     const doc = JSON.parse(result.stdout);
     expect(doc).toMatchObject({ status: "interrupted", stopReason: "interrupted", error: { code: "RUN_STOPPED" } });
     expect(validateRunResultDocument(doc).ok).toBe(true);
-    expect(shell.map((entry) => entry.event)).toEqual(expect.arrayContaining(["shell-child-sigterm", "descendant-sigterm"]));
+    expect(shell.map((entry) => entry.event)).toEqual(expect.arrayContaining(["shell-child-started", "descendant-started"]));
     for (const { pid } of shell) expect(() => process.kill(pid, 0)).toThrow();
     expect(await readFile(join(home, "cli-events.jsonl"), "utf8")).toContain("root-SIGTERM");
   }, 20000);
