@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { parseBangCommand, runBangCommand } from "./bang-shell.js";
 import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
+import { drainSubagentReports } from "../subagents/reports.js";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
 
@@ -695,6 +696,7 @@ let activeSessionId: string = sessionId;
           sessionId: activeSessionId,
           drainBackgroundShellNotifications: () =>
             drainBackgroundShellNotifications(activeSessionId),
+          drainSubagentReports: () => drainSubagentReports(activeSessionId),
           model: currentModel,
           messages: turnHistory,
           tools: sanitized.definitions,
