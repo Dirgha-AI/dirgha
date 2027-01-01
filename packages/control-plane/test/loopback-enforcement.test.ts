@@ -146,6 +146,8 @@ function registeredMutatingRoutes(): MutatingRoute[] {
 const PUBLIC_MUTATING: Record<string, { reason: string; status: number }> = {
   "POST /api/v1/auth/register": { reason: "account bootstrap; rate-limited", status: 400 },
   "POST /api/v1/auth/login": { reason: "password login; lockout-protected", status: 400 },
+  "POST /api/v1/auth/webauthn/login/options": { reason: "passkey sign-in challenge; env-gated WebAuthn config", status: 503 },
+  "POST /api/v1/auth/webauthn/login/verify": { reason: "passkey sign-in assertion; env-gated WebAuthn config", status: 503 },
   "POST /api/v1/auth/accept-invite": { reason: "invite token is the credential", status: 400 },
   "POST /api/v1/pairing/redeem": { reason: "single-use pairing code is the credential", status: 400 },
   "POST /api/contact": { reason: "public contact form; rate-limited", status: 400 },

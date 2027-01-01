@@ -510,7 +510,9 @@ export interface ThreadPermissionUpdateParams {
 export interface ThreadForkParams {
   threadId: string;
   title?: string;
-  /** Keep only the first N messages of the source thread (rewind-to-message). */
+  /**
+   * Keep only the first N messages of the source thread (rewind-to-message).
+   */
   fromMessageIndex?: number;
 }
 export interface GoalSetParams {
