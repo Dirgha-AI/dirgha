@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 273,
-    "riskyFlows": 147,
+    "scannedFiles": 274,
+    "riskyFlows": 148,
     "dryRunCovered": 13,
-    "acceptedRisk": 134,
-    "acceptedRiskFromDefaults": 110,
+    "acceptedRisk": 135,
+    "acceptedRiskFromDefaults": 111,
     "unclassified": 0
   },
   "flows": [
@@ -764,6 +764,19 @@
         "mutation"
       ],
       "entryPoint": "science.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:sessions",
+      "file": "src/cli/subcommands/sessions.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "sessions.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
