@@ -1,5 +1,7 @@
 import type { TFunction } from "i18next";
 
+import { serviceErrorText } from "../app/errorText";
+
 /**
  * What the browser's own connection reports, by the codes it raises itself
  * (src/rpc/browserRuntime.ts): a title and a text in the user's language.
@@ -95,7 +97,7 @@ export function runtimeNoticeText(
       serviceOffline
         ? t("runtime.serviceUnavailable", "Local service unavailable")
         : t("runtime.requestFailed", "Request failed"),
-      serviceMessage,
+      serviceErrorText(serviceMessage, t),
     ]
   );
 }

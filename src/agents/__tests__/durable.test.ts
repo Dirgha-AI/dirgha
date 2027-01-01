@@ -459,4 +459,43 @@ describe("durable background jobs", () => {
     expect(claim.ok).toBe(false);
     if (!claim.ok) expect(claim.reason).toBe("terminal");
   });
+
+  it("appends events in constant parse work instead of replaying the whole log", async () => {
+    const store = await storeWithDir();
+    const job = createBackgroundJob(store, {
+      definition: definition(),
+      task: "long running job",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    const appends = 50;
+    const baselineRead = store.readEvents.bind(store);
+    let eventsRead = 0;
+    store.readEvents = (id, afterSeq, afterOffset) => {
+      const events = baselineRead(id, afterSeq, afterOffset);
+      eventsRead += events.length;
+      return events;
+    };
+    for (let i = 0; i < appends; i++) {
+      const appended = appendJobEvent(
+        store,
+        job.id,
+        { type: "progress", lastLine: `step ${i}`, usage: { inputTokens: i, outputTokens: i } },
+        { now: 2000 + i },
+      );
+      expect(appended.ok).toBe(true);
+    }
+    // Before the tail cursor each append re-read and parsed every prior event
+    // twice (quadratic: about 2 * sum(1..50) = 2,550 events here); after it,
+    // the checkpointed log is read from its tail, so no prior events are
+    // replayed per append.
+    expect(eventsRead).toBeLessThan(appends * 4);
+    const events = store.readEvents(job.id);
+    expect(events.map((event) => event.seq)).toEqual(
+      Array.from({ length: appends + 1 }, (_value, index) => index + 1),
+    );
+    expect(events[events.length - 1]?.seq).toBe(appends + 1);
+  });
 });

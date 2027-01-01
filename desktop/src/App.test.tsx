@@ -2033,6 +2033,42 @@ describe("desktop command center", () => {
     );
   });
 
+  it("shows the setup checklist again from Settings after skipping it", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({ ...provider })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 15_000 },
+    );
+    fireEvent.click(
+      within(settingsRail(dialog)).getByRole("button", { name: "General" }),
+    );
+    fireEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Show setup checklist again",
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+  });
+
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
     const runtime = new TestRuntime();
     runtime.settingsState = {
@@ -2086,6 +2122,52 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
     await waitFor(() =>
       expect(screen.queryByText("Get to your first chat")).toBeNull(),
+    );
+  });
+
+  it("disables Send with a reason until a usable provider exists", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    const send = screen.getByRole("button", {
+      name: "Run turn",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(true));
+    expect(await screen.findByText("Connect a model to send.")).toBeTruthy();
+    fireEvent.click(send);
+    expect(runtime.calls).not.toContain("turn/start");
+  });
+
+  it("keeps Send enabled when a provider is usable", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Say hello" } });
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Run turn",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
     );
   });
 

@@ -111,6 +111,18 @@
   `docs/experience/SCREENS-AND-FLOWS.md` no longer calls Policy, Members,
   Billing, Activity and Audit log unavailable placeholders; a test compares
   the table with `settingsSectionMeta.ts`.
+- **Docs: built-in tool counts removed (1 Jan 2027).** `docs/ENTERPRISE_STACK.md`,
+  `docs/windows-installation.md` and the standalone build comment no longer
+  hard-code a built-in tool count; a test guards the docs against the registry.
+- **First-run CTA names unified (1 Jan 2027, D8).** The launchpad and the
+  first-run checklist now use one name for the model step ("Set up a model")
+  and one for the folder step ("Open a folder") instead of three variants.
+- **Setup checklist can be restored (1 Jan 2027, D9).** Settings → General now
+  has "Show setup checklist again", which clears the skipped checklist state
+  and remounts the first-run checklist.
+- **Task list tools exposed (1 Jan 2027).** `task_create`, `task_update`,
+  `task_list`, `task_delete` and `task_summary` are registered in the CLI's
+  built-in tool set so the agent can keep a live task list.
 - **`dirgha gateway` startup and health failures name the remediation that applies (`bin/dirgha.mjs`).**
   A remote bind without a credential now points at `DIRGHA_GATEWAY_TOKEN`/`DIRGHA_GATEWAY_KEY`
   or `--host 127.0.0.1` instead of a misleading port suggestion, permission and configuration
@@ -136,6 +148,16 @@
   persisted once per version in `receipts.jsonl`, and the artifact preview
   shows the digest and provenance under the preview bar.
 >>>>>>> 72eed0f3 (fix(artifacts): record sha256 read receipts and show them in the preview panel)
+- **Durable background-job event log: O(1) appends via a checkpoint byte offset (`src/agents/durable.ts`).**
+  Manifests now record `checkpointOffset`, the byte position just past `checkpointSeq`, so
+  `loadManifest` reads only the unapplied tail and `appendJobEvent` no longer replays the whole
+  event history twice per append. Legacy manifests fall back to a full scan once and pick up
+  the offset on the next append. Test: `durable.test.ts` — 50 appends drop from 2,550 re-read
+  events to under 200, with a contiguous event sequence.
+- **Desktop: "Set a Goal" explains why it is disabled (`desktop/src/features/goal/GoalRail.tsx`).**
+  The empty Goal row now uses the composer's `disabledReason` (for example "Trust this folder
+  before agent execution.") or the busy message as its tooltip, so a greyed row tells the user
+  how to enable it.
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
@@ -651,6 +673,21 @@
   unavailable" state with the host's message and a Retry button when the host
   is stopped or crashed. After the first ready the reconnecting notice is
   unchanged.
+- **Desktop Send is disabled with a reason when no provider is usable.**
+  The composer gate in `desktop/src/App.tsx` now requires a usable provider
+  (`hasUsableProvider`) once the connection list has loaded, so the Send
+  button is disabled and the hint reads "Connect a model to send." instead of
+  sending a Turn that fails server-side on first run. While the connection
+  list is still loading the previous behaviour is kept.
+- **Desktop no longer shows raw pipe errno text for a stopped local service.**
+  `serviceErrorText` (`desktop/src/app/errorText.ts`) rewrites "The pipe is
+  being closed (os error 232)" style app-server bridge errors into a sentence
+  with a next step ("Restart the service … Settings → General →
+  Diagnostics"). Used by the runtime notice and the model picker error text.
+- **Desktop model chip no longer claims a model is configured when none is.**
+  `ModelPicker` shows "Checking model…" while the connection catalog is
+  still unknown and "No model selected" when a usable provider exists but no
+  model is chosen, instead of the "Configured model" fallback.
 
 - **A global `-h`/`--help` before a verb now shows that verb's help instead of running it.**
   `dirgha -h mcp` and `dirgha --help mcp start` used to drop the flag and
@@ -678,6 +715,17 @@
   from source. The root README names it as a private, source-only package.
   `scripts/docs-truth-sdk.test.mjs` guards both claims and that README SDK
   links resolve.
+- **Desktop: "Trust folder" is recorded locally first and survives an App Server failure (audit row 11, S1).**
+  Trusting a folder now writes the decision to local storage and marks the
+  project trusted before the `project/update` round-trip; if the server call
+  fails the folder stays trusted (the server copy syncs on the next trusted
+  call) and the composer hint reads "Trusted — start the service to continue."
+  Local trust is overlaid on later `project/list` results.
+- **MCP transport: bounded stdio lines, HTTP bodies and SSE streams (audit row 88, P2-4).**
+  `StdioTransport` rejects and kills a child that streams beyond the line cap
+  (default 1 MiB, `maxLineBytes`) without respawning it; `HttpTransport`
+  refuses oversized JSON/error bodies and SSE streams (`maxResponseBytes`)
+  with a content-free error. Tests in `src/mcp/__tests__/transport-bounds.test.ts`.
 - **Browser tool preflight at startup instead of a call-time failure.**
   `createToolRegistry` now checks each tool's declared runtime dependencies
   (`browser` → `playwright`) and, when one is missing, skips registering the
@@ -1097,6 +1145,8 @@ desktop package, Tauri config and Cargo manifest and lockfile are aligned at
 
 - **`doctor --json` is documented as one JSON document, not NDJSON (audit synthesis row 8).** `docs/AGENT-INTEGRATION.md` §4.4 no longer lists `doctor --json` under the NDJSON exception (it contradicted the guide's own single-document list). Test `src/cli/__tests__/docs-doctor-json.test.ts` runs `dirgha doctor --json`, parses stdout as one JSON value and fails if the guide lists doctor under the exception.
 - **CLI help for native-kernel verbs no longer resolves or runs the optional native host (audit synthesis row 3).** `dirgha <verb> --help|-h|help` for `benchmark`, `cockpit`, `--mcp`, `db`, `app`, `live-llm`, `providers` and the other native verbs now prints usage and exits 0 in `bin/dirgha.mjs` before `resolveNativeBinary`, instead of exiting 1 with `native_host_missing`; `--self-test --help` no longer runs the WASM self-test to answer. Test: `bin/dirgha.test.mjs` — "native-verb help prints usage instead of resolving or running the native host".
+- **Per-host receipt verification now names a command that exists.** `host_exec` returned `dirgha evidence verify --receipt <ledger> --pubkey <host.pub>`, which the TypeScript `evidence verify` parser rejects (it accepts `--in`/`--key`). `crates/dirgha-hostd` gains `dirgha-hostd verify-ledger --ledger <ledger.jsonl> --pubkey <host.pub>` (exit 0 when every receipt verifies, 1 on any break), `host_exec` returns that line, and the host-exec, host-transport, backup-restore, AGENT-GUIDE and AGENT-INTEGRATION docs use it.
+- **`docs/demo.md` expected output matches `dirgha demo` again (audit synthesis row 5).** The documented gate-module digest was stale (`53abe0b44076918a`; actual `a37b5d36399e15d3`). `src/demo/__tests__/offline-demo.test.mjs` now asserts the whole documented output block equals the live output, so a fixture, pin or receipt change fails the test until the doc is updated; the five-vs-seven-stage mismatch from the 31 Dec audit was already reconciled on main.
 - **Headless runs report the right stop reason.** A final answer on the last
   allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
   pending is `max_turns` (exit 75) (#619).

@@ -54,6 +54,7 @@ import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
+import { ONBOARDING_RESET_EVENT } from "./features/settings/sections/OnboardingResetCard";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { hasUsableProvider } from "./features/onboarding/providerReadiness";
 import { useProviderConnections } from "./features/onboarding/useProviderConnections";
@@ -237,6 +238,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [onboardingReset, setOnboardingReset] = useState(0);
+  useEffect(() => {
+    const show = () => setOnboardingReset((count) => count + 1);
+    window.addEventListener(ONBOARDING_RESET_EVENT, show);
+    return () => window.removeEventListener(ONBOARDING_RESET_EVENT, show);
+  }, []);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [fileOpenRequest, setFileOpenRequest] = useState<{
     path: string;
@@ -339,7 +346,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     composerEditable && selectedProject?.trustState === "trusted" && modelReady;
   const disabledReason =
     state.runtime.phase !== "ready"
-      ? t("app.disabled.waiting", "Waiting for the local App Server.")
+      ? selectedProject?.trustState === "trusted"
+        ? t(
+            "app.disabled.trustedWaiting",
+            "Trusted — start the service to continue.",
+          )
+        : t("app.disabled.waiting", "Waiting for the local App Server.")
       : !selectedProject
         ? t("app.disabled.noProject", "Open a project to begin.")
         : !workspaceAvailable
@@ -966,6 +978,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               {!startupConnecting && state.runtime.phase === "ready" ? (
                 <div className={styles.onboardingDock}>
                   <OnboardingChecklist
+                    key={onboardingReset}
                     signals={onboardingSignals}
                     onConfigureProvider={configureProviderFromChecklist}
                     onChooseWorkspace={openWorkspaceFromChecklist}

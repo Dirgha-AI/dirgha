@@ -16,6 +16,9 @@ import {
   type WorkspaceDomainContext,
 } from "./types";
 
+/** Locally recorded trust decisions; the server copy is synced best-effort. */
+export const TRUSTED_PROJECTS_KEY = "dirgha.desktop.trustedProjects";
+
 export interface ProjectsDependencies {
   runtime: WorkspaceDomainContext["runtime"];
   dispatch: WorkspaceDispatch;
@@ -29,6 +32,42 @@ export interface ProjectsDependencies {
   loadThreads: LoadThreads;
   replayThread: ReplayThread;
   storage: SelectionStorage;
+}
+
+function readTrustedProjectIds(storage: SelectionStorage): string[] {
+  try {
+    const raw = storage.getItem(TRUSTED_PROJECTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Remember one folder as trusted before any server call is attempted. */
+export function rememberTrustedProject(
+  storage: SelectionStorage,
+  projectId: string,
+): void {
+  const ids = readTrustedProjectIds(storage);
+  if (ids.includes(projectId)) return;
+  storage.setItem(TRUSTED_PROJECTS_KEY, JSON.stringify([...ids, projectId]));
+}
+
+/** Overlay local trust onto a server project list. */
+export function applyLocalTrust(
+  projects: readonly Project[],
+  storage: SelectionStorage,
+): Project[] {
+  const trusted = new Set(readTrustedProjectIds(storage));
+  if (trusted.size === 0) return [...projects];
+  return projects.map((project) =>
+    project.trustState !== "trusted" && trusted.has(project.id)
+      ? { ...project, trustState: "trusted" }
+      : project,
+  );
 }
 
 export function selectProjectId(
@@ -63,10 +102,11 @@ export async function loadProjectsOperation(
       PROJECT_KEY,
       LEGACY_PROJECT_KEY,
     );
-    const selected = selectProjectId(result.projects, preferredProject);
+    const projects = applyLocalTrust(result.projects, dependencies.storage);
+    const selected = selectProjectId(projects, preferredProject);
     dependencies.dispatch({
       type: "projects",
-      projects: result.projects,
+      projects,
       selectedProjectId: selected,
     });
     if (selected) {
@@ -148,16 +188,34 @@ export function selectProjectOperation(
 export function trustProjectOperation(
   dependencies: Pick<
     ProjectsDependencies,
-    "runtime" | "dispatch" | "selectedProject" | "withBusy"
+    "runtime" | "dispatch" | "selectedProject" | "withBusy" | "storage"
   >,
 ): Promise<void> {
   return dependencies.withBusy(async () => {
-    if (!dependencies.selectedProject) return;
-    const result = await dependencies.runtime.request("project/update", {
-      projectId: dependencies.selectedProject.id,
-      trustState: "trusted",
+    const project = dependencies.selectedProject;
+    if (!project) return;
+    // Local first: the trust decision is durable before the server round-trip,
+    // so a service that exits mid-call cannot leave the folder untrusted.
+    rememberTrustedProject(dependencies.storage, project.id);
+    dependencies.dispatch({
+      type: "project-upsert",
+      project: { ...project, trustState: "trusted" },
     });
-    dependencies.dispatch({ type: "project-upsert", project: result.project });
+    try {
+      const result = await dependencies.runtime.request("project/update", {
+        projectId: project.id,
+        trustState: "trusted",
+      });
+      dependencies.dispatch({ type: "project-upsert", project: result.project });
+    } catch (error) {
+      // Keep the local trust; the server copy catches up next time it is up.
+      dependencies.dispatch({
+        type: "log",
+        message: `trustProject: server sync failed (${
+          error instanceof Error ? error.message : String(error)
+        })`,
+      });
+    }
   });
 }
 
@@ -282,8 +340,15 @@ export function useProjectsDomain(dependencies: ProjectsDependencies) {
   );
 
   const trustProject = useCallback(
-    () => trustProjectOperation({ runtime, dispatch, selectedProject, withBusy }),
-    [dispatch, runtime, selectedProject, withBusy],
+    () =>
+      trustProjectOperation({
+        runtime,
+        dispatch,
+        selectedProject,
+        withBusy,
+        storage,
+      }),
+    [dispatch, runtime, selectedProject, withBusy, storage],
   );
 
   const createThread = useCallback(

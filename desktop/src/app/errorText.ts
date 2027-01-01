@@ -161,6 +161,25 @@ export function connectionErrorText(
     );
   }
 
+  return serviceErrorText(message, t);
+}
+
+/**
+ * Raw app-server bridge errors (a closed pipe, a missing state path) → a
+ * sentence with a next step. Anything else passes through unchanged.
+ */
+export function serviceErrorText(
+  raw: string | null | undefined,
+  t: TFunction,
+): string {
+  const message = (raw ?? "").trim();
+  if (!message) return "";
+  if (/os error 232|pipe is being closed|broken pipe|\bEPIPE\b/i.test(message)) {
+    return t(
+      "error.service.stopped",
+      "The local App Server stopped answering. Restart the service; if it keeps happening, open Settings → General → Diagnostics.",
+    );
+  }
   return message;
 }
 

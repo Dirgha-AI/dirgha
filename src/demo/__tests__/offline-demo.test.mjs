@@ -41,6 +41,15 @@ describe("offline demo", () => {
     expect(stdout).not.toMatch(/\b(?:localhost|127\.0\.0\.1)\b/);
   });
 
+  it("prints exactly the output block documented in docs/demo.md", () => {
+    const doc = readFileSync(join(repoRoot, "docs", "demo.md"), "utf8");
+    const block = doc.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? "";
+    expect(block).toContain("RESULT PASS  7/7 checks");
+    const { status, stdout } = runDemo([]);
+    expect(status).toBe(0);
+    expect(stdout.trimEnd()).toBe(block.trimEnd());
+  });
+
   it("runs from a copied tree with no dist/, no node_modules/ and no install", () => {
     const dir = mkdtempSync(join(tmpdir(), "dirgha-demo-clean-"));
     try {

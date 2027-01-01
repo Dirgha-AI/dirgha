@@ -153,3 +153,30 @@ describe("mergeGoalReviews", () => {
     expect(mergeGoalReviews([second], [first])).toEqual([first, second]);
   });
 });
+
+describe("Set a Goal availability tooltip", () => {
+  it("shows the disabled reason as a tooltip when Goal actions are unavailable", () => {
+    renderRail({
+      goal: null,
+      enabled: false,
+      disabledReason: "Trust this folder before agent execution.",
+    });
+    const button = screen.getByRole("button", { name: /Set a Goal/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("Trust this folder before agent execution.");
+  });
+
+  it("explains that the current Turn must finish while busy", () => {
+    renderRail({ goal: null, busy: true });
+    const button = screen.getByRole("button", { name: /Set a Goal/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("Wait for the current turn to finish before setting a Goal.");
+  });
+
+  it("has no tooltip when Set a Goal is available", () => {
+    renderRail({ goal: null });
+    const button = screen.getByRole("button", { name: /Set a Goal/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.title).toBe("");
+  });
+});

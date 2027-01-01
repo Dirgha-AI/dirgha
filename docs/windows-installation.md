@@ -26,7 +26,7 @@ dirgha doctor
 
 `dirgha doctor` exits 0 with `lokahi_wasm_gate` at `50/50 red-team PASS, C ABI verified`. The first run extracts the bundled package into `%USERPROFILE%\.dirgha\cli\<version>` (about 60 MB, once per version); set `DIRGHA_CLI_CACHE_DIR` to put that cache elsewhere. The Dirgha desktop app prefers `dirgha.exe` on `PATH` (or `DIRGHA_CLI_PATH`) over the npm `.cmd` shim.
 
-The optional Rust kernel (`dirgha-native-host`) is not embedded: `dirgha doctor` reports it as `OPTIONAL`, and native-only verbs refuse to run with a message saying so. Everything else — the agent loop, `ask`, `models`, `mcp`, `demo`, the gateway and the 29 built-in tools — runs from the single file. The binaries are unsigned, like the desktop preview installers, so Windows SmartScreen may ask for confirmation on first launch.
+The optional Rust kernel (`dirgha-native-host`) is not embedded: `dirgha doctor` reports it as `OPTIONAL`, and native-only verbs refuse to run with a message saying so. Everything else — the agent loop, `ask`, `models`, `mcp`, `demo`, the gateway and the built-in tools — runs from the single file. The binaries are unsigned, like the desktop preview installers, so Windows SmartScreen may ask for confirmation on first launch.
 
 ## npm install
 
