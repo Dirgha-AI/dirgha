@@ -81,9 +81,24 @@ export interface InputBoxProps {
   keymap?: ResolvedKeymap;
   /** `input.pasteCollapse` from config.json; omitted values use the defaults. */
   pasteCollapse?: { charThreshold?: unknown; lineThreshold?: unknown };
+  /**
+   * A `!`-prefixed shell line was submitted. The parent must run the command
+   * through the existing permission gate — InputBox never spawns a shell.
+   */
+  onShellCommand?: (command: string) => void;
+  /** Ctrl+X E: the parent owns the editor hand-off and receives the current draft. */
+  onRequestEditor?: (draft: string) => void;
 }
 
 const CTRL_C_TIMEOUT_MS = 1500;
+
+/** The shell command in a `!command` buffer, or null when the line is a normal prompt. */
+export function shellCommandOf(value: string): string | null {
+  const trimmed = value.trimStart();
+  if (!trimmed.startsWith("!")) return null;
+  const command = trimmed.slice(1).trim();
+  return command.length > 0 ? command : null;
+}
 
 function lastAtToken(value: string): string | null {
   // The last `@` must be at column 0 or preceded by whitespace to count.
@@ -140,6 +155,18 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   // TextInput. VISUAL extends the NORMAL handler (selection motions).
   const vimActive =
     props.vimMode === true && vimState.mode !== "INSERT";
+  const shellMode = props.value.trimStart().startsWith("!");
+  const editorDraftRef = React.useRef<string | null>(null);
+  // A `!command` line is routed to the parent's permission-gated shell path
+  // when it provides onShellCommand; otherwise the line is an ordinary submit.
+  const submit = (value: string): void => {
+    const command = shellCommandOf(value);
+    if (command !== null && props.onShellCommand) {
+      props.onShellCommand(command);
+      return;
+    }
+    props.onSubmit(value);
+  };
 
   React.useEffect(() => {
     return (): void => {
@@ -437,11 +464,31 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       }
       if (!focus) return;
 
+      // Ctrl+X then E hands the draft to the external editor (parent-owned).
+      // The text field types the chord's letters into the buffer, so the
+      // draft is captured at Ctrl+X and restored after the chord completes.
+      if (key.ctrl && inputCh === "x") {
+        editorDraftRef.current = props.value;
+        return;
+      }
+      if (editorDraftRef.current !== null) {
+        const draft = editorDraftRef.current;
+        editorDraftRef.current = null;
+        if (inputCh.toLowerCase() === "e" && !key.ctrl) {
+          props.onRequestEditor?.(draft);
+          setTimeout(() => {
+            props.onChange(draft);
+            setTextInputKey((k) => k + 1);
+          }, 0);
+          return;
+        }
+      }
+
       // Paste-collapsed mode special keys.
       if (pasteSegment !== null && !pasteExpanded) {
         if (key.return) {
           // Enter submits the full value (paste included).
-          props.onSubmit(props.value);
+          submit(props.value);
           return;
         }
         if (key.backspace || key.delete) {
@@ -518,7 +565,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
           // key.return covers \r; ch === '\n' covers LF-Enter terminals.
           if (key.return || inputCh === "\n") {
             // In NORMAL mode, Enter still submits.
-            props.onSubmit(props.value);
+            submit(props.value);
             return;
           }
           const r = applyVimKey(props.value, vimState, inputCh);
@@ -574,7 +621,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
               key={textInputKey}
               value={props.value}
               onChange={handleChange}
-              onSubmit={props.onSubmit}
+              onSubmit={submit}
               placeholder={props.placeholder ?? "Ask dirgha anything…"}
               showCursor={!props.busy}
               focus={focus && !vimActive}
@@ -584,6 +631,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       </Box>
       <Box paddingX={1} justifyContent="space-between">
         <Box gap={1}>
+          {shellMode && (
+            <Text color={palette.accent} bold>
+              [shell]
+            </Text>
+          )}
           {props.steerMode === true && (
             <Text color={palette.accent} bold>
               [steer]
