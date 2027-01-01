@@ -187,6 +187,9 @@ Diagnostics:
                                       Token spend from the audit log; ledger
                                       exports per-run/per-session cost summary
   update [--check] [--yes]            Check for + install latest @dirgha/code
+  upgrade [target] [--check] [--yes]  Upgrade to latest or a specific version
+  uninstall [--keep-config] [--keep-data] [--dry-run]
+                                      Remove @dirgha/code and local state
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   hardware [--json]                   Detect machine specs and recommend local models
   state [--session <id>]              Query unified session state (checkpoints, cron)
