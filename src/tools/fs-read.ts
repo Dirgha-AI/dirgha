@@ -64,7 +64,7 @@ export const fsReadTool: Tool = {
   ): Promise<ToolResult<{ lines: number; truncated: boolean }>> {
     const input = rawInput as Input;
     const resolvedPath = resolvePath(rawInput as Record<string, unknown>);
-    const check = isValidCwdPath(ctx.cwd, resolvedPath, { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null) });
+    const check = isValidCwdPath(ctx.cwd, resolvedPath, { allowOutside: ctx.autoApprove === true && (ctx.sandboxMode === 'off' || ctx.sandboxMode == null), extraRoots: ctx.writableRoots });
     if (!check.valid) return { content: check.error, isError: true };
     const abs = check.resolved;
 

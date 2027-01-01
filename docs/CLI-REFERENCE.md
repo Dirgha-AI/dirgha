@@ -202,6 +202,8 @@ Options:
       --max-cost-usd <n>              Hard per-run estimated USD cap
       --max-sandbox-calls <n>         Hard per-run sandbox tool-call cap
       --max-sandbox-ms <n>            Hard per-run sandbox execution-ms cap
+      --add-dir <dir>                 Add a directory to the workspace for file
+                                      tools and permissions (repeatable)
       --otel                          Opt in to local offline OTel span export (default off)
       --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
       --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)

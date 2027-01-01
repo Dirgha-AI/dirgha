@@ -916,7 +916,7 @@ export function canonicalizePath(targetPath: string): string {
 export function isValidCwdPath(
   cwd: string,
   relativePath: string,
-  opts?: { allowOutside?: boolean },
+  opts?: { allowOutside?: boolean; extraRoots?: readonly string[] },
 ):
   | { valid: false; error: string }
   | { valid: true; resolved: string; cwdNorm: string } {
@@ -927,7 +927,15 @@ export function isValidCwdPath(
   if (opts?.allowOutside) {
     return { valid: true, resolved, cwdNorm };
   }
-  if (!realTarget.startsWith(cwdNorm) && realTarget !== realCwd) {
+  const roots = [
+    realCwd,
+    ...(opts?.extraRoots ?? []).map((root) => canonicalizePath(resolve(cwd, root))),
+  ];
+  const inside = roots.some((root) => {
+    const norm = root.endsWith(sep) ? root : root + sep;
+    return realTarget === root || realTarget.startsWith(norm);
+  });
+  if (!inside) {
     return { valid: false, error: `path escapes workspace: ${relativePath}` };
   }
   return { valid: true, resolved: realTarget, cwdNorm };

@@ -39,10 +39,15 @@ export interface PermissionEngine {
 }
 
 export class DefaultPermissionEngine implements PermissionEngine {
-  constructor(private readonly cwd: string) {}
+  constructor(
+    private readonly cwd: string,
+    private readonly extraRoots: readonly string[] = [],
+  ) {}
 
   check(req: PermissionCheck): PermissionDecision {
-    const insideCwd = isInside(this.cwd, req.target);
+    const insideCwd =
+      isInside(this.cwd, req.target) ||
+      this.extraRoots.some((root) => isInside(root, req.target));
     switch (req.action) {
       case 'read':
         if (isAbsoluteEscape(this.cwd, req.target)) {

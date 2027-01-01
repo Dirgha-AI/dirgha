@@ -613,14 +613,23 @@ interface CanonicalTarget {
   inside: boolean;
 }
 
-function canonicalTarget(cwd: string, target: string): CanonicalTarget {
+function canonicalTarget(
+  cwd: string,
+  target: string,
+  extraRoots: readonly string[] = [],
+): CanonicalTarget {
   const canonicalCwd = canonicalizePath(resolve(cwd));
   // Treat both separators as separators everywhere so Windows-style traversal
   // (`..\\..\\`) is rejected on POSIX too.
   const normalizedInput = (target || ".").replace(/\\/g, "/");
   const abs = canonicalizePath(resolve(cwd, normalizedInput));
-  let rel = relative(canonicalCwd, abs).replace(/\\/g, "/");
-  let inside = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  const roots = [canonicalCwd, ...extraRoots.map((root) => canonicalizePath(resolve(cwd, root)))];
+  const root = roots.find((candidate) => {
+    const relTo = relative(candidate, abs).replace(/\\/g, "/");
+    return relTo === "" || (!relTo.startsWith("..") && !isAbsolute(relTo));
+  });
+  let rel = relative(root ?? canonicalCwd, abs).replace(/\\/g, "/");
+  let inside = root !== undefined;
   if (!inside && isAbsolute(rel)) {
     // Different drive on Windows: synthesize a parent-relative form so the
     // outside-cwd deny patterns still match.
@@ -640,10 +649,11 @@ export function pathMatches(
   cwd: string,
   pattern: string,
   target: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   try {
     const normalizedPattern = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
-    const { rel, abs } = canonicalTarget(cwd, target);
+    const { rel, abs } = canonicalTarget(cwd, target, extraRoots);
     const isAbsPattern = normalizedPattern.startsWith("/") ||
       /^[A-Za-z]:\//.test(normalizedPattern);
     const caseInsensitive = process.platform === "win32";
@@ -662,10 +672,6 @@ export function pathMatches(
   } catch {
     return false;
   }
-}
-
-function isInsideCwd(cwd: string, target: string): boolean {
-  return canonicalTarget(cwd, target).inside;
 }
 
 /**
@@ -785,6 +791,7 @@ function matchRuleResource(
   rule: PermissionRule,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   const action = req.action as string;
   // A wildcard-action rule may target the tool name (MCP / other tools).
@@ -796,7 +803,7 @@ function matchRuleResource(
     case "write":
     case "edit":
     case "delete":
-      return pathMatches(cwd, rule.resource, req.target);
+      return pathMatches(cwd, rule.resource, req.target, extraRoots);
     case "exec":
       return compileExecMatcher(rule.resource)(req.target);
     case "network":
@@ -815,6 +822,7 @@ function ruleMatches(
   rule: PermissionRule,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): boolean {
   if (rule.action !== "*" && rule.action !== (req.action as PermissionAction)) {
     return false;
@@ -823,7 +831,7 @@ function ruleMatches(
   const cond = rule.conditions;
   if (cond) {
     if (cond.outsideCwd !== undefined) {
-      const inside = isInsideCwd(cwd, req.target);
+      const inside = canonicalTarget(cwd, req.target, extraRoots).inside;
       if (cond.outsideCwd && inside) return false;
       if (!cond.outsideCwd && !inside) return false;
     }
@@ -854,7 +862,7 @@ function ruleMatches(
     }
   }
   try {
-    return matchRuleResource(rule, req, cwd);
+    return matchRuleResource(rule, req, cwd, extraRoots);
   } catch {
     return false;
   }
@@ -921,7 +929,7 @@ export interface DetailedRuleDecision {
 export function evaluatePermissionRulesDetailed(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
 ): DetailedRuleDecision {
   if (opts.errors && opts.errors.length > 0) {
     const first = opts.errors[0]!;
@@ -964,7 +972,14 @@ export function evaluatePermissionRulesDetailed(
     const rule = rules[index]!;
     let matched = false;
     for (const target of evalTargets) {
-      if (ruleMatches(rule, target === req.target ? req : { ...req, target }, opts.cwd)) {
+      if (
+        ruleMatches(
+          rule,
+          target === req.target ? req : { ...req, target },
+          opts.cwd,
+          opts.extraRoots ?? [],
+        )
+      ) {
         matched = true;
         break;
       }
@@ -1021,7 +1036,7 @@ export function evaluatePermissionRulesDetailed(
 export function evaluatePermissionRules(
   rules: PermissionRule[],
   req: PermissionCheck,
-  opts: { cwd: string; errors?: RuleLoadError[] },
+  opts: { cwd: string; errors?: RuleLoadError[]; extraRoots?: readonly string[] },
 ): RuleDecision {
   return evaluatePermissionRulesDetailed(rules, req, opts).decision;
 }
@@ -1030,10 +1045,12 @@ export function evaluateLoadedRules(
   loaded: LoadedPermissionRules,
   req: PermissionCheck,
   cwd: string,
+  extraRoots: readonly string[] = [],
 ): RuleDecision {
   return evaluatePermissionRules(loaded.rules, req, {
     cwd,
     errors: loaded.failClosed ? loaded.errors : undefined,
+    extraRoots,
   });
 }
 

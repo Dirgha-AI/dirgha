@@ -25,7 +25,12 @@ export interface ParsedFlags {
   positionals: string[];
   /** Flags not in BOOLEAN_FLAGS or VALUE_FLAGS, in argv order, without dashes. */
   unknownFlags: string[];
+  /** Repeatable value flags (for example `--add-dir`), in argv order. */
+  multi: Record<string, string[]>;
 }
+
+/** Value flags that may be repeated; each occurrence is kept in `multi`. */
+const MULTI_VALUE_FLAGS = new Set<string>(["add-dir"]);
 
 const BOOLEAN_FLAGS = new Set<string>([
   "json",
@@ -484,6 +489,7 @@ export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
+  const multi: Record<string, string[]> = {};
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -494,11 +500,26 @@ export function parseFlags(argv: string[]): ParsedFlags {
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       if (eq >= 0) {
-        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+        const key = arg.slice(2, eq);
+        flags[key] = arg.slice(eq + 1);
+        if (MULTI_VALUE_FLAGS.has(key)) {
+          multi[key] = [...(multi[key] ?? []), arg.slice(eq + 1)];
+        }
       } else {
         const key = arg.slice(2);
         if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
+          continue;
+        }
+        if (MULTI_VALUE_FLAGS.has(key)) {
+          const next = argv[i + 1];
+          if (next !== undefined && !next.startsWith("-")) {
+            multi[key] = [...(multi[key] ?? []), next];
+            flags[key] = next;
+            i++;
+          } else {
+            flags[key] = true;
+          }
           continue;
         }
         if (VALUE_FLAGS.has(key)) {
@@ -539,5 +560,5 @@ export function parseFlags(argv: string[]): ParsedFlags {
     }
   }
 
-  return { flags, positionals, unknownFlags };
+  return { flags, positionals, unknownFlags, multi };
 }

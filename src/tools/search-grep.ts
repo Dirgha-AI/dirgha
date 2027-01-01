@@ -163,7 +163,7 @@ export const searchGrepTool: Tool = {
     resolveTimeLimit((rawInput as Input | undefined)?.timeLimitMs) + 5_000,
   async execute(rawInput: unknown, ctx): Promise<ToolResult<SearchData>> {
     const input = rawInput as Input;
-    const check = isValidCwdPath(ctx.cwd, input.path ?? ".");
+    const check = isValidCwdPath(ctx.cwd, input.path ?? ".", { extraRoots: ctx.writableRoots });
     if (!check.valid) return { content: check.error, isError: true };
     const root = check.resolved;
     const limit = positiveInteger(input.resultLimit, DEFAULT_LIMIT);

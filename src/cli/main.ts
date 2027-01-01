@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  let { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
+  let { flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2));
 
   // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
   // start`) is a help request for that verb, not a request to run it with
@@ -108,7 +108,21 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags } = parseFlags(argv.slice(2)));
+    ({ flags, positionals, unknownFlags, multi } = parseFlags(argv.slice(2)));
+  }
+
+  let extraWorkspaceRoots: string[] = [];
+  let toolWritableRoots: string[] = [cwd()];
+  const addDirs = multi["add-dir"] ?? [];
+  if (addDirs.length > 0) {
+    const { resolveAddDirs, workspaceRoots } = await import("./workspace-roots.js");
+    const addDirResult = resolveAddDirs(cwd(), addDirs);
+    if (!addDirResult.ok) {
+      process.stderr.write(`${addDirResult.error}\n`);
+      exit(1);
+    }
+    extraWorkspaceRoots = addDirResult.roots;
+    toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
   }
 
   // Top-level help only fires when there's no verb. With a verb present
@@ -720,6 +734,7 @@ if (flags.otel === true) {
   const guardLog = createDefaultGuardDecisionLog();
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
+    extraRoots: extraWorkspaceRoots,
     modules: config.modules,
     guardLog,
     onAdvisory: (msg) => {
@@ -1033,6 +1048,8 @@ if (flags.otel === true) {
         systemPrompt: system,
         taskDelegatorRef,
         guardLog,
+        writableRoots: toolWritableRoots,
+        extraRoots: extraWorkspaceRoots,
       });
       await Promise.race([
         getLspManager().shutdown(),
@@ -1194,6 +1211,7 @@ if (flags.otel === true) {
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
+    writableRoots: toolWritableRoots,
     sessionId,
     permission: permissionEngine,
     guardLog,
