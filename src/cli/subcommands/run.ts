@@ -42,6 +42,7 @@ import {
   readStreamText,
 } from "../stream-json-input.js";
 import type { Message } from "../../kernel/types.js";
+import type { AgentProfile } from "../../agents/definitions.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -68,6 +69,7 @@ export const RUN_USAGE = [
   "  --fork                                   Continue in a new session seeded from that history",
   "  --title <text>                           Name the saved session for later resume",
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
+  "  --agent <name>                           Run as a named agent (tools, prompt, model)",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -249,6 +251,26 @@ export const runSubcommand: Subcommand = {
       thinking = flags.reasoning as "off" | "low" | "medium" | "high";
     }
 
+    let agentProfile: AgentProfile | undefined;
+    if (flags.agent !== undefined) {
+      const name = typeof flags.agent === "string" ? flags.agent.trim() : "";
+      if (!name) {
+        stderr.write("dirgha run: --agent requires a name\n");
+        return RUN_EXIT_USAGE;
+      }
+      const { loadAgentDefinitions, resolveAgentProfile } = await import("../../agents/definitions.js");
+      const { builtInTools } = await import("../../tools/index.js");
+      const { agents } = await loadAgentDefinitions({
+        cwd,
+        knownTools: builtInTools.map((tool) => tool.name),
+      });
+      agentProfile = resolveAgentProfile(name, agents);
+      if (!agentProfile) {
+        stderr.write(`dirgha run: unknown agent "${name}"\n`);
+        return RUN_EXIT_USAGE;
+      }
+    }
+
     let config;
     try {
       config = await loadConfig(cwd);
@@ -287,6 +309,8 @@ export const runSubcommand: Subcommand = {
         });
       }
       model = resolved.model;
+    } else if (agentProfile?.model !== undefined) {
+      model = resolveModelAlias(agentProfile.model);
     } else {
       model = resolveModelAlias(config.model);
     }
@@ -328,6 +352,7 @@ export const runSubcommand: Subcommand = {
         ...(history !== undefined ? { history } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(thinking !== undefined ? { thinking } : {}),
+        ...(agentProfile !== undefined ? { agent: agentProfile } : {}),
       });
     try {
       if (inputFormat === "stream-json") {

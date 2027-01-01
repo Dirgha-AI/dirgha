@@ -41,6 +41,7 @@ import type { DirghaConfig } from "./config.js";
 import type { LoopGuardConfig } from "../subagents/loop-guard.js";
 import { loadHeadlessMcpTools } from "./headless-mcp.js";
 import { mergeLoopGuardConfig } from "./headless-options.js";
+import { effectiveAgentTools, type AgentProfile } from "../agents/definitions.js";
 import { appendAudit } from "../audit/writer.js";
 import { createSessionStore } from "../context/session.js";
 import { appendStepCost } from "../intelligence/cost-ledger.js";
@@ -114,6 +115,8 @@ export interface HeadlessRunOptions {
   thinking?: "off" | "low" | "medium" | "high";
   /** Require the final assistant text to be JSON matching this schema. */
   jsonSchema?: Record<string, unknown>;
+  /** Named agent profile (`--agent`): tool policy and system prompt. */
+  agent?: AgentProfile;
 }
 
 class RunStreamEmitter {
@@ -657,13 +660,21 @@ async function runHeadlessWithStop(
     permission,
     guardLog,
   });
+  const baseAllowlist = headlessAllowedTools(mcpToolNames);
+  const allowlist =
+    opts.agent !== undefined
+      ? new Set(effectiveAgentTools(opts.agent, baseAllowlist))
+      : baseAllowlist;
   const sanitized = registry.sanitize({
     descriptionLimit: 200,
-    allowlist: headlessAllowedTools(mcpToolNames),
+    allowlist,
   });
 
   const messages: Message[] = [];
-  if (opts.system) messages.push({ role: "system", content: opts.system });
+  const systemPrompt = [opts.system, opts.agent?.prompt].filter(
+    (part): part is string => typeof part === "string" && part.trim().length > 0,
+  );
+  if (systemPrompt.length > 0) messages.push({ role: "system", content: systemPrompt.join("\n\n") });
   if (opts.history?.length) messages.push(...opts.history);
   messages.push({ role: "user", content: opts.prompt });
   // Persist the user prompt before the turn so a crash mid-stream still leaves
