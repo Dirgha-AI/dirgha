@@ -6,8 +6,12 @@ import { DEFAULT_CONFIG } from "../config.js";
 import { runHeadless } from "../headless-run.js";
 import {
   continuityFlagError,
+  parseReplayLimit,
+  replayFlagError,
+  replayWindow,
   resolveContinuity,
 } from "../session-continuity.js";
+import { parseFlags } from "../flags.js";
 import { createSessionStore } from "../../context/session.js";
 import { MockProvider } from "../../__tests__/fixtures/mock-provider.js";
 import type { StreamRequest } from "../../kernel/types.js";
@@ -84,6 +88,28 @@ describe("session continuity flags", () => {
     expect(JSON.stringify(copied)).toContain("first question");
     const missing = await resolveContinuity({ session: "absent" }, store);
     expect(missing.ok).toBe(false);
+  });
+
+  it("parses the replay flags and windows the replayed history", () => {
+    const parsed = parseFlags(["--no-replay", "--replay-limit", "2"]);
+    expect(parsed.flags["no-replay"]).toBe(true);
+    expect(parsed.flags["replay-limit"]).toBe("2");
+    expect(replayFlagError({ replayLimit: "3" })).toBeUndefined();
+    expect(replayFlagError({ replayLimit: "0" })).toContain("positive integer");
+    expect(replayFlagError({ replayLimit: "abc" })).toContain("positive integer");
+    expect(replayFlagError({})).toBeUndefined();
+    expect(parseReplayLimit("2")).toBe(2);
+    expect(parseReplayLimit(true)).toBeUndefined();
+
+    const history = [
+      { role: "user" as const, content: "one" },
+      { role: "assistant" as const, content: "two" },
+      { role: "user" as const, content: "three" },
+    ];
+    expect(replayWindow(history, {})).toEqual(history);
+    expect(replayWindow(history, { replayLimit: 2 })).toEqual(history.slice(1));
+    expect(replayWindow(history, { replayLimit: 9 })).toEqual(history);
+    expect(replayWindow(history, { noReplay: true })).toEqual([]);
   });
 
   it("replays the continued history before the new prompt", async () => {

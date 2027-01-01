@@ -33,6 +33,41 @@ export function continuityFlagError(flags: ContinuityFlags): string | undefined 
   return undefined;
 }
 
+export interface ReplayFlags {
+  /** --no-replay: send none of the earlier history to the model. */
+  noReplay?: boolean;
+  /** --replay-limit <n>: send only the last n earlier messages. */
+  replayLimit?: number;
+}
+
+/** Validate --replay-limit (a positive integer); undefined when it is valid. */
+export function replayFlagError(
+  flags: { replayLimit?: string | boolean | number },
+): string | undefined {
+  if (flags.replayLimit === undefined && flags.replayLimit !== false) return undefined;
+  const text = String(flags.replayLimit ?? "");
+  if (!/^[1-9]\d*$/.test(text)) return "--replay-limit must be a positive integer";
+  return undefined;
+}
+
+export function parseReplayLimit(value: string | boolean | undefined): number | undefined {
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return undefined;
+  return Number.parseInt(value, 10);
+}
+
+/**
+ * The earlier session messages replayed to the model for a continued run:
+ * none with --no-replay, the last n with --replay-limit, otherwise all.
+ */
+export function replayWindow(history: readonly Message[], flags: ReplayFlags): Message[] {
+  if (flags.noReplay) return [];
+  const limit = flags.replayLimit;
+  if (limit !== undefined && limit >= 0 && limit < history.length) {
+    return history.slice(history.length - limit);
+  }
+  return [...history];
+}
+
 export async function resolveContinuity(
   flags: ContinuityFlags,
   store: SessionStore = createSessionStore(),

@@ -38,6 +38,9 @@ import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode
 import type { Subcommand } from './index.js';
 import {
   continuityFlagError,
+  parseReplayLimit,
+  replayFlagError,
+  replayWindow,
   resolveContinuity,
   type ContinuityFlags,
 } from '../session-continuity.js';
@@ -54,6 +57,8 @@ export const resumeSubcommand: Subcommand = {
       stdout.write('       dirgha resume <id> --fork [new prompt]       Continue in a new session\n');
       stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
       stdout.write('       dirgha resume --search <query>               Filter the resume picker by transcript text\n');
+    stdout.write('       dirgha resume <id> --replay-limit <n> [prompt]   Send only the last n messages to the model\n');
+    stdout.write('       dirgha resume <id> --no-replay [prompt]           Send only the new prompt (history stays on disk)\n');
       return 0;
     }
     if (flags.session === true) {
@@ -65,6 +70,11 @@ export const resumeSubcommand: Subcommand = {
       session: typeof flags.session === 'string' ? flags.session : undefined,
       fork: flags.fork === true,
     };
+    const replayError = replayFlagError({ replayLimit: flags['replay-limit'] as string | boolean | undefined });
+    if (replayError) {
+      stderr.write(`dirgha resume: ${replayError}\n`);
+      return 2;
+    }
     const positionalId = positionals[0];
     if (positionalId && continuity.session) {
       stderr.write('dirgha resume: give the session id once (positional or --session)\n');
@@ -243,6 +253,12 @@ export const resumeSubcommand: Subcommand = {
       }
     });
 
+    // The replay window is chosen before the new prompt joins the history.
+    const replayed = replayWindow(history, {
+      noReplay: flags['no-replay'] === true,
+      replayLimit: parseReplayLimit(flags['replay-limit'] as string | boolean | undefined),
+    });
+
     // Append the new user message to disk first so a crash mid-turn
     // still leaves a recoverable transcript.
     await session.append({ type: 'message', ts: new Date().toISOString(), message: { role: 'user', content: newPrompt } });
@@ -254,7 +270,7 @@ export const resumeSubcommand: Subcommand = {
       seed: firstUser ? { goal: messageText(firstUser).trim().slice(0, 400) } : {},
     });
 
-    const messages: Message[] = [...history];
+    const messages: Message[] = [...replayed, { role: 'user', content: newPrompt }];
     const result = await runAgentLoop({
       sessionId,
       drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),

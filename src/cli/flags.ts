@@ -46,6 +46,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "yolo",
   "lokahi",
   "no-lokahi",
+  "no-replay",
   "arniko",
   "no-arniko",
   "no-gpu",
@@ -123,6 +124,8 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha resume / run: replay window for a continued session.
+  "replay-limit",
   // dirgha serve: pinned benchmark config file, receipt input path.
   "config",
   "in",

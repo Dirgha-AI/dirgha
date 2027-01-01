@@ -33,6 +33,9 @@ import { hasDuplicateRunMaxWallClock, parseRunMaxWallClockMs } from "../run-stop
 import {
   continuityFlagError,
   continuityRequested,
+  parseReplayLimit,
+  replayFlagError,
+  replayWindow,
   resolveContinuity,
   type ContinuityFlags,
 } from "../session-continuity.js";
@@ -206,6 +209,13 @@ export const runSubcommand: Subcommand = {
       stderr.write("dirgha run: --session requires a session id\n");
       return RUN_EXIT_USAGE;
     }
+    const replayError = replayFlagError({
+      replayLimit: flags["replay-limit"] as string | boolean | undefined,
+    });
+    if (replayError) {
+      stderr.write(`dirgha run: ${replayError}\n`);
+      return RUN_EXIT_USAGE;
+    }
     const continuity: ContinuityFlags = {
       continue: flags.continue === true,
       session: typeof flags.session === "string" ? flags.session : undefined,
@@ -225,7 +235,10 @@ export const runSubcommand: Subcommand = {
         return RUN_EXIT_USAGE;
       }
       continuedSessionId = resolved.sessionId;
-      history = resolved.history;
+      history = replayWindow(resolved.history, {
+        noReplay: flags["no-replay"] === true,
+        replayLimit: parseReplayLimit(flags["replay-limit"] as string | boolean | undefined),
+      });
     }
     if (flags.title === true) {
       stderr.write("dirgha run: --title requires a text value\n");
