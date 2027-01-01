@@ -48,6 +48,7 @@ export async function resolveConfiguredMcpSpecs(opts: {
         ...(entry.bearerToken !== undefined
           ? { bearerToken: entry.bearerToken }
           : {}),
+        ...(entry.headers !== undefined ? { headers: entry.headers } : {}),
         ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
       };
     }
@@ -69,6 +70,7 @@ export async function resolveConfiguredMcpSpecs(opts: {
         ...(entry.bearerToken !== undefined
           ? { bearerToken: entry.bearerToken }
           : {}),
+        ...(entry.headers !== undefined ? { headers: entry.headers } : {}),
         ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
       };
     }

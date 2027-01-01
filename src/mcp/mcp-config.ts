@@ -53,6 +53,8 @@ export interface McpServerEntry {
   url?: string;
   /** http only: static bearer token */
   bearerToken?: string;
+  /** http only: arbitrary headers sent on every request (e.g. X-API-Key, X-Project) */
+  headers?: Record<string, string>;
   /**
    * Per-request JSON-RPC timeout in ms (default 30000). Computer-use
    * servers (e.g. Savvy) should set 120000; other servers keep the default
@@ -111,10 +113,17 @@ export function normalizeMcpServerEntry(raw: unknown): McpServerEntry | null {
   }
   if (typeof entry.url === 'string' && entry.url.length > 0) {
     const normalized: McpServerEntry = { type: 'http', url: entry.url };
+    if (entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)) {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.headers as Record<string, unknown>)) {
+        if (typeof v === 'string') headers[k] = v;
+      }
+      if (Object.keys(headers).length > 0) normalized.headers = headers;
+    }
     if (typeof entry.bearerToken === 'string' && entry.bearerToken.length > 0) {
       normalized.bearerToken = entry.bearerToken;
-    } else if (entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)) {
-      const auth = (entry.headers as Record<string, unknown>).Authorization;
+    } else if (normalized.headers) {
+      const auth = normalized.headers.Authorization ?? normalized.headers.authorization;
       if (typeof auth === 'string') {
         const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
         if (match?.[1]) normalized.bearerToken = match[1].trim();
