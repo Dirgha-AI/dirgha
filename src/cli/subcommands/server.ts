@@ -20,7 +20,7 @@ import { stderr, stdout } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
 import { emitJson, fail, ok } from "../json.js";
-import { DEFAULT_CONFIG } from "../config.js";
+import { loadConfig } from "../config.js";
 import { createSessionStore } from "../../context/session.js";
 import { ProviderRegistry } from "../../providers/index.js";
 import { createToolRegistry } from "../../tools/registry.js";
@@ -110,6 +110,16 @@ function acquireLock(path: string): boolean {
   }
 }
 
+export async function createServeDaemon(cwd: string): Promise<DaemonServer> {
+  return new DaemonServer({
+    registry: createToolRegistry(builtInTools),
+    providers: new ProviderRegistry(),
+    sessions: createSessionStore({ directory: join(homedir(), ".dirgha", "sessions") }),
+    config: await loadConfig(cwd),
+    cwd,
+  });
+}
+
 export const serverSubcommand: Subcommand = {
   name: "server",
   description: "Serve the session control plane over loopback HTTP/SSE (one shared service)",
@@ -165,13 +175,7 @@ export const serverSubcommand: Subcommand = {
         stderr.write("dirgha server: --port must be an integer between 0 and 65535\n");
         return 2;
       }
-      const daemon = new DaemonServer({
-        registry: createToolRegistry(builtInTools),
-        providers: new ProviderRegistry(),
-        sessions: createSessionStore({ directory: join(homedir(), ".dirgha", "sessions") }),
-        config: DEFAULT_CONFIG,
-        cwd: ctx.cwd,
-      });
+      const daemon = await createServeDaemon(ctx.cwd);
       control = await startControlPlaneServer({
         dispatch: (req) => daemon.dispatch(req),
         subscribe: (listener) =>
