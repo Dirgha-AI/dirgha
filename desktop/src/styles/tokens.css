@@ -173,11 +173,15 @@ button:disabled {
 /* Windows/OS forced colors: selected and current states keep a system-color
    boundary instead of relying on theme backgrounds alone. */
 @media (forced-colors: active) {
+  :root {
+    --forced-selection-bg: Highlight;
+    --forced-selection-fg: HighlightText;
+  }
   [data-active="true"] {
-    border: 1px solid Highlight;
-    outline: 1px solid Highlight;
+    border: 1px solid var(--forced-selection-bg);
+    outline: 1px solid var(--forced-selection-bg);
     outline-offset: -1px;
-    background: Highlight;
-    color: HighlightText;
+    background: var(--forced-selection-bg);
+    color: var(--forced-selection-fg);
   }
 }
