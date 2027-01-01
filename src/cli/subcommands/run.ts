@@ -13,6 +13,7 @@
  */
 
 import { stdout, stderr } from "node:process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseFlags } from "../flags.js";
@@ -21,7 +22,9 @@ import { MODES, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import {
   RUN_EXIT_USAGE,
+  createReadlineFooter,
   runHeadless,
+  runInteractiveLoop,
   writeRunFailure,
 } from "../headless-run.js";
 import type { RunOutputFormat } from "../run-stream.js";
@@ -72,6 +75,7 @@ export const RUN_USAGE = [
   "  -f, --file <path>                        Attach a text file to the prompt (repeatable)",
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
   "  --agent <name>                           Run as a named agent (tools, prompt, model)",
+  "  -i, --interactive                        Keep a footer prompt open: each line continues the session",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -119,6 +123,7 @@ export const runSubcommand: Subcommand = {
       return RUN_EXIT_USAGE;
     }
     const prompt = positionals.join(" ").trim();
+    const interactive = flags.interactive === true || flags.i === true;
     let inputFormat: "text" | "stream-json" = "text";
     if (flags["input-format"] !== undefined) {
       if (flags["input-format"] === "text" || flags["input-format"] === "stream-json") {
@@ -130,7 +135,7 @@ export const runSubcommand: Subcommand = {
         return RUN_EXIT_USAGE;
       }
     }
-    if (inputFormat === "text" && !prompt) {
+    if (inputFormat === "text" && !prompt && !interactive) {
       stderr.write(`${RUN_USAGE}\n`);
       return RUN_EXIT_USAGE;
     }
@@ -140,6 +145,20 @@ export const runSubcommand: Subcommand = {
         `dirgha run: invalid --output-format (expected: text | json | stream-json)\n${RUN_USAGE}\n`,
       );
       return RUN_EXIT_USAGE;
+    }
+    if (interactive) {
+      if (format !== "text") {
+        stderr.write(
+          "dirgha run: --interactive requires --output-format text\n",
+        );
+        return RUN_EXIT_USAGE;
+      }
+      if (inputFormat === "stream-json") {
+        stderr.write(
+          "dirgha run: --interactive cannot be combined with --input-format stream-json\n",
+        );
+        return RUN_EXIT_USAGE;
+      }
     }
     const cwdFlag = typeof flags.cwd === "string" ? flags.cwd : undefined;
     const cwd = cwdFlag ? resolve(cwdFlag) : ctx.cwd;
@@ -339,8 +358,14 @@ export const runSubcommand: Subcommand = {
     // when run is a child process or input is piped in a CI/supervisor.
     process.once("SIGINT", onInterrupt);
     process.once("SIGTERM", onInterrupt);
-    const runOne = (promptText: string): Promise<number> =>
-      runHeadless({
+    const runOne = (
+      promptText: string,
+      sessionOverride?: string,
+      historyOverride?: Message[],
+    ): Promise<number> => {
+      const sessionId = sessionOverride ?? continuedSessionId;
+      const turnHistory = historyOverride ?? history;
+      return runHeadless({
         prompt: withAttachments(promptText, attachmentBlock),
         cwd,
         config,
@@ -360,13 +385,38 @@ export const runSubcommand: Subcommand = {
         ...(maxWallClockMs !== undefined ? { maxWallClockMs } : {}),
         ...(jsonSchema !== undefined ? { jsonSchema } : {}),
         ...(mcpEnabled ? {} : { mcp: false }),
-        ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
-        ...(history !== undefined ? { history } : {}),
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(turnHistory !== undefined ? { history: turnHistory } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(thinking !== undefined ? { thinking } : {}),
         ...(agentProfile !== undefined ? { agent: agentProfile } : {}),
       });
+    };
     try {
+      if (interactive) {
+        const interactiveSessionId = continuedSessionId ?? randomUUID();
+        let turns = 0;
+        const runPrompt = async (promptText: string): Promise<number> => {
+          let turnHistory: Message[] | undefined = history;
+          if (turns > 0) {
+            const resolved = await resolveContinuity({
+              session: interactiveSessionId,
+            });
+            if (resolved.ok) turnHistory = resolved.history;
+          }
+          turns += 1;
+          return runOne(promptText, interactiveSessionId, turnHistory);
+        };
+        const footer = createReadlineFooter({
+          input: ctx.stdin ?? process.stdin,
+          output: process.stdout,
+        });
+        return await runInteractiveLoop({
+          initialPrompt: prompt,
+          runPrompt,
+          footer,
+        });
+      }
       if (inputFormat === "stream-json") {
         const raw = await readStreamText(ctx.stdin ?? process.stdin);
         const parsed = parseStreamJsonInput(raw);
