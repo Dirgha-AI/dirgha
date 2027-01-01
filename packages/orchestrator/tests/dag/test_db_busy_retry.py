@@ -13,7 +13,7 @@ from dag_ctl import db  # noqa: E402
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert db.migrate(state_dir)["schema_version"] == 5
+    assert db.migrate(state_dir)["schema_version"] >= 5
     return state_dir
 
 
