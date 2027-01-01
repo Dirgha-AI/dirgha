@@ -114,6 +114,12 @@
   trace), legacy servers without heartbeat/task endpoints, and a single clean
   SIGINT/SIGTERM stop with listeners restored. `bin/dirgha.test.mjs` also checks the
   packaged `connect --help` entry.
+
+  `receipt` with the content sha256 and its provenance (artifact, thread,
+  version, name, media type, byte size, storage path, recorded time),
+  persisted once per version in `receipts.jsonl`, and the artifact preview
+  shows the digest and provenance under the preview bar.
+>>>>>>> 72eed0f3 (fix(artifacts): record sha256 read receipts and show them in the preview panel)
 - **`dirgha deploy --target azure --render`: AKS plan and two-stage Terraform root (`src/deploy/targets.ts`, `src/cli/subcommands/deploy.ts`, `src/cli/flags.ts`).**
   `azure` is now a module target: the plan lists the AKS resources and
   `--render` writes two stages: `cluster/` calls `deploy/terraform/azure-aks`
