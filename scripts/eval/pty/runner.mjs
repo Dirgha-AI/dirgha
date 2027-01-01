@@ -192,7 +192,7 @@ async function runEnt04(ctx) {
   const promptCleared = extractPromptBuffer(capture("pane-06-cleared"));
   await act("terminal_open", async () => { send("-l", "/terminal"); await sleep(250); send("Enter"); }, () => /Terminal — /.test(paneText()));
   const paneTermOpen = capture("pane-07-terminal-open");
-  await act("terminal_input", async () => { send("-l", `echo ${TUI_TOKEN}`); await sleep(250); send("Enter"); await sleep(900); });
+  await act("terminal_input", async () => { for (const ch of `echo ${TUI_TOKEN}`) { send("-l", ch); await sleep(KEY_DELAY_MS); } await sleep(250); send("Enter"); await sleep(900); });
   const paneTermTyped = capture("pane-08-terminal-typed");
   await act("terminal_close", () => send("Escape"), () => !/Terminal — /.test(paneText()));
   capture("pane-09-terminal-closed");
