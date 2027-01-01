@@ -1,4 +1,10 @@
 /**
+ * `dirgha db` — inspect the local session database.
+ *
+ *   dirgha db path                 print the session database path
+ *   dirgha db <query>              run one read-only SQL statement
+ *   dirgha db migrate ...          move the SQLite store to PostgreSQL
+ *
  * `dirgha db migrate sqlite→postgres` — move the SQLite store to PostgreSQL.
  *
  * Dry-run by default: prints the schema/data diff and the exact DDL, writes
@@ -14,6 +20,8 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -32,6 +40,23 @@ import {
   type PostgresTarget,
   type PostgresTargetInfo,
 } from '../../db/index.js';
+
+const TOP_HELP = `Usage: dirgha db [query]
+       dirgha db path
+       dirgha db migrate sqlite→postgres [options]
+
+Query the local session database (~/.dirgha/dirgha.db) read-only, print its
+path, or migrate it to PostgreSQL.
+
+Options:
+  --format <text|json|tsv>  Output format for a query (default: text)
+  --json                    Alias for --format json
+  --help, -h                Show this help
+
+Exit codes: 0 ok, 1 query or database error, 2 usage error.
+
+Run \`dirgha db migrate --help\` for the migration options.
+`;
 
 const HELP = `Usage: dirgha db migrate sqlite→postgres [options]
 
@@ -218,19 +243,134 @@ export async function runDbMigrate(
   return ok ? 0 : 1;
 }
 
+const _require = createRequire(import.meta.url);
+
+/** Path of the local session SQLite database (`dirgha db path`). */
+export function resolveSessionDbPath(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.DIRGHA_DB_PATH?.trim();
+  if (explicit) return explicit;
+  const dir = env.DIRGHA_STATE_DIR?.trim() || join(homedir(), '.dirgha');
+  return join(dir, 'dirgha.db');
+}
+
+export type DbQueryFormat = 'text' | 'json' | 'tsv';
+
+interface SqliteStatement {
+  columns: () => Array<{ name: string }>;
+  all: () => Array<Record<string, unknown>>;
+}
+
+interface SqliteDatabase {
+  prepare: (sql: string) => SqliteStatement;
+  pragma: (pragma: string) => unknown;
+  close: () => void;
+}
+
+/** Run one read-only SQL statement against the session database. */
+export function runReadOnlyQuery(
+  dbPath: string,
+  sql: string,
+): { columns: string[]; rows: Array<Record<string, unknown>> } {
+  const Database = _require('better-sqlite3') as new (
+    filename: string,
+    options?: { readonly?: boolean; fileMustExist?: boolean },
+  ) => SqliteDatabase;
+  let db: SqliteDatabase;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  } catch {
+    db = new Database(dbPath, { readonly: false, fileMustExist: true });
+    db.pragma('query_only = ON');
+  }
+  try {
+    const stmt = db.prepare(sql);
+    const columns = stmt.columns().map((c) => c.name);
+    if (columns.length === 0) {
+      throw new Error('only read-only statements that return rows are supported');
+    }
+    return { columns, rows: stmt.all() };
+  } finally {
+    db.close();
+  }
+}
+
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
+  return JSON.stringify(value);
+}
+
+function tsvCell(value: unknown): string {
+  return cellText(value).replace(/\t/g, '\\t').replace(/\r?\n/g, '\\n');
+}
+
+/** Render query rows as an aligned text table, JSON or TSV. */
+export function formatQueryResult(
+  result: { columns: string[]; rows: Array<Record<string, unknown>> },
+  format: DbQueryFormat,
+): string {
+  if (format === 'json') return JSON.stringify(result.rows, null, 2);
+  if (format === 'tsv') {
+    const lines = [result.columns.join('\t')];
+    for (const row of result.rows) {
+      lines.push(result.columns.map((c) => tsvCell(row[c])).join('\t'));
+    }
+    return lines.join('\n');
+  }
+  const widths = result.columns.map((c) =>
+    Math.max(c.length, ...result.rows.map((r) => cellText(r[c]).length)),
+  );
+  const line = (cells: string[]) =>
+    cells.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd();
+  const lines = [line(result.columns)];
+  for (const row of result.rows) lines.push(line(result.columns.map((c) => cellText(row[c]))));
+  return `${lines.join('\n')}\n(${result.rows.length} row${result.rows.length === 1 ? '' : 's'})`;
+}
+
 export const dbSubcommand: Subcommand = {
   name: 'db',
-  description: 'Database migration (sqlite→postgres) with dry-run diff, verification and signed receipt',
+  description: 'Query the session database, print its path, or migrate it to PostgreSQL',
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
-    const { flags, positionals } = parseFlags(argv);
     const cwd = ctx?.cwd ?? process.cwd();
+    const first = argv[0];
+    if (first === 'migrate') {
+      const before = parseFlags(argv);
+      if (before.flags.help === true || before.flags.h === true) {
+        stdout.write(HELP);
+        return 0;
+      }
+      return runDbMigrate(argv, cwd);
+    }
+    const { flags, positionals } = parseFlags(argv);
     if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
-      stdout.write(HELP);
+      stdout.write(TOP_HELP);
       return 0;
     }
-    const sub = positionals[0];
-    if (sub === 'migrate') return runDbMigrate(argv, cwd);
-    stderr.write(`Unknown db command '${sub}'. Run 'dirgha db migrate --help'.\n`);
-    return 2;
+    if (positionals[0] === 'path') {
+      stdout.write(`${resolveSessionDbPath()}\n`);
+      return 0;
+    }
+    const rawFormat = flags.json === true ? 'json' : flags.format;
+    const format = rawFormat === undefined ? 'text' : rawFormat;
+    if (format !== 'text' && format !== 'json' && format !== 'tsv') {
+      stderr.write(`dirgha db: invalid --format (expected: text | json | tsv)\n${TOP_HELP}`);
+      return 2;
+    }
+    const sql = positionals.join(' ').trim();
+    const dbPath = resolveSessionDbPath();
+    if (!existsSync(dbPath)) {
+      stderr.write(`dirgha db: no session database at ${dbPath}\n`);
+      return 1;
+    }
+    try {
+      const result = runReadOnlyQuery(dbPath, sql);
+      stdout.write(`${formatQueryResult(result, format)}\n`);
+      return 0;
+    } catch (err) {
+      stderr.write(`dirgha db: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
   },
 };
