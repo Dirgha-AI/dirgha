@@ -43,7 +43,7 @@ export async function maybeInitKb(cwd: string): Promise<void> {
     });
     // Write marker so we don't re-seed on every start.
     const { writeFile, mkdir } = await import("node:fs/promises");
-    await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+    await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
     await writeFile(SEED_MARKER, new Date().toISOString(), "utf8");
   } catch {
     // qmd CLI not available or failed — skip silently.

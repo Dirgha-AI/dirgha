@@ -68,7 +68,7 @@ async function readConfig(): Promise<Record<string, unknown>> {
 }
 
 async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writeFile(configPath(), JSON.stringify(cfg, null, 2) + '\n', 'utf8');
 }
 
@@ -556,7 +556,7 @@ async function runRefresh(jsonOut: boolean): Promise<number> {
     stdout.write(style(defaultTheme.muted, `fetching ${targets.length} provider${targets.length === 1 ? '' : 's'} in parallel…\n`));
   }
   const cache = await refreshAllModels({ providers: targets });
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writeCache(CACHE_PATH, cache);
   const allFailed = cache.providers.length > 0 && cache.providers.every(p => Boolean(p.error));
   if (jsonOut) {
