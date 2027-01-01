@@ -20,6 +20,7 @@ import type {
 import { connectionErrorText, connectionLabel } from "../../app/errorText";
 import { Dialog } from "../../components/Dialog";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { FirstRunModelSetup } from "../onboarding/FirstRunModelSetup";
 import { hasUsableProvider } from "../onboarding/providerReadiness";
 import { useConnectionCatalog } from "../settings/useConnectionCatalog";
 import { effortLabel } from "./effortLabel";
@@ -52,10 +53,14 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const connectionController = useConnectionCatalog(
+    runtime,
+    project?.id ?? null,
+  );
   const {
     catalog: connectionCatalog,
     models: listModels,
-  } = useConnectionCatalog(runtime, project?.id ?? null);
+  } = connectionController;
   const [open, setOpen] = useState(false);
   const [connectionId, setConnectionId] = useState("");
   const [modelId, setModelId] = useState("");
@@ -117,7 +122,7 @@ export function ModelPicker({
   // em. The accessible name is built from the same two strings, so a screen
   // reader hears exactly what a sighted user reads (WCAG 2.5.3).
   const triggerModel = noUsableProvider
-    ? t("composer.model.none", "No model connected")
+    ? t("composer.model.setup", "Set up a model")
     : effectiveModel ||
       (connectionCatalog === null
         ? t("composer.model.checking", "Checking model…")
@@ -279,7 +284,32 @@ export function ModelPicker({
         <ChevronDown size={12} />
       </button>
 
-      {open ? (
+      {open && noUsableProvider && connectionCatalog ? (
+        <Dialog
+          as="section"
+          className={styles.menu}
+          data-popover=""
+          label={t("composer.model.setupTitle", "Set up a model")}
+          dismissOnPressOutside={rootRef}
+          onClose={() => setOpen(false)}
+        >
+          <FirstRunModelSetup
+            runtime={runtime}
+            controller={connectionController}
+            initialTemplate={
+              selectedConnectionBlocked
+                ? (selectedConnection?.providerName ?? "")
+                : ""
+            }
+            onSaved={(savedConnectionId, savedModelId) => {
+              onChange(savedConnectionId, savedModelId, "auto", null);
+              setOpen(false);
+            }}
+          />
+        </Dialog>
+      ) : null}
+
+      {open && !noUsableProvider ? (
         <Dialog
           as="section"
           className={styles.menu}
