@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { parseBangCommand, runBangCommand } from "./bang-shell.js";
 import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
@@ -572,6 +573,21 @@ let activeSessionId: string = sessionId;
           process.stdout.write(
             `\n  slash error: ${e instanceof Error ? e.message : String(e)}\n`,
           );
+        }
+        promptIfOpen(rl);
+        return;
+      }
+
+      const bangCommand = parseBangCommand(line);
+      if (bangCommand !== null) {
+        try {
+          const result = await runBangCommand(bangCommand, { cwd: opts.cwd });
+          if (result.output) process.stdout.write(result.output);
+          if (result.exitCode !== 0) {
+            process.stdout.write(`  (exit ${result.exitCode ?? "?"})\n`);
+          }
+        } catch (e: unknown) {
+          process.stdout.write(`\n  shell error: ${e instanceof Error ? e.message : String(e)}\n`);
         }
         promptIfOpen(rl);
         return;
