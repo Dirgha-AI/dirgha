@@ -43,6 +43,7 @@ import { ProviderRegistry } from "../providers/index.js";
 import type { DirghaConfig } from "./config.js";
 import type { LoopGuardConfig } from "../subagents/loop-guard.js";
 import { loadHeadlessMcpTools } from "./headless-mcp.js";
+import { formatMcpInstructionsSection } from "../context/primer.js";
 import { mergeLoopGuardConfig } from "./headless-options.js";
 import { effectiveAgentTools, type AgentProfile } from "../agents/definitions.js";
 import { appendAudit } from "../audit/writer.js";
@@ -622,6 +623,7 @@ async function runHeadlessWithStop(
   // call still passes through the headless permission engine and the Guard
   // decision log.
   const mcpToolNames: string[] = [];
+  let mcpInstructions: Record<string, string> = {};
   if (mcpEnabled) {
     try {
       const loading = loadHeadlessMcpTools({
@@ -635,6 +637,7 @@ async function runHeadlessWithStop(
         return closing;
       };
       const mcp = await loading;
+      mcpInstructions = mcp.instructions ?? {};
       for (const tool of mcp.tools) {
         try {
           registry.register(tool);
@@ -674,7 +677,11 @@ async function runHeadlessWithStop(
   });
 
   const messages: Message[] = [];
-  const systemPrompt = [opts.system, opts.agent?.prompt].filter(
+  const systemPrompt = [
+    opts.system,
+    opts.agent?.prompt,
+    formatMcpInstructionsSection(mcpInstructions),
+  ].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0,
   );
   if (systemPrompt.length > 0) messages.push({ role: "system", content: systemPrompt.join("\n\n") });
