@@ -66,6 +66,7 @@ jobs:
 
           desktop=false
           app_server=false
+          native_dep=false
           native_workflow=false
           qa_workflow=false
           while IFS= read -r file; do
@@ -73,13 +74,15 @@ jobs:
             case "$file" in
               desktop/*) desktop=true ;;
               app_server/*) app_server=true ;;
+              crates/dirgha-core/*) native_dep=true ;;
+              Cargo.toml) native_dep=true ;;
               .github/workflows/desktop-native.yml) native_workflow=true ;;
               .github/workflows/desktop-qa-matrix.yml) qa_workflow=true ;;
             esac
           done < changed.txt
 
           expected=""
-          if [ "$desktop" = true ] || [ "$app_server" = true ] || [ "$native_workflow" = true ]; then
+          if [ "$desktop" = true ] || [ "$app_server" = true ] || [ "$native_dep" = true ] || [ "$native_workflow" = true ]; then
             expected="${expected}Linux Tauri launch-to-receipt"$'\n'
           fi
           if [ "$desktop" = true ] || [ "$qa_workflow" = true ]; then
@@ -96,7 +99,7 @@ jobs:
               echo "$expected" | sed '/^$/d; s/^/- /'
             else
               echo ""
-              echo "No \`desktop/**\`, \`app_server/**\` or desktop workflow file changed — desktop checks not owed."
+              echo "No \`desktop/**\`, \`app_server/**\`, \`crates/dirgha-core/**\` or desktop workflow file changed — desktop checks not owed."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

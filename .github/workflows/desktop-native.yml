@@ -8,11 +8,19 @@ on:
     paths:
       - "desktop/**"
       - "app_server/**"
+      # desktop/src-tauri links crates/dirgha-core by path; that crate takes its
+      # versions and dependency pins from the root workspace manifest.
+      - "crates/dirgha-core/**"
+      - "Cargo.toml"
       - ".github/workflows/desktop-native.yml"
   pull_request:
     paths:
       - "desktop/**"
       - "app_server/**"
+      # desktop/src-tauri links crates/dirgha-core by path; that crate takes its
+      # versions and dependency pins from the root workspace manifest.
+      - "crates/dirgha-core/**"
+      - "Cargo.toml"
       - ".github/workflows/desktop-native.yml"
 
 permissions:
