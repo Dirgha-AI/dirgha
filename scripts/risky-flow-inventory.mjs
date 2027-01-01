@@ -16,9 +16,18 @@
  *
  * Usage:
  *   node scripts/risky-flow-inventory.mjs           # write the JSON + MD
- *   node scripts/risky-flow-inventory.mjs --check   # fail if they are stale
+ *   node scripts/risky-flow-inventory.mjs --check   # fail if the tree is unlisted
  *
- * Exit codes: 0 ok, 1 stale output (--check), 2 classification error.
+ * --check does not byte-compare the generated files: an inventory that is
+ * behind on counts or ordering is not a defect. It fails when the tree holds a
+ * risky path the checked-in inventory does not list, when a listed flow's
+ * classification (or its dry-run guard/flag/test) disagrees with the tree, or
+ * when the markdown table omits a listed id. Entries the tree no longer has are
+ * reported as a note only, so adding or removing unrelated files never blocks a
+ * change. A critical indicator with no exact entry or exemption is still a hard
+ * classification error (exit 2).
+ *
+ * Exit codes: 0 ok, 1 unlisted risky path (--check), 2 classification error.
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -256,6 +265,65 @@ function buildMd(result) {
   return lines.join("\n");
 }
 
+function readCommitted(file) {
+  const abs = join(REPO_ROOT, file);
+  return existsSync(abs) ? readFileSync(abs, "utf8") : null;
+}
+
+function checkListed(result) {
+  const problems = [];
+  const notes = [];
+
+  let committed = null;
+  const raw = readCommitted(OUT_JSON);
+  if (raw === null) {
+    problems.push(`${OUT_JSON} is missing`);
+  } else {
+    try {
+      committed = JSON.parse(raw);
+    } catch {
+      problems.push(`${OUT_JSON} is not valid JSON`);
+    }
+  }
+  if (committed && committed.schema !== "dirgha.risky-flows.inventory.v1") {
+    problems.push(`${OUT_JSON} has schema '${committed.schema}'`);
+    committed = null;
+  }
+
+  const md = readCommitted(OUT_MD) ?? "";
+  const rows = new Map((committed?.flows ?? []).map((flow) => [flow.file, flow]));
+
+  for (const flow of result.flows) {
+    const row = rows.get(flow.file);
+    if (!row) {
+      problems.push(`${flow.file}: risky path in the tree is not listed in ${OUT_JSON}`);
+      continue;
+    }
+    if (row.dryRun?.mode !== flow.dryRun.mode) {
+      problems.push(
+        `${flow.file}: ${OUT_JSON} says '${row.dryRun?.mode}' but the tree classifies it as '${flow.dryRun.mode}'`,
+      );
+    } else if (flow.dryRun.mode === "supported") {
+      for (const key of ["flag", "guard", "test"]) {
+        if ((row.dryRun[key] ?? null) !== (flow.dryRun[key] ?? null)) {
+          problems.push(`${flow.file}: dry-run ${key} in ${OUT_JSON} disagrees with ${REGISTRY_PATH}`);
+        }
+      }
+    }
+    if (committed && !md.includes(`\`${flow.id}\``)) {
+      problems.push(`${OUT_MD} does not list ${flow.id} (${flow.file})`);
+    }
+  }
+
+  const listed = new Set(result.flows.map((flow) => flow.file));
+  const gone = (committed?.flows ?? []).filter((flow) => !listed.has(flow.file));
+  if (gone.length > 0) {
+    notes.push(`${gone.length} inventoried flow(s) are no longer risky in the tree; run the generator to prune`);
+  }
+
+  return { problems, notes };
+}
+
 function main(argv) {
   const check = argv.includes("--check");
   const result = classify();
@@ -266,21 +334,12 @@ function main(argv) {
     return 2;
   }
 
-  const outputs = [
-    [OUT_JSON, buildJson(result)],
-    [OUT_MD, buildMd(result)],
-  ];
-
   if (check) {
-    let stale = false;
-    for (const [file, content] of outputs) {
-      const current = existsSync(join(REPO_ROOT, file)) ? readFileSync(join(REPO_ROOT, file), "utf8") : "";
-      if (current !== content) {
-        stale = true;
-        console.error(`risky-flow inventory: ${file} is stale`);
-      }
-    }
-    if (stale) {
+    const { problems, notes } = checkListed(result);
+    for (const note of notes) console.error(`risky-flow inventory: note: ${note}`);
+    if (problems.length > 0) {
+      console.error("risky-flow inventory: the checked-in inventory does not cover this tree");
+      for (const problem of problems) console.error(`  - ${problem}`);
       console.error("Run: node scripts/risky-flow-inventory.mjs");
       return 1;
     }
@@ -290,6 +349,10 @@ function main(argv) {
     return 0;
   }
 
+  const outputs = [
+    [OUT_JSON, buildJson(result)],
+    [OUT_MD, buildMd(result)],
+  ];
   for (const [file, content] of outputs) {
     const abs = join(REPO_ROOT, file);
     mkdirSync(dirname(abs), { recursive: true });
