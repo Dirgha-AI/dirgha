@@ -41,11 +41,13 @@ export interface ModelMatch {
   score: number;
   positions: number[];
   isDefault: boolean;
+  isFavourite: boolean;
   isRecent: boolean;
 }
 
 export interface FilterOptions {
   defaultModel?: string;
+  favouriteModels?: readonly string[];
   recentModels?: readonly string[];
 }
 
@@ -184,7 +186,12 @@ export function filterModels(
   for (const id of opts.recentModels ?? []) {
     if (!recentOrder.has(id)) recentOrder.set(id, recentOrder.size);
   }
+  const favouriteOrder = new Map<string, number>();
+  for (const id of opts.favouriteModels ?? []) {
+    if (!favouriteOrder.has(id)) favouriteOrder.set(id, favouriteOrder.size);
+  }
   const isDefault = (m: ModelChoice): boolean => Boolean(defaultId && m.id === defaultId);
+  const isFavourite = (m: ModelChoice): boolean => favouriteOrder.has(m.id);
   const isRecent = (m: ModelChoice): boolean => recentOrder.has(m.id);
   const q = query.trim();
 
@@ -193,6 +200,9 @@ export function filterModels(
       const da = isDefault(a) ? 0 : 1;
       const db = isDefault(b) ? 0 : 1;
       if (da !== db) return da - db;
+      const fa = favouriteOrder.get(a.id) ?? favouriteOrder.size + 1e6;
+      const fb = favouriteOrder.get(b.id) ?? favouriteOrder.size + 1e6;
+      if (fa !== fb) return fa - fb;
       const ra = recentOrder.get(a.id) ?? Number.POSITIVE_INFINITY;
       const rb = recentOrder.get(b.id) ?? Number.POSITIVE_INFINITY;
       if (ra !== rb) return ra - rb;
@@ -205,6 +215,7 @@ export function filterModels(
       score: 0,
       positions: [],
       isDefault: isDefault(model),
+      isFavourite: isFavourite(model),
       isRecent: isRecent(model),
     }));
   }
@@ -220,6 +231,7 @@ export function filterModels(
       score: best.score,
       positions: best.positions,
       isDefault: isDefault(model),
+      isFavourite: isFavourite(model),
       isRecent: isRecent(model),
     });
   }
@@ -230,6 +242,7 @@ export function filterModels(
     if (field !== 0) return field;
     if (a.score !== b.score) return b.score - a.score;
     if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    if (a.isFavourite !== b.isFavourite) return a.isFavourite ? -1 : 1;
     if (a.isRecent !== b.isRecent) return a.isRecent ? -1 : 1;
     return a.model.id.localeCompare(b.model.id);
   });

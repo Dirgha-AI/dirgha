@@ -41,6 +41,7 @@ import { routeModel as providerForModel } from '../../providers/dispatch.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { parseFlags, type ParsedFlags } from '../flags.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
+import { toggleFavouriteModel } from '../../intelligence/model-favourites.js';
 import { authenticatedProviderEnvs } from '../provider-defaults.js';
 import { buildModelCatalogue } from '../../intelligence/model-catalogue.js';
 import {
@@ -345,6 +346,7 @@ function usage(): string {
     '  dirgha models refresh [--json]           Fetch live model ids from configured providers',
     '  dirgha models catalogue [--json]         Refresh the public models.dev catalogue used by list',
     '  dirgha models cache [--json]             Show the cached live catalogue',
+    '  dirgha models favourite <modelId> [--json] Toggle a picker favourite (sorted after the default)',
     '  dirgha models route [--task code|review|plan|chat|vision|long-context|tools]',
     '                      [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]',
     '                      [--max-input-price N] [--max-output-price N] [--provider P]',
@@ -621,6 +623,32 @@ export const modelsSubcommand: Subcommand = {
       return runList(json, rest.join(' '), interactive);
     }
     if (op === 'route') return runRoute(rest, json);
+    if (op === 'favourite' || op === 'favorite') {
+      if (isHelp(arg)) {
+        stdout.write(
+          'usage: dirgha models favourite <modelId> [--json]\n' +
+            '  Toggles the model in the picker favourites (~/.dirgha/favourite-models.json),\n' +
+            '  sorted right after the default model and before recently used models.\n',
+        );
+        return 0;
+      }
+      if (!arg) {
+        if (json) {
+          emitJson(fail('INVALID_ARGUMENT', 'models favourite requires a model id', 'usage: dirgha models favourite <modelId>'));
+          return 1;
+        }
+        stdout.write('usage: dirgha models favourite <modelId> [--json]\n');
+        return 1;
+      }
+      const favourites = await toggleFavouriteModel(arg);
+      const starred = favourites.includes(arg);
+      if (json) {
+        emitJson(ok({ model: arg, favourite: starred, favourites }));
+      } else {
+        stdout.write(`${starred ? '★ ' : '  '}${arg} ${starred ? 'added to' : 'removed from'} favourites\n`);
+      }
+      return 0;
+    }
     if (op === 'default') {
       if (isHelp(arg)) {
         stdout.write(
