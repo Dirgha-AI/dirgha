@@ -26,6 +26,7 @@ export type RunStreamEventType =
   | "turn_start"
   | "text_delta"
   | "text_end"
+  | "thinking_delta"
   | "tool_start"
   | "tool_end"
   | "usage"
@@ -45,6 +46,7 @@ export interface RunStreamEventMap {
   turn_start: { turnId: string; turnIndex: number };
   text_delta: { delta: string };
   text_end: Record<string, never>;
+  thinking_delta: { delta: string };
   tool_start: { id: string; name: string; input: unknown };
   tool_end: {
     id: string;
@@ -109,6 +111,7 @@ const EVENT_TYPES: ReadonlySet<string> = new Set<RunStreamEventType>([
   "turn_start",
   "text_delta",
   "text_end",
+  "thinking_delta",
   "tool_start",
   "tool_end",
   "usage",
@@ -188,6 +191,9 @@ function checkData(
       if (Object.keys(data).length > 0) {
         errors.push("data must be an empty object");
       }
+      break;
+    case "thinking_delta":
+      if (!isString(data.delta)) errors.push("data.delta must be a string");
       break;
     case "tool_start":
       if (!isString(data.id)) errors.push("data.id must be a string");

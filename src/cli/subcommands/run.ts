@@ -81,6 +81,7 @@ export const RUN_USAGE = [
   "  -u, --username <name>                    Basic-auth user for --attach",
   "  -p, --password <pass>                    Basic-auth password for --attach",
   "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
+  "  --thinking                               Show the model's thinking blocks when it emits them",
   "  --agent <name>                           Run as a named agent (tools, prompt, model)",
   "  -i, --interactive                        Keep a footer prompt open: each line continues the session",
   "  --command <name> [args...]               Run a saved command from .dirgha/commands",
@@ -469,6 +470,7 @@ export const runSubcommand: Subcommand = {
         ...(turnHistory !== undefined ? { history: turnHistory } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(thinking !== undefined ? { thinking } : {}),
+        ...(flags.thinking === true ? { showThinking: true } : {}),
         ...(agentProfile !== undefined ? { agent: agentProfile } : {}),
       });
     };
