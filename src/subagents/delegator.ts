@@ -17,7 +17,7 @@ import type {
 import { createEventStream } from "../kernel/event-stream.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import { extractText } from "../kernel/message.js";
-import type { Tool, ToolRegistry } from "../tools/registry.js";
+import type { SandboxPolicy, Tool, ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { LoopDetector } from "../subagents/loop-detector.js";
 import { createSessionStore } from "../context/session.js";
@@ -94,6 +94,11 @@ export interface DelegatorOptions {
   maxDepth?: number;
   /** Custom agent definitions available to named launches; loaded from .dirgha/agents when omitted. */
   agentDefinitions?: readonly CustomAgentDefinition[];
+  /**
+   * Sandbox policy forced onto the child executor (headless runs pass the
+   * engine's strict policy so a delegated shell is contained too).
+   */
+  sandboxPolicy?: SandboxPolicy;
 }
 
 function resolveAgent(
@@ -170,6 +175,7 @@ export class SubagentDelegator {
       registry: scopedRegistry,
       cwd: this.opts.cwd,
       sessionId,
+      ...(this.opts.sandboxPolicy ? { sandboxPolicy: this.opts.sandboxPolicy } : {}),
     });
 
     const systemPrompt = req.system ?? agent?.prompt;
