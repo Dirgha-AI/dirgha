@@ -5,7 +5,7 @@
  * file path derives from the id plus the store's base directory.
  */
 
-import { mkdir, open, readFile, stat, writeFile, rename, readdir } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile, rename, readdir, unlink } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -230,15 +230,21 @@ export async function atomicWriteSessionLog(
   entries: SessionEntry[],
 ): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`;
-  const fh = await open(tmp, "w");
   try {
-    const body = entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length > 0 ? "\n" : "");
-    await fh.write(body, 0, "utf8");
-    await fh.sync();
-  } finally {
-    await fh.close();
+    const fh = await open(tmp, "w");
+    try {
+      const body = entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length > 0 ? "\n" : "");
+      await fh.write(body, 0, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, path);
+  } catch (error) {
+    // A failed write or rename must not leave its temporary sibling behind.
+    await unlink(tmp).catch(() => {});
+    throw error;
   }
-  await rename(tmp, path);
 }
 
 export function isValidSessionId(id: string): boolean {
