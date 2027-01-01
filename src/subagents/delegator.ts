@@ -23,6 +23,23 @@ import { LoopDetector } from "../subagents/loop-detector.js";
 import { createSessionStore } from "../context/session.js";
 import { registerChildSession, registerSession } from "../state/index.js";
 import type { ProviderRegistry } from "../providers/index.js";
+import {
+  effectiveAgentTools,
+  loadAgentDefinitions,
+  resolveAgentProfile,
+  subagentPermission,
+  type AgentPermissions,
+  type AgentProfile,
+  type CustomAgentDefinition,
+} from "../agents/definitions.js";
+
+/** Default nesting cap: a child may launch a grandchild; that grandchild cannot spawn again. */
+export const DEFAULT_SUBAGENT_DEPTH = 2;
+
+/** How many `-sub-` segments a session id carries: 0 for a root, 1 for a child, and so on. */
+export function subagentDepth(sessionId: string): number {
+  return (sessionId.match(/-sub-/g) ?? []).length;
+}
 
 /**
  * Safe default tool allowlist for sub-agents. Covers read/write/search and
@@ -42,10 +59,14 @@ export const DEFAULT_SUBAGENT_TOOLS = new Set([
 export interface SubagentRequest {
   prompt: string;
   system?: string;
+  /** Named agent to launch: a built-in (`explore`, `general`) or a custom definition. */
+  agent?: string;
   toolAllowlist?: string[];
   maxTurns?: number;
   model?: string;
   tokenBudget?: number; // max output tokens before aborting
+  /** The launching agent's permissions; `subagent.<id>` allow/deny is enforced here. */
+  launcherPermissions?: AgentPermissions;
   /** Abort the sub-agent loop (background agents stop/attach). */
   signal?: AbortSignal;
 }
@@ -69,21 +90,60 @@ export interface DelegatorOptions {
   defaultModel: string;
   cwd: string;
   parentSessionId: string;
+  /** Nesting cap, counted from the root session (default 2). */
+  maxDepth?: number;
+  /** Custom agent definitions available to named launches; loaded from .dirgha/agents when omitted. */
+  agentDefinitions?: readonly CustomAgentDefinition[];
+}
+
+function resolveAgent(
+  name: string | undefined,
+  definitions: readonly CustomAgentDefinition[],
+): AgentProfile | undefined {
+  if (name === undefined) return undefined;
+  const profile = resolveAgentProfile(name, definitions);
+  if (!profile) throw new Error(`unknown agent ${JSON.stringify(name)}`);
+  if (profile.mode === "primary") {
+    throw new Error(`agent ${JSON.stringify(profile.name)} has mode primary and cannot be launched as a subagent`);
+  }
+  if (profile.disabled) throw new Error(`agent ${JSON.stringify(profile.name)} is disabled`);
+  return profile;
 }
 
 export class SubagentDelegator {
   constructor(private opts: DelegatorOptions) {}
 
   async delegate(req: SubagentRequest): Promise<SubagentResult> {
+    const depth = subagentDepth(this.opts.parentSessionId) + 1;
+    const maxDepth = this.opts.maxDepth ?? DEFAULT_SUBAGENT_DEPTH;
+    if (depth > maxDepth) {
+      throw new Error(
+        `subagent depth limit reached (${maxDepth}): ${this.opts.parentSessionId} cannot launch another subagent`,
+      );
+    }
+
+    const agent = await this.resolveAgentFor(req);
+    if (agent !== undefined) {
+      const launch = subagentPermission(req.launcherPermissions, agent.name);
+      if (launch === "deny") {
+        throw new Error(`the subagent permission denies launching ${JSON.stringify(agent.name)}`);
+      }
+    }
+
     const sessionId = `${this.opts.parentSessionId}-sub-${randomUUID().slice(0, 8)}`;
     const events = createEventStream();
-    // Use `!== undefined` (not truthiness) so an explicit empty array []
-    // is honoured as "no tools" rather than falling through to defaults.
-    // An array of length 0 is truthy in JS, so `req.toolAllowlist ?` would
-    // also produce an empty set — but the intent is clearer and safer here.
+    // An agent's own tools come from its definition; a launch without one gets
+    // the safe default set. A model-supplied toolAllowlist can only narrow that
+    // set — it never broadens it beyond the agent's own tools or the defaults.
+    // A tool the agent's permissions deny is removed even if the allow list names it.
+    const knownTools = this.opts.registry.list().map((t) => t.name);
+    const baseTools = agent !== undefined
+      ? effectiveAgentTools(agent, knownTools)
+      : [...DEFAULT_SUBAGENT_TOOLS];
+    const permitted = baseTools.filter((name) => agent?.permissions?.[name] !== "deny");
     const allowlist = req.toolAllowlist !== undefined
-      ? new Set(req.toolAllowlist)
-      : DEFAULT_SUBAGENT_TOOLS;
+      ? new Set(permitted.filter((name) => req.toolAllowlist!.includes(name)))
+      : new Set(permitted);
     const filteredTools: Tool[] = this.opts.registry.list().filter(
       (t) => allowlist.has(t.name),
     );
@@ -112,8 +172,9 @@ export class SubagentDelegator {
       sessionId,
     });
 
+    const systemPrompt = req.system ?? agent?.prompt;
     const messages: Message[] = [];
-    if (req.system) messages.push({ role: "system", content: req.system });
+    if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
     messages.push({ role: "user", content: req.prompt });
 
     // Create a persistent session for the sub-agent so its transcript is
@@ -149,7 +210,7 @@ export class SubagentDelegator {
     // Resolve the provider for the requested model. When providers is given,
     // route through the registry so different models reach different providers.
     // Fall back to the deprecated single-provider field for backward compat.
-    const resolvedModel = req.model ?? this.opts.defaultModel;
+    const resolvedModel = req.model ?? agent?.model ?? this.opts.defaultModel;
     const provider = this.opts.providers
       ? this.opts.providers.forModel(resolvedModel)
       : this.opts.provider!;
@@ -159,7 +220,7 @@ export class SubagentDelegator {
       model: resolvedModel,
       messages,
       tools: sanitized.definitions,
-      maxTurns: req.maxTurns ?? 6,
+      maxTurns: req.maxTurns ?? agent?.steps ?? 6,
       provider,
       toolExecutor: executor,
       events,
@@ -203,6 +264,14 @@ export class SubagentDelegator {
     }
 
     return returnValue;
+  }
+
+  /** Resolve a named agent from the injected definitions, or from .dirgha/agents. */
+  private async resolveAgentFor(req: SubagentRequest): Promise<AgentProfile | undefined> {
+    if (req.agent === undefined) return undefined;
+    const definitions = this.opts.agentDefinitions
+      ?? (await loadAgentDefinitions({ cwd: this.opts.cwd })).agents;
+    return resolveAgent(req.agent, definitions);
   }
 }
 
