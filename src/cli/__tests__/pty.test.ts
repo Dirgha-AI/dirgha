@@ -73,6 +73,14 @@ describe("dirgha shell", () => {
     expect(envelope.data.pty).toBe(true);
   });
 
+  it("answers --help, -h and help with usage on stdout", async () => {
+    for (const flag of ["--help", "-h", "help"]) {
+      const result = await capture(() => shellSubcommand.run([flag], ctx));
+      expect(result.code).toBe(0);
+      expect(result.out).toContain("Usage: dirgha shell");
+    }
+  });
+
   it("rejects unknown arguments with exit 2", async () => {
     const result = await capture(() => shellSubcommand.run(["--nope"], ctx));
     expect(result.code).toBe(2);

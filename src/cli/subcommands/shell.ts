@@ -39,7 +39,7 @@ function parseArgs(argv: string[]): ParsedShellArgs | { error: string } {
   const parsed: ParsedShellArgs = { json: isJsonFlag(argv), help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "-h" || arg === "--help") {
+    if (arg === "-h" || arg === "--help" || arg === "help") {
       parsed.help = true;
       continue;
     }
