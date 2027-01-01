@@ -10,12 +10,13 @@
  *   }
  */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isProjectPathTrusted } from '../cli/config.js';
+import { restrictFilePermissions, writePrivateFile } from '../utils/fs.js';
 
 const MCP_CONFIG_PATH = join(homedir(), '.dirgha', 'mcp.json');
 
@@ -150,6 +151,7 @@ export async function loadMcpConfig(): Promise<Record<string, McpServerEntry>> {
   try {
     const raw = await readFile(MCP_CONFIG_PATH, 'utf8');
     entries = JSON.parse(raw) as Record<string, McpServerEntry>;
+    await restrictFilePermissions(MCP_CONFIG_PATH).catch(() => {});
   } catch {
     entries = {};
   }
@@ -168,7 +170,7 @@ export async function saveMcpConfig(
   servers: Record<string, McpServerEntry>,
 ): Promise<void> {
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
-  await writeFile(MCP_CONFIG_PATH, JSON.stringify(servers, null, 2), 'utf8');
+  await writePrivateFile(MCP_CONFIG_PATH, JSON.stringify(servers, null, 2));
 }
 
 export async function addMcpServer(
