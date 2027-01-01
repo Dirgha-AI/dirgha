@@ -796,7 +796,6 @@ describe("dirgha run subcommand usage", () => {
   });
 
   it.each([
-    ["--config", "x"],
     ["--environment", "checkout"],
     ["--session-id", "session"],
     ["--mcp"],

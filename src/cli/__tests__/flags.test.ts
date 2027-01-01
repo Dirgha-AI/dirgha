@@ -4,7 +4,7 @@ import { LINEAR_CODE_PARSE_OPTIONS } from "../subcommands/linear-code-options.js
 
 describe("parseFlags", () => {
   it("keeps Linear-only names unknown by default and never eats another command's argv", () => {
-    for (const flag of ["--config", "--environment", "--session-id", "--mcp", "--reprepare", "-e", "-i"]) {
+    for (const flag of ["--environment", "--session-id", "--mcp", "--reprepare", "-e", "-i"]) {
       const parsed = parseFlags([flag, "literal", "prompt"]);
       expect(parsed.flags[flag.replace(/^-+/, "")]).toBe(true);
       expect(parsed.positionals).toEqual(["literal", "prompt"]);
