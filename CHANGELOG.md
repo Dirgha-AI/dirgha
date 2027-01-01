@@ -445,6 +445,12 @@
   the job, its commands, the required-check entry or the package scripts
   disappear. Previously no workflow invoked the SDK's `test` or `typecheck`.
 
+  The former "Agent config" section moved from the Review group to the top of
+  Agent and is renamed "Models & providers" (zh-CN "模型与提供商"), so
+  first-run model setup lands on the provider list rather than a buried
+  Review entry. Section id `agent-config` and its legacy `models` alias still
+  resolve.
+>>>>>>> c81080cb (fix(desktop): move Models & providers to the top of Agent settings (D7))
 - **Rust core hot paths: gate and receipt verification allocate far less
   (`crates/lokahi-gate/src/lib.rs`, `crates/dirgha-core/src/jcs.rs`,
   `crates/dirgha-core/src/receipt.rs`).** `evaluate_proposal` now borrows
