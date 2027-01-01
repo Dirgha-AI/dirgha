@@ -158,11 +158,13 @@ export const editorCommand: SlashCommand = {
   async execute(args, ctx) {
     const editor = (process.env.VISUAL ?? process.env.EDITOR ?? "").trim();
     if (!editor) return "No $VISUAL or $EDITOR set — export EDITOR and run /editor again.";
+    const [command, ...editorArgs] = editor.split(/\s+/);
+    if (!command) return "No $VISUAL or $EDITOR set — export EDITOR and run /editor again.";
     const dir = await mkdtemp(join(tmpdir(), "dirgha-editor-"));
     const file = join(dir, "prompt.md");
     try {
       await writeFile(file, args.join(" "), "utf8");
-      const run = spawnSync(editor, [file], { stdio: "inherit", shell: true });
+      const run = spawnSync(command, [...editorArgs, file], { stdio: "inherit" });
       if (run.error) return `Could not open editor: ${run.error.message}`;
       const draft = (await readFile(file, "utf8")).trim();
       if (!draft) return "Editor returned an empty prompt — nothing changed.";
