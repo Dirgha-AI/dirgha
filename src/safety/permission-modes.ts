@@ -124,6 +124,8 @@ const NETWORK_TOOLS = new Set<string>([
   "github",
   "webfetch",
   "websearch",
+  "list_mcp_resources",
+  "read_mcp_resource",
   "agent_server",
   "gpu_compute",
   "image_generate",

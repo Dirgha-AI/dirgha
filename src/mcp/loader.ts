@@ -8,7 +8,8 @@
  */
 
 import { StdioTransport, HttpTransport, type Transport } from './transport.js';
-import { DefaultMcpClient, resolveRequestTimeoutMs } from './client.js';
+import { DefaultMcpClient, resolveMcpTimeouts, resolveRequestTimeoutMs, type McpTimeouts } from './client.js';
+import { oauthBearerProvider } from './oauth.js';
 import { bridgeMcpTools } from './tool-bridge.js';
 import type { Tool } from '../tools/registry.js';
 
@@ -27,6 +28,8 @@ export type McpServerSpec =
       cwd?: string;
       /** Per-request JSON-RPC timeout in ms (default 30000). */
       timeoutMs?: number;
+      /** Per-phase timeout overrides (startup / catalog / execution). */
+      timeout?: Partial<McpTimeouts>;
     }
   | {
       url: string;
@@ -36,15 +39,20 @@ export type McpServerSpec =
       headers?: Record<string, string>;
       /** Transport + per-request timeout in ms (default 30000). */
       timeoutMs?: number;
+      /** Per-phase timeout overrides (startup / catalog / execution). */
+      timeout?: Partial<McpTimeouts>;
     };
 
 export interface LoadedMcp {
   tools: Tool[];
+  /** Server instructions from initialize, keyed by server name. */
+  instructions: Record<string, string>;
   shutdown: () => Promise<void>;
 }
 
 export async function loadMcpServers(servers: Record<string, McpServerSpec>, opts: { onWarn?: (msg: string) => void } = {}): Promise<LoadedMcp> {
   const allTools: Tool[] = [];
+  const instructions: Record<string, string> = {};
   const closers: Array<() => Promise<void>> = [];
 
   for (const [name, spec] of Object.entries(servers)) {
@@ -52,10 +60,14 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
     try {
       let transport: Transport;
       if ('url' in spec) {
+        const bearerProvider =
+          spec.bearerToken === undefined
+            ? spec.bearerProvider ?? oauthBearerProvider(name)
+            : spec.bearerProvider;
         transport = new HttpTransport({
           url: spec.url,
           ...(spec.bearerToken !== undefined ? { bearerToken: spec.bearerToken } : {}),
-          ...(spec.bearerProvider !== undefined ? { bearerProvider: spec.bearerProvider } : {}),
+          ...(bearerProvider !== undefined ? { bearerProvider } : {}),
           ...(spec.headers !== undefined ? { headers: spec.headers } : {}),
           ...(spec.timeoutMs !== undefined ? { timeoutMs: spec.timeoutMs } : {}),
         });
@@ -67,10 +79,14 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
           ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
         });
       }
-      client = new DefaultMcpClient(transport, {
-        requestTimeoutMs: resolveRequestTimeoutMs(spec),
-      });
+      client = new DefaultMcpClient(
+        transport,
+        spec.timeout !== undefined
+          ? { timeouts: resolveMcpTimeouts({ timeoutMs: spec.timeoutMs, timeout: spec.timeout }) }
+          : { requestTimeoutMs: resolveRequestTimeoutMs(spec) },
+      );
       await client.initialize();
+      if (client.serverInstructions) instructions[name] = client.serverInstructions;
       const bridged = await bridgeMcpTools(client, { serverName: name });
       allTools.push(...bridged);
       closers.push(() => client?.close() ?? Promise.resolve());
@@ -85,6 +101,7 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
 
   return {
     tools: allTools,
+    instructions,
     shutdown: async () => { await Promise.allSettled(closers.map(c => c())); },
   };
 }

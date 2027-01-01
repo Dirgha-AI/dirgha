@@ -32,6 +32,15 @@ function resolveLocalNativeHostBin(): string | null {
   }
 }
 
+export interface McpServerTimeouts {
+  /** initialize handshake, ms (default 30000) */
+  startupMs?: number;
+  /** tools/list, resources/list, prompts/list, ms (default 30000) */
+  catalogMs?: number;
+  /** tools/call, resources/read, prompts/get, ms (default 12h) */
+  executionMs?: number;
+}
+
 export interface McpServerEntry {
   type: 'stdio' | 'http';
   /** stdio only: the executable to run */
@@ -50,6 +59,8 @@ export interface McpServerEntry {
    * so a crashed server still cannot hang the parent forever.
    */
   timeoutMs?: number;
+  /** Per-phase timeout overrides (startup / catalog / execution), in ms. */
+  timeout?: McpServerTimeouts;
 }
 
 /** Accept only finite positive timeout values from config files. */
@@ -59,11 +70,22 @@ function normalizeTimeoutMs(raw: unknown): number | undefined {
     : undefined;
 }
 
+function normalizeTimeouts(raw: unknown): McpServerTimeouts | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: McpServerTimeouts = {};
+  for (const key of ['startupMs', 'catalogMs', 'executionMs'] as const) {
+    const value = normalizeTimeoutMs(rec[key]);
+    if (value !== undefined) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export interface ProjectMcpConfig {
   mcpServers?: Record<string, unknown>;
 }
 
-function normalizeServerEntry(raw: unknown): McpServerEntry | null {
+export function normalizeMcpServerEntry(raw: unknown): McpServerEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const entry = raw as Record<string, unknown>;
   if (typeof entry.command === 'string' && entry.command.length > 0) {
@@ -83,6 +105,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
     }
     const stdioTimeout = normalizeTimeoutMs(entry.timeoutMs);
     if (stdioTimeout !== undefined) normalized.timeoutMs = stdioTimeout;
+    const stdioTimeouts = normalizeTimeouts(entry.timeout);
+    if (stdioTimeouts !== undefined) normalized.timeout = stdioTimeouts;
     return normalized;
   }
   if (typeof entry.url === 'string' && entry.url.length > 0) {
@@ -98,6 +122,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
     }
     const httpTimeout = normalizeTimeoutMs(entry.timeoutMs);
     if (httpTimeout !== undefined) normalized.timeoutMs = httpTimeout;
+    const httpTimeouts = normalizeTimeouts(entry.timeout);
+    if (httpTimeouts !== undefined) normalized.timeout = httpTimeouts;
     return normalized;
   }
   return null;
@@ -113,7 +139,7 @@ async function readProjectConfigFile(
     const servers = parsed?.mcpServers;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return out;
     for (const [name, rawEntry] of Object.entries(servers)) {
-      const entry = normalizeServerEntry(rawEntry);
+      const entry = normalizeMcpServerEntry(rawEntry);
       if (entry) out[name] = entry;
     }
   } catch {
