@@ -14,6 +14,7 @@ import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import { isCleanMode } from "./clean-mode.js";
 import { resolveDefaultModel } from "./provider-defaults.js";
 import type { LspConfig } from "../lsp/config.js";
+import type { FormatterConfigValue } from "../formatters/index.js";
 import {
   sanitizeRoleModels,
   type RoleModelMap,
@@ -334,6 +335,14 @@ export interface DirghaConfig {
    */
   lsp?: LspConfig;
   /**
+   * Formatters run over files the agent edits. Mirrors the opencode shape:
+   * `true` enables every built-in, `false` disables (default), a string list
+   * picks built-ins (`["prettier", "rustfmt"]`), or an object carries
+   * `enabled` plus per-formatter `overrides` (`command`, `extensions`,
+   * `enabled`).
+   */
+  formatter?: FormatterConfigValue;
+  /**
    * Permission posture. `rules` are canonical action/resource/effect rules
    * (deny-wins; built-in denies cannot be weakened). `writableRoots` narrows
    * filesystem writes; an empty list means the session cwd. `autoAccept`
@@ -409,6 +418,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   profile: "developer",
   memory: { writes: false, redact: true },
   lsp: { enabled: false },
+  formatter: false,
   permissions: { rules: [], writableRoots: [], autoAccept: false },
   input: { pasteCollapse: { ...DEFAULT_PASTE_THRESHOLDS } },
 };
