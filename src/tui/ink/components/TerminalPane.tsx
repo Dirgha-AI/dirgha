@@ -75,7 +75,7 @@ export function TerminalPane(props: TerminalPaneProps): React.JSX.Element {
       setBuffer((b) => b.slice(0, -1));
       return;
     }
-    if (!key.ctrl && !key.meta && input.length === 1 && input >= " ") {
+    if (!key.ctrl && !key.meta && input.length > 0 && !/[\x00-\x1f\x7f]/.test(input)) {
       setBuffer((b) => b + input);
     }
   });
