@@ -91,6 +91,30 @@ describe("dirgha sessions", () => {
     expect((parsed[0]!.children as Array<Record<string, unknown>>)[0]!.id).toBe("child-b");
   });
 
+  it("searches transcript content with sessions search", async () => {
+    const text = await run(["search", "grand"]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("grand-c");
+    expect(text.out).toContain("grand");
+
+    const json = await run(["search", "grand", "--json"]);
+    expect(json.code).toBe(0);
+    const parsed = JSON.parse(json.out) as {
+      query: string;
+      results: Array<{ id: string; snippet: string }>;
+    };
+    expect(parsed.query).toBe("grand");
+    expect(parsed.results[0]!.id).toBe("grand-c");
+    expect(parsed.results[0]!.snippet).toContain("grand");
+
+    const none = await run(["search", "zzzz"]);
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("No sessions match");
+
+    const missing = await run(["search"]);
+    expect(missing.code).toBe(1);
+  });
+
   it("jumps by index and rejects ambiguous refs", async () => {
     const hit = await run(["jump", "2"]);
     expect(hit.code).toBe(0);

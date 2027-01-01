@@ -17,6 +17,7 @@ import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
 import { renderStreamingEvents } from '../../tui/renderer.js';
 import { createSessionStore, formatSessionPicker } from '../../context/session.js';
+import { searchHitsAsSummaries, searchSessionTranscripts } from '../../context/session-search.js';
 import { contextWindowFor, resolveModelAlias } from '../../intelligence/prices.js';
 import { resolveRoleModel } from '../../intelligence/role-models.js';
 import { appendStepCost } from '../../intelligence/cost-ledger.js';
@@ -52,6 +53,7 @@ export const resumeSubcommand: Subcommand = {
       stdout.write('       dirgha resume --session <id> [new prompt]    Continue a session by id\n');
       stdout.write('       dirgha resume <id> --fork [new prompt]       Continue in a new session\n');
       stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
+      stdout.write('       dirgha resume --search <query>               Filter the resume picker by transcript text\n');
       return 0;
     }
     if (flags.session === true) {
@@ -89,6 +91,24 @@ export const resumeSubcommand: Subcommand = {
     }
     if (!sessionId) {
       const store = createSessionStore();
+      const search = typeof flags.search === 'string' ? flags.search.trim() : '';
+      if (search) {
+        const hits = await searchSessionTranscripts(search, { directory: store.directory, limit: 20 });
+        if (flags.json === true) {
+          stdout.write(`${JSON.stringify({ query: search, sessions: searchHitsAsSummaries(hits) })}\n`);
+        } else if (hits.length === 0) {
+          stdout.write(`No saved sessions match "${search}".\n`);
+        } else {
+          stdout.write(`Resume picker — matches for "${search}" (${hits.length}):\n`);
+          for (const hit of hits) {
+            const name = hit.title?.trim() ? hit.title.trim() : '(unnamed)';
+            const updated = hit.updatedAt.slice(0, 16).replace('T', ' ');
+            stdout.write(`  ${updated}  ${name}  [${hit.id}]  ${hit.messageCount} msg\n    ${hit.snippet}\n`);
+          }
+          stdout.write('\nContinue with: dirgha resume <session-id> [prompt]\n');
+        }
+        return 0;
+      }
       const summaries = await store.listSummaries();
       if (flags.json === true) {
         stdout.write(`${JSON.stringify({ sessions: summaries })}\n`);
