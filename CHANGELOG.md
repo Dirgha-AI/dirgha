@@ -1,5 +1,14 @@
 # Changelog
 
+- **Compaction config keys: `compaction.auto`, `compaction.keep.tokens`, `compaction.buffer` (2027-01-01, parity S-10 / C-14).**
+  `compaction.auto: false` turns off threshold compaction while `/compact` and
+  post-400 overflow recovery still compact; `compaction.keep.tokens` keeps at
+  least that many recent tokens (whole turns) verbatim across a compaction;
+  `compaction.buffer` holds back headroom tokens below the model window so
+  the threshold fires earlier. Wired into the interactive, resume and headless
+  compaction paths. `src/context/compaction.ts`, `src/cli/config.ts`; test
+  `src/context/__tests__/compaction-config-keys.test.ts`.
+
 - **Desktop: a closed App Server pipe reads as a sentence, not a raw OS error.**
   `runtimeNoticeText` maps pipe and OS transport errors (for example "The pipe
   is being closed (os error 232)") in the outage banner to "The local service

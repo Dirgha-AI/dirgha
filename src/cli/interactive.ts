@@ -40,7 +40,11 @@ import { createTuiApprovalBus } from "../tui/approval.js";
 import { tuiApprovalsFromConfig } from "../tui/approval-quorum-config.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
-import { maybeCompact, manualCompact } from "../context/compaction.js";
+import {
+  compactionConfigFields,
+  maybeCompact,
+  manualCompact,
+} from "../context/compaction.js";
 import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { compactionBudgetFor, contextWindowFor } from "../intelligence/prices.js";
@@ -250,6 +254,7 @@ let activeSessionId: string = sessionId;
       history,
       {
         ...compactionBudgetFor(currentModel),
+        ...compactionConfigFields(opts.config.compaction),
         preserveLastTurns: opts.config.compaction.preserveLastTurns,
         summarizer: provider,
         summaryModel: opts.config.summaryModel,
@@ -695,6 +700,7 @@ let activeSessionId: string = sessionId;
               msgs,
               {
                 ...compactionBudgetFor(currentModel),
+                ...compactionConfigFields(opts.config.compaction),
                 preserveLastTurns: opts.config.compaction.preserveLastTurns,
                 summarizer: plannerProvider,
                 summaryModel: plannerResolution.model,

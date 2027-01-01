@@ -21,7 +21,10 @@ import { contextWindowFor, resolveModelAlias } from '../../intelligence/prices.j
 import { resolveRoleModel } from '../../intelligence/role-models.js';
 import { appendStepCost } from '../../intelligence/cost-ledger.js';
 import { lastSessionModel } from '../../context/model-switch.js';
-import { maybeCompact } from '../../context/compaction.js';
+import {
+  compactionConfigFields,
+  maybeCompact,
+} from '../../context/compaction.js';
 import { ProgressLedgerTracker, messageText } from '../../context/progress-ledger.js';
 import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
@@ -252,6 +255,7 @@ export const resumeSubcommand: Subcommand = {
       contextTransform: async (msgs, callOpts) => {
         const result = await maybeCompact(msgs, {
           triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
+          ...compactionConfigFields(config.compaction),
           preserveLastTurns: config.compaction.preserveLastTurns,
           summarizer: plannerProvider,
           summaryModel: plannerResolution.model,
