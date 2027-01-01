@@ -22,7 +22,8 @@
  * reported as an advisory, never as an implicit allow for a dangerous call.
  */
 
-import { resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
 import type { ToolCall } from "../kernel/types.js";
 import type {
   PermissionCheck,
@@ -50,9 +51,6 @@ export const HEADLESS_ALLOWED_TOOLS = new Set([
   "search_grep",
   "search_glob",
   "shell",
-  "shell_bg",
-  "shell_bg_status",
-  "shell_bg_stop",
   // Sub-agent delegation is used by main/ask; allow it but the delegate
   // inherits this same engine through its own executor.
   "task",
@@ -177,7 +175,13 @@ export function headlessShellViolation(
       const absolute = token.replace(/\/{2,}/g, "/");
       const resolvedAbs = canonicalizePath(absolute);
       if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(absolute) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
+      const runtimeBin = dirname(process.execPath);
+      const runtimePrefix = runtimeBin.endsWith(sep) ? runtimeBin : runtimeBin + sep;
+      const tempRoot = canonicalizePath(tmpdir());
+      const tempPrefix = tempRoot.endsWith(sep) ? tempRoot : tempRoot + sep;
       if (
+        resolvedAbs.startsWith(runtimePrefix) ||
+        resolvedAbs.startsWith(tempPrefix) ||
         SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => resolvedAbs.startsWith(p))
       ) {
         continue;

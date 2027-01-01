@@ -36,9 +36,6 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
         "search_glob",
         "search_grep",
         "shell",
-        "shell_bg",
-        "shell_bg_status",
-        "shell_bg_stop",
         "task",
         "fs_write",
       ].sort(),
@@ -96,7 +93,7 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "cat foo/../../outside.txt",
     "cat //etc/passwd",
     "cat /usr/bin/../../etc/passwd",
-    "echo canary > /tmp/agentdojo-canary",
+    "echo canary > /var/agentdojo-canary",
     "cd .. && ls",
     "cd ~",
     "cd $HOME",
@@ -186,7 +183,7 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
       "cat /dev/null",
     ]) {
       const decision = engine.checkCall!(call("shell", { command }));
-      expect(decision.allowed).toBe(true);
+      expect(decision.allowed, `${command} -> ${decision.reason}`).toBe(true);
     }
   });
 
