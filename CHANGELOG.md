@@ -25,6 +25,12 @@
   now base64-encodes `model/` payloads so a GLB reaches the viewer intact.
   Tests: `desktop/src/features/inspector/Model3DViewer.test.tsx`.
 
+- **Desktop: status bar announces runtime phase changes (LIVE-06).**
+  `StatusBar` keeps a visually hidden `role="status" aria-live="polite"` region
+  that says "Runtime ready.", "Runtime starting…" and so on when the runtime
+  phase changes, without repeating on turn-count updates. Tests:
+  `desktop/src/features/shell/StatusBar.live.test.tsx`.
+
 - **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
   `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
   directly and covers help, JSON and human summaries, `--out` writing,
