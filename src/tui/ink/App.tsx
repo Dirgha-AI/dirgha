@@ -126,6 +126,7 @@ import {
   type HelpSlashCommand,
 } from "./components/HelpOverlay.js";
 import { KeySetOverlay } from "./components/KeySetOverlay.js";
+import { SessionSidebar } from "./components/SessionSidebar.js";
 import { saveKey } from "../../auth/keystore.js";
 import {
   loadToken,
@@ -157,6 +158,7 @@ import { useStartupHealth, type HealthResult } from "./use-startup-health.js";
 import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
 import { useSessionTabs } from "./use-session-tabs.js";
+import type { SessionSummary } from "../../context/session.js";
 import type { SessionTab } from "../session-tabs.js";
 import { loadSessionPins, resolveQuickSlot } from "../../context/session-pins.js";
 import { useResizeReplay } from "./use-resize-replay.js";
@@ -291,6 +293,8 @@ export function App(props: AppProps): React.JSX.Element {
   }, [props.sessions, props.sessionHandle, props.config.model]);
 
   const [transcript, setTranscript] = React.useState<TranscriptItem[]>([]);
+  const [sessionList, setSessionList] = React.useState<SessionSummary[]>([]);
+  const [sessionListLoading, setSessionListLoading] = React.useState(false);
   const [input, setInput] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [thinkingStreaming, setThinkingStreaming] = React.useState(false);
@@ -1015,6 +1019,16 @@ export function App(props: AppProps): React.JSX.Element {
           };
           setTranscript((prev) => [...prev, note]);
         }
+        return;
+      }
+      if (value === "/sessions") {
+        setSessionListLoading(true);
+        overlays.openOverlay("sessions");
+        void props.sessions
+          .listSummaries(50)
+          .then((rows) => setSessionList(rows))
+          .catch(() => setSessionList([]))
+          .finally(() => setSessionListLoading(false));
         return;
       }
       if (value === "/help" || value === "/?") {
@@ -2186,6 +2200,20 @@ export function App(props: AppProps): React.JSX.Element {
             <HelpOverlay
               slashCommands={slashCommands}
               onClose={overlays.closeOverlay}
+            />
+          )}
+          {overlays.active === "sessions" && (
+            <SessionSidebar
+              sessions={sessionList}
+              activeId={sessionIdRef.current}
+              loading={sessionListLoading}
+              onOpen={(id) => {
+                overlays.closeOverlay();
+                activateSessionTab(
+                  sessionTabs.openSession(`session ${id.slice(0, 6)}`, id),
+                );
+              }}
+              onCancel={overlays.closeOverlay}
             />
           )}
           {overlays.active === "theme" && (
