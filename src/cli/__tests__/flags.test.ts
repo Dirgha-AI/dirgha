@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFlags } from "../flags.js";
-import { LINEAR_CODE_PARSE_OPTIONS } from "../subcommands/linear-code-options.js";
+import { LINEAR_CODE_PARSE_OPTIONS } from "../linear-code-options.js";
 
 describe("parseFlags", () => {
   it("keeps Linear-only names unknown by default and never eats another command's argv", () => {

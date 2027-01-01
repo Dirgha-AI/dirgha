@@ -5,7 +5,7 @@
  * local profiles must not load the agent engine or provider configuration.
  * Licensed under the Apache License, Version 2.0.
  */
-import { isValueFlagToken, parseFlags, type ParsedFlags, type ParseFlagOptions } from '../flags.js';
+import { isValueFlagToken, parseFlags, type ParsedFlags, type ParseFlagOptions } from './flags.js';
 
 /** Linear-only classifications never enter the shared parser's defaults. */
 export const LINEAR_CODE_PARSE_OPTIONS = {

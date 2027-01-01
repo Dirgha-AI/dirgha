@@ -36,7 +36,7 @@ import {
   loadSubcommand,
   suggestCommand,
 } from "./subcommands/index.js";
-import { extractLinearCodeCliTail, isLinearCodeListTail, LINEAR_CODE_PARSE_OPTIONS } from "./subcommands/linear-code-options.js";
+import { extractLinearCodeCliTail, isLinearCodeListTail, LINEAR_CODE_PARSE_OPTIONS } from "./linear-code-options.js";
 
 // Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
 // extensions) is lazy-loaded inside main() — see the staged imports there.

@@ -104,10 +104,10 @@ describe("CLI startup path stays lazy", () => {
     });
   });
 
-  describe("src/cli/subcommands/linear-code-options.ts", () => {
+  describe("src/cli/linear-code-options.ts", () => {
     it("keeps readonly list detection limited to the shared flag parser", () => {
-      expect(staticImports(read("src/cli/subcommands/linear-code-options.ts")).map(entry => entry.spec))
-        .toEqual(["../flags.js"]);
+      expect(staticImports(read("src/cli/linear-code-options.ts")).map(entry => entry.spec))
+        .toEqual(["./flags.js"]);
     });
   });
 
@@ -120,7 +120,7 @@ describe("CLI startup path stays lazy", () => {
         "./help-text.js",
         "./error-boundary.js",
         "./subcommands/index.js",
-        "./subcommands/linear-code-options.js",
+        "./linear-code-options.js",
       ]);
       for (const { typeOnly, spec } of staticImports(main)) {
         if (isBuiltin(spec) || typeOnly) continue;

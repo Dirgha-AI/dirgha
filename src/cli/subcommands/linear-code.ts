@@ -20,9 +20,9 @@ import {
   type LinearCodeRunOptions,
 } from '../../integrations/linear-code.js';
 
-import { normalizeLinearCodeArgv, parseLinearCodeFlags, repeatedLinearCodeOption } from './linear-code-options.js';
+import { normalizeLinearCodeArgv, parseLinearCodeFlags, repeatedLinearCodeOption } from '../linear-code-options.js';
 
-export { normalizeLinearCodeArgv } from './linear-code-options.js';
+export { normalizeLinearCodeArgv } from '../linear-code-options.js';
 
 export const LINEAR_CODE_USAGE = [
   'Usage: dirgha linear-code <investigate|implement|test|list> [options]',
@@ -164,6 +164,7 @@ export function createLinearCodeSubcommand(deps: LinearCodeCliDeps = {}): Subcom
       };
       try {
         if (flags.help || flags.h) { out(`${LINEAR_CODE_USAGE}\n`); return 0; }
+        if (positionals[0] === 'help') { out(`${LINEAR_CODE_USAGE}\n`); return 0; }
         const repeated = repeatedLinearCodeOption(normalized);
         if (repeated) return fail(`--${repeated} may only be supplied once.`, true);
         const unsupported = Object.keys(flags).filter(name => !LINEAR_CODE_FLAGS.has(name));

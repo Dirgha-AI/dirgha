@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractLinearCodeCliTail } from "../subcommands/linear-code-options.js";
+import { extractLinearCodeCliTail } from "../linear-code-options.js";
 
 const startup = vi.hoisted(() => ({
   hydrateKeyStore: vi.fn(async () => undefined),
