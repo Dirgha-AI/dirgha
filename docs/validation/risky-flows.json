@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 278,
-    "riskyFlows": 151,
+    "scannedFiles": 281,
+    "riskyFlows": 153,
     "dryRunCovered": 13,
-    "acceptedRisk": 138,
+    "acceptedRisk": 140,
     "acceptedRiskFromDefaults": 114,
     "unclassified": 0
   },
@@ -483,6 +483,19 @@
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:linear-code",
+      "file": "src/cli/subcommands/linear-code.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "dirgha linear-code: local preparation, internal or external coding commands and tests",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit user-invoked local execution: runs configured preparation, coding and test commands in a per-session checkout. These are real side effects, not a dry-run or a hosted environment; no Linear API, git commit or push is performed."
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:login",
@@ -1448,6 +1461,19 @@
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-code",
+      "file": "src/integrations/linear-code.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "local worktree allocation and configured argv execution",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Creates persistent local worktrees and session metadata and executes operator-configured subprocesses without a shell. There is no integration transport, hosted execution, commit or dry-run mode; the worktree is retained and is not an OS sandbox."
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "integration:linear-oauth",
