@@ -55,6 +55,7 @@ import {
 } from "./context-transform.js";
 import { assembleTurn, extractToolUses, appendToolResults } from "./message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
+import { ProviderError } from "../providers/iface.js";
 import {
   recordFailover,
 } from "../intelligence/failover-chain.js";
@@ -1489,6 +1490,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         events.emit({
           type: "error",
           message: errMsg,
+          ...(err instanceof ProviderError && err.code !== undefined
+            ? { code: err.code }
+            : {}),
           reason: classified?.reason ?? (isModelNotFound ? "model_not_found" : undefined),
           retryable: classified?.retryable ?? (isModelNotFound ? false : false),
           ...(classified?.userMessage !== undefined
