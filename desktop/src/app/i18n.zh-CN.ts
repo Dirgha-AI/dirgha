@@ -1531,6 +1531,7 @@ export const ZH_CN: Record<string, string> = {
   "inspector.artifacts.unassigned": "未归入轮次",
   "inspector.artifacts.pdfFallback": "若 PDF 无法显示，请直接打开：",
   "inspector.artifacts.videoFallback": "此视频格式无法在此播放，请下载后查看。",
+  "inspector.artifacts.modelFallback": "无法在此显示该 3D 模型（WebGL 不可用或 glTF 解析失败）。请下载后用 3D 查看器打开。",
   "inspector.artifacts.unknown": "{{mediaType}} 没有专用预览，以下显示其文本内容。",
   "inspector.artifacts.unknownBinary": "{{mediaType}} 没有可用预览。请下载，或复制路径后在别处打开。",
   "inspector.artifacts.copyPath": "复制路径",

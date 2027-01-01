@@ -21,7 +21,7 @@ from typing import Any
 
 from .errors import RpcError
 
-BINARY_MEDIA = ("image/", "application/octet-stream")
+BINARY_MEDIA = ("image/", "application/octet-stream", "model/")
 DEFAULT_MAX_BYTES = 128 * 1024
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 

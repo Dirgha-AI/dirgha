@@ -74,6 +74,12 @@ def test_read_binary_is_base64(store):
     assert base64.b64decode(result["content"]) == b"\x89PNG\r\n"
 
 
+def test_read_gltf_model_is_base64(store):
+    put(store, name="robot.glb", media_type="model/gltf-binary", content=b"glTF\x02")
+    result = store.read("art-1")
+    assert base64.b64decode(result["content"]) == b"glTF\x02"
+
+
 def test_server_initialize_and_roundtrip(store):
     sink = io.StringIO()
     server = AppServer(store, sink, enable_upstream=False)
