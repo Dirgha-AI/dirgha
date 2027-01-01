@@ -23,6 +23,7 @@
  * already finished is reported as such.
  */
 
+import { readFile } from "node:fs/promises";
 import { stdout } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
@@ -32,6 +33,7 @@ import {
   loadAgentDefinitions,
 } from "../../agents/definitions.js";
 import { loadCustomCommands } from "../../agents/commands.js";
+import { createAgentDefinition } from "../../agents/create.js";
 import {
   FileDashboardStore,
   lookupBackgroundAgent,
@@ -86,6 +88,10 @@ Usage:
   dirgha agents resume <id> [--json]
                                     Replay a completed run's saved session
   dirgha agents validate [--json]   Validate all definition files
+  dirgha agents create <name> --description <text> [--prompt <text>]
+        [--model <id>] [--tools a,b] [--deny a,b] [--mode primary|subagent|all]
+        [--scope project|user] [--force] [--json]
+                                    Write a new agent definition file
   dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]
                                     Durable job checkpoint and event log
   dirgha agents attach <id> [--watcher=<id>] [--label=<text>] [--json]
@@ -456,6 +462,140 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
           "replay-failed",
           `Could not replay agent run: ${error instanceof Error ? error.message : String(error)}`,
           json,
+        );
+      }
+    }
+    case "create": {
+      const args = rest;
+      const positionals: string[] = [];
+      const options: Record<string, string> = {};
+      let force = false;
+      let jsonOut = json;
+      for (let index = 0; index < args.length; index += 1) {
+        const arg = args[index]!;
+        if (!arg.startsWith("--")) {
+          positionals.push(arg);
+          continue;
+        }
+        const eq = arg.indexOf("=");
+        const key = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
+        if (key === "force") {
+          force = true;
+          continue;
+        }
+        if (key === "json") {
+          jsonOut = true;
+          continue;
+        }
+        let value: string | undefined;
+        if (eq >= 0) {
+          value = arg.slice(eq + 1);
+        } else {
+          const next = args[index + 1];
+          if (next !== undefined && !next.startsWith("--")) {
+            value = next;
+            index += 1;
+          }
+        }
+        if (value === undefined) {
+          return commandError("usage", `missing value for --${key}`, jsonOut);
+        }
+        options[key] = value;
+      }
+      const name = positionals[0];
+      if (!name) {
+        stdout.write(
+          "usage: dirgha agents create <name> --description <text> [--prompt <text>] [--model <id>] [--tools a,b] [--deny a,b] [--mode primary|subagent|all] [--scope project|user] [--force] [--json]\n",
+        );
+        return EXIT_FAILED;
+      }
+      const description = (options["description"] ?? "").trim();
+      if (!description) {
+        return commandError(
+          "usage",
+          "missing --description <text>: say what the agent does",
+          jsonOut,
+        );
+      }
+      let prompt = options["prompt"];
+      const promptFile = options["prompt-file"];
+      if (prompt === undefined && promptFile !== undefined) {
+        try {
+          prompt = await readFile(promptFile, "utf8");
+        } catch (error) {
+          return commandError(
+            "usage",
+            `cannot read --prompt-file ${promptFile}: ${error instanceof Error ? error.message : String(error)}`,
+            jsonOut,
+          );
+        }
+      }
+      const promptText = (prompt ?? `You are ${name}. ${description}`).trim();
+      const listOption = (value: string | undefined): string[] =>
+        (value ?? "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0);
+      const modeFlag = options["mode"];
+      if (modeFlag !== undefined && !["primary", "subagent", "all"].includes(modeFlag)) {
+        return commandError(
+          "usage",
+          `unknown --mode ${modeFlag} (expected primary, subagent or all)`,
+          jsonOut,
+        );
+      }
+      const scopeFlag = options["scope"];
+      if (scopeFlag !== undefined && !["project", "user"].includes(scopeFlag)) {
+        return commandError(
+          "usage",
+          `unknown --scope ${scopeFlag} (expected project or user)`,
+          jsonOut,
+        );
+      }
+      try {
+        const created = await createAgentDefinition({
+          name,
+          description,
+          prompt: promptText,
+          ...(options["model"] !== undefined ? { model: options["model"] } : {}),
+          tools: listOption(options["tools"]),
+          deny: listOption(options["deny"]),
+          ...(modeFlag !== undefined
+            ? { mode: modeFlag as "primary" | "subagent" | "all" }
+            : {}),
+          scope: scopeFlag === "user" ? "user" : "project",
+          cwd,
+          force,
+          knownTools: knownToolNames(),
+        });
+        if (jsonOut) {
+          stdout.write(
+            `${JSON.stringify(
+              {
+                ok: true,
+                name: created.definition.name,
+                path: created.path,
+                source: created.source,
+                model: created.definition.model ?? null,
+                tools: created.definition.tools.allow,
+                deny: created.definition.tools.deny,
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          stdout.write(
+            `Created agent ${created.definition.name} at ${created.path}\n` +
+              `Run it with: dirgha agent ${created.definition.name}\n`,
+          );
+        }
+        return EXIT_OK;
+      } catch (error) {
+        return commandError(
+          "create-failed",
+          error instanceof Error ? error.message : String(error),
+          jsonOut,
         );
       }
     }
