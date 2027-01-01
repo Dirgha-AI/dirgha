@@ -4,6 +4,7 @@
  *
  *   sessions tree [--json]
  *   sessions jump <#n|id|prefix> [--json]
+ *   sessions delete <#n|id|prefix> [--subtree] [--json]
  *   sessions export [id] [--selection single|subtree|all] [--out <dir>]
  *                    [--stdout] [--format html|jsonl|json]
  *   sessions share [id] [--selection single|subtree|all] [--out <file>]
@@ -14,7 +15,7 @@
  * owner-gated infrastructure and is not performed by this command.
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import { createSessionStore, parseSessionEntries, type SessionEntry } from "../../context/session.js";
@@ -36,15 +37,18 @@ import {
   writeShareBundle,
   type SessionSelectionKind,
 } from "../../context/session-export.js";
+import { closeSession } from "../../state/index.js";
 import { style, defaultTheme } from "../../tui/theme.js";
 import { searchSessionTranscripts } from "../../context/session-search.js";
 import type { Subcommand } from "./index.js";
 
 const USAGE = [
-  "usage: dirgha sessions <tree|jump|search|export|share|verify> ...",
+  "usage: dirgha sessions <tree|jump|search|delete|export|share|verify> ...",
   "  sessions tree [--json]                     Session lineage tree",
   "  sessions search <query> [--json] [--limit n]  Transcript search across saved sessions",
   "  sessions jump <#n|id|prefix> [--json]       Inspect a tree entry",
+  "  sessions delete <#n|id|prefix> [--subtree]  Delete a session (and, with",
+  "                  [--json]                     --subtree, its child sessions)",
   "  sessions export [id] [--selection single|subtree|all] [--out <dir>]",
   "                  [--stdout --format html|jsonl|json]",
   "                                             JSONL + HTML + manifest bundle",
@@ -209,6 +213,59 @@ export const sessionsSubcommand: Subcommand = {
       stdout.write(`  path     ${join(store.directory, `${node.id}.jsonl`)}\n`);
       stdout.write(`  continue dirgha resume ${node.id} "<prompt>"\n`);
       stdout.write(`  in REPL  /session jump ${resolved.index}\n\n`);
+      return 0;
+    }
+
+    if (op === "delete") {
+      const { positionals, flags } = parseArgs(rest, []);
+      const ref = positionals[0];
+      if (!ref) {
+        stderr.write(`${USAGE}\n`);
+        return 1;
+      }
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        stderr.write(
+          resolved.reason === "ambiguous"
+            ? `Ambiguous session ref "${ref}": ${resolved.matches.join(", ")}\n`
+            : `No session matches "${ref}".\n`,
+        );
+        return 1;
+      }
+      const node = resolved.node;
+      const descendants: string[] = [];
+      const collect = (id: string): void => {
+        for (const child of forest.nodes.filter((n) => n.parentId === id)) {
+          descendants.push(child.id);
+          collect(child.id);
+        }
+      };
+      collect(node.id);
+      if (descendants.length > 0 && flags.subtree !== true) {
+        stderr.write(
+          `Session ${node.id} has ${descendants.length} child session(s); pass --subtree to delete them too.\n`,
+        );
+        return 1;
+      }
+      const ids = flags.subtree === true ? [node.id, ...descendants] : [node.id];
+      const deleted: string[] = [];
+      for (const id of ids) {
+        try {
+          await unlink(join(store.directory, `${id}.jsonl`));
+        } catch {
+          /* already gone on disk; still drop the state-index entry */
+        }
+        await closeSession(id);
+        deleted.push(id);
+      }
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify({ deleted, count: deleted.length }, null, 2)}\n`);
+        return 0;
+      }
+      stdout.write(
+        `${style(defaultTheme.success, "✓")} deleted ${deleted.length} session(s): ${deleted.join(", ")}\n`,
+      );
       return 0;
     }
 
