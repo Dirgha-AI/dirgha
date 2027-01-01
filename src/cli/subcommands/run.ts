@@ -60,6 +60,7 @@ export const RUN_USAGE = [
   "  --session <id>                           Continue a saved session by id",
   "  --fork                                   Continue in a new session seeded from that history",
   "  --title <text>                           Name the saved session for later resume",
+  "  --reasoning <off|low|medium|high>        Reasoning effort for thinking models",
   "",
   "Environment:",
   "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
@@ -201,6 +202,20 @@ export const runSubcommand: Subcommand = {
     const title = typeof flags.title === "string" && flags.title.trim().length > 0
       ? flags.title.trim()
       : undefined;
+    const REASONING_LEVELS = ["off", "low", "medium", "high"] as const;
+    let thinking: "off" | "low" | "medium" | "high" | undefined;
+    if (flags.reasoning !== undefined) {
+      if (
+        typeof flags.reasoning !== "string" ||
+        !(REASONING_LEVELS as readonly string[]).includes(flags.reasoning)
+      ) {
+        stderr.write(
+          `dirgha run: invalid --reasoning (expected: ${REASONING_LEVELS.join(" | ")})\n`,
+        );
+        return RUN_EXIT_USAGE;
+      }
+      thinking = flags.reasoning as "off" | "low" | "medium" | "high";
+    }
 
     let config;
     try {
@@ -279,6 +294,7 @@ export const runSubcommand: Subcommand = {
         ...(continuedSessionId !== undefined ? { sessionId: continuedSessionId } : {}),
         ...(history !== undefined ? { history } : {}),
         ...(title !== undefined ? { title } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
       });
     } finally {
       process.removeListener("SIGINT", onInterrupt);
