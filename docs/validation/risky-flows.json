@@ -537,19 +537,6 @@
       "classificationSource": "root-default"
     },
     {
-      "id": "cli:lsp",
-      "file": "src/cli/subcommands/lsp.ts",
-      "riskCategories": [
-        "mutation"
-      ],
-      "entryPoint": "lsp.ts module",
-      "dryRun": {
-        "mode": "accepted-risk",
-        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
-      },
-      "classificationSource": "root-default"
-    },
-    {
       "id": "cli:merge",
       "file": "src/cli/subcommands/merge.ts",
       "riskCategories": [
@@ -1615,6 +1602,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "provider:custom-provider",
+      "file": "src/providers/custom-provider.ts",
+      "riskCategories": [
+        "model"
+      ],
+      "entryPoint": "custom-provider.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Model provider adapter; calls are user-initiated and metered by the cost ledger."
       },
       "classificationSource": "root-default"
     },

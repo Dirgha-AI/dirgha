@@ -32,7 +32,7 @@ import {
   ZaiProvider,
 } from "./extra-providers.js";
 import { withRateLimit, type RateLimitOptions } from "./rate-limiter.js";
-import { CUSTOM_PROVIDERS, CustomProvider } from "./custom-provider.js";
+import { CUSTOM_PROVIDERS, CustomProvider, sharedProviderCredential, sharedProviderEntry } from "./custom-provider.js";
 export type { CustomProviderEntry } from "./custom-provider.js";
 export { CUSTOM_PROVIDERS };
 
@@ -118,7 +118,26 @@ export class ProviderRegistry {
           ? custom.withDefaultTimeout(this.config.timeoutMs)
           : custom;
     }
+    for (const custom of CUSTOM_PROVIDERS.values()) {
+      if (
+        custom.entry.defaultModel === modelId ||
+        custom.entry.models?.includes(modelId)
+      ) {
+        return custom instanceof CustomProvider
+          ? custom.withDefaultTimeout(this.config.timeoutMs)
+          : custom;
+      }
+    }
     let id = routeModel(modelId);
+    // A shared Desktop entry supplies this provider's base URL together with
+    // its key: the key belongs to that host and must never be sent to the
+    // built-in default endpoint.
+    const sharedEntry = sharedProviderEntry(id);
+    const sharedKey = sharedProviderCredential(id);
+    this.applySharedOverride(id, {
+      baseUrl: sharedEntry?.baseUrl?.trim() || undefined,
+      apiKey: sharedKey,
+    });
     // `deepseek/<model>` is also an OpenRouter model id. Without a native
     // DeepSeek key, fall back to OpenRouter when that key is configured
     // instead of failing on the missing native credential.
@@ -139,10 +158,42 @@ export class ProviderRegistry {
         // Entry expired — fall through to re-construct below.
       }
     }
-    const provider = this.maybeRateLimit(this.construct(id));
+    const provider = this.maybeRateLimit(this.construct(id, this.sharedApplied.get(id)));
     this.cache.set(id, provider);
     this.cacheTime.set(id, performance.now());
     return provider;
+  }
+
+  /** Shared-config override applied to a built-in provider (stored per provider). */
+  private sharedApplied = new Map<ProviderId, SharedProviderOverride>();
+
+  /**
+   * Record the shared-file override for a provider and drop its cached
+   * instance when the override changed (so a rotated key takes effect).
+   */
+  private applySharedOverride(providerId: ProviderId, override: SharedProviderOverride): void {
+    const fingerprint = `${override.baseUrl ?? ""}\u0000${override.apiKey ?? ""}`;
+    const previous = this.sharedApplied.get(providerId);
+    const previousFingerprint = previous
+      ? `${previous.baseUrl ?? ""}\u0000${previous.apiKey ?? ""}`
+      : "";
+    if (previous && previousFingerprint === fingerprint) return;
+    if (!previous && !override.baseUrl && !override.apiKey) return;
+    this.sharedApplied.set(providerId, override);
+    this.cache.delete(providerId);
+    this.cacheTime.delete(providerId);
+  }
+
+  private mergedConfig<T extends ProviderConfig>(base: T | undefined, shared: SharedProviderOverride): T {
+    const merged = { ...(base ?? {}) } as T;
+    if (shared.baseUrl) {
+      merged.baseUrl = shared.baseUrl;
+      // The built-in env variable belongs to the built-in host, not this URL.
+      merged.apiKey = shared.apiKey ?? "";
+    } else if (shared.apiKey && !(merged.apiKey ?? "").trim()) {
+      merged.apiKey = shared.apiKey;
+    }
+    return this.withDefaultTimeout(merged);
   }
 
   private maybeRateLimit(provider: Provider): Provider {
@@ -160,54 +211,54 @@ export class ProviderRegistry {
     return { ...config, timeoutMs: this.config.timeoutMs };
   }
 
-  private construct(id: ProviderId): Provider {
+  private construct(id: ProviderId, shared: SharedProviderOverride = {}): Provider {
     switch (id) {
       case "nvidia":
-        return new NvidiaProvider(this.withDefaultTimeout(this.config.nvidia ?? {}));
+        return new NvidiaProvider(this.mergedConfig(this.config.nvidia, shared));
       case "openrouter":
         return new OpenRouterProvider(
-          this.withDefaultTimeout(this.config.openrouter ?? {}),
+          this.mergedConfig(this.config.openrouter, shared),
         );
       case "openai":
-        return new OpenAIProvider(this.withDefaultTimeout(this.config.openai ?? {}));
+        return new OpenAIProvider(this.mergedConfig(this.config.openai, shared));
       case "anthropic":
-        return new AnthropicProvider(this.withDefaultTimeout(this.config.anthropic ?? {}));
+        return new AnthropicProvider(this.mergedConfig(this.config.anthropic, shared));
       case "gemini":
-        return new GeminiProvider(this.withDefaultTimeout(this.config.gemini ?? {}));
+        return new GeminiProvider(this.mergedConfig(this.config.gemini, shared));
       case "ollama":
-        return new OllamaProvider(this.withDefaultTimeout(this.config.ollama ?? {}));
+        return new OllamaProvider(this.mergedConfig(this.config.ollama, shared));
       case "llamacpp":
-        return new LlamaCppProvider(this.withDefaultTimeout(this.config.llamacpp ?? {}));
+        return new LlamaCppProvider(this.mergedConfig(this.config.llamacpp, shared));
       case "vllm":
-        return new VllmProvider(this.withDefaultTimeout(this.config.vllm ?? {}));
+        return new VllmProvider(this.mergedConfig(this.config.vllm, shared));
       case "fireworks":
-        return new FireworksProvider(this.withDefaultTimeout(this.config.fireworks ?? {}));
+        return new FireworksProvider(this.mergedConfig(this.config.fireworks, shared));
       case "deepseek":
-        return new DeepSeekProvider(this.withDefaultTimeout(this.config.deepseek ?? {}));
+        return new DeepSeekProvider(this.mergedConfig(this.config.deepseek, shared));
       case "mistral":
-        return new MistralProvider(this.withDefaultTimeout(this.config.mistral ?? {}));
+        return new MistralProvider(this.mergedConfig(this.config.mistral, shared));
       case "cohere":
-        return new CohereProvider(this.withDefaultTimeout(this.config.cohere ?? {}));
+        return new CohereProvider(this.mergedConfig(this.config.cohere, shared));
       case "cerebras":
-        return new CerebrasProvider(this.withDefaultTimeout(this.config.cerebras ?? {}));
+        return new CerebrasProvider(this.mergedConfig(this.config.cerebras, shared));
       case "together":
-        return new TogetherProvider(this.withDefaultTimeout(this.config.together ?? {}));
+        return new TogetherProvider(this.mergedConfig(this.config.together, shared));
       case "perplexity":
-        return new PerplexityProvider(this.withDefaultTimeout(this.config.perplexity ?? {}));
+        return new PerplexityProvider(this.mergedConfig(this.config.perplexity, shared));
       case "xai":
-        return new XaiProvider(this.withDefaultTimeout(this.config.xai ?? {}));
+        return new XaiProvider(this.mergedConfig(this.config.xai, shared));
       case "groq":
-        return new GroqProvider(this.withDefaultTimeout(this.config.groq ?? {}));
+        return new GroqProvider(this.mergedConfig(this.config.groq, shared));
       case "zai":
-        return new ZaiProvider(this.withDefaultTimeout(this.config.zai ?? {}));
+        return new ZaiProvider(this.mergedConfig(this.config.zai, shared));
       case "machine1":
-        return new Machine1Provider(this.withDefaultTimeout(this.config.machine1 ?? {}));
+        return new Machine1Provider(this.mergedConfig(this.config.machine1, shared));
       case "cluster":
-        return new ClusterProvider(this.withDefaultTimeout(this.config.cluster ?? {}));
+        return new ClusterProvider(this.mergedConfig(this.config.cluster, shared));
       case "dirgha":
-        return new DirghaProvider(this.withDefaultTimeout(this.config.dirgha ?? {}));
+        return new DirghaProvider(this.mergedConfig(this.config.dirgha, shared));
       case "custom": {
-        const cfg = this.withDefaultTimeout(this.config.custom ?? {});
+        const cfg = this.mergedConfig(this.config.custom, shared);
         const baseUrl = (cfg.baseUrl ?? process.env.CUSTOM_BASE_URL ?? "").trim();
         if (!baseUrl) {
           throw new ProviderError(
@@ -228,4 +279,11 @@ export class ProviderRegistry {
       }
     }
   }
+}
+
+export interface SharedProviderOverride {
+  /** Base URL from the shared provider entry; the shared key belongs to it. */
+  baseUrl?: string;
+  /** Credential from the environment (env beats saved) or the shared entry. */
+  apiKey?: string;
 }

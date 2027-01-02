@@ -73,7 +73,6 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:loop` | loop.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:lsp` | lsp.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:merge` | merge.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:models` | models.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:monitor` | monitor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -147,6 +146,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `module:authzen` | authzen.ts module | mutation | In-process module host; no transport of its own. | root-default |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |
 | `module:runtime` | runtime.ts module | mutation | In-process module host; no transport of its own. | root-default |
+| `provider:custom-provider` | custom-provider.ts module | model | Model provider adapter; calls are user-initiated and metered by the cost ledger. | root-default |
 | `provider:http` | http.ts module | model | Model provider adapter; calls are user-initiated and metered by the cost ledger. | root-default |
 | `provider:machine1` | machine1.ts module | model | Model provider adapter; calls are user-initiated and metered by the cost ledger. | root-default |
 | `state:agent-tasks` | agent task lifecycle notifications | send | Task notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
