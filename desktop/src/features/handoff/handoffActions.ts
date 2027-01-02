@@ -30,23 +30,32 @@ export interface SaveHandoffDeps {
   fallback?: (text: string, filename: string) => void;
 }
 
+export interface SaveHandoffResult {
+  /** Path written by the native dialog; null for a browser download. */
+  path: string | null;
+  /** True when the user dismissed the native save dialog without saving. */
+  cancelled: boolean;
+}
+
 /**
  * Save a handoff bundle to a user-chosen path. Inside the desktop app the
  * native save dialog owns the destination (and returns the written path); a
- * plain browser window falls back to a download and returns `null`.
+ * plain browser window falls back to a download.
  */
 export async function saveHandoffFile(
   text: string,
   filename: string,
   deps: SaveHandoffDeps = {},
-): Promise<string | null> {
+): Promise<SaveHandoffResult> {
   if (deps.invoke || isTauriWindow()) {
     const invoke =
       deps.invoke ?? (await import("@tauri-apps/api/core")).invoke;
-    return await invoke("export_handoff", { text, filename });
+    const path = await invoke("export_handoff", { text, filename });
+    const saved = typeof path === "string" && path.length > 0 ? path : null;
+    return { path: saved, cancelled: saved === null };
   }
   (deps.fallback ?? download)(text, filename);
-  return null;
+  return { path: null, cancelled: false };
 }
 
 export function download(text: string, filename: string): void {

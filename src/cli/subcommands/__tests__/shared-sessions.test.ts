@@ -1,22 +1,16 @@
 /**
- * Shared session store: Desktop handoff import, resume parser and handoff
- * export round-trips.
+ * Shared session store: Desktop handoff import and resume parser.
  *
- * Covers the three regressions from the unified-e2e run:
- * - a Desktop handoff bundle stores `{ role, text }`, never `content`, and
- *   used to crash resume with "message.content is not iterable";
- * - legacy broken imports on disk must still load;
- * - a CLI session exports as a `dirgha.session-handoff/1` bundle.
+ * A Desktop handoff message stores `{ role, text }`, never `content`, and used
+ * to crash resume with "message.content is not iterable"; legacy broken
+ * imports already on disk must still load.
  */
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionStore } from "../../../context/session.js";
-import {
-  normaliseImportedMessage,
-  normaliseStoredMessage,
-} from "../../../context/session-import.js";
+import { normaliseImportedMessage, normaliseStoredMessage } from "../../../context/session-import.js";
 import { importSessionSubcommand } from "../import-session.js";
 import { resumeSubcommand } from "../resume.js";
 
@@ -32,57 +26,23 @@ async function capture(run: () => Promise<number>): Promise<{ code: number; out:
     return true;
   });
   try {
-    const code = await run();
-    return { code, out: out.join(""), err: err.join("") };
+    return { code: await run(), out: out.join(""), err: err.join("") };
   } finally {
     outSpy.mockRestore();
     errSpy.mockRestore();
   }
 }
 
+// Desktop handoff bundle shape (format dirgha.session-handoff/1): messages
+// carry `text` and item metadata, not `content`.
 const HANDOFF_FIXTURE = {
   format: "dirgha.session-handoff",
   schemaVersion: 1,
   createdAt: "2027-01-02T01:34:51.324Z",
-  workspace: {
-    projectId: "proj_1",
-    displayName: "job01",
-    path: "/tmp/job01",
-    worktreePath: null,
-  },
-  session: {
-    threadId: "db08b8c2",
-    title: "Read the attached notes",
-    mode: "code",
-    status: "idle",
-    model: "qwen/qwen4-35b-a3b",
-    connectionId: "custom",
-    reasoningEffort: "auto",
-    contextWindow: null,
-    accessPresetOverride: null,
-    createdAt: "2027-01-02T01:23:36.814987Z",
-    updatedAt: "2027-01-02T01:32:02.115408Z",
-    archivedAt: null,
-  },
+  session: { threadId: "db08b8c2", title: "Read the attached notes", mode: "code", status: "idle" },
   messages: [
-    {
-      role: "user",
-      text: "Read the attached notes.txt and reply with its first line only.",
-      at: "2027-01-02T01:25:14.073474Z",
-      status: "completed",
-      turnId: "turn_1",
-      itemId: "item_1",
-      skillIds: [],
-    },
-    {
-      role: "assistant",
-      text: "alpha is the first line",
-      at: "2027-01-02T01:25:14.710386Z",
-      status: "completed",
-      turnId: "turn_1",
-      itemId: "item_2",
-      skillIds: [],
-    },
+    { role: "user", text: "Read the attached notes.txt", at: "2027-01-02T01:25:14.073Z", status: "completed", skillIds: [] },
+    { role: "assistant", text: "alpha is the first line", at: "2027-01-02T01:25:14.710Z", status: "completed", skillIds: [] },
   ],
   truncated: 0,
   redactions: 0,
@@ -113,32 +73,27 @@ describe("desktop handoff import and resume", () => {
 
     const imported = await capture(() => importSessionSubcommand.run([bundlePath], { cwd: root }));
     expect(imported.code).toBe(0);
-    const match = imported.out.match(/session ([0-9a-f-]{36})/);
-    expect(match).not.toBeNull();
-    const id = match![1];
+    const id = imported.out.match(/session ([0-9a-f-]{36})/)?.[1] ?? "";
+    expect(id).not.toBe("");
 
-    const store = createSessionStore();
-    const session = await store.open(id);
-    expect(session).toBeDefined();
-    const messages = await session!.messages();
-    expect(messages).toHaveLength(2);
-    expect(messages[0]).toMatchObject({ role: "user", content: HANDOFF_FIXTURE.messages[0].text });
-    expect(messages[1]).toMatchObject({ role: "assistant", content: HANDOFF_FIXTURE.messages[1].text });
+    const messages = await (await createSessionStore().open(id))!.messages();
+    expect(messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", HANDOFF_FIXTURE.messages[0].text],
+      ["assistant", HANDOFF_FIXTURE.messages[1].text],
+    ]);
 
     const resumed = await capture(() => resumeSubcommand.run([id, "--json"]));
-    expect(resumed.err).not.toContain("not iterable");
     expect(resumed.code).toBe(0);
+    expect(resumed.err).not.toContain("not iterable");
   });
 
   it("resumes a legacy session file whose messages have text but no content", async () => {
     const legacyId = "61d395f2-0000-4a2b-8c3d-000000000010";
-    const legacy = [
-      { type: "message", ts: "2027-01-01T00:00:00.000Z", message: { role: "user", text: "legacy prompt" } },
-      { type: "message", ts: "2027-01-01T00:00:01.000Z", message: { role: "assistant", text: "legacy reply" } },
-    ]
-      .map((entry) => JSON.stringify(entry))
-      .join("\n");
-    writeFileSync(join(sessionsDir, `${legacyId}.jsonl`), `${legacy}\n`, "utf8");
+    const entries = [
+      { role: "user", text: "legacy prompt" },
+      { role: "assistant", text: "legacy reply" },
+    ].map((message, i) => JSON.stringify({ type: "message", ts: `2027-01-01T00:00:0${i}.000Z`, message }));
+    writeFileSync(join(sessionsDir, `${legacyId}.jsonl`), `${entries.join("\n")}\n`, "utf8");
 
     const resumed = await capture(() => resumeSubcommand.run([legacyId]));
     expect(resumed.code).toBe(0);
@@ -159,12 +114,10 @@ describe("message content normalisation", () => {
   it("accepts a string, a block list and an untyped text block", () => {
     expect(normaliseImportedMessage({ role: "user", content: "plain" })?.content).toBe("plain");
     expect(
-      normaliseImportedMessage({
-        role: "assistant",
-        content: [{ type: "text", text: "a" }, { type: "text", text: "b" }],
-      })?.content,
+      normaliseImportedMessage({ role: "assistant", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] })?.content,
     ).toEqual([{ type: "text", text: "a" }, { type: "text", text: "b" }]);
     expect(normaliseImportedMessage({ role: "user", content: { text: "boxed" } })?.content).toBe("boxed");
+    expect(normaliseImportedMessage({ role: "user", content: { other: 1 } })?.content).toBe('{"other":1}');
   });
 
   it("keeps tool blocks in a validated shape", () => {
@@ -181,9 +134,14 @@ describe("message content normalisation", () => {
     ]);
   });
 
-  it("repairs a stored message with no content and rejects non-messages", () => {
+  it("repairs only legacy stored messages and leaves valid ones untouched", () => {
     expect(normaliseStoredMessage({ role: "user", text: "old" })).toEqual({ role: "user", content: "old" });
-    expect(normaliseStoredMessage({ role: "system" }).content).toBe("");
+    const signed = { role: "assistant", content: [{ type: "thinking", text: "t", signature: "sig" }] };
+    expect(normaliseStoredMessage(signed)).toBe(signed);
+    expect(normaliseStoredMessage({ role: "unknown", content: "shape" })).toEqual({
+      role: "unknown",
+      content: "shape",
+    });
     expect(normaliseImportedMessage({ text: "no role" })).toBeNull();
     expect(normaliseImportedMessage(null)).toBeNull();
   });

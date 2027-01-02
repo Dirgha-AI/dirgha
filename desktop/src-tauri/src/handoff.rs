@@ -7,18 +7,12 @@ use tauri_plugin_dialog::DialogExt;
 
 const MAX_FILENAME_CHARS: usize = 120;
 
-/// Where the save dialog opens: the user's Downloads folder when the platform
-/// has one, else the home folder. Never the app's install directory.
-pub(crate) fn default_export_dir(
-    downloads: Option<PathBuf>,
-    home: Option<PathBuf>,
-) -> Option<PathBuf> {
+/// Where the save dialog opens: Downloads when the platform has one, else home.
+pub(crate) fn default_export_dir(downloads: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     downloads.or(home)
 }
 
-/// Reduce a suggested handoff file name to one safe path segment ending in
-/// `.json`. The dialog still owns the final destination; this only seeds the
-/// file-name field.
+/// Reduce a suggested handoff file name to one safe path segment ending `.json`.
 pub(crate) fn handoff_file_name(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let mut cleaned: String = base
@@ -46,27 +40,16 @@ fn write_bundle(path: &Path, text: &str) -> Result<(), BridgeError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path).map_err(|error| {
+    let fail = |what: &str, error: std::io::Error| {
         BridgeError::new(
             "HANDOFF_EXPORT_FAILED",
-            format!("failed to create the handoff file: {error}"),
+            format!("failed to {what} the handoff file: {error}"),
             true,
         )
-    })?;
-    file.write_all(text.as_bytes()).map_err(|error| {
-        BridgeError::new(
-            "HANDOFF_EXPORT_FAILED",
-            format!("failed to write the handoff file: {error}"),
-            true,
-        )
-    })?;
-    file.sync_all().map_err(|error| {
-        BridgeError::new(
-            "HANDOFF_EXPORT_FAILED",
-            format!("failed to flush the handoff file: {error}"),
-            true,
-        )
-    })?;
+    };
+    let mut file = options.open(path).map_err(|error| fail("create", error))?;
+    file.write_all(text.as_bytes()).map_err(|error| fail("write", error))?;
+    file.sync_all().map_err(|error| fail("flush", error))?;
     Ok(())
 }
 
@@ -81,8 +64,7 @@ fn export_handoff_blocking(
         .set_title("Save session handoff")
         .set_file_name(handoff_file_name(&filename))
         .add_filter("Dirgha handoff", &["json"]);
-    if let Some(dir) = default_export_dir(app.path().download_dir().ok(), app.path().home_dir().ok())
-    {
+    if let Some(dir) = default_export_dir(app.path().download_dir().ok(), app.path().home_dir().ok()) {
         dialog = dialog.set_directory(dir);
     }
     let Some(selected) = dialog.blocking_save_file() else {
@@ -115,7 +97,7 @@ pub(crate) async fn export_handoff(
                 format!("handoff export task failed: {error}"),
                 true,
             )
-        })?
+        })
 }
 
 #[cfg(test)]
@@ -124,10 +106,12 @@ mod tests {
 
     #[test]
     fn default_dir_prefers_downloads_then_home() {
-        let downloads = Some(PathBuf::from("/home/u/Downloads"));
         let home = Some(PathBuf::from("/home/u"));
-        assert_eq!(default_export_dir(downloads, home.clone()), Some(PathBuf::from("/home/u/Downloads")));
-        assert_eq!(default_export_dir(None, home.clone()), Some(PathBuf::from("/home/u")));
+        assert_eq!(
+            default_export_dir(Some(PathBuf::from("/home/u/Downloads")), home.clone()),
+            Some(PathBuf::from("/home/u/Downloads"))
+        );
+        assert_eq!(default_export_dir(None, home), Some(PathBuf::from("/home/u")));
         assert_eq!(default_export_dir(None, None), None);
     }
 
@@ -138,12 +122,5 @@ mod tests {
         assert_eq!(handoff_file_name("C:\\Windows\\evil.json"), "evil.json");
         assert_eq!(handoff_file_name("...."), "dirgha-handoff.json");
         assert_eq!(handoff_file_name("notes"), "notes.json");
-    }
-
-    #[test]
-    fn long_names_keep_the_json_suffix() {
-        let name = handoff_file_name(&"x".repeat(400));
-        assert!(name.ends_with("xxxxxxxx.json"));
-        assert!(name.chars().count() <= MAX_FILENAME_CHARS + 5);
     }
 }

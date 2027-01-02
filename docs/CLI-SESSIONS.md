@@ -177,20 +177,16 @@ text secrets.
 
 CLI and Desktop keep separate stores (`~/.dirgha/sessions/<id>.jsonl` and the
 Desktop's `deepcode.sqlite3`), and the `dirgha.session-handoff/1` JSON file is
-the bridge between them:
+the bridge between them: the Desktop writes handoff messages as `{ role, text }`
+and `dirgha import-session <file>` normalises every message (`content` may be a
+string, a block list, a single block or a bare `text` field) before storing it,
+so `dirgha resume <id>` continues the Desktop conversation. Legacy session
+files written before the normaliser are repaired on read.
 
-- **Desktop → CLI**: the Desktop writes a handoff bundle whose messages carry
-  `text` instead of `content`. `dirgha import-session <file>` normalises every
-  message (`content` may be a string, a block list, a single block or a bare
-  `text` field) before writing it to the store, so `dirgha resume <id>`
-  continues the Desktop conversation. Legacy session files written before the
-  normaliser are repaired on read.
+Every headless `dirgha ask` run persists its session before the model call and
+appends each assistant/tool message as it completes, so a killed run is
+resumable with `dirgha resume <id>` and appears in `dirgha history`.
 
-Every headless `dirgha ask` run now persists its session to the shared JSONL
-store before the model call and appends each assistant/tool message as it
-completes, so a killed run is resumable with `dirgha resume <id>` (or
-`dirgha ask --resume <id> "<prompt>"`) and appears in `dirgha history`.
-
-In the Desktop, "Save .json" opens the native save dialog (defaulting to the
-Downloads folder) and reports the chosen path instead of writing into the app
-install directory.
+In the Desktop, "Save .json" opens the native save dialog (defaulting to
+Downloads) and reports the chosen path instead of writing into the app install
+directory.

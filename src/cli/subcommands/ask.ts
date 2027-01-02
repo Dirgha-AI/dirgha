@@ -81,7 +81,6 @@ const ASK_FLAGS = new Set([
   "mode",
   "max-turns",
   "cwd",
-  "resume",
   "max-identical-refusals",
   "max-identical-errors",
   "max-repeated-tool-calls",
@@ -113,7 +112,6 @@ const ASK_USAGE = [
   "  --mode <plan|act|yolo|verify|ask>        Execution mode (default: act)",
   "  --max-turns <n>                          Max agent turns (default: 30)",
   "  --cwd <dir>                              Workspace directory for tools",
-  "  --resume <session-id>                    Continue a saved session (see dirgha resume)",
   "  --max-identical-refusals <n>             Loop guard: identical failing calls before abort (default 6)",
   "  --max-identical-errors <n>               Loop guard: identical error text before abort (default 6)",
   "  --max-repeated-tool-calls <n>            Loop guard: identical tool calls before abort (default 8)",
@@ -210,7 +208,6 @@ export const askSubcommand: Subcommand = {
       ["system", "--system"],
       ["s", "-s"],
       ["cwd", "--cwd"],
-      ["resume", "--resume"],
     ] as const) {
       if (flags[key] === true) {
         stderr.write(`dirgha ask: ${label} requires a value\n${ASK_USAGE}\n`);
@@ -343,11 +340,7 @@ export const askSubcommand: Subcommand = {
       } as any),
     );
 
-    const resumeId =
-      typeof flags.resume === "string" && flags.resume.trim().length > 0
-        ? flags.resume.trim()
-        : undefined;
-    const sessionId = resumeId ?? randomUUID();
+    const sessionId = randomUUID();
     const events = createEventStream();
 
     if (json)
@@ -444,23 +437,12 @@ export const askSubcommand: Subcommand = {
     // Every headless run persists its session to the shared JSONL store
     // (~/.dirgha/sessions/<id>.jsonl) before the loop starts, so a killed or
     // interrupted run is resumable and `dirgha history` sees it.
-    const sessions = createSessionStore();
-    const session = resumeId
-      ? await sessions.open(resumeId)
-      : await sessions.create(sessionId);
-    if (!session) {
-      stderr.write(`Session ${resumeId} not found in ~/.dirgha/sessions/\n`);
-      return ASK_EXIT_USAGE;
-    }
+    const session = await createSessionStore().create(sessionId);
     void registerSession(sessionId, model).catch(() => {});
 
     const messages: Message[] = [];
-    if (resumeId) {
-      messages.push(...(await session.messages()));
-    } else {
-      if (systemText.length > 0) {
-        messages.push({ role: "system", content: systemText });
-      }
+    if (systemText.length > 0) {
+      messages.push({ role: "system", content: systemText });
       await session.append({
         type: "message",
         ts: new Date().toISOString(),

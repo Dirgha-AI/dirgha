@@ -1077,7 +1077,7 @@ class SessionImpl implements Session {
         if (entry.ts <= snapshot.ts) continue;
         tail.push(normaliseStoredMessage(entry.message));
       }
-      return [...snapshot.messages, ...tail];
+      return [...snapshot.messages.map(normaliseStoredMessage), ...tail];
     }
 
     // No snapshot: fall back to compaction-aware full replay. Two passes:

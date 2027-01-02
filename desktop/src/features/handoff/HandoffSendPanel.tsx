@@ -75,10 +75,15 @@ export function HandoffSendPanel({
     setFailure(null);
     try {
       const filename = handoffFilename(bundle);
-      const chosen = saveText
-        ? await saveText(text, filename)
-        : await saveHandoffFile(text, filename);
-      const savedPath = typeof chosen === "string" && chosen.length > 0 ? chosen : null;
+      let savedPath: string | null = null;
+      if (saveText) {
+        const chosen = await saveText(text, filename);
+        savedPath = typeof chosen === "string" && chosen.length > 0 ? chosen : null;
+      } else {
+        const result = await saveHandoffFile(text, filename);
+        if (result.cancelled) return;
+        savedPath = result.path;
+      }
       setNotice(
         savedPath
           ? t("handoff.savedPath", "Saved to {{path}}.", { path: savedPath })
