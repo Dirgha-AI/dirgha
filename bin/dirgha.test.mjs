@@ -186,11 +186,16 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   });
   assert.equal(readOptions(["gateway", "--gateway-config", "/tmp/gateway.json"]).engineValue, "typescript");
   assert.equal(readOptions(["gateway", "--gateway-config=/tmp/gateway.json"]).engineValue, "typescript");
+  assert.equal(
+    readOptions(["gateway", "--engine", "native", "--token", "fixture-not-a-secret"]).nativeRequested,
+    true,
+  );
   for (const args of [
     ["gateway", "--engine=bogus"],
     ["gateway", "--engine"],
     ["gateway", "--gateway-config"],
     ["gateway", "--gateway-config="],
+    ["gateway", "--token"],
     ["gateway", "--bogus"],
   ]) {
     assert.throws(() => readOptions(args));

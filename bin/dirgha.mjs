@@ -281,7 +281,9 @@ export function readOptions(args) {
   let experimental = false;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
-    if (["--port", "--host", "--engine", "--gateway-config"].includes(arg)) {
+    // Preserve the native gateway's documented `--token <value>` spelling.
+    // It is forwarded, not interpreted or logged by this launcher.
+    if (["--port", "--host", "--engine", "--gateway-config", "--token"].includes(arg)) {
       const value = args[i + 1];
       if (value === undefined || value.startsWith("-")) {
         throw new Error(`Missing value for ${arg}.`);
