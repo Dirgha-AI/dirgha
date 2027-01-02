@@ -321,6 +321,46 @@ export function readOptions(args) {
   };
 }
 
+export function prepareNativeGatewayArgs(args, { port, host }) {
+  const nativeArgs = [args[0]];
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--experimental-rust-gateway") continue;
+    if (["--engine", "--port", "--host"].includes(arg)) {
+      const name = arg === "--engine" ? null : arg;
+      if (name) nativeArgs.push(name, String(name === "--port" ? port : host));
+      i++;
+      continue;
+    }
+    if (arg.startsWith("--engine=")) continue;
+    // Rust only accepts these options in separate-value form. Supplying the
+    // already validated last values also preserves mixed-spelling precedence.
+    if (arg.startsWith("--port=") || arg.startsWith("--host=")) {
+      const name = arg.startsWith("--port=") ? "--port" : "--host";
+      nativeArgs.push(name, String(name === "--port" ? port : host));
+      continue;
+    }
+    nativeArgs.push(arg);
+  }
+  return nativeArgs;
+}
+
+export function validateGatewayEngineOptions(args, nativeRequested) {
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json") throw new Error("Gateway does not support --json; omit it for the startup report.");
+    if (arg === "--gateway-config" || arg.startsWith("--gateway-config=")) {
+      throw new Error("Gateway does not support --gateway-config. Use DIRGHA_GATEWAY_TOKEN for authentication.");
+    }
+    if (arg === "--token") {
+      if (!nativeRequested) throw new Error("--token requires --engine native; the TypeScript gateway uses DIRGHA_GATEWAY_TOKEN.");
+      i++;
+    } else if (["--port", "--host", "--engine"].includes(arg)) {
+      i++;
+    }
+  }
+}
+
 /** Strip credentials from a gateway error detail before it is printed. */
 function redactGatewayDetail(text) {
   return String(text)
@@ -1182,6 +1222,7 @@ async function main() {
       options = readOptions(args);
       port = parseGatewayPort(args, 8080, options.nativeRequested);
       host = parseGatewayHost(args, "127.0.0.1");
+      validateGatewayEngineOptions(args, options.nativeRequested);
     } catch (error) {
       process.stderr.write(`Cannot start gateway: ${error instanceof Error ? error.message : String(error)}\n${GATEWAY_USAGE}`);
       process.exitCode = 2;
@@ -1212,16 +1253,7 @@ async function main() {
         process.exit(1);
       }
 
-      const nativeArgs = [cmd];
-      for (let i = 1; i < args.length; i++) {
-        if (args[i] === "--experimental-rust-gateway") continue;
-        if (args[i] === "--engine") {
-          i += 1;
-          continue;
-        }
-        if (args[i].startsWith("--engine=")) continue;
-        nativeArgs.push(args[i]);
-      }
+      const nativeArgs = prepareNativeGatewayArgs(args, { port, host });
       const { spawnSync } = await loadChildProcess();
       const res = spawnSync(nativeBin, nativeArgs, {
         stdio: "inherit",

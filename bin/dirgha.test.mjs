@@ -17,6 +17,8 @@ import {
   parseGatewayPort,
   parseGatewayHost,
   readOptions,
+  prepareNativeGatewayArgs,
+  validateGatewayEngineOptions,
   formatGatewayListenError,
   formatGatewayHealthError,
   handleGatewayServer,
@@ -200,6 +202,24 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   ]) {
     assert.throws(() => readOptions(args));
   }
+  assert.deepEqual(
+    prepareNativeGatewayArgs(
+      ["gateway", "--port", "18081", "--port=0", "--host= localhost ", "--engine", "native", "--token", "fixture-not-a-secret"],
+      { port: 0, host: "localhost" },
+    ),
+    ["gateway", "--port", "0", "--port", "0", "--host", "localhost", "--token", "fixture-not-a-secret"],
+  );
+  for (const args of [
+    ["gateway", "--json"],
+    ["gateway", "--gateway-config", "/tmp/unused.json"],
+    ["gateway", "--gateway-config=/tmp/unused.json"],
+    ["gateway", "--token", "fixture-not-a-secret"],
+    ["gateway", "--engine", "native", "--json"],
+    ["gateway", "--engine", "native", "--gateway-config=/tmp/unused.json"],
+  ]) {
+    assert.throws(() => validateGatewayEngineOptions(args, args.includes("native")), /does not support|requires --engine native/);
+  }
+  validateGatewayEngineOptions(["gateway", "--engine", "native", "--token", "fixture-not-a-secret"], true);
   const err = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
   const message = formatGatewayListenError(err, { port: 18080, host: "127.0.0.1" });
   assert.match(message, /EADDRINUSE/);
