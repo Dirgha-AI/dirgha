@@ -283,6 +283,17 @@ describe("dirgha sessions", () => {
     expect(verified.out).toContain("1 session(s)");
   });
 
+  it("verifies a share file whatever its extension", async () => {
+    const shareFile = join(workDir, "share.bundle");
+    const shared = await run(["share", "root-a", "--out", shareFile]);
+    expect(shared.code).toBe(0);
+
+    const verified = await run(["verify", shareFile]);
+    expect(verified.code).toBe(0);
+    expect(verified.out).toContain("manifest verified");
+    expect(verified.err).toBe("");
+  });
+
   it("rejects bad selections and unknown ops", async () => {
     expect((await run(["export", "root-a", "--selection", "everything"])).code).toBe(1);
     expect((await run(["share", "root-a", "--selection", "nope"])).code).toBe(1);
