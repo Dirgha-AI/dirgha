@@ -46,6 +46,13 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # `desktop/dist` is gitignored, and `dirgha desktop` refuses to start
+      # without it ("Published packages ship desktop/dist"). Build it here so
+      # the published tarball actually contains the workbench bundle.
+      - name: Build the Desktop web bundle shipped inside the npm package
+        run: |
+          npm --prefix desktop ci
+          npm --prefix desktop run build:web
       - name: Packaged-install smoke test
         run: npm run test:pack
 
