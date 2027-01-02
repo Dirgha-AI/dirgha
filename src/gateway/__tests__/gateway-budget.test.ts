@@ -9,7 +9,8 @@ import {
   hashGatewayToken,
   parseGatewayKeys,
 } from '../keyAuth.js';
-import { UNKNOWN_COST, type BudgetPolicy } from '../observability/budget.js';
+import { TenantBudgetManager, UNKNOWN_COST, type BudgetPolicy } from '../observability/budget.js';
+import { createRequire } from 'node:module';
 import { BudgetStore, BudgetStoreError } from '../observability/budgetStore.js';
 
 const dirs: string[] = [];
@@ -49,21 +50,21 @@ describe('BudgetStore (durable tenant budgets)', () => {
     let store = openStore(dbPath, POLICY, clock);
     const ids: string[] = [];
     for (let i = 0; i < 3; i += 1) {
-      const decision = store.reserve('alpha');
+      const decision = store.reserve('alpha', { estimatedUsd: 0.01 });
       expect(decision.allowed).toBe(true);
       if (decision.allowed) ids.push(decision.reservationId);
     }
     expect(new Set(ids).size).toBe(3);
-    const denied = store.reserve('alpha');
+    const denied = store.reserve('alpha', { estimatedUsd: 0.01 });
     expect(denied).toMatchObject({ allowed: false, reason: 'rate_limited', retryAfterSec: 60 });
     store.close();
     store = openStore(dbPath, POLICY, clock);
-    expect(store.reserve('alpha')).toMatchObject({ allowed: false, reason: 'rate_limited' });
+    expect(store.reserve('alpha', { estimatedUsd: 0.01 })).toMatchObject({ allowed: false, reason: 'rate_limited' });
     for (const id of ids) expect(store.settle(id, { promptTokens: 10, completionTokens: 5, costUsd: 0.01 })).toBe(true);
-    expect(store.reserve('alpha')).toMatchObject({ allowed: false, reason: 'rate_limited' });
+    expect(store.reserve('alpha', { estimatedUsd: 0.01 })).toMatchObject({ allowed: false, reason: 'rate_limited' });
     expect(store.usage('alpha')).toMatchObject({ requests: 3, promptTokens: 30, completionTokens: 15 });
     clock.now += 60_000;
-    expect(store.reserve('alpha').allowed).toBe(true);
+    expect(store.reserve('alpha', { estimatedUsd: 0.01 }).allowed).toBe(true);
   });
   it('counts in-flight estimates toward token and USD budgets and fails closed on unknown cost', () => {
     const store = openStore(tempDbPath(), POLICY, { now: T0 });
@@ -77,11 +78,11 @@ describe('BudgetStore (durable tenant budgets)', () => {
     expect(store.settle(first.reservationId, { promptTokens: 10, completionTokens: 5, costUsd: 0.2 })).toBe(true);
     expect(store.settle(first.reservationId, { promptTokens: 1, completionTokens: 1, costUsd: 1 })).toBe(false);
     expect(store.settle('missing-reservation', null)).toBe(false);
-    expect(store.reserve('beta', { estimatedTokens: 60 }).allowed).toBe(true);
-    expect(store.reserve('beta', { estimatedTokens: 50 })).toMatchObject({ allowed: false, reason: 'token_budget_exceeded' });
+    expect(store.reserve('beta', { estimatedTokens: 60, estimatedUsd: 0.05 }).allowed).toBe(true);
+    expect(store.reserve('beta', { estimatedTokens: 50, estimatedUsd: 0.05 })).toMatchObject({ allowed: false, reason: 'token_budget_exceeded' });
     store.record('beta', { promptTokens: 1, completionTokens: 1, costUsd: UNKNOWN_COST });
     expect(store.usage('beta')?.costUnknown).toBe(true);
-    expect(store.reserve('beta')).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
+    expect(store.reserve('beta', { estimatedUsd: 0.01 })).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
   });
   it('charges the reserved estimate on abort and on TTL expiry, never zero', () => {
     const dbPath = tempDbPath();
@@ -100,11 +101,11 @@ describe('BudgetStore (durable tenant budgets)', () => {
     store.close();
     const reopened = openStore(dbPath, POLICY, clock, 10_000);
     expect(reopened.usage('abort')).toMatchObject({ requests: 2, costUsd: 0.35 });
-    const noEstimate = reopened.reserve('abort');
-    if (!noEstimate.allowed) throw new Error('unreachable');
-    expect(reopened.settle(noEstimate.reservationId, { promptTokens: UNKNOWN_COST, completionTokens: 0, costUsd: UNKNOWN_COST })).toBe(true);
+    const knownEst = reopened.reserve('abort', { estimatedUsd: 0.05 });
+    if (!knownEst.allowed) throw new Error('unreachable');
+    expect(reopened.settle(knownEst.reservationId, { promptTokens: UNKNOWN_COST, completionTokens: 0, costUsd: UNKNOWN_COST })).toBe(true);
     expect(reopened.usage('abort')?.costUnknown).toBe(true);
-    expect(reopened.reserve('abort')).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
+    expect(reopened.reserve('abort', { estimatedUsd: 0.01 })).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
   });
   it('two connections on the same file cannot overshoot the cap', () => {
     const dbPath = tempDbPath();
@@ -122,12 +123,56 @@ describe('BudgetStore (durable tenant budgets)', () => {
     expect(store.usage('nobody')).toBeUndefined();
     expect(() => BudgetStore.open({ path: ':memory:', policy: POLICY })).toThrow(BudgetStoreError);
     const memory = BudgetStore.open({ path: ':memory:', policy: POLICY, testOnlyMemory: true });
-    expect(memory.reserve('alpha').allowed).toBe(true);
+    expect(memory.reserve('alpha', { estimatedUsd: 0.01 }).allowed).toBe(true);
     memory.close();
     const blocker = tempDbPath('not-a-dir');
     fs.writeFileSync(blocker, 'x');
     expect(() => BudgetStore.open({ path: path.join(blocker, 'db.sqlite'), policy: POLICY })).toThrow(BudgetStoreError);
     expect(() => BudgetStore.open({ path: '   ', policy: POLICY })).toThrow(BudgetStoreError);
+  });
+  it('fails closed on unknown/missing estimatedUsd, indexes (status, expires_at), denies on SQLITE_BUSY, and aligns in-memory costUnknown', () => {
+    const dbPath = tempDbPath();
+    const clock = { now: T0 };
+    const store = BudgetStore.open({ path: dbPath, policy: POLICY, now: () => clock.now, busyTimeoutMs: 50 });
+    stores.push(store);
+
+    // Note (2): missing or unknown estimatedUsd fails closed when usdBudget is configured
+    expect(store.reserve('beta')).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
+    expect(store.reserve('beta', { estimatedUsd: UNKNOWN_COST })).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
+    expect(store.reserve('beta', { estimatedUsd: 0 }).allowed).toBe(true);
+
+    // Note (1): in-memory TenantBudgetManager denies USD consistently after costUnknown
+    const mem = new TenantBudgetManager(POLICY, { now: () => clock.now });
+    expect(mem.admit('beta').allowed).toBe(true);
+    mem.record('beta', { promptTokens: 1, completionTokens: 1, costUsd: UNKNOWN_COST });
+    expect(mem.admit('beta')).toMatchObject({ allowed: false, reason: 'cost_budget_exceeded' });
+
+    // Note (4): verify (status, expires_at) index exists and is used by expiry query plan
+    const sqlite = createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: new (p: string) => { prepare: (s: string) => { all: (...a: unknown[]) => unknown[] }; exec: (s: string) => void; close: () => void } };
+    const raw = new sqlite.DatabaseSync(dbPath);
+    try {
+      const indexes = raw.prepare("PRAGMA index_list('budget_reservations')").all() as Array<{ name: string }>;
+      expect(indexes.some((idx) => idx.name === 'budget_reservations_expiry')).toBe(true);
+      const plan = raw
+        .prepare("EXPLAIN QUERY PLAN SELECT * FROM budget_reservations WHERE status = 'in_flight' AND expires_at <= ?")
+        .all(T0 + 1000) as Array<{ detail: string }>;
+      expect(plan.map((r) => r.detail).join(' ')).toContain('budget_reservations_expiry');
+
+      // Note (3): BEGIN IMMEDIATE busy timeout fails closed as budget_store_busy
+      raw.exec('BEGIN EXCLUSIVE');
+      try {
+        expect(store.reserve('alpha', { estimatedUsd: 0.01 })).toEqual({
+          allowed: false,
+          tenant: 'alpha',
+          reason: 'budget_store_busy',
+          retryAfterSec: 1,
+        });
+      } finally {
+        raw.exec('ROLLBACK');
+      }
+    } finally {
+      raw.close();
+    }
   });
 });
 

@@ -11,6 +11,12 @@ Entry points:
   `readRequestBody`; upstream status sanitization and tool interception.
 - `security.ts` — auth, framing/smuggling checks, Host/Origin, SSRF URL/DNS
   validation, timeout constants.
+- `keyAuth.ts` — multi-key SHA-256 token authentication (`DIRGHA_GATEWAY_KEYS`)
+  with server-side `tenant_id` binding and loopback-only legacy token fallback
+  checked strictly against `req.socket.remoteAddress`.
+- `observability/budgetStore.ts` — durable SQLite (`DIRGHA_GATEWAY_BUDGET_DB`)
+  atomic tenant budgets with `BEGIN IMMEDIATE` reservations, abort/orphan
+  estimate charging, and fail-closed unknown-cost & busy-timeout denial.
 - `redaction.ts` — secret redaction for logs, errors, and audit entries.
 - `router.ts` — `ProviderRouter` ordered provider cascade with health/retry.
 - `streaming.ts` — `handleAnthropicSSEStream`, `handleOpenAISSEStream`.

@@ -16,7 +16,10 @@
  *
  * Fail closed: when enforcement is enabled and a tenant has no configured
  * limit, the `unknownTenant` policy decides. The default is `"deny"`, so an
- * unconfigured tenant is rejected rather than silently unbounded.
+ * unconfigured tenant is rejected rather than silently unbounded. Once any
+ * request in the window records an unknown USD cost (`costUnknown`), further
+ * USD-budgeted requests fail closed until the window rolls over, matching the
+ * durable SQLite `BudgetStore`.
  *
  * Thread safety: every operation is synchronous with no interleaved awaits, so
  * a single-threaded Node process cannot observe a torn read-modify-write. The
@@ -49,7 +52,8 @@ export type BudgetDenyReason =
   | "unknown_tenant"
   | "rate_limited"
   | "token_budget_exceeded"
-  | "cost_budget_exceeded";
+  | "cost_budget_exceeded"
+  | "budget_store_busy";
 
 export type BudgetDecision =
   | { allowed: true; tenant: string; reason: null }
@@ -157,7 +161,9 @@ export class TenantBudgetManager {
         retryAfterSec: Math.max(1, Math.ceil((state.windowStartedAt + limit.windowMs - nowMs) / 1000)),
       };
     }
-    if (limit.usdBudget !== undefined && !state.costUnknown && state.costUsd >= limit.usdBudget) {
+    // Fail closed when any prior request in the window had an unknown cost,
+    // matching durable BudgetStore semantics (SANC-798).
+    if (limit.usdBudget !== undefined && (state.costUnknown || state.costUsd >= limit.usdBudget)) {
       return {
         allowed: false,
         tenant,

@@ -6,6 +6,7 @@
  */
 
 import { TenantBudgetManager, type BudgetPolicy, type BudgetUsage, parseBudgetPolicy, UNKNOWN_COST } from "./budget.js";
+import { BudgetStore } from "./budgetStore.js";
 import { JsonlUsageSink, UsageLedger, type UsageRecordInput, type UsageSink } from "./ledger.js";
 import { MetricsRegistry } from "./metrics.js";
 import { DEFAULT_MODEL_PRICES, estimateUsdCost, type ModelPriceTable, parseModelPriceTable } from "./prices.js";
@@ -14,12 +15,20 @@ import { redactSecrets } from "../redaction.js";
 export interface GatewayInstrumentation {
   metrics: MetricsRegistry;
   budgets?: TenantBudgetManager;
+  /** Durable SQLite reservation-backed budget store (WP-C3); takes precedence over in-memory budgets. */
+  budgetStore?: BudgetStore;
   ledger?: UsageLedger;
   priceTable: ModelPriceTable;
+  /** Release durable resources (e.g. SQLite budget store) on server shutdown. */
+  close?: () => void;
 }
 
 export interface InstrumentationOptions {
   budgets?: BudgetPolicy;
+  /** Explicit SQLite file path for durable atomic tenant budgets (WP-C3). */
+  budgetDbPath?: string;
+  reservationTtlMs?: number;
+  busyTimeoutMs?: number;
   priceTable?: ModelPriceTable;
   /** When set, usage records are persisted to this JSONL file (bounded+rotated). */
   ledgerFile?: string;
@@ -31,6 +40,14 @@ export interface InstrumentationOptions {
 export const TENANT_BUDGETS_ENV = "DIRGHA_TENANT_BUDGETS";
 /** Environment variable carrying model price table as JSON. */
 export const MODEL_PRICES_ENV = "DIRGHA_MODEL_PRICES";
+/** Environment variable naming the SQLite file for durable gateway budgets. */
+export const GATEWAY_BUDGET_DB_ENV = "DIRGHA_GATEWAY_BUDGET_DB";
+
+/** Returns the configured SQLite budget DB path from the environment, if any. */
+export function budgetDbPathFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env[GATEWAY_BUDGET_DB_ENV]?.trim();
+  return raw ? raw : undefined;
+}
 
 export function createGatewayInstrumentation(options: InstrumentationOptions = {}): GatewayInstrumentation {
   const priceTable = options.priceTable ?? DEFAULT_MODEL_PRICES;
@@ -39,7 +56,19 @@ export function createGatewayInstrumentation(options: InstrumentationOptions = {
     priceTable,
   };
   if (options.budgets) {
-    instrumentation.budgets = new TenantBudgetManager(options.budgets, { now: options.now });
+    if (options.budgetDbPath) {
+      const store = BudgetStore.open({
+        path: options.budgetDbPath,
+        policy: options.budgets,
+        now: options.now,
+        reservationTtlMs: options.reservationTtlMs,
+        busyTimeoutMs: options.busyTimeoutMs,
+      });
+      instrumentation.budgetStore = store;
+      instrumentation.close = () => store.close();
+    } else {
+      instrumentation.budgets = new TenantBudgetManager(options.budgets, { now: options.now });
+    }
   }
   if (options.ledgerFile) {
     const sink: UsageSink = new JsonlUsageSink({
@@ -102,6 +131,7 @@ export interface CompletedRequest {
 export function recordCompletedRequest(
   instrumentation: GatewayInstrumentation,
   request: CompletedRequest,
+  options: { reservationId?: string } = {},
 ): void {
   const costUsd = estimateUsdCost(
     instrumentation.priceTable,
@@ -144,12 +174,18 @@ export function recordCompletedRequest(
     instrumentation.ledger.record(input);
   }
 
-  if (instrumentation.budgets) {
-    const usage: BudgetUsage = {
-      promptTokens: request.promptTokens,
-      completionTokens: request.completionTokens,
-      costUsd,
-    };
+  const usage: BudgetUsage = {
+    promptTokens: request.promptTokens,
+    completionTokens: request.completionTokens,
+    costUsd,
+  };
+  if (instrumentation.budgetStore) {
+    if (options.reservationId) {
+      instrumentation.budgetStore.settle(options.reservationId, usage);
+    } else if (request.status !== 429 && request.status !== 503) {
+      instrumentation.budgetStore.record(request.tenant, usage);
+    }
+  } else if (instrumentation.budgets) {
     instrumentation.budgets.record(request.tenant, usage);
   }
 }
@@ -167,14 +203,15 @@ function escapeLabel(value: string): string {
  */
 export function renderGatewayMetrics(instrumentation: GatewayInstrumentation): string {
   const lines: string[] = [instrumentation.metrics.renderPrometheus()];
-  if (instrumentation.budgets?.enabled()) {
+  const activeBudget = instrumentation.budgetStore ?? instrumentation.budgets;
+  if (activeBudget?.enabled()) {
     lines.push("# HELP dirgha_gateway_tenant_requests_used Requests admitted in the current window.");
     lines.push("# TYPE dirgha_gateway_tenant_requests_used gauge");
     lines.push("# HELP dirgha_gateway_tenant_tokens_used Prompt+completion tokens metered in the current window.");
     lines.push("# TYPE dirgha_gateway_tenant_tokens_used gauge");
     lines.push("# HELP dirgha_gateway_tenant_cost_usd Estimated USD cost metered in the current window (unknown costs excluded).");
     lines.push("# TYPE dirgha_gateway_tenant_cost_usd gauge");
-    for (const usage of instrumentation.budgets.allUsage()) {
+    for (const usage of activeBudget.allUsage()) {
       const tenant = escapeLabel(redactSecrets(usage.tenant));
       lines.push(`dirgha_gateway_tenant_requests_used{tenant="${tenant}"} ${usage.requests}`);
       lines.push(`dirgha_gateway_tenant_tokens_used{tenant="${tenant}"} ${usage.promptTokens + usage.completionTokens}`);
