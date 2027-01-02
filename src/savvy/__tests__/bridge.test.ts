@@ -100,6 +100,46 @@ describe("createSavvyClient resolution", () => {
     expect(client).toBeInstanceOf(SavvyProcessAdapter);
   });
 
+  it("forwards the configured model selection from ~/.dirgha/config.json to the engine", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "savvy-config-"));
+    scratch.push(dir);
+    const configPath = join(dir, "config.json");
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        savvy: {
+          model: "qwen3-vl-4b",
+          baseUrl: "https://models.example.test/v1",
+          apiKeyEnv: "MODEL_ENDPOINT_KEY",
+        },
+      }),
+      "utf8",
+    );
+    let seen: Record<string, string> | undefined;
+    const binDir = fakeBinDir();
+    const client = createSavvyClient({
+      env: { PATH: binDir, SAVVY_BIN: join(binDir, "savvy"), MODEL_ENDPOINT_KEY: "not-a-real-key" },
+      configPath,
+      runner: {
+        async run(_argv, options) {
+          seen = options?.env;
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ task_id: "t-1", phase: "running", intent: "x" }),
+            stderr: "",
+          };
+        },
+      },
+    });
+    await client.startTask({ intent: "open settings" });
+    expect(seen).toEqual({
+      SAVVY_GROUNDER_MODEL: "qwen3-vl-4b",
+      SAVVY_BASE_URL: "https://models.example.test/v1",
+      SAVVY_API_KEY_ENV: "MODEL_ENDPOINT_KEY",
+      SAVVY_API_KEY: "not-a-real-key",
+    });
+  });
+
   it("returns the unavailable client with an install hint when nothing is found", async () => {
     const empty = mkdtempSync(join(tmpdir(), "empty-path-"));
     scratch.push(empty);
