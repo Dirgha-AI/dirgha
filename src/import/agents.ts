@@ -210,19 +210,55 @@ export function parseOpencodeSession(dbPath: string, sessionId?: string): Import
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
+    const hasTable = (name: string): boolean =>
+      Boolean(db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+    // OpenCode 1.19+ stores sessions in `session` + `message` + `part`; older
+    // databases use `session_v2` + `session_message` + `session_part`.
+    const legacy = hasTable("session_v2");
+    if (!legacy && !hasTable("session")) {
+      throw new Error(`OpenCode database at ${dbPath} has neither a session_v2 nor a session table`);
+    }
     const session = (
-      sessionId
-        ? db.prepare("SELECT id,title,directory,time_created,time_updated FROM session_v2 WHERE id = ?").get(sessionId)
-        : db.prepare("SELECT id,title,directory,time_created,time_updated FROM session_v2 ORDER BY time_updated DESC LIMIT 1").get()
+      legacy
+        ? sessionId
+          ? db.prepare("SELECT id,title,directory,time_created,time_updated FROM session_v2 WHERE id = ?").get(sessionId)
+          : db.prepare("SELECT id,title,directory,time_created,time_updated FROM session_v2 ORDER BY time_updated DESC LIMIT 1").get()
+        : sessionId
+          ? db.prepare("SELECT id,title,directory,time_created,time_updated FROM session WHERE id = ?").get(sessionId)
+          : db.prepare("SELECT id,title,directory,time_created,time_updated FROM session ORDER BY time_updated DESC LIMIT 1").get()
     ) as Record<string, unknown> | undefined;
-    if (!session) throw new Error(sessionId ? `OpenCode session ${sessionId} not found` : "OpenCode database holds no session_v2 rows");
+    if (!session) throw new Error(sessionId ? `OpenCode session ${sessionId} not found` : legacy ? "OpenCode database holds no session_v2 rows" : "OpenCode database holds no session rows");
 
-    const rows = db
-      .prepare("SELECT id,type,seq,time_created,data FROM session_message WHERE session_id = ? ORDER BY seq ASC")
-      .all(String(session.id)) as Record<string, unknown>[];
-    const parts = db
-      .prepare("SELECT message_id,ordinal,type,call_id,data FROM session_part WHERE session_id = ? ORDER BY ordinal ASC")
-      .all(String(session.id)) as Record<string, unknown>[];
+    let rows: Record<string, unknown>[];
+    let parts: Record<string, unknown>[];
+    if (legacy) {
+      rows = db
+        .prepare("SELECT id,type,seq,time_created,data FROM session_message WHERE session_id = ? ORDER BY seq ASC")
+        .all(String(session.id)) as Record<string, unknown>[];
+      parts = db
+        .prepare("SELECT message_id,ordinal,type,call_id,data FROM session_part WHERE session_id = ? ORDER BY ordinal ASC")
+        .all(String(session.id)) as Record<string, unknown>[];
+    } else {
+      const messageRows = db
+        .prepare("SELECT id,data,time_created FROM message WHERE session_id = ? ORDER BY time_created ASC")
+        .all(String(session.id)) as Record<string, unknown>[];
+      rows = messageRows.map((row) => {
+        const data = asRecord(typeof row.data === "string" ? safeParse(row.data) : row.data) ?? {};
+        return { id: row.id, type: typeof data.role === "string" ? data.role : "unknown", time_created: row.time_created, data: row.data };
+      });
+      const partRows = db
+        .prepare("SELECT message_id,data FROM part WHERE session_id = ? ORDER BY time_created ASC")
+        .all(String(session.id)) as Record<string, unknown>[];
+      parts = partRows.map((part) => {
+        const data = asRecord(typeof part.data === "string" ? safeParse(part.data) : part.data) ?? {};
+        return {
+          message_id: part.message_id,
+          type: typeof data.type === "string" ? data.type : undefined,
+          call_id: typeof data.callID === "string" ? data.callID : undefined,
+          data: part.data,
+        };
+      });
+    }
     const partsByMessage = new Map<string, Record<string, unknown>[]>();
     for (const part of parts) {
       const key = String(part.message_id);

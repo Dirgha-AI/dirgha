@@ -94,8 +94,10 @@ function listOpencodeSessions(dbPath: string): SessionRef[] {
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
+    // OpenCode 1.19+ renamed `session_v2` to `session`; support both stores.
+    const legacy = Boolean(db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'").get());
     const rows = db
-      .prepare("SELECT id,title,time_updated FROM session_v2 ORDER BY time_updated DESC")
+      .prepare(`SELECT id,title,time_updated FROM ${legacy ? "session_v2" : "session"} ORDER BY time_updated DESC`)
       .all() as { id: string; title: string | null; time_updated: number | null }[];
     return rows.map((row) => ({
       agent: "opencode" as const,
