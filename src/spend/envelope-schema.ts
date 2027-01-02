@@ -36,10 +36,23 @@ function isPositiveSafeInt(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-function isIsoDateTime(value: unknown): boolean {
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
+
+/** Strict RFC 3339 date-time (4-digit year, real calendar date, explicit offset). */
+export function isRfc3339DateTime(value: unknown): value is string {
   if (typeof value !== "string") return false;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms);
+  const match = RFC3339_DATE_TIME.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second, , offHour, offMinute] = match;
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (m < 1 || m > 12) return false;
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d < 1 || d > daysInMonth) return false;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return false;
+  if (offHour !== undefined && (Number(offHour) > 23 || Number(offMinute) > 59)) return false;
+  return Number.isFinite(Date.parse(value));
 }
 
 function isEvmToken(value: unknown): boolean {
@@ -92,7 +105,7 @@ export function spendEnvelopeViolations(value: unknown): string[] {
       (Array.isArray(allowlist) && allowlist.every((entry) => typeof entry === "string" && entry.length > 0));
     if (!ok) violations.push("payeeAllowlist must be null or an array of non-empty strings");
   }
-  if ("expiresAt" in value && value.expiresAt !== null && !isIsoDateTime(value.expiresAt)) {
+  if ("expiresAt" in value && value.expiresAt !== null && !isRfc3339DateTime(value.expiresAt)) {
     violations.push("expiresAt must be null or an ISO date-time string");
   }
   if ("policyVersionHash" in value && value.policyVersionHash !== undefined) {

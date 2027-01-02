@@ -72,6 +72,16 @@ describe("dirgha.spend-envelope/v1", () => {
     }
   });
 
+  it("accepts only strict RFC 3339 date-times for expiresAt", () => {
+    for (const bad of ["2027-06-01", "2027-06-01T00:00:00", "2027-06-01T00:00Z", "2027-02-30T00:00:00Z", "2027-06-01T24:00:00Z", "2027-06-01T00:00:00+0530", "+275760-09-13T00:00:00.000Z"]) {
+      expect(spendEnvelopeViolations({ ...DIRGHA_ENVELOPE, expiresAt: bad })).toContain(
+        "expiresAt must be null or an ISO date-time string",
+      );
+    }
+    expect(spendEnvelopeViolations({ ...DIRGHA_ENVELOPE, expiresAt: "2027-06-01T00:00:00+05:30" })).toEqual([]);
+    expect(spendEnvelopeViolations({ ...DIRGHA_ENVELOPE, expiresAt: null })).toEqual([]);
+  });
+
   it("rejects an unknown currency, a bad token and a bad expiry", () => {
     expect(spendEnvelopeViolations({ ...DIRGHA_ENVELOPE, currency: "eur_cents" })).toContain(
       "currency must be one of usd_cents|micro_usdc|sats or {chainId, token}",
