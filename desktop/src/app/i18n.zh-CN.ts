@@ -266,6 +266,7 @@ export const ZH_CN: Record<string, string> = {
   "sidebar.wiki": "仓库 Wiki",
   "sidebar.settings": "设置",
   "sidebar.projects": "项目",
+  "sidebar.moreDestinations": "更多导航项",
   "sidebar.newThread": "新建会话",
   "sidebar.searchSessions": "搜索会话",
   "sidebar.openFolder": "打开本地文件夹",

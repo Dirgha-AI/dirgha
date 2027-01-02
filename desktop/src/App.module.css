@@ -54,10 +54,13 @@
   color: var(--text-primary);
   font-size: var(--text-xs);
   opacity: 0;
+  /* A visually hidden keyboard shortcut must never cover the compact menu. */
+  pointer-events: none;
 }
 
 .skipLink:focus {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .skipLink:focus-visible {
@@ -70,7 +73,8 @@
   display: grid;
   min-width: 0;
   height: calc(100% - 16px);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* Tab strip, Session header, scrolling conversation, then composer. */
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   margin: 8px 8px 8px 4px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -118,13 +122,19 @@
   flex: none;
   justify-content: center;
   max-height: 72%;
-  /* The thread header overlays the top of the viewport (58px tall), so the
-     dock starts below it instead of sliding under the header controls. */
-  padding: 70px 12px 0;
+  /* The Session header already occupies its own grid row. */
+  padding: 24px 12px 16px;
   overflow-y: auto;
 }
 
 .onboardingDock:empty {
+  display: none;
+}
+
+/* The checklist and launchpad offer the same first-run actions. Show only
+   the checklist until it is dismissed or completed; an empty dock removes
+   this rule and restores the standard launchpad. */
+.onboardingDock:not(:empty) + .threadViewportBody [data-onboarding-launchpad] {
   display: none;
 }
 
@@ -361,6 +371,12 @@
 .shell[data-layout="narrow"] .navigationButton:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.shell[data-layout="narrow"] .threadViewportBody {
+  /* Keep the first transcript row clear of the Session header when native
+     focus or scroll restoration reveals content at the scrollport edge. */
+  scroll-padding-block: 16px 24px;
 }
 
 .shell[data-layout="narrow"] .startState {

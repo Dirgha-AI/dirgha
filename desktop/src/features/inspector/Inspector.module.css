@@ -10,8 +10,8 @@
 }
 
 .tabs {
-  /* Eleven tabs wrap onto a second row instead of scrolling out of view:
-     every view, including Computer, stays visible at any pane width. */
+  /* Eleven tabs live in one compact row. Narrow panes scroll that row rather
+     than wrapping into a large stack with an orphaned final tab. */
   --tabs-surface: color-mix(
     in srgb,
     var(--surface-sidebar) 68%,
@@ -19,8 +19,12 @@
   );
   display: flex;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-tertiary) transparent;
   gap: 4px;
   /* Right padding keeps the last tab clear of the close button. */
   padding: 7px 44px 7px 10px;
@@ -30,8 +34,8 @@
 
 .tabs button {
   flex: 0 0 auto;
-  min-height: 30px;
-  padding: 0 9px;
+  min-height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   font: var(--text-xs) var(--font-ui);
