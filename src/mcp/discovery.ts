@@ -3,6 +3,7 @@
 import { createMcpClient, type InitializeResult, type McpClient, type McpPrompt, type McpResource, type McpResourceTemplate, type McpTool } from "./client.js";
 import { serverAllows, type TransportProfile } from "./discovery-config.js";
 import type { McpServerSpec } from "./loader.js";
+import { bridgedMcpToolName } from "./tool-bridge.js";
 
 export type DiscoverySelection = "tools" | "resources" | "prompts" | "templates";
 export interface McpDiscoveryProgramOptions {
@@ -50,7 +51,7 @@ export interface McpDiscoverySummary {
 export function projectMcpTool(server: string, tool: McpTool, projected = true): ProjectedMcpTool {
   return {
     server, name: tool.name,
-    ...(projected ? { projectedName: `${server}_${tool.name}` } : {}),
+    ...(projected ? { projectedName: bridgedMcpToolName(tool.name, `${server}_`) } : {}),
     projected, projectionClass: "mcp-bridge",
     ...(tool.description !== undefined ? { description: tool.description } : {}),
     inputSchema: tool.inputSchema,

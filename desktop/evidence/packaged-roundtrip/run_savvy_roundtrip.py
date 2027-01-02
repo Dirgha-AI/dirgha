@@ -19,6 +19,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -37,6 +38,11 @@ def run() -> tuple[list[dict], dict[str, bool]]:
         # so the check never touches the operator's real preference file.
         os.environ["USERPROFILE"] = str(home)
         os.environ["HOME"] = str(home)
+
+        # Run from anywhere: the repo root (holding app_server/) goes on sys.path.
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
 
         from app_server import AppServer, ArtifactStore
 
