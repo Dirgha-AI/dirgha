@@ -13,7 +13,7 @@ All 95 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
 [`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-27:
 
-- 137 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 138 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
 - 95 detected called methods in non-test desktop sources,
 - 107 implemented app-server methods,
