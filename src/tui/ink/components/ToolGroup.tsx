@@ -139,7 +139,7 @@ function FullToolRow({
         ? formatElapsed(Date.now() - tool.startedAt)
         : "";
 
-  const label = TOOL_LABEL[tool.name] ?? tool.name.replace(/_/g, " ");
+  const label = TOOL_LABEL[tool.name] ?? tool.name;
 
   const diffMode =
     tool.outputKind === "diff" ||

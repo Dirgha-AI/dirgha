@@ -70,7 +70,9 @@ export type LoopPattern =
   | "repeated_error"
   | "repeated_content"
   | "output_stagnation"
-  | "no_progress_turns";
+  | "no_progress_turns"
+  | "doom_loop"
+  | "question_unanswered";
 
 /** Resource caps enforced by the kernel agent loop. */
 export type BudgetCapKind =
@@ -303,9 +305,14 @@ export interface ToolError {
  * tool_result message). `isError` is a derived alias of `!ok` for legacy
  * consumers; new code should use `ok` instead.
  */
-type ToolResultBase = {
+export type ToolControlSignal =
+  | { signal: "question"; question: string; options?: readonly string[] }
+  | { signal: "doom_loop"; reason?: string };
+
+export type ToolResultBase = {
   content: string;
   metadata?: Record<string, unknown>;
+  signal?: ToolControlSignal;
   durationMs?: number;
 };
 
@@ -398,6 +405,12 @@ export interface ToolExecutor {
   checkPermission?(call: ToolCall): ToolPermissionDecision;
   execute(call: ToolCall, signal: AbortSignal, approval?: ToolExecutionApproval): Promise<ToolResult>;
 }
+
+export type QuestionHandler = (
+  question: string,
+  options: readonly string[],
+  signal: AbortSignal,
+) => Promise<string | null>;
 
 /**
  * Unified approval outcome. `approve_once`/`deny_once` apply to one call
