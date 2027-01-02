@@ -170,6 +170,7 @@ describe("dirgha ask flag validation and exit codes", () => {
     );
     expect(json.code).toBe(2);
     expect(json.err).toBe("");
+    const events = json.out
       .split("\n")
       .filter((line) => line.trim().length > 0)
       .map((line) => JSON.parse(line) as { type: string; message?: string; reason?: string });
