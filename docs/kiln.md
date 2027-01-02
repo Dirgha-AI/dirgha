@@ -112,19 +112,20 @@ change; that is the next verification step.
 
 All three methods (`lora`, `qlora`, `sft`) accept three boolean trainer
 knobs. The driver resolves them explicitly instead of inheriting TRL's
-`SFTConfig` defaults (TRL 1.21.0 turns `gradient_checkpointing` ON, which
-cost 28% of step time on our workload), and records the effective
+`SFTConfig` defaults (TRL 1.21.0 turns `gradient_checkpointing` ON; with it
+on, the same 500-step run took 0.310 s/step instead of 0.222, +40%), and
+records the effective
 `SFTConfig` arguments in `result.json` and in the signed receipt as
 `trainerArgs`.
 
 | param | default | measured on 1× A10G, Qwen2.5-1.5B LoRA r=16, batch 4, maxSeqLen 512, 500 steps |
 |---|---|---|
-| `gradientCheckpointing` | `false` | off: 0.222 s/step, 8.26 GB peak alloc; on: 0.310 s/step, 3.45 GB |
+| `gradientCheckpointing` | `false` | off: 0.222 s/step, 8.26 GB peak alloc; on: 0.310 s/step (+40%), 3.45 GB |
 | `paddingFree` | `true` | on top of GC off: 0.208 s/step, 6.28 GB (−6.5% step time, −24% VRAM) |
-| `packing` | `false` | opt-in for epoch runs: 1.50× wall per example (40.9 vs 61.5 ms/row); disables `padding_free`; packed steps and tokens per step differ |
+| `packing` | `false` | opt-in for epoch runs: 1.45× wall per example (40.9 vs 59.2 ms/row against the new default; 1.49× vs padding-free off at 61.0 ms/row); disables `padding_free`; packed steps and tokens per step differ |
 
-Turn `gradientCheckpointing` on when VRAM is the binding constraint (it
-trades ~28% step time for ~2.4× less peak memory).
+Turn `gradientCheckpointing` on when VRAM is the binding constraint: it costs
+40% step time and cuts peak memory 2.4× (8.26 → 3.45 GB).
 
 ## Dataset text and chat templates
 

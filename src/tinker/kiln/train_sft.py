@@ -162,7 +162,7 @@ def main() -> None:
     #   gradient_checkpointing off -> 0.222 s/step, 8.26 GB VRAM
     #   gradient_checkpointing on  -> 0.310 s/step, 3.45 GB VRAM (TRL default)
     #   padding_free on            -> 0.208 s/step, 6.28 GB VRAM
-    #   packing on                 -> 1.50x wall per example (opt-in)
+    #   packing on                 -> 1.45x wall per example vs new default (opt-in)
     gradient_checkpointing = bool(params.get("gradientCheckpointing", False))
     packing = bool(params.get("packing", False))
     padding_free = bool(params.get("paddingFree", True)) and not packing
