@@ -132,13 +132,13 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 137 |
+| `declared` | 138 |
 | `called` | 95 |
 | `implemented` | 107 |
 | `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 42 |
+| `declared_not_called` | 43 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -154,7 +154,7 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 137-method quoted-key inventory. The script preserves that exact
+the guard's 138-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the

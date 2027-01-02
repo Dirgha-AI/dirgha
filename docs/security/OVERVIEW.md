@@ -47,7 +47,7 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
 - **Desktop contract (contained).** The desktop contract is
   `protocol/app-server.schema.json` in-tree, and
   `desktop/src/generated/app-server.ts` is generated from it. At the measured
-  inventory (2026-12-30), 137 methods are declared, 95 are called by the
+  inventory (2026-12-30), 138 methods are declared, 95 are called by the
   desktop, 107 are implemented in the app-server, and 0 are delegated to the
   upstream dispatcher; unimplemented panels must fail honestly, not fabricate
   data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;
