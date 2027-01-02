@@ -32,6 +32,10 @@ export interface EvalMetricResult {
   value: number;
 }
 
+/** Effective trainer arguments: plain scalar data only, as the receipt allows. */
+export type TrainerArgValue = string | number | boolean | null;
+export type TrainerArgs = Record<string, TrainerArgValue>;
+
 export interface TrainingRunInput {
   recipe: TinkerRecipe;
   recipeDigest: string;
@@ -48,6 +52,8 @@ export interface TrainingRunResult {
   artifactDigest: string;
   trainingLog: TrainingLogStep[];
   evalResults: EvalMetricResult[];
+  /** Effective trainer arguments the live trainer ran with (absent for the fake provider). */
+  trainerArgs?: TrainerArgs;
   /** Metered GPU-seconds (fake: from the recipe's low estimate). */
   gpuSeconds: number;
   startedAt: string;
