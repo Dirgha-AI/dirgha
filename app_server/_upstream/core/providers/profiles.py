@@ -9,8 +9,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
-from app_server._upstream.core.config import ConfigError, ManualModelConfig, enforce_provider_egress
+from app_server import shared_provider_config
+from app_server._upstream.core.config import ConfigError, ConnectionProfileConfig, ManualModelConfig, enforce_provider_egress
 from app_server._upstream.core.domain.execution_profile import ExecutionProfile, ExecutionSelection
 from app_server._upstream.core.providers.base import GenerationSettings, LLMProvider
 from app_server._upstream.core.providers.catalog import resolve_model_info
@@ -114,12 +116,32 @@ class ConnectionResolver:
         credential_overrides: dict[str, str | None] | None = None,
     ) -> None:
         self.config = config
+        shared = self._shared_profiles_config(config)
+        if shared is not None:
+            self.config = shared
         self.config_loader = config_loader
         self._credential_overrides = dict(credential_overrides or {})
         self.credentials = credentials or CredentialStore()
         self.revisions = ProviderRevisionStore(
             self.credentials.path.parent / "provider_revisions"
         )
+
+    @staticmethod
+    def _shared_profiles_config(config):
+        """Overlay shared CLI/Desktop provider profiles onto a config copy."""
+        try:
+            shared_profiles = shared_provider_config.desktop_profiles_from_shared()
+            if not shared_profiles:
+                return None
+            merged = config.model_copy(deep=True)
+            for connection_id, profile_data in shared_profiles.items():
+                try:
+                    merged.providers.profiles[connection_id] = ConnectionProfileConfig.model_validate(profile_data)
+                except Exception:
+                    continue
+            return merged
+        except Exception:  # pragma: no cover - a corrupt file never blocks startup
+            return None
 
     def list_connections(
         self, *, include_unconfigured: bool = True
@@ -495,11 +517,11 @@ class ConnectionResolver:
                 f"'{profile.template}'"
             )
         env_name = (profile.api_key_env or "").strip()
+        api_base = profile.api_base or spec.default_api_base or None
         legacy_key = None
-        if connection_id == spec.name:
-            # The template's variable (OPENAI_API_KEY...) belongs to the
-            # template's own connection. Another connection made from it may
-            # point anywhere, and would win over that connection's own key.
+        # The template's variable (OPENAI_API_KEY...) and legacy config key
+        # belong to the template's own host: never send them to a proxy.
+        if connection_id == spec.name and _same_host(api_base, spec.default_api_base):
             env_name = env_name or (spec.env_key or "").strip()
             legacy_key = getattr(self.config.providers, spec.name).api_key
         api_key, source = self._credential(
@@ -523,7 +545,7 @@ class ConnectionResolver:
             auth=profile.auth,
             compat=profile.compat,
             api_key=api_key if profile.auth != "none" else None,
-            api_base=profile.api_base or spec.default_api_base or None,
+            api_base=api_base,
             extra_headers=dict(profile.extra_headers),
             model_catalog=_catalog_kind(profile.model_catalog, spec, profile.protocol),
             model_catalog_setting=profile.model_catalog,
@@ -599,6 +621,15 @@ class ConnectionResolver:
         if legacy_key:
             return legacy_key, "legacy_config"
         return None, "not_required" if key_optional else "missing"
+
+
+def _same_host(left: str | None, right: str | None) -> bool:
+    if not left or not right:
+        return True
+    try:
+        return (urlsplit(left).hostname or "").lower() == (urlsplit(right).hostname or "").lower()
+    except ValueError:
+        return False
 
 
 def validate_connection_id(value: str) -> str:
