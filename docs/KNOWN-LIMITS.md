@@ -23,7 +23,7 @@ executable inventory (`python app_server/inventory_methods.py`, see
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The 37 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
+The 38 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
 `app_server/marketplace.py`) are artifact storage, browser proofs, plugins,
 checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
 Savvy, telemetry consent and the marketplace bridge. The 70 methods that used to delegate to the pinned upstream
