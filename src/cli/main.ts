@@ -117,7 +117,7 @@ async function main(): Promise<void> {
 
   const linearCodeTail = extractLinearCodeCliTail(rawArgs);
   const parseOptions = linearCodeTail === undefined ? undefined : LINEAR_CODE_PARSE_OPTIONS;
-  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(
+  let { flags, positionals, unknownFlags, unknownEqualsFlags, multi, missingValueFlags } = parseFlags(
     argv.slice(2),
     parseOptions,
   );
@@ -136,7 +136,7 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
+    ({ flags, positionals, unknownFlags, unknownEqualsFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
   }
 
   let extraWorkspaceRoots: string[] = [];
@@ -179,14 +179,15 @@ async function main(): Promise<void> {
     exit(2);
   }
 
+  const topLevelUnknownFlags = [...unknownFlags, ...unknownEqualsFlags];
   const dispatchedVerb = positionals[0];
   const hasKnownVerb =
     dispatchedVerb === "config" ||
     (dispatchedVerb !== undefined && isKnownVerb(dispatchedVerb));
-  if (!hasKnownVerb && unknownFlags.length > 0 && !flags.help && !flags.h) {
-    const shown = unknownFlags.map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`)).join(", ");
+  if (!hasKnownVerb && topLevelUnknownFlags.length > 0 && !flags.help && !flags.h) {
+    const shown = topLevelUnknownFlags.map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`)).join(", ");
     process.stderr.write(
-      `dirgha: unknown option${unknownFlags.length === 1 ? "" : "s"}: ${shown}\n` +
+      `dirgha: unknown option${topLevelUnknownFlags.length === 1 ? "" : "s"}: ${shown}\n` +
         "Run 'dirgha --help' for global options, or place command-specific options after a command.\n",
     );
     exit(2);
