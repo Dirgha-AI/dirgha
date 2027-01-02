@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **279**
-- Risky flows: **153**
+- Scanned files: **282**
+- Risky flows: **154**
 - Dry-run covered: **13**
-- Accepted risk: **140** (114 from documented root defaults)
+- Accepted risk: **141** (114 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -136,6 +136,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:http` | http.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-code` | local worktree allocation and configured argv execution | exec | Creates persistent local worktrees and session metadata and executes operator-configured subprocesses without a shell. There is no integration transport, hosted execution, commit or dry-run mode; the worktree is retained and is not an OS sandbox. | registry-entry |
 | `integration:linear-oauth` | linear-oauth.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |

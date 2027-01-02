@@ -1,6 +1,6 @@
 {
   "schema": "dirgha.modules.v1",
-  "updatedAt": "2026-12-27",
+  "updatedAt": "2027-01-01",
   "modules": [
     {
       "id": "dirgha",
@@ -45,11 +45,11 @@
       "repoAlias": "lokahi",
       "role": "Deterministic policy engine, MCP pre-flight gate, consent quorum and decision ledger",
       "status": "bundled",
-      "version": "1.3.3",
-      "source": "docs/compatibility/manifest-2026-12-27.json: products.lokahi.packageVersion (tagged v1.3.3)",
-      "verifiedAt": "2026-12-27",
+      "version": "1.3.4",
+      "source": "docs/compatibility/manifest-2027-01-01.json: products.lokahi.packageVersion (pyproject.toml 1.3.4; tag v1.3.4; PyPI lokahi 1.3.4)",
+      "verifiedAt": "2027-01-01",
       "license": "Apache-2.0",
-      "install": "Bundled in @dirgha/code as a pinned gate WASM; standalone source at github.com/Dirgha-AI/lokahi (PyPI lokahi 1.3.3)",
+      "install": "Bundled in @dirgha/code as a pinned gate WASM; standalone source at github.com/Dirgha-AI/lokahi (PyPI lokahi 1.3.4)",
       "detect": {
         "kind": "file",
         "path": "extensions/firefox-mv3/lokahi_gate.wasm"
@@ -122,8 +122,8 @@
       "role": "Spend authority: budgeted wallets, caps, dual-signature escrow and payment rails",
       "status": "separate",
       "version": "0.1.1",
-      "source": "docs/compatibility/manifest-2026-12-27.json: products.abundance.packageVersion (tagged v0.1.1; @dirgha/abundance not published)",
-      "verifiedAt": "2026-12-27",
+      "source": "docs/compatibility/manifest-2027-01-01.json: products.abundance.packageVersion (tagged v0.1.1; @dirgha/abundance not published)",
+      "verifiedAt": "2027-01-01",
       "license": "Apache-2.0",
       "install": "Source install from github.com/Dirgha-AI/abundance (abundance CLI; @dirgha/abundance not yet published)",
       "detect": {
@@ -155,11 +155,11 @@
       "repoAlias": "arniko",
       "role": "Security scanning, reachability, SARIF and SBOM/VEX",
       "status": "separate",
-      "version": "0.3.0",
-      "source": "docs/compatibility/manifest-2026-12-27.json: products.arniko.packageVersion (package.json and Cargo.toml 0.3.0; tag v0.3.0 prepared)",
-      "verifiedAt": "2026-12-27",
+      "version": "0.4.1",
+      "source": "docs/compatibility/manifest-2027-01-01.json: products.arniko.packageVersion (package.json and Cargo.toml 0.4.1; tag v0.4.1; npm @dirgha/arniko 0.4.1)",
+      "verifiedAt": "2027-01-01",
       "license": "Apache-2.0 OR MPL-2.0",
-      "install": "Source install from github.com/Dirgha-AI/arniko (pnpm link --global); @dirgha/arniko 0.3.0 npm package prepared, publish pending",
+      "install": "Source install from github.com/Dirgha-AI/arniko (pnpm link --global); @dirgha/arniko 0.4.1 published on npm",
       "detect": {
         "kind": "command",
         "command": "arniko"
@@ -174,11 +174,11 @@
       "repoAlias": "savvy",
       "role": "Voice-first computer-use layer, MCP server, identity gate and receipts",
       "status": "separate",
-      "version": "0.2.0",
-      "source": "github.com/Dirgha-AI/savvy tag v0.2.0 and PyPI dirgha-savvy 0.2.0",
-      "verifiedAt": "2026-12-27",
+      "version": "0.2.1",
+      "source": "docs/compatibility/manifest-2027-01-01.json: products.savvy.packageVersion (pyproject.toml 0.2.1; tag v0.2.1; PyPI dirgha-savvy 0.2.1)",
+      "verifiedAt": "2027-01-01",
       "license": "Apache-2.0",
-      "install": "pip install dirgha-savvy (0.2.0; then dirgha savvy enable)",
+      "install": "pip install dirgha-savvy (0.2.1; then dirgha savvy enable)",
       "detect": {
         "kind": "command",
         "command": "savvy",

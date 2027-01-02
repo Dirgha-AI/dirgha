@@ -163,6 +163,22 @@ describe("parseFlags", () => {
   });
 });
 
+describe("top-level --continue / --session", () => {
+  it("parses --continue as a boolean without eating the prompt", () => {
+    const parsed = parseFlags(["--continue", "follow up"]);
+    expect(parsed.flags.continue).toBe(true);
+    expect(parsed.positionals).toEqual(["follow up"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
+  it("keeps --session <id> as a value flag next to a prompt", () => {
+    const parsed = parseFlags(["--session", "s-1", "follow up"]);
+    expect(parsed.flags.session).toBe("s-1");
+    expect(parsed.positionals).toEqual(["follow up"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+});
+
 describe("repeatable --add-dir", () => {
   it("keeps every occurrence in argv order without eating the prompt", () => {
     const parsed = parseFlags(["--add-dir", "docs", "--add-dir=packages", "hello"]);

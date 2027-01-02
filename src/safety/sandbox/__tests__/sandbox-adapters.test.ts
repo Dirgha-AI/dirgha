@@ -658,6 +658,28 @@ describe("SeatbeltSandbox (macOS sandbox-exec)", () => {
     expect(result.exitCode).toBe(0);
   });
 
+  it("allows reading the OS runtime and the executing runtime so payloads can exec", async () => {
+    stubProcessExecPath("/opt/toolcache/node/bin/node");
+    await runAndSettle(new SeatbeltSandbox(), baseOpts(), {});
+    const profile = profileOf(lastSpawn());
+    expect(profile).toContain('(subpath "/usr")');
+    expect(profile).toContain('(subpath "/System")');
+    expect(profile).toContain('(subpath "/opt/toolcache/node/bin")');
+  });
+
+  it("reads the root vnode and the temp roots (macOS 26 aborts the launch without them)", async () => {
+    stubProcessExecPath("/opt/toolcache/node/bin/node");
+    await runAndSettle(new SeatbeltSandbox(), baseOpts(), {});
+    const profile = profileOf(lastSpawn());
+    // Without (literal "/") sandbox-exec SIGABRTs the payload on macOS 26.
+    expect(profile).toContain('(allow file-read* (literal "/")');
+    // Node resolves its temp directory at startup; bwrap mounts a writable
+    // tmpfs for the same reason.
+    expect(profile).toContain('(subpath "/private/tmp")');
+    expect(profile).toContain('(subpath "/tmp")');
+    expect(profile).toMatch(/\(allow file-write\* .*\(subpath "\/private\/tmp"\)/);
+  });
+
   it("allows network only when networkAllowed is true", async () => {
     await runAndSettle(new SeatbeltSandbox(), baseOpts({ networkAllowed: true }), {});
     const profile = profileOf(lastSpawn());
@@ -681,16 +703,17 @@ describe("SeatbeltSandbox (macOS sandbox-exec)", () => {
 
   it("treats empty path arrays as 'grant nothing', never as 'default to cwd'", async () => {
     // `?? [opts.cwd]` only substitutes for null/undefined: an explicit []
-    // produces a profile with NO subpath grants, and deny-default blocks
-    // everything else. That is the fail-closed direction — pinned so a
-    // future "empty means default" change cannot slip in unnoticed.
+    // produces a profile with NO policy path grants, and deny-default blocks
+    // everything else. The read-only OS runtime (system roots and the
+    // executing Node directory) stays readable so a payload can exec.
     await runAndSettle(
       new SeatbeltSandbox(),
       baseOpts({ readOnlyPaths: [], writablePaths: [] }),
       {},
     );
     const profile = profileOf(lastSpawn());
-    expect(profile).not.toContain("subpath");
+    expect(profile).not.toContain('subpath "/ws/proj"');
+    expect(profile).toContain('(subpath "/usr")');
     expect(profile).toContain("(deny default)");
   });
 

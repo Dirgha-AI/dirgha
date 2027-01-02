@@ -34,6 +34,7 @@ import {
   resolveModelSelection,
 } from "../../intelligence/model-search.js";
 import { readRecentModelsSync, recordRecentModel } from "../../intelligence/recent-models.js";
+import { readFavouriteModelsSync } from "../../intelligence/model-favourites.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
 import {
@@ -1987,6 +1988,10 @@ export function App(props: AppProps): React.JSX.Element {
     () => (overlays.active === "models" ? readRecentModelsSync() : []),
     [overlays.active],
   );
+  const favouriteModels = React.useMemo(
+    () => (overlays.active === "models" ? readFavouriteModelsSync() : []),
+    [overlays.active],
+  );
   const onPickModel = React.useCallback(
     (id: string): void => {
       handleModelPick(id);
@@ -2175,6 +2180,7 @@ export function App(props: AppProps): React.JSX.Element {
                 current={currentModel}
                 defaultModel={props.config.model}
                 recentModels={recentModels}
+                favouriteModels={favouriteModels}
                 onPick={onPickModel}
                 onCancel={onCancelProvider}
               />
@@ -2237,6 +2243,7 @@ export function App(props: AppProps): React.JSX.Element {
               current={currentModel}
               defaultModel={props.config.model}
               recentModels={recentModels}
+                favouriteModels={favouriteModels}
               onPick={onPickModel}
               onCancel={onCancelModel}
             />

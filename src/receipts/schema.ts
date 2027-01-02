@@ -74,6 +74,8 @@ export interface ReceiptVerification {
   };
   state: VerificationState;
   legacy_unchecked?: boolean;
+  /** CLI-only: no `maxAgeSeconds` policy was supplied, so freshness is unchecked. */
+  freshness_unchecked?: boolean;
   errors?: string[];
 }
 

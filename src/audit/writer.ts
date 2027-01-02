@@ -9,9 +9,9 @@
  * a fatal failure.
  */
 
-import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { appendPrivateFile, ensurePrivateDir } from '../utils/fs.js';
 
 export interface AuditEntry {
   ts: string;
@@ -37,7 +37,7 @@ let ensuredDir: string | null = null;
 async function ensure(): Promise<void> {
   const dir = auditDir();
   if (ensuredDir === dir) return;
-  await mkdir(dir, { recursive: true });
+  await ensurePrivateDir(dir);
   ensuredDir = dir;
 }
 
@@ -45,7 +45,7 @@ export async function appendAudit(partial: { kind: string; actor?: string; summa
   try {
     await ensure();
     const entry = { ts: new Date().toISOString(), ...partial };
-    await appendFile(auditFile(), JSON.stringify(entry) + '\n', 'utf8');
+    await appendPrivateFile(auditFile(), JSON.stringify(entry) + '\n');
   } catch { /* never break the CLI run for an audit write */ }
 }
 
@@ -59,5 +59,5 @@ export async function appendAudit(partial: { kind: string; actor?: string; summa
 export async function appendAuditStrict(partial: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void> {
   await ensure();
   const entry = { ts: new Date().toISOString(), ...partial };
-  await appendFile(auditFile(), JSON.stringify(entry) + '\n', 'utf8');
+  await appendPrivateFile(auditFile(), JSON.stringify(entry) + '\n');
 }

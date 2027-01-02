@@ -104,8 +104,11 @@ From `docs/KNOWN-LIMITS.md`, `README.md`, `docs/desktop/RELEASE.md` and
 - **Surface parity:** web-console React screens live in a separate project; mobile has no
   rendered matrix and no send-turn/BYOK flow; TUI/CLI lack end-to-end journey tests;
   enterprise settings sections are honest placeholders.
-- **Module version drift:** Dirgha Guard package 1.3.3 vs tag `v1.3.2`; Dirgha Scan package
-  0.2.3 vs Cargo 0.2.0 vs tag `v0.3.0-pilot.1` (`docs/MODULES.md`).
+- **Module versions:** no recorded drift as of 1 January 2027 — Dirgha Guard 1.3.4
+  (`pyproject.toml`, tag `v1.3.4`, PyPI `lokahi` 1.3.4), Dirgha Scan 0.4.1 (`package.json`,
+  `Cargo.toml`, tag `v0.4.1`, npm `@dirgha/arniko` 0.4.1) and Dirgha Computer Use 0.2.1
+  (`pyproject.toml`, tag `v0.2.1`, PyPI `dirgha-savvy` 0.2.1) agree with `modules.manifest.json`
+  (`docs/MODULES.md`).
 
 ## 6. Direction (targets, not shipped)
 

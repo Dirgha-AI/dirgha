@@ -15,6 +15,10 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import { DetailsPanel } from "./DetailsPanel";
 import { Inspector } from "./Inspector";
 
+vi.mock("../browser/BrowserUsePanel", () => ({
+  BrowserUsePanel: () => <div data-testid="browser-use-panel" />,
+}));
+
 vi.mock("../workbench/LocalMonacoEditor", () => ({
   default: ({
     value,
@@ -170,6 +174,12 @@ async function clickOpenInEditor(path: string) {
 }
 
 describe("Inspector", () => {
+  it("mounts one browser panel for the browser tab", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} initialTab="browser" />);
+    expect(await screen.findAllByTestId("browser-use-panel")).toHaveLength(1);
+  });
+
   it("keeps an unsaved draft in its own tab when another change opens", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { request, runtime } = workbenchRuntime();

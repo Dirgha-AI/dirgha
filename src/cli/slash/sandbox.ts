@@ -47,7 +47,7 @@ async function readConfig(): Promise<Record<string, unknown>> {
 }
 
 async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writeFile(configPath(), JSON.stringify(cfg, null, 2) + "\n", "utf8");
 }
 

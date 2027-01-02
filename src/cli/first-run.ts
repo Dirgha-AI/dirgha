@@ -62,7 +62,7 @@ function writeConfigModel(model: string): void {
       >;
     }
     config.model = model;
-    mkdirSync(join(homedir(), ".dirgha"), { recursive: true });
+    mkdirSync(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
     writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
   } catch {
     // A failed config write must never turn a valid key into a crash.

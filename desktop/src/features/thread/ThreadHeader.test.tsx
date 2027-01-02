@@ -5,7 +5,7 @@
  * the announced chord with the dispatcher instead of leaving a stale key.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
@@ -104,5 +104,27 @@ describe("ThreadHeader", () => {
         .getByRole("button", { name: /Review/ })
         .getAttribute("aria-keyshortcuts"),
     ).toBe("Control+Alt+R");
+  });
+
+  it("offers an Export transcript button wired to the download handler", () => {
+    const onExportTranscript = vi.fn();
+    render(
+      <ThreadHeader
+        project={project}
+        thread={thread}
+        runtime={readyRuntime}
+        busy={false}
+        inspectorOpen={false}
+        hasActiveWork={false}
+        onTrustProject={vi.fn()}
+        onForkThread={vi.fn()}
+        onCreatePaperThread={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onHandoff={vi.fn()}
+        onExportTranscript={onExportTranscript}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    expect(onExportTranscript).toHaveBeenCalledTimes(1);
   });
 });

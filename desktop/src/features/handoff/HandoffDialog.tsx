@@ -156,12 +156,14 @@ export function HandoffDialog({
                 copyText={copyText}
                 saveText={saveText}
               />
-              <CloudHandoffPanel
-                bundle={exported.bundle}
-                target={cloudTarget}
-                transport={cloudTransport}
-                now={now}
-              />
+              {cloudTarget ? (
+                <CloudHandoffPanel
+                  bundle={exported.bundle}
+                  target={cloudTarget}
+                  transport={cloudTransport}
+                  now={now}
+                />
+              ) : null}
             </>
           )
         ) : (          <HandoffReceivePanel

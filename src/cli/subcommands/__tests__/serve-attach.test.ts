@@ -5,12 +5,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startControlPlaneServer, type ControlPlaneServer } from "../../../daemon/server.js";
 import type { DaemonRequest, DaemonResponse, EventNotification } from "../../../daemon/protocol.js";
-import { attachSubcommand, serverSubcommand, readServiceDescriptor } from "../server.js";
+import { attachSubcommand, createServeDaemon, serverSubcommand, readServiceDescriptor } from "../server.js";
 
 const servers: ControlPlaneServer[] = [];
 let dirs: string[] = [];
@@ -115,6 +115,25 @@ describe("dirgha serve / attach", () => {
       expect(cap.err.join("")).toContain("no running dirgha server");
     } finally {
       cap.restore();
+    }
+  });
+
+  it("resolves the daemon config from the project config instead of DEFAULT_CONFIG", async () => {
+    const home = mkdtempSync(join(tmpdir(), "dirgha-serve-home-"));
+    dirs.push(home);
+    const cwd = mkdtempSync(join(tmpdir(), "dirgha-serve-cwd-"));
+    dirs.push(cwd);
+    mkdirSync(join(cwd, ".dirgha"), { recursive: true });
+    writeFileSync(join(cwd, ".dirgha", "config.json"), JSON.stringify({ model: "openrouter/test-model" }));
+    const prevHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const daemon = await createServeDaemon(cwd);
+      const res = await daemon.dispatch({ jsonrpc: "2.0", id: 1, method: "session.start", params: {} });
+      expect((res.result as { model: string }).model).toBe("openrouter/test-model");
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
     }
   });
 

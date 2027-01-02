@@ -43,6 +43,12 @@ import { canonicalizePath } from "../utils/fs.js";
 import { extractToolIntent, type RuntimeEnforceOptions } from "./lokahi-runtime.js";
 import { evaluateLokahiGateSync } from "./policy.js";
 import { SECRET_TARGET_RE } from "./demo-engine.js";
+import {
+  evaluateLoadedRules,
+  loadPermissionRules,
+  type LoadedPermissionRules,
+} from "./permission-rules.js";
+import { commandReferencesSecret } from "./secret-paths.js";
 import type { GuardDecisionLog } from "./guard/decision-log.js";
 import {
   enforceRuntimePermissionDecision,
@@ -232,6 +238,10 @@ export function headlessShellViolation(
 export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */
   wasmLoader?: Parameters<typeof evaluateLokahiGateSync>[2];
+  /** Override user rules directory (default ~/.dirgha); tests use this. */
+  homeDir?: string;
+  /** Pre-loaded canonical rule set; defaults to loading user + project files. */
+  loadedRules?: LoadedPermissionRules;
   onAdvisory?: (message: string) => void;
   /**
    * Optional canonical Guard decision log. When set, the async `enforce*`
@@ -286,6 +296,17 @@ export function createHeadlessPermissionEngine(
   const root = canonicalizePath(resolve(cwd));
   const rootPrefix = root.endsWith(sep) ? root : root + sep;
   const allowedTools = headlessAllowedTools(opts.extraAllowedTools);
+  // Project and user policy files (<cwd>/.dirgha/permissions.json,
+  // ~/.dirgha/permissions.json). Built-ins are omitted: the headless
+  // allowlist below is the permit set, and only extra deny/ask rules
+  // from the policy files can narrow it.
+  const loadedRules =
+    opts.loadedRules ??
+    loadPermissionRules({
+      cwd,
+      includeBuiltins: false,
+      ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),
+    });
 
   const deny = (reason: string): PermissionDecision => ({
     allowed: false,
@@ -298,8 +319,55 @@ export function createHeadlessPermissionEngine(
     requiresApproval: false,
   });
 
+  const policyRuleDecision = (req: PermissionCheck): PermissionDecision | null => {
+    const ruled = evaluateLoadedRules(loadedRules, req, root);
+    if (ruled.effect === "allow") return null;
+    // No matching rule (default-deny) is the normal headless case; the
+    // allowlist below decides. An invalid policy file is fail-closed.
+    if (ruled.ruleIds.length === 0 && !loadedRules.failClosed) return null;
+    if (ruled.effect === "deny") {
+      return {
+        allowed: false,
+        requiresApproval: false,
+        reason: `headless-lokahi: policy rule denied — ${ruled.reason}`,
+        ruleIds: ruled.ruleIds,
+      };
+    }
+    return {
+      allowed: false,
+      requiresApproval: false,
+      reason: `headless-lokahi: policy rule requires approval, which is unavailable in a headless run — ${ruled.reason}`,
+      ruleIds: ruled.ruleIds,
+    };
+  };
+
+  // A policy deny on reading a path also applies when a shell command
+  // names that path, so `shell cat <path>` cannot sidestep it.
+  const shellReadRuleDecision = (command: string): PermissionDecision | null => {
+    for (const token of shellPathOperands(command)) {
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) continue;
+      const ruled = policyRuleDecision({ tool: "shell", action: "read", target: token });
+      if (ruled) return ruled;
+    }
+    return null;
+  };
+
+  const shellSecretCommand = (command: string): boolean => {
+    if (commandReferencesSecret(command)) return true;
+    const normalized = command.replace(/['"]/g, "");
+    return shellPathOperands(normalized).some((token) => SECRET_TARGET_RE.test(token));
+  };
+
   const decide = (req: PermissionCheck): PermissionDecision => {
     const target = req.target || cwd;
+
+    // 0. User/project policy rules (deny-wins, fail-closed on invalid file).
+    const ruled = policyRuleDecision(req);
+    if (ruled) return ruled;
+    if (req.action === "exec") {
+      const shellRuled = shellReadRuleDecision(target);
+      if (shellRuled) return shellRuled;
+    }
 
     // 1. Secret isolation — also covers Win32 trailing-dot/space spellings.
     if (
@@ -309,6 +377,11 @@ export function createHeadlessPermissionEngine(
         req.action === "exec") &&
       SECRET_TARGET_RE.test(target)
     ) {
+      return deny(
+        "headless-lokahi: secret isolation — credential material is outside the agent's reach",
+      );
+    }
+    if (req.action === "exec" && shellSecretCommand(target)) {
       return deny(
         "headless-lokahi: secret isolation — credential material is outside the agent's reach",
       );

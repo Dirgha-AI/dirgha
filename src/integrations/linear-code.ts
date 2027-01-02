@@ -392,7 +392,7 @@ function externalEnvironment(environment: LinearCodeEnvironmentDefinition, inher
   return safeEnvironment({ ...clean, ...environment.env });
 }
 
-function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
+export function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
   const env = externalEnvironment(environment, inherited);
   for (const name of environment.prepareEnv ?? []) {
     if (inherited[name] !== undefined) env[name] = inherited[name]!;
@@ -401,7 +401,7 @@ function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inheri
   return env;
 }
 
-function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
+export function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
   // Prepare-only variables, including inherited LINEAR_API_KEY and provider credentials,
   // never pass to code or test commands. Ordinary repository overrides are allowed.
   const env: Record<string, string> = externalEnvironment(environment, inherited);
@@ -409,7 +409,7 @@ function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherit
   return env;
 }
 
-async function* commandsFor(
+export async function* commandsFor(
   environment: LinearCodeEnvironmentDefinition,
   phase: 'prepare' | LinearCodeMode,
   prompt: string,
@@ -445,8 +445,6 @@ async function git(repository: string, args: string[]): Promise<string> {
   }
   return (await execFileAsync('git', args, { cwd: repository, env })).stdout.trim();
 }
-
-function tail(value: string): string { return value.slice(-OUTPUT_TAIL_CHARS); }
 
 function sessionRoot(options: LinearCodeRunOptions): string {
   return resolve(options.worktreeRoot ?? resolve(options.homeDir ?? homedir(), '.dirgha', 'linear-code', 'worktrees'));
@@ -675,6 +673,8 @@ export async function allocateLinearCodeSession(
   await saveLinearCodeSessionState(allocation, input, scoped);
   return allocation;
 }
+function tail(value: string): string { return value.slice(-OUTPUT_TAIL_CHARS); }
+
 export async function runLinearCodeSession(
   config: LinearCodeConfiguration,
   allocation: LinearCodeExecution,

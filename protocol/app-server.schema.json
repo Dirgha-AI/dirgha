@@ -2228,6 +2228,11 @@
         },
         "title": {
           "type": "string"
+        },
+        "fromMessageIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Keep only the first N messages of the source thread (rewind-to-message)."
         }
       },
       "required": [

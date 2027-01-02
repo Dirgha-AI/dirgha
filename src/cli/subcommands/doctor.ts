@@ -1221,8 +1221,11 @@ export const doctorSubcommand: Subcommand = {
           "             informational and never gates --strict). With a stack manifest\n" +
           "             (dirgha.stack.json|yaml) present, stack checks are added: resolution,\n" +
           "             artifact content digests, refuseUnsigned, lock drift, stale policy\n" +
-          "             and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n" +
-          "  --send-crash-report  Build a sanitised crash bundle for review.\n",
+           "             and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n" +
+           "  --send-crash-report  Build a sanitised crash bundle for review.\n" +
+           "  Global options (place before doctor):\n" +
+           "  --log-level <level>  Diagnostic threshold: DEBUG | INFO | WARN | ERROR\n" +
+           "  --print-logs         Print diagnostic log lines to stderr\n",
       );
       return 0;
     }
