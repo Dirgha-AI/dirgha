@@ -7,21 +7,31 @@
  * `engine_unavailable`, a non-zero exit is `command_failed` carrying the
  * engine's stderr, and a malformed JSON reply is `invalid_response`.
  *
- * CLI contract spoken here (Dirgha-AI/savvy `src/savvy/task_cli.py`):
+ * CLI contract spoken here (Dirgha-AI/savvy `src/savvy/task_cli.py` and
+ * `src/savvy/native_cli.py`):
  *   savvy doctor --json                      -> {ok, checks, summary}
+ *   savvy run --instruction <s> --json [--model <id>] [--base-url <url>]
+ *             [--api-key-env <VAR>]          -> one governed loop, RunResult
  *   savvy task --help                        -> exit 0 when tasks exist
  *   savvy task start --goal <s> [--task-id <id>]
  *   savvy task <status|pause|resume|stop> --task-id <id>
  *   savvy task inject --task-id <id> --message <s>
  *   savvy task respond --task-id <id> --request-id <id> --message <s>
  *   savvy task events --task-id <id> [--after <seq>] [--limit <n>]
- *   savvy task screenshots --task-id <id>
+ *   savvy task screenshots [--capture] --task-id <id>
  *
- * The CLI always prints JSON on stdout (no --json flag) and structured errors
- * `{"error": ..., "code": ...}` on stderr.
+ * `savvy run` actually executes the model loop (a model endpoint is required,
+ * `--base-url` or `--script`) and prints a RunResult; the task verbs are
+ * lifecycle records that never advance without `task action`. `startTask`
+ * therefore runs `savvy run` whenever a model endpoint is configured and
+ * falls back to `task start` when none is. Both print JSON on stdout, and
+ * structured errors `{"error": ..., "code": ...}` on stderr.
  */
 
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   SavvyBridgeError,
   assertIdentifier,
@@ -32,7 +42,10 @@ import {
   parseTaskSnapshot,
   type SavvyErrorCode,
   type SavvyHealth,
+  type SavvyTarget,
   type SavvyTaskClient,
+  type TaskEvent,
+  type TaskSnapshot,
 } from "./contract.js";
 import { redactTaskEvents, redactText } from "./redact.js";
 
@@ -137,6 +150,32 @@ export const SAVVY_BASE_URL_ENV = "SAVVY_BASE_URL";
 export const SAVVY_API_KEY_ENV_NAME = "SAVVY_API_KEY_ENV";
 export const SAVVY_API_KEY_VAR = "SAVVY_API_KEY";
 
+/** One `savvy run --json` reply (Dirgha-AI/savvy `RunResult.to_dict`). */
+interface RunPayload {
+  status?: unknown;
+  steps?: unknown;
+  final_text?: unknown;
+  reason?: unknown;
+}
+
+interface RunRecord {
+  snapshot: TaskSnapshot;
+  events: TaskEvent[];
+}
+
+/** Goal of the throwaway task used to prove a capture actually works. */
+const CAPTURE_PROBE_GOAL = "dirgha capability probe";
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 interface DoctorJson {
   ok: boolean;
   summary?: { pass?: number; warn?: number; fail?: number };
@@ -231,6 +270,9 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   private readonly timeoutMs: number;
   private readonly engine: SavvyEngineSelection;
   private readonly env: Record<string, string | undefined>;
+  /** Runs started through `savvy run`, keyed by their local task id. */
+  private readonly runs = new Map<string, RunRecord>();
+  private runSeq = 0;
 
   constructor(options: ProcessAdapterOptions = {}) {
     this.binary = options.binary ?? "savvy";
@@ -319,20 +361,66 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
     };
   }
 
+  /**
+   * A screenshot capability is only claimed when a capture actually works:
+   * `task screenshots --help` exits 0 even on a dry-run adapter whose
+   * `capture()` refuses, so start a throwaway task in its own state
+   * directory and capture against it. Anything short of exit 0 is reported
+   * as no screenshot capability.
+   */
+  private async captureWorks(): Promise<boolean> {
+    const dir = mkdtempSync(join(tmpdir(), "dirgha-savvy-probe-"));
+    try {
+      const started = await this.runCli([
+        "task",
+        "start",
+        "--goal",
+        CAPTURE_PROBE_GOAL,
+        "--state-dir",
+        dir,
+      ]);
+      if (started.spawnError || started.timedOut || started.exitCode !== 0) return false;
+      let taskId: string | null = null;
+      try {
+        const reply = recordOf(parseJson(started.stdout));
+        taskId =
+          typeof reply.task_id === "string"
+            ? reply.task_id
+            : typeof reply.taskId === "string"
+              ? reply.taskId
+              : null;
+      } catch {
+        return false;
+      }
+      if (!taskId) return false;
+      const captured = await this.runCli([
+        "task",
+        "screenshots",
+        "--capture",
+        "--task-id",
+        taskId,
+        "--state-dir",
+        dir,
+      ]);
+      return !captured.spawnError && !captured.timedOut && captured.exitCode === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   async capabilities() {
     const health = await this.health();
     const taskProbe = await this.runCli(["task", "--help"]);
-    const screenshotProbe = await this.runCli(["task", "screenshots", "--help"]);
+    const taskControl =
+      health.available && taskProbe.exitCode === 0 && !taskProbe.spawnError;
+    const screenshots = taskControl && (await this.captureWorks());
     return parseCapabilities({
       engine: "savvy",
       version: null,
       dryRunDefault: true,
-      taskControl: health.available && taskProbe.exitCode === 0 && !taskProbe.spawnError,
+      taskControl,
       approvals: true,
-      screenshots:
-        health.available &&
-        screenshotProbe.exitCode === 0 &&
-        !screenshotProbe.spawnError,
+      screenshots,
       surfaces: ["desktop", "browser", "terminal", "phone"],
     });
   }
@@ -340,11 +428,132 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   async startTask(input: { intent: string; target?: string; taskId?: string }) {
     const intent = assertText(input.intent, "intent");
     if (input.target !== undefined) assertIdentifier(input.target, "target");
-    const args = ["--goal", intent];
-    if (input.taskId !== undefined) {
-      args.push("--task-id", assertIdentifier(input.taskId, "taskId"));
+    const taskId =
+      input.taskId !== undefined ? assertIdentifier(input.taskId, "taskId") : undefined;
+    if (this.engine.baseUrl?.trim()) {
+      return this.runInstruction(intent, input.target ?? null, taskId);
     }
+    const args = ["--goal", intent];
+    if (taskId !== undefined) args.push("--task-id", taskId);
     return this.taskOp("start", args);
+  }
+
+  /**
+   * Execute the task with `savvy run`, the engine's governed model loop, and
+   * map its RunResult onto a task snapshot, event list and (empty) screenshot
+   * list kept for the life of this adapter. The run is synchronous: status,
+   * events and screenshots answer from the record, and pause/inject/respond
+   * refuse instead of pretending to control a finished run.
+   */
+  private async runInstruction(
+    intent: string,
+    target: string | null,
+    requestedTaskId: string | undefined,
+  ): Promise<TaskSnapshot> {
+    const argv = ["run", "--instruction", intent, "--json"];
+    const model = this.engine.model?.trim();
+    if (model) argv.push("--model", model);
+    const baseUrl = this.engine.baseUrl?.trim();
+    if (baseUrl) argv.push("--base-url", baseUrl);
+    const apiKeyEnv = this.engine.apiKeyEnv?.trim();
+    if (apiKeyEnv) argv.push("--api-key-env", apiKeyEnv);
+    const result = await this.runCli(argv);
+    if (result.spawnError) {
+      throw new SavvyBridgeError(
+        "engine_unavailable",
+        `could not run ${this.binary}: ${result.spawnError}`,
+      );
+    }
+    if (result.timedOut) {
+      throw new SavvyBridgeError("timeout", `savvy run --instruction timed out`);
+    }
+    if (result.exitCode !== 0 && !result.stdout.trim().startsWith("{")) {
+      throw new SavvyBridgeError(
+        "command_failed",
+        `savvy run exited ${result.exitCode}: ${excerpt(result.stderr || result.stdout, 200)}`,
+      );
+    }
+    const payload = recordOf(parseJson(result.stdout)) as RunPayload;
+    const status = stringField(payload.status) || "unknown";
+    const done = status === "done";
+    this.runSeq += 1;
+    const taskId = requestedTaskId ?? `run-${this.runSeq}`;
+    const steps = Array.isArray(payload.steps) ? payload.steps.map(recordOf) : [];
+    const lastStep = steps[steps.length - 1];
+    const lastAction = recordOf(lastStep?.action);
+    const finalText = stringField(payload.final_text);
+    const reason = stringField(payload.reason);
+    const at = new Date().toISOString();
+    const updatedAt = at;
+    const snapshot: TaskSnapshot = {
+      taskId,
+      phase: done ? "completed" : "failed",
+      intent,
+      target: (target as SavvyTarget | null) ?? null,
+      currentStep: lastAction.name ? stringField(lastAction.name) : null,
+      detail: finalText || reason || null,
+      updatedAt,
+    };
+    this.runs.set(taskId, {
+      snapshot,
+      events: this.buildRunEvents(taskId, intent, status, steps, finalText, reason, at),
+    });
+    return snapshot;
+  }
+
+  private buildRunEvents(
+    taskId: string,
+    intent: string,
+    status: string,
+    steps: ReadonlyArray<Record<string, unknown>>,
+    finalText: string,
+    reason: string,
+    at: string,
+  ): TaskEvent[] {
+    const events: TaskEvent[] = [];
+    const push = (kind: TaskEvent["kind"], level: TaskEvent["level"], message: string) => {
+      events.push({
+        seq: events.length + 1,
+        taskId,
+        kind,
+        level,
+        message,
+        at,
+        approval: null,
+      });
+    };
+    push("status", "info", `savvy run started: ${intent}`);
+    for (const step of steps) {
+      const action = recordOf(step.action);
+      const name = stringField(action.name) || stringField(step.action_raw) || "step";
+      const stepStatus = stringField(step.status) || "unknown";
+      const stepReason = stringField(step.reason);
+      push(
+        "action",
+        stepStatus === "executed" || stepStatus === "ok" || stepStatus === "done"
+          ? "info"
+          : "warn",
+        `${String(step.index ?? events.length)}. ${name} ${stepStatus}${stepReason ? `: ${stepReason}` : ""}`,
+      );
+    }
+    const outcome = finalText || reason;
+    push(
+      "status",
+      status === "done" ? "info" : "warn",
+      `savvy run finished: ${status}${outcome ? ` (${outcome})` : ""}`,
+    );
+    return redactTaskEvents(events);
+  }
+
+  private runFor(taskId: string): RunRecord | undefined {
+    return this.runs.get(taskId);
+  }
+
+  private refuseRunControl(taskId: string, verb: string): never {
+    throw new SavvyBridgeError(
+      "unsupported",
+      `task ${taskId} was executed by savvy run and is already finished; ${verb} is not available for it`,
+    );
   }
 
   private taskRef(taskId: string): string {
@@ -352,20 +561,29 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   }
 
   async pause(taskId: string) {
-    return this.taskOp("pause", ["--task-id", this.taskRef(taskId)]);
+    const id = this.taskRef(taskId);
+    if (this.runFor(id)) this.refuseRunControl(id, "pause");
+    return this.taskOp("pause", ["--task-id", id]);
   }
 
   async stop(taskId: string) {
-    return this.taskOp("stop", ["--task-id", this.taskRef(taskId)]);
+    const id = this.taskRef(taskId);
+    const run = this.runFor(id);
+    if (run) return run.snapshot;
+    return this.taskOp("stop", ["--task-id", id]);
   }
 
   async status(taskId: string) {
-    return this.taskOp("status", ["--task-id", this.taskRef(taskId)]);
+    const id = this.taskRef(taskId);
+    const run = this.runFor(id);
+    if (run) return run.snapshot;
+    return this.taskOp("status", ["--task-id", id]);
   }
 
   async inject(input: { taskId: string; text: string }) {
     const taskId = this.taskRef(input.taskId);
     const text = assertText(input.text, "text");
+    if (this.runFor(taskId)) this.refuseRunControl(taskId, "inject");
     return this.taskOp("inject", ["--task-id", taskId, "--message", text]);
   }
 
@@ -378,6 +596,7 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
         `respond decision must be approve or deny, got ${input.decision}`,
       );
     }
+    if (this.runFor(taskId)) this.refuseRunControl(taskId, "respond");
     return this.taskOp("respond", [
       "--task-id",
       taskId,
@@ -390,6 +609,16 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
 
   async events(taskId: string, options: { after?: number; limit?: number } = {}) {
     const id = this.taskRef(taskId);
+    const run = this.runFor(id);
+    if (run) {
+      const after = typeof options.after === "number" ? options.after : 0;
+      const matching = run.events.filter((event) => event.seq > after);
+      const limit =
+        typeof options.limit === "number" && Number.isFinite(options.limit)
+          ? Math.trunc(options.limit)
+          : matching.length;
+      return matching.slice(0, limit);
+    }
     const args = ["--task-id", id];
     if (typeof options.after === "number" && Number.isFinite(options.after)) {
       args.push("--after", String(Math.trunc(options.after)));
@@ -417,6 +646,7 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
 
   async screenshots(taskId: string) {
     const id = this.taskRef(taskId);
+    if (this.runFor(id)) return [];
     const argv = ["task", "screenshots", "--task-id", id];
     const result = await this.runCli(argv);
     requireZero(result, [this.binary, ...argv]);
