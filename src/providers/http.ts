@@ -216,6 +216,14 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
   if (!response.ok) {
     const text = await safeReadText(response);
     cancel();
+    if (response.status === 410) {
+      const model = (req.body as { model?: string } | null)?.model;
+      const label = typeof model === "string" && model ? `Model "${model}"` : "The model";
+      throw new ProviderError(
+        `${label} has been retired by ${req.providerName} (HTTP 410 Gone). Run \`dirgha models refresh\` and choose a current model id.`,
+        req.providerName, 410, false,
+      );
+    }
     throw new ProviderError(
       `HTTP ${response.status} ${response.statusText}: ${text}`,
       req.providerName,
