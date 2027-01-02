@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
 } from "react";
 
@@ -61,6 +62,15 @@ import {
 import styles from "./Composer.module.css";
 import { modKey, shiftKey } from "../../platform/modKey";
 import { attachmentErrorText } from "./attachmentErrorText";
+import {
+  attachmentsFromDroppedPaths,
+  attachmentsFromDropTransfer,
+  fileName,
+  isInsideWorkspace,
+  withContextFiles,
+  type DroppedAttachments,
+} from "./droppedAttachments";
+import { isTauriHost } from "../../app/window/platform";
 import { useDictation } from "./useDictation";
 import { usePromptDraft } from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
@@ -191,6 +201,7 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const caretRef = useRef<number | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
   const [commandError, setCommandError] = useState<string | null>(null);
   // The slash menu is dismissed with Escape or by accepting a command; editing
   // the prompt again brings the matching suggestions back.
@@ -474,6 +485,73 @@ export function Composer({
     }
   };
 
+  const workspacePath = thread?.workspacePath;
+  const acceptDropped = (mapping: DroppedAttachments) => {
+    if (mapping.accepted.length) addAttachments(mapping.accepted);
+    if (mapping.rejected.length) {
+      setContextError(
+        t(
+          "composer.attachOutsideWorkspace",
+          "Only files inside this Session workspace can be attached.",
+        ),
+      );
+    }
+  };
+  // The native Tauri shell reports OS drops on its own event channel, so the
+  // listener reads the latest workspace through a ref instead of resubscribing.
+  const droppedPathsRef = useRef<(paths: string[]) => void>(() => {});
+  droppedPathsRef.current = (paths: string[]) => {
+    if (!editable || busy) return;
+    setContextError(null);
+    acceptDropped(attachmentsFromDroppedPaths(paths, workspacePath));
+  };
+  useEffect(() => {
+    if (!isTauriHost()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === "drop") {
+            droppedPathsRef.current(event.payload.paths);
+          }
+        });
+        if (cancelled) stop();
+        else unlisten = stop;
+      } catch {
+        // Web builds and test hosts have no Tauri webview bridge.
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+  const onComposerDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!editable || busy) return;
+    event.preventDefault();
+    setDropActive(true);
+  };
+  const onComposerDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!editable || busy) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  };
+  const onComposerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDropActive(false);
+  };
+  const onComposerDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDropActive(false);
+    if (!editable || busy) return;
+    setContextError(null);
+    acceptDropped(
+      attachmentsFromDropTransfer(event.dataTransfer, workspacePath),
+    );
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Escape" && dictation.recording) {
       event.preventDefault();
@@ -615,7 +693,15 @@ export function Composer({
         onSendNow={queue.sendNow}
         onRetry={queue.retry}
       />
-      <div className={styles.composer} data-disabled={!editable || undefined}>
+      <div
+        className={styles.composer}
+        data-disabled={!editable || undefined}
+        data-drop-active={dropActive || undefined}
+        onDragEnter={onComposerDragEnter}
+        onDragOver={onComposerDragOver}
+        onDragLeave={onComposerDragLeave}
+        onDrop={onComposerDrop}
+      >
         <label className={styles.promptLabel} htmlFor="turn-prompt">
           {t("composer.taskInstruction", "Task instruction")}
         </label>
@@ -1060,39 +1146,4 @@ export function Composer({
       </p>
     </footer>
   );
-}
-
-function normalizedPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "");
-}
-
-function isInsideWorkspace(path: string, workspace: string): boolean {
-  const candidate = normalizedPath(path);
-  const root = normalizedPath(workspace);
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
-function fileName(path: string): string {
-  return normalizedPath(path).split("/").at(-1) ?? path;
-}
-
-function withContextFiles(
-  prompt: string,
-  paths: string[],
-  workspace: string | undefined,
-): string {
-  if (!paths.length) return prompt;
-  const root = workspace ? normalizedPath(workspace) : "";
-  const references = paths.map((path) => {
-    const normalized = normalizedPath(path);
-    return normalized.startsWith(`${root}/`)
-      ? normalized.slice(root.length + 1)
-      : normalized;
-  });
-  return [
-    prompt,
-    "",
-    "Attached workspace context:",
-    ...references.map((path) => `- ${path}`),
-  ].join("\n");
 }

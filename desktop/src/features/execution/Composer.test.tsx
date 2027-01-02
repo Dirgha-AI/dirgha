@@ -304,3 +304,86 @@ describe("Composer voice input", () => {
     expect(handsFree.getAttribute("aria-pressed")).toBe("true");
   });
 });
+
+function dispatchDrag(target: Element, type: string, dataTransfer?: unknown) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  if (dataTransfer !== undefined) {
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+  }
+  fireEvent(target, event);
+  return event;
+}
+
+describe("Composer file drop", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("attaches dropped files into the same chip list as the attach control", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText("Task instruction");
+    const target = prompt.closest("div")!;
+    const file = new File(["dropped"], "dropped.txt", { type: "text/plain" });
+    const transfer = {
+      items: [{ kind: "file", type: "text/plain", getAsFile: () => file }],
+      files: [file],
+    };
+    expect(dispatchDrag(target, "dragover", transfer).defaultPrevented).toBe(
+      true,
+    );
+    expect(dispatchDrag(target, "drop", transfer).defaultPrevented).toBe(true);
+    expect(
+      screen.getByLabelText("Attached context files").textContent,
+    ).toContain("dropped.txt");
+  });
+
+  it("submits dropped attachments through the existing workspace context prompt", async () => {
+    const onSend = vi.fn(async () => null);
+    renderComposer(null, { onSend });
+    const prompt = screen.getByLabelText("Task instruction");
+    const target = prompt.closest("div")!;
+    const files = [
+      new File(["a"], "one.txt", { type: "text/plain" }),
+      new File(["b"], "two.md", { type: "text/markdown" }),
+    ];
+    dispatchDrag(target, "drop", {
+      items: files.map((file) => ({
+        kind: "file",
+        type: file.type,
+        getAsFile: () => file,
+      })),
+      files,
+    });
+    const chip = screen.getByLabelText("Attached context files").textContent;
+    expect(chip).toContain("one.txt");
+    expect(chip).toContain("two.md");
+    fireEvent.change(prompt, { target: { value: "summarize both" } });
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    const sent = (onSend.mock.calls[0] as unknown[])[0] as string;
+    expect(sent).toBe(
+      "summarize both\n\nAttached workspace context:\n- one.txt\n- two.md",
+    );
+  });
+
+  it("ignores text payloads and rejects files outside the workspace", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText("Task instruction");
+    const target = prompt.closest("div")!;
+    dispatchDrag(target, "drop", {
+      items: [{ kind: "string", type: "text/plain" }],
+    });
+    expect(screen.queryByLabelText("Attached context files")).toBeNull();
+    expect(
+      screen.getByText(
+        "Only files inside this Session workspace can be attached.",
+      ),
+    ).not.toBeNull();
+
+    const outside = new File(["x"], "outside.txt", { type: "text/plain" });
+    Object.defineProperty(outside, "path", { value: "/etc/outside.txt" });
+    dispatchDrag(target, "drop", {
+      items: [{ kind: "file", type: "text/plain", getAsFile: () => outside }],
+      files: [outside],
+    });
+    expect(screen.queryByLabelText("Attached context files")).toBeNull();
+  });
+});
