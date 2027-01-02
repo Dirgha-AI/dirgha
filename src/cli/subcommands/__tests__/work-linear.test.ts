@@ -51,6 +51,11 @@ async function runJson(
   }
 }
 
+/** ISO day `offset` days from today, so cycle dates never go stale. */
+function isoDay(offset: number): string {
+  return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
 describe('dirgha work — native Linear-like CLI', () => {
   let directory: string;
 
@@ -148,7 +153,7 @@ describe('dirgha work — native Linear-like CLI', () => {
 
   it('manages cycles and projects from the CLI', async () => {
     const cmd = createWorkSubcommand();
-    await runJson(cmd, ['cycle', 'create', '--name', 'Sprint 1', '--start', '2026-12-20', '--end', '2027-01-02', '--json'], directory);
+    await runJson(cmd, ['cycle', 'create', '--name', 'Sprint 1', '--start', isoDay(-7), '--end', isoDay(7), '--json'], directory);
     await runJson(cmd, ['new', '--title', 'Item', '--json'], directory);
     const added = await runJson(cmd, ['cycle', 'add', 'local-1', '--cycle', 'Sprint 1', '--json'], directory);
     expect(added.code).toBe(0);
