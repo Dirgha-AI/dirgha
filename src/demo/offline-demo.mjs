@@ -868,6 +868,7 @@ function render(result, paint) {
   lines.push(`receipt digest sha256:${result.receipt.digest}`);
   if (result.keep) {
     lines.push(`artifacts kept: ${RECEIPT_FILE}, ${TAMPERED_FILE}, ${REHASHED_FILE}, ${PUBLIC_KEY_FILE}, ${TOOL_OUTPUT_FILE}`);
+    if (result.keptDir) lines.push(`kept in ${result.keptDir}`);
   }
   lines.push("");
   lines.push(...DEMO_NEXT_STEPS);
@@ -900,6 +901,9 @@ export function runDemoCli(argv, deps = {}) {
     return 1;
   }
   if (options.keep) result.keep = true;
+  // --keep without --out leaves the artifacts in an OS temp directory; say where,
+  // or the printed `receipt verify --in receipt.json` next step cannot be run.
+  if (options.keep && !outDir) result.keptDir = result.workDir;
 
   const paint = palette(options.color ?? (Boolean(stdout.isTTY) && !process.env.NO_COLOR));
   if (options.json) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,6 +75,21 @@ describe("demo first-run footer", () => {
       expect(stdout).not.toContain("What this proves");
     } finally {
       rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it("names the directory when --keep leaves the artifacts in a temp dir", () => {
+    const { status, stdout } = runDemo(["--keep"]);
+    try {
+      expect(status).toBe(0);
+      const match = /^kept in (.+)$/m.exec(stdout);
+      expect(match).not.toBeNull();
+      const keptDir = match[1].trim();
+      expect(existsSync(join(keptDir, "receipt.json"))).toBe(true);
+      expect(existsSync(join(keptDir, "receipt.pub.pem"))).toBe(true);
+    } finally {
+      const match = /^kept in (.+)$/m.exec(stdout);
+      if (match) rmSync(match[1].trim(), { recursive: true, force: true });
     }
   });
 });
