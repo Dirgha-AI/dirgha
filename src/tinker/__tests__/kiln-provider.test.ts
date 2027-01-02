@@ -206,6 +206,12 @@ class FakeTrainerExecutor implements KilnTrainerExecutor {
         { metric: "eval_loss", value: 1.5 },
         { metric: "accuracy", value: 0.6 },
       ],
+      trainerArgs: {
+        gradient_checkpointing: false,
+        padding_free: true,
+        packing: false,
+        learning_rate: 0.0002,
+      },
       gpuSeconds: 12,
       startedAt: new Date(ended - 12_000).toISOString(),
       endedAt: new Date(ended).toISOString(),
@@ -250,13 +256,16 @@ describe("kiln live provider through the runner", () => {
       recipe: recipeRaw({ datasetDigest: dataset.digest }),
     });
 
-    expect(result.status).toBe("completed");
+    expect(result.status, result.reason).toBe("completed");
     expect(result.run?.providerId).toBe(KILN_PROVIDER_ID);
     expect(result.run?.stamp).toBe("kiln-trl-0.29.0");
     expect(result.run?.artifactDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(result.receipt?.trainingProviderId).toBe("kiln");
     expect(result.receipt?.stamp).toBe("kiln-trl-0.29.0");
     expect(result.receipt?.artifactDigest).toBe(result.run?.artifactDigest);
+    expect(result.run?.trainerArgs?.gradient_checkpointing).toBe(false);
+    expect(result.run?.trainerArgs?.padding_free).toBe(true);
+    expect(result.receipt?.trainerArgs).toEqual(result.run?.trainerArgs);
     expect(result.licences?.baseModel.licence).toBe("Apache-2.0");
 
     expect(executor.calls).toHaveLength(1);
@@ -361,6 +370,54 @@ describe("kiln live provider through the runner", () => {
     expect(result.reason).toBe("artifact_stamp_invalid:provider_id:fake");
   });
 
+  it("binds trainerArgs in the receipt hash and rejects tampering", async () => {
+    const dir = tempDir();
+    const dataset = writeDataset(dir);
+    const { result } = await runKiln({
+      datasetPath: dataset.path,
+      outputRoot: join(dir, "runs"),
+      recipe: recipeRaw({ datasetDigest: dataset.digest }),
+    });
+    const receipt = result.receipt!;
+    expect(receipt.trainerArgs).toBeDefined();
+    const tampered = {
+      ...receipt,
+      trainerArgs: { ...receipt.trainerArgs!, gradient_checkpointing: true },
+    };
+    const verification = verifyTinkerReceipt(tampered, signer.publicKeyPem);
+    expect(verification.valid).toBe(false);
+    expect(verification.hashValid).toBe(false);
+    expect(verification.reason).toBe("hash_mismatch");
+
+    const nonScalar = {
+      ...receipt,
+      trainerArgs: { nested: { a: 1 } } as unknown as Record<string, boolean>,
+    };
+    const shapeCheck = verifyTinkerReceipt(nonScalar, signer.publicKeyPem);
+    expect(shapeCheck.valid).toBe(false);
+    expect(shapeCheck.reason).toBe("trainer_args_invalid");
+  });
+
+  it("refuses a trainer result whose trainerArgs is not plain scalar data", async () => {
+    const dir = tempDir();
+    const dataset = writeDataset(dir);
+    const executor = new FakeTrainerExecutor();
+    const original = executor.run.bind(executor);
+    executor.run = async (job) => ({
+      ...(await original(job)),
+      trainerArgs: { nested: { a: 1 } } as unknown as Record<string, boolean>,
+    });
+    const { result } = await runKiln({
+      datasetPath: dataset.path,
+      outputRoot: join(dir, "runs"),
+      recipe: recipeRaw({ datasetDigest: dataset.digest }),
+      executor,
+    });
+    expect(result.status).toBe("refused");
+    expect(result.refusedBy).toBe("kiln_provider");
+    expect(result.reason).toBe("trainer_result_invalid:trainer_args_value");
+  });
+
   it("refuses a live-stamped receipt that names the fake provider", async () => {
     const dir = tempDir();
     const dataset = writeDataset(dir);
@@ -457,6 +514,45 @@ describe.skipIf(!python3Available())("kiln trainer script contract", () => {
     expect(result.status).toBe("completed");
     expect(result.run?.stamp).toBe("kiln-trl-0.0.0-fake-trainer");
     expect(result.run?.trainingLog.length).toBeGreaterThanOrEqual(4);
+    expect(result.receipt?.trainerArgs).toEqual({
+      gradient_checkpointing: false,
+      padding_free: true,
+      packing: false,
+    });
+    expect(verifyTinkerReceipt(result.receipt, signer.publicKeyPem).valid).toBe(true);
+  });
+
+  it("resolves packing to disable padding_free in the trainer args record", async () => {
+    const dir = tempDir();
+    const dataset = writeDataset(dir);
+    const provider = new KilnTrainingProvider({
+      outputRoot: join(dir, "runs"),
+      datasetPath: dataset.path,
+      licenceRecord: licenceRecord(),
+      executor: new PythonTrainerExecutor({
+        python: "python3",
+        scriptPath: resolve(REPO_ROOT, "scripts", "kiln", "fake_trainer.py"),
+      }),
+    });
+    const recipe = recipeRaw({ datasetDigest: dataset.digest });
+    (recipe.methodParams as Record<string, unknown>).packing = true;
+    (recipe.methodParams as Record<string, unknown>).gradientCheckpointing = true;
+    const result = await runRecipe({
+      recipe,
+      offer: signedOffer(),
+      partnerPublicKeys: { "self-hosted": partner.publicKeyPem },
+      harnessRun: harnessRun(),
+      priceCeilingUsdPerGpuHour: 1,
+      signingKeyPem: signer.privateKeyPem,
+      provider,
+      licenceRecord: licenceRecord(),
+    });
+    expect(result.status).toBe("completed");
+    expect(result.receipt?.trainerArgs).toEqual({
+      gradient_checkpointing: true,
+      padding_free: false,
+      packing: true,
+    });
     expect(verifyTinkerReceipt(result.receipt, signer.publicKeyPem).valid).toBe(true);
   });
 });

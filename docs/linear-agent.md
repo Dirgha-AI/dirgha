@@ -20,6 +20,10 @@ proactively on an issue or a comment.
 Every command that can touch Linear is a dry run by default; only `--apply` on
 `activity` and `session create` (and `--code` on `auth`) sends a request.
 
+For issue-prefixed local repository environments and real investigate/implement/test
+execution, see [Linear Code environments](./linear-code.md). That explicit CLI runner is
+separate from this webhook transport; it does not provision Linear-hosted infrastructure.
+
 ## OAuth 2.0 (`actor=app`)
 
 Agent applications request `actor=app` with the scopes `read`, `write`,

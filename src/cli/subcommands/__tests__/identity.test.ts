@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { identitySubcommand } from "../identity.js";
@@ -81,6 +81,23 @@ describe("dirgha identity CLI", () => {
     const list = await runJson(["list"]);
     expect(list.env.data).toMatchObject({ count: 0, active: 0, retired: 0, revoked: 0 });
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "fails loudly instead of reporting an empty store when the identity directory is unreadable",
+    async () => {
+      const created = await runJson(["create"]);
+      expect(created.code).toBe(0);
+      chmodSync(identityDir, 0o000);
+      try {
+        const listed = await runJson(["list"]);
+        expect(listed.code).toBe(1);
+        expect(listed.env.ok).toBe(false);
+        expect(listed.env.error.message).toContain("EACCES");
+      } finally {
+        chmodSync(identityDir, 0o700);
+      }
+    },
+  );
 
   it("round-trips create, show, list, verify, rotate, revoke and attest", async () => {
     const created = await runJson(["create"]);
