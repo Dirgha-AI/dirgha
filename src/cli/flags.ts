@@ -23,8 +23,10 @@
 export interface ParsedFlags {
   flags: Record<string, string | boolean>;
   positionals: string[];
-  /** Flags not in BOOLEAN_FLAGS or VALUE_FLAGS, in argv order, without dashes. */
+  /** Unknown non-equals flags, in argv order (equals-form legacy compatibility). */
   unknownFlags: string[];
+  /** Unknown `--key=value` options, reserved for top-level diagnostics. */
+  unknownEqualsFlags: string[];
   /** Repeatable value flags (for example `--add-dir`), in argv order. */
   multi: Record<string, string[]>;
   /** Value flags given with no value, in argv order (dashes stripped). */
@@ -557,6 +559,7 @@ export function parseFlags(argv: readonly string[], options: ParseFlagOptions = 
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
   const unknownFlags: string[] = [];
+  const unknownEqualsFlags: string[] = [];
   const multi: Record<string, string[]> = {};
   const missingValueFlags: string[] = [];
 
@@ -571,6 +574,14 @@ export function parseFlags(argv: readonly string[], options: ParseFlagOptions = 
       if (eq >= 0) {
         const key = arg.slice(2, eq);
         flags[key] = arg.slice(eq + 1);
+        if (
+          !BOOLEAN_FLAGS.has(key) &&
+          !VALUE_FLAGS.has(key) &&
+          !options.booleanFlags?.has(key) &&
+          !options.valueFlags?.has(key)
+        ) {
+          unknownEqualsFlags.push(key);
+        }
         if (MULTI_VALUE_FLAGS.has(key)) {
           multi[key] = [...(multi[key] ?? []), arg.slice(eq + 1)];
         }
@@ -644,5 +655,5 @@ export function parseFlags(argv: readonly string[], options: ParseFlagOptions = 
     }
   }
 
-  return { flags, positionals, unknownFlags, multi, missingValueFlags };
+  return { flags, positionals, unknownFlags, unknownEqualsFlags, multi, missingValueFlags };
 }

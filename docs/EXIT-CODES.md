@@ -24,13 +24,13 @@ not a result from `src/cli/main.ts`.
 | Code | Meaning | Stability promise |
 |---|---|---|
 | `0` | Success. Also top-level and scoped `--help`/`--version`, and a clean broken-pipe close (see EPIPE below). | Stable. `0` always means the invocation completed. |
-| `1` | Refusal or failure — the CLI's default non-zero. Unknown verb, invalid `--sandbox` value, a missing required argument on a top-level path, a startup policy error, a thrown subcommand error, an unbuilt `dist/`, a degraded doctor, an uncaught exception. | Stable as "failed or refused — read stderr for the reason". `1` alone never identifies the cause and is not retryable by default. |
-| `2` | Context-dependent; the meaning is owned by the verb that produced it. Usage error in most subcommands and in `demo`; the `agent inbox --wait` deadline; a one-shot prompt run that ended in `stopReason: "error"`; the top-level fatal catch (including a missing provider API key). | Stable **within** the verb that defines it (see audit table). Never branch on `2` across verbs. |
+| `1` | Refusal or failure — the CLI's default non-zero. Unknown verb, invalid `--sandbox` value, a missing required argument on a top-level path, a startup policy error, an unbuilt `dist/`, a degraded doctor, an uncaught exception. | Stable as "failed or refused — read stderr for the reason". `1` alone never identifies the cause and is not retryable by default. |
+| `2` | Context-dependent; the meaning is owned by the verb that produced it. Usage error in most subcommands and in `demo`; an unknown global option; an invalid gateway option; the `agent inbox --wait` deadline; a one-shot prompt run that ended in `stopReason: "error"`; the top-level fatal catch (including a missing provider API key). | Stable **within** the verb that defines it (see audit table). Never branch on `2` across verbs. |
 | `75` | `EX_TEMPFAIL` (sysexits.h): a one-shot prompt run reached `--max-turns`. Temporary by design — resume the printed session id. | Stable for the prompt path. Retryable via `dirgha --resume <session-id> "<prompt>"`. |
 | `4` | Headless `dirgha run` only: a fail-closed lifecycle hook failed (tool blocked or run aborted). See `docs/CLI-HOOKS-HEADLESS.md`. | Stable for `dirgha run`; not produced by the interactive prompt path. |
 | `78` | `EX_CONFIG` (sysexits.h): **control-plane server only, not a `dirgha` CLI code.** The control plane exits 78 at startup when a required deployment variable is missing or invalid. | Stable for the control-plane process (`packages/control-plane/src/deploy/env.ts`, `docs/deploy/env.md`). The CLI has no 78; CLI configuration-shaped refusals are 1 (bad `--sandbox`, policy errors) or 2 (missing API key fatal). |
 | `130` / `143` | `128 + SIGINT` / `128 + SIGTERM` on the prompt path, after MCP shutdown cleanup. | Source-audited only. |
-| passthrough | Generic subcommands, the hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper`), `connect`, and native-host verbs return whatever their target returns. The wrapper preserves the code word-for-word. | The target verb owns its codes; the wrapper's promise is only that it does not remap them. A thrown generic-subcommand error becomes 1. |
+| passthrough | Generic subcommands, the hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper`), `connect`, and native-host verbs return whatever their target returns. The wrapper preserves the code word-for-word. | The target verb owns its codes; the wrapper's promise is only that it does not remap them. A thrown generic-subcommand error uses its explicit valid `exitCode`, or 2 when none is supplied. |
 
 Non-zero never means success, and a missing build never exits 0
 (`bin/dirgha.mjs:698-713`).
@@ -47,6 +47,9 @@ that a deterministic offline test cannot provide hermetically.
 | `--help` (no verb) or `help` verb (`dirgha help [<verb>]`) | 0 | Launcher fast path `bin/dirgha.mjs`; direct `dist` entry `src/cli/main.ts` | executed — `exit-codes.test.ts`, `cli-help-drift.test.ts` |
 | `--version`, `-V` or `version` verb | 0 | Launcher fast path; direct `dist` entry `src/cli/main.ts` | executed — `exit-codes.test.ts` |
 | `gateway --help` / `proxy --help` | 0, usage on stdout (the server is not started) | `bin/dirgha.mjs` gateway branch | executed — `bin/dirgha.test.mjs` |
+| Unknown global option, with or without a prompt, including `--flag=value` | 2, option name and help hint on stderr; no prompt runs | `src/cli/main.ts`, `src/cli/flags.ts` | executed — `agent-ux-error-contract.test.ts` |
+| Invalid gateway port, host, engine, or option on either engine | 2, startup is refused before resolving a server | `bin/dirgha.mjs` | executed — `bin/dirgha.test.mjs` |
+| `loop` without a command or with an unknown command | 2, usage or a scoped help hint | `src/cli/subcommands/loop.ts` | executed — `agent-ux-error-contract.test.ts` |
 | `verify --help` | 0, usage on stdout listing every option | `src/cli/subcommands/verify.ts` | executed — `exit-codes.test.ts` |
 | `policy sign` / `policy verify` without a required flag (`--key`, `--pubkey`) | 2, usage on stderr | `src/cli/subcommands/policy.ts` | executed — `exit-codes.test.ts` |
 | Unknown verb near a real command (`logi`) | 1, suggestion from canonical command names + `dirgha ask` hint on stderr | `src/cli/main.ts`; candidate pool in `src/cli/subcommands/index.ts` | executed — `exit-codes.test.ts` |
@@ -60,12 +63,12 @@ that a deterministic offline test cannot provide hermetically.
 | `models cache --json` | 0 cache read (`ok({...cache, fresh})`) / 1 no cache (`NOT_FOUND`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
 
 | `ask` usage errors (missing prompt, unknown flag, invalid `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms`) | 2, usage on stderr | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts`, `headless-loop-guard.test.ts` |
-| `ask` provider setup failure (e.g. missing API key) | 2, `[ask] <message>` on stderr; with `--json` also an `error` event (`reason: "provider"`) on stdout | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts` |
+| `ask` provider setup failure (e.g. missing API key) | 2, `[ask] <message>` on stderr; with `--json` one `error` event (`reason: "provider"`) on stdout and empty stderr | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts`, `agent-ux-error-contract.test.ts` |
 | `ask` run ends `stopReason: "error"` | 2 | `src/cli/subcommands/ask.ts` | source-audited — needs a provider |
 | `submit-paper --help` | 0 | `src/cli/main.ts:216-219` | executed during audit (manual probe) |
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
-| Generic subcommand throws | 1 (code stays at its initial 1; message on stderr) | `src/cli/main.ts:372-379` | source-audited |
+| Generic subcommand throws | 2 by default, or the error's explicit integer `exitCode` from 1 through 125; shared fatal boundary on stderr | `src/cli/main.ts`, `src/cli/error-boundary.ts` | executed — `error-boundary.test.ts` |
 | `guard pin-head` / `guard anchor-head` | 0 written or unchanged / 1 no local key, invalid chain, rollback or fork (nothing written) / 2 missing log | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
 | `guard verify-anchor` | 0 PASS / 1 FAIL (tampered pin or anchor, untrusted key, rollback/fork) / 2 unreadable input | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
 | `redteam catalog` | 0 report printed | `src/cli/subcommands/redteam.ts` | executed — `redteam-cli.test.ts` (in-process) |
@@ -97,7 +100,7 @@ that a deterministic offline test cannot provide hermetically.
 | `connect` | passthrough | `bin/dirgha.mjs:482-487` | source-audited |
 | `doctor` | 0 READY/HEALTHY, 1 DEGRADED; human summary on a TTY, JSON on a pipe or with `--json`; `--help` describes, exits 0 | `bin/dirgha.mjs:520-549` | source-audited here; executed by `bin/dirgha.test.mjs` |
 | `doctor --v1`, `doctor --strict` with a stack manifest | 0 READY/HEALTHY, 1 DEGRADED — the same verdict line the human summary prints; `--json` envelope unchanged | `src/cli/subcommands/doctor.ts:785-935` | source-audited here; executed by `src/cli/subcommands/__tests__/doctor-human.test.ts`, `doctor-stack.test.ts` |
-| Native-host verbs, gateway errors | passthrough, or 1 when the native host or build is missing | `bin/dirgha.mjs:644-695` | source-audited |
+| Native-host verbs, gateway startup errors | passthrough, or 1 when the native host or build is missing | `bin/dirgha.mjs` | source-audited; gateway option errors are 2 and covered above |
 | Unbuilt checkout (no `dist/cli/main.js`) | 1 with "TypeScript CLI is not built" on stderr | `bin/dirgha.mjs:698-713` | executed by `bin/dirgha.test.mjs` (unbuilt-checkout case) |
 | Control-plane startup configuration refusal | 78 (`EX_CONFIG`) — not a CLI path | `packages/control-plane/src/deploy/env.ts:28-29`, `packages/control-plane/src/server.ts:53-65`; `docs/deploy/env.md:24` | source-audited |
 
@@ -139,12 +142,10 @@ that a deterministic offline test cannot provide hermetically.
 These are pre-existing and pinned by the tests above; changing any of them
 is a breaking contract change and out of scope for a documentation pass.
 
-- **Usage is 1 at the top level and 2 inside subcommands.** Unknown verb
-  (`src/cli/main.ts:99`), invalid `--sandbox`
-  (`src/cli/main.ts:132`), `submit-paper` with no doi
-  (`src/cli/main.ts:223`), and `--print` with no prompt
-  (`src/cli/main.ts:676`) exit 1, while most subcommands and `demo` exit 2
-  for usage errors. Scripts must not assume usage means 2 globally.
+- **Usage is 1 on some top-level paths and 2 inside subcommands.** Unknown verb
+  (`src/cli/main.ts`), invalid `--sandbox`, and `submit-paper` with no doi exit 1,
+  while unknown global options, invalid gateway options, most subcommands and
+  `demo` exit 2 for usage errors. Scripts must not assume usage means 2 globally.
 - **2 is overloaded across verbs** (usage, wait deadline, prompt failure,
   fatal startup). Within each verb the meaning in the audit table is
   stable; across verbs it is not.

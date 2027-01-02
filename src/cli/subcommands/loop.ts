@@ -495,7 +495,7 @@ export function createLoopSubcommand(deps: LoopCliDeps = {}): Subcommand {
       const cwd = ctx?.cwd ?? process.cwd();
       if (flags.help === true || flags.h === true || positionals.length === 0 || positionals[0] === 'help') {
         stdout.write(HELP);
-        return positionals.length === 0 && flags.help !== true && flags.h !== true ? 1 : 0;
+        return positionals.length === 0 && flags.help !== true && flags.h !== true ? 2 : 0;
       }
       const sub = positionals[0];
       try {
@@ -522,7 +522,7 @@ export function createLoopSubcommand(deps: LoopCliDeps = {}): Subcommand {
             return await runSetup(flags, cwd);
           default:
             stderr.write(`Unknown loop command '${sub}'. Run 'dirgha loop --help'.\n`);
-            return 1;
+            return 2;
         }
       } catch (error) {
         stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

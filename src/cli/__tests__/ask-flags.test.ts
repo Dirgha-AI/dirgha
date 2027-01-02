@@ -163,12 +163,13 @@ describe("dirgha ask flag validation and exit codes", () => {
     expect(plain.out).toBe("");
     expect(plain.err).toContain("[ask]");
     expect(plain.err).toContain("DEEPSEEK_API_KEY is required");
+    expect(plain.err).toContain("dirgha setup");
 
     const json = await capture(() =>
       askSubcommand.run(["--no-mcp", "--no-lsp", "--json", "hi"], { cwd }),
     );
     expect(json.code).toBe(2);
-    expect(json.err).toContain("[ask]");
+    expect(json.err).toBe("");
     const events = json.out
       .split("\n")
       .filter((line) => line.trim().length > 0)
@@ -177,5 +178,20 @@ describe("dirgha ask flag validation and exit codes", () => {
     expect(error).toBeDefined();
     expect(error?.reason).toBe("provider");
     expect(error?.message).toContain("DEEPSEEK_API_KEY is required");
+  });
+
+  it("uses stored-provider remediation instead of the first-run hint", async () => {
+    process.env.OPENROUTER_API_KEY = "test-not-a-real-key";
+    const result = await capture(() =>
+      askSubcommand.run(
+        ["--no-mcp", "--no-lsp", "--model", "deepseek-v4-pro", "hi"],
+        { cwd },
+      ),
+    );
+    expect(result.code).toBe(2);
+    expect(result.out).toBe("");
+    expect(result.err).toContain("DEEPSEEK_API_KEY is required");
+    expect(result.err).toContain("Stored keys: OPENROUTER_API_KEY");
+    expect(result.err).not.toContain("New to Dirgha?");
   });
 });

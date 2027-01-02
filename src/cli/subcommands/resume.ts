@@ -147,7 +147,7 @@ export const resumeSubcommand: Subcommand = {
       }
     }
     if (!session) {
-      stderr.write(`Session ${sessionId} not found in ~/.dirgha/sessions/\n`);
+      stderr.write(`Session ${sessionId} not found in ~/.dirgha/sessions/.\nRun 'dirgha resume' to list saved sessions.\n`);
       return 1;
     }
 

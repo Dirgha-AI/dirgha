@@ -117,7 +117,7 @@ async function main(): Promise<void> {
 
   const linearCodeTail = extractLinearCodeCliTail(rawArgs);
   const parseOptions = linearCodeTail === undefined ? undefined : LINEAR_CODE_PARSE_OPTIONS;
-  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(
+  let { flags, positionals, unknownFlags, unknownEqualsFlags, multi, missingValueFlags } = parseFlags(
     argv.slice(2),
     parseOptions,
   );
@@ -136,7 +136,7 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
+    ({ flags, positionals, unknownFlags, unknownEqualsFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
   }
 
   let extraWorkspaceRoots: string[] = [];
@@ -175,6 +175,27 @@ async function main(): Promise<void> {
       `dirgha: option ${spelling} requires a value\n\n` +
         `  ${spelling} <value>\n\n` +
         `Run 'dirgha --help' or 'dirgha <command> --help' for usage.\n`,
+    );
+    exit(2);
+  }
+
+  // `--add-dir=<path>` is a global value option. parseFlags intentionally
+  // preserves the legacy unknownFlags assertion for equals spellings, so
+  // exclude this dispatched global from the separate string diagnostic only.
+  // Unknown `--typo=value` options remain top-level usage errors.
+  const topLevelUnknownFlags = [
+    ...unknownFlags,
+    ...unknownEqualsFlags.filter((key) => key !== "add-dir"),
+  ];
+  const dispatchedVerb = positionals[0];
+  const hasKnownVerb =
+    dispatchedVerb === "config" ||
+    (dispatchedVerb !== undefined && isKnownVerb(dispatchedVerb));
+  if (!hasKnownVerb && topLevelUnknownFlags.length > 0 && !flags.help && !flags.h) {
+    const shown = topLevelUnknownFlags.map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`)).join(", ");
+    process.stderr.write(
+      `dirgha: unknown option${topLevelUnknownFlags.length === 1 ? "" : "s"}: ${shown}\n` +
+        "Run 'dirgha --help' for global options, or place command-specific options after a command.\n",
     );
     exit(2);
   }
@@ -628,9 +649,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        const { enrichProviderKeyError } = await import("./provider-defaults.js");
-        const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[${verb}] ${enrichProviderKeyError(message)}\n`);
+        code = await reportFatalError(err, {
+          json: flags.json === true || tail.some((arg) => arg === "--json"),
+        });
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold
@@ -670,22 +691,8 @@ if (flags.otel === true) {
     }
   }
 
-  // Stage 2: agent-loop modules. Loaded only after every subcommand
-  // dispatch above has had its chance to exit, so subcommand-only
-  // invocations never pay for the tools/providers/TUI graph.
-  //
-  // Unknown flags warn HERE, on the fall-through prompt path only: every
-  // dispatched verb above receives its raw argv tail and parses its own
-  // flags (demo --offline, keys --raw, ...), so warning at top level would
-  // false-alarm on legitimate verb flags. On this path the top-level parse
-  // is the parse that counts, and `--bogus "prompt"` must say so instead
-  // of silently treating the flag as a value carrier.
-  if (unknownFlags.length > 0 && !flags.help && !flags.h) {
-    const shown = unknownFlags.map((f) => (f.length === 1 ? `-${f}` : `--${f}`)).join(", ");
-    process.stderr.write(
-      `dirgha: warning: unknown flag(s) ${shown} (ignored; they do not take a value)\n`,
-    );
-  }
+  // Only the prompt path below parses global options. A dispatched verb
+  // receives its raw argv tail and validates its own command options.
 
   // Stage-1 startup services run first (T-395): BYOK hydration must precede
   // config/provider resolution on the prompt path, as it did when Stage 1

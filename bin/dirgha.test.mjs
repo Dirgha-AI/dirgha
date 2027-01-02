@@ -15,6 +15,10 @@ import {
   doctorWantsHumanOutput,
   resolveNativeBinary,
   parseGatewayPort,
+  parseGatewayHost,
+  readOptions,
+  prepareNativeGatewayArgs,
+  validateGatewayEngineOptions,
   formatGatewayListenError,
   formatGatewayHealthError,
   handleGatewayServer,
@@ -155,7 +159,67 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
   assert.equal(parseGatewayPort(["gateway"]), 8080);
-  assert.equal(parseGatewayPort(["gateway", "--port=not-a-port"]), 8080);
+  for (const args of [
+    ["gateway", "--port", "not-a-port"],
+    ["gateway", "--port", "8080oops"],
+    ["gateway", "--port", "0"],
+    ["gateway", "--port", "65536"],
+    ["gateway", "--port"],
+  ]) {
+    assert.throws(() => parseGatewayPort(args), /--port.*1 to 65535/);
+  }
+  assert.equal(parseGatewayPort(["gateway", "--port", "18081", "--port=18082"]), 18082);
+  assert.equal(parseGatewayPort(["gateway", "--port", "0"], 8080, true), 0);
+  assert.throws(
+    () => parseGatewayPort(["gateway", "--port", "18081", "--port", "bogus"]),
+    /--port.*1 to 65535/,
+  );
+  assert.equal(parseGatewayHost(["gateway", "--host", "localhost"]), "localhost");
+  assert.equal(parseGatewayHost(["gateway", "--host", " localhost ", "--host= 127.0.0.1 "]), "127.0.0.1");
+  assert.throws(() => parseGatewayHost(["gateway", "--host"]), /--host/);
+  assert.throws(() => parseGatewayHost(["gateway", "--host", "localhost", "--host= "]), /--host/);
+  assert.deepEqual(readOptions(["gateway", "--engine=native"]), {
+    engineValue: "native",
+    nativeRequested: true,
+  });
+  assert.deepEqual(readOptions(["gateway", "--engine", "native", "--engine", "typescript"]), {
+    engineValue: "typescript",
+    nativeRequested: false,
+  });
+  assert.equal(readOptions(["gateway", "--gateway-config", "/tmp/gateway.json"]).engineValue, "typescript");
+  assert.equal(readOptions(["gateway", "--gateway-config=/tmp/gateway.json"]).engineValue, "typescript");
+  assert.equal(
+    readOptions(["gateway", "--engine", "native", "--token", "fixture-not-a-secret"]).nativeRequested,
+    true,
+  );
+  for (const args of [
+    ["gateway", "--engine=bogus"],
+    ["gateway", "--engine"],
+    ["gateway", "--gateway-config"],
+    ["gateway", "--gateway-config="],
+    ["gateway", "--token"],
+    ["gateway", "--bogus"],
+  ]) {
+    assert.throws(() => readOptions(args));
+  }
+  assert.deepEqual(
+    prepareNativeGatewayArgs(
+      ["gateway", "--port", "18081", "--port=0", "--host= localhost ", "--engine", "native", "--token", "fixture-not-a-secret"],
+      { port: 0, host: "localhost" },
+    ),
+    ["gateway", "--port", "0", "--port", "0", "--host", "localhost", "--token", "fixture-not-a-secret"],
+  );
+  for (const args of [
+    ["gateway", "--json"],
+    ["gateway", "--gateway-config", "/tmp/unused.json"],
+    ["gateway", "--gateway-config=/tmp/unused.json"],
+    ["gateway", "--token", "fixture-not-a-secret"],
+    ["gateway", "--engine", "native", "--json"],
+    ["gateway", "--engine", "native", "--gateway-config=/tmp/unused.json"],
+  ]) {
+    assert.throws(() => validateGatewayEngineOptions(args, args.includes("native")), /does not support|requires --engine native/);
+  }
+  validateGatewayEngineOptions(["gateway", "--engine", "native", "--token", "fixture-not-a-secret"], true);
   const err = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
   const message = formatGatewayListenError(err, { port: 18080, host: "127.0.0.1" });
   assert.match(message, /EADDRINUSE/);
@@ -248,6 +312,32 @@ test("gateway refuses a remote bind without a credential with auth remediation, 
   assert.match(stderr, /DIRGHA_GATEWAY_TOKEN/);
   assert.match(stderr, /--host 127\.0\.0\.1/);
   assert.doesNotMatch(stderr, /choose another port/);
+});
+
+test("gateway option errors exit 2 before either engine starts", () => {
+  for (const args of [
+    ["gateway", "--engine", "bogus"],
+    ["proxy", "--engine=bogus"],
+    ["gateway", "--bogus"],
+    ["gateway", "--port", "8080", "--port", "bogus"],
+    ["gateway", "--engine", "native", "--port", "not-a-port"],
+    ["gateway", "--engine=native", "--host="],
+    ["gateway", "--experimental-rust-gateway", "--bogus"],
+  ]) {
+    let failure;
+    try {
+      execFileSync(process.execPath, [cliPath, ...args], {
+        encoding: "utf8",
+        stdio: "pipe",
+        timeout: 30_000,
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(failure?.status, 2, `${args.join(" ")}: ${failure?.stderr}`);
+    assert.match(failure?.stderr ?? "", /Cannot start gateway:/);
+    assert.doesNotMatch(failure?.stdout ?? "", /Gateway active|Gateway listening/);
+  }
 });
 
 test("native remediation prints the source-build URL outside a source checkout", () => {
@@ -469,7 +559,7 @@ test("experimental native gateway is explicitly labelled and never the default",
   if (!resolveNativeBinary()) {
     let exitError;
     try {
-      execFileSync(process.execPath, [cliPath, "gateway", "--engine", "native", "--port", "0"], {
+      execFileSync(process.execPath, [cliPath, "gateway", "--engine=native", "--port", "0"], {
         encoding: "utf8",
         stdio: "pipe",
       });
@@ -484,7 +574,7 @@ test("experimental native gateway is explicitly labelled and never the default",
 
   const child = spawn(
     process.execPath,
-    [cliPath, "gateway", "--engine", "native", "--port", "0"],
+    [cliPath, "gateway", "--engine=native", "--port", "0"],
     { cwd: path.dirname(__dirname), stdio: ["ignore", "pipe", "pipe"] }
   );
   t.after(() => {
@@ -896,10 +986,12 @@ test("doctor human summary: source-checkout gate fix is an executable command", 
 test("doctor provider detection reads env, keys.json and keypool.json", () => {
   const home = mkdtempSync(path.join(tmpdir(), "dirgha-doctor-home-"));
   const savedHome = process.env.HOME;
-  const savedDeepseek = process.env.DEEPSEEK_API_KEY;
+  const savedCredentials = Object.entries(process.env).filter(
+    ([name]) => name.endsWith("_API_KEY") || name.endsWith("_API_TOKEN"),
+  );
   try {
     process.env.HOME = home;
-    delete process.env.DEEPSEEK_API_KEY;
+    for (const [name] of savedCredentials) delete process.env[name];
     mkdirSync(path.join(home, ".dirgha"), { recursive: true });
     writeFileSync(
       path.join(home, ".dirgha", "keys.json"),
@@ -921,8 +1013,10 @@ test("doctor provider detection reads env, keys.json and keypool.json", () => {
   } finally {
     if (savedHome === undefined) delete process.env.HOME;
     else process.env.HOME = savedHome;
-    if (savedDeepseek === undefined) delete process.env.DEEPSEEK_API_KEY;
-    else process.env.DEEPSEEK_API_KEY = savedDeepseek;
+    for (const name of Object.keys(process.env)) {
+      if (name.endsWith("_API_KEY") || name.endsWith("_API_TOKEN")) delete process.env[name];
+    }
+    for (const [name, value] of savedCredentials) process.env[name] = value;
     rmSync(home, { recursive: true, force: true });
   }
 });
