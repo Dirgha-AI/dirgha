@@ -198,13 +198,13 @@ pinned upstream app-server dispatcher are implemented in `app_server/rpc/`
 
 **called_not_implemented (0):** none.
 
-**declared_not_called (42):** `browser/proof/list`, `browser/proof/read`,
+**declared_not_called (43):** `browser/proof/list`, `browser/proof/read`,
 `gate/check`, `git/branch/checkout`, `git/branch/list`,
 `git/pull-request/files`, `git/pull-request/list`, `git/worktree/create`,
 `git/worktree/list`, `git/worktree/remove`, `hooks/approve`,
 `mcp/oauth/cancel`, `mcp/oauth/logout`, `mcp/oauth/start`, `mcp/preset/add`,
 `model/reasoning`, `project/read`, `project/remove`, `provider/login/cancel`,
-`provider/login/poll`, `provider/login/start`, `skills/reload`,
+`provider/login/poll`, `provider/login/start`, `savvy/task`, `skills/reload`,
 `telemetry/consent/get`, `telemetry/consent/set`, `thread/context/clear`,
 `thread/context/compact`, `thread/execution/read`,
 `thread/execution/update`, `thread/goal/checks/confirm`,
