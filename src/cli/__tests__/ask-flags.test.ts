@@ -163,13 +163,13 @@ describe("dirgha ask flag validation and exit codes", () => {
     expect(plain.out).toBe("");
     expect(plain.err).toContain("[ask]");
     expect(plain.err).toContain("DEEPSEEK_API_KEY is required");
+    expect(plain.err).toContain("dirgha setup");
 
     const json = await capture(() =>
       askSubcommand.run(["--no-mcp", "--no-lsp", "--json", "hi"], { cwd }),
     );
     expect(json.code).toBe(2);
-    expect(json.err).toContain("[ask]");
-    const events = json.out
+    expect(json.err).toBe("");
       .split("\n")
       .filter((line) => line.trim().length > 0)
       .map((line) => JSON.parse(line) as { type: string; message?: string; reason?: string });

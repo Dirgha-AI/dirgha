@@ -637,9 +637,11 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        code = await reportFatalError(err, {
+        await reportFatalError(err, {
           json: flags.json === true || tail.some((arg) => arg === "--json"),
         });
+        // A verb-boundary throw is a runtime failure. Preserve the existing
+        // exit contract while routing it through the shared JSON boundary.
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold

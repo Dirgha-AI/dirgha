@@ -65,7 +65,6 @@ import {
 
 const DEFAULT_ASK_MAX_TURNS = 30;
 const ASK_EXIT_USAGE = 2;
-const ASK_EXIT_RUNTIME = 1;
 
 /** Flags `ask` itself reads. */
 const ASK_FLAGS = new Set([
@@ -427,7 +426,7 @@ export const askSubcommand: Subcommand = {
         const { firstRunHint } = await import("../first-run.js");
         stderr.write(`[ask] ${message}\n${firstRunHint()}\n`);
       }
-      return ASK_EXIT_RUNTIME;
+      return ASK_EXIT_USAGE;
     }
 
     taskDelegatorRef.current = new SubagentDelegator({

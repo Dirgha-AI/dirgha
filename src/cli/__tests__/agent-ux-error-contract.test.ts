@@ -71,7 +71,7 @@ describe("agent-facing CLI errors", () => {
     const home = await mkdtemp(join(tmpdir(), "dirgha-cli-agent-ux-"));
     try {
       const result = await run(["ask", "Say hello", "--json"], home);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toBe("");
       const lines = result.stdout.trim().split("\n");
       expect(lines).toHaveLength(1);
