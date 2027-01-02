@@ -58,6 +58,23 @@ describe("fs_edit exact path", () => {
     expect(result.metadata).toMatchObject({ occurrences: 3, occurrenceLines: [1, 3, 5] });
   });
 
+  it("writes replacement text literally when it contains $ substitution patterns", async () => {
+    writeFileSync(join(dir, "money.ts"), "const format = oldFormat;\n", "utf8");
+    const result = await fsEditTool.execute(
+      {
+        path: "money.ts",
+        oldString: "const format = oldFormat;",
+        newString:
+          "const format = (cents: number) => `$${(cents / 100).toFixed(2)}`; // $& $' $1 $$",
+      },
+      ctx(),
+    );
+    expect(result.isError).toBe(false);
+    expect(readFileSync(join(dir, "money.ts"), "utf8")).toBe(
+      "const format = (cents: number) => `$${(cents / 100).toFixed(2)}`; // $& $' $1 $$\n",
+    );
+  });
+
   it("replaceAll stays exact-only and does not fuzzy match", async () => {
     writeFileSync(join(dir, "a.ts"), "foo  \nfoo\n", "utf8");
     const result = await fsEditTool.execute(

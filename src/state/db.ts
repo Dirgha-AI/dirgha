@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import type { Message } from "../kernel/types.js";
@@ -51,11 +51,20 @@ function getDb(): import("better-sqlite3").Database {
   try {
     const Database =
       _require("better-sqlite3") as typeof import("better-sqlite3");
-    mkdirSync(DB_DIR, { recursive: true });
+    mkdirSync(DB_DIR, { recursive: true, mode: 0o700 });
     _db = new (Database as unknown as new (
       path: string,
       opts?: { wal?: boolean },
     ) => import("better-sqlite3").Database)(DB_PATH);
+    if (process.platform !== "win32") {
+      for (const file of [DB_PATH, `${DB_PATH}-wal`, `${DB_PATH}-shm`]) {
+        try {
+          chmodSync(file, 0o600);
+        } catch {
+          /* not created yet */
+        }
+      }
+    }
     (_db as import("better-sqlite3").Database).pragma("journal_mode = WAL");
     (_db as import("better-sqlite3").Database).pragma("synchronous = NORMAL");
     const db = _db as import("better-sqlite3").Database;

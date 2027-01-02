@@ -139,9 +139,14 @@ describe("receipt hash chain and Merkle checkpoints", () => {
     expect(result.errors.join(" ")).toContain("truncated: checkpoint covers 3 entries");
   });
 
-  it("allows a crash-window tail beyond the checkpoint while binding the covered prefix", () => {
+  it("F-1: rejects entries appended past the signed checkpoint", () => {
     const { entries, checkpoint } = makeLedger(3);
-    const extra = makeReceipts(1)[0]!;
+    const extra = signReceipt({ action_id: "act-extra" }, privateKey, {
+      keyId: "ledger-2026-01",
+      kind: "decision",
+      nonce: "nonce-extra-0000000001",
+      issuedAt,
+    });
     const rebuilt = createReceiptChain([
       ...entries.map((entry) => entry.receipt),
       extra,
@@ -150,9 +155,41 @@ describe("receipt hash chain and Merkle checkpoints", () => {
       keyResolver: trust().resolver(),
       checkpoint,
     });
-    expect(result.ok).toBe(true);
-    expect(result.verified).toBe(4);
+    expect(result.ok).toBe(false);
+    expect(result.state).toBe("failed");
     expect(result.truncated).toBe(false);
+    expect(result.errors.join(" ")).toContain(
+      "entries_beyond_checkpoint: checkpoint covers 3 entries but 4 are present",
+    );
+  });
+
+  it("F-1: rejects a replayed receipt re-appended to a ledger, checkpoint or not", () => {
+    const { receipts, checkpoint } = makeLedger(3);
+    const replayed = createReceiptChain([...receipts, receipts[0]!]);
+    const options = { keyResolver: trust().resolver() };
+
+    const chain = verifyChain(replayed, options);
+    expect(chain.ok).toBe(false);
+    expect(chain.errors.join(" ")).toContain(
+      "entry[3]: replay_detected (receipt nonce already used at entry[0])",
+    );
+
+    const ledger = verifyLedger(replayed, { ...options, checkpoint });
+    expect(ledger.ok).toBe(false);
+    expect(ledger.state).toBe("failed");
+    expect(ledger.errors.join(" ")).toContain("replay_detected");
+  });
+
+  it("F-2: reports truncation_unchecked when no checkpoint covers the ledger", () => {
+    const { entries, checkpoint } = makeLedger(3);
+    const options = { keyResolver: trust().resolver() };
+
+    const unchecked = verifyLedger(entries.slice(0, 2), options);
+    expect(unchecked.ok).toBe(true);
+    expect(unchecked.truncation_unchecked).toBe(true);
+
+    const checked = verifyLedger(entries, { ...options, checkpoint });
+    expect(checked.truncation_unchecked).toBe(false);
   });
 
   it("rejects checkpoint tampering, revocation, bad roots and broken checkpoint chains", () => {

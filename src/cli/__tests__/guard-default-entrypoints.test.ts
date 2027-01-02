@@ -10,7 +10,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
@@ -385,6 +385,34 @@ describe("resume default Guard decision log", () => {
         ruleId: "mode-plan",
         reasonIncludes: "plan_mode:",
       });
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  it("allows a workspace write in a non-TTY resume (headless policy, no approval block)", async () => {
+    const f = fixture();
+    const sessionId = await seedResumeSession();
+    registerProvider([
+      {
+        type: "tool_use",
+        name: "fs_write",
+        input: { path: "resumed.txt", content: "resumed ok\n" },
+      },
+      { type: "text", content: "done" },
+    ]);
+    const previousCwd = process.cwd();
+    process.chdir(f.cwd);
+    try {
+      const { code, out } = await capture(() =>
+        resumeSubcommand.run(
+          [sessionId, "--model", GUARD_TEST_MODEL, "--json", "write resumed.txt"],
+          { cwd: f.cwd },
+        ),
+      );
+      expect(code).toBe(0);
+      expect(out).not.toContain("no approval prompt is available");
+      expect(readFileSync(join(f.cwd, "resumed.txt"), "utf8")).toBe("resumed ok\n");
     } finally {
       process.chdir(previousCwd);
     }

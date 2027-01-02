@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   exportSessionHtml,
@@ -145,5 +147,63 @@ describe('HTML export', () => {
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('sk-abcdefghijklmnopqrstuvwx');
     expect(html).toContain('in=5 out=2');
+  });
+});
+
+describe('F-4/F-5 export redaction', () => {
+  const opaqueSecret = 'DUMMYawssecretkey1234567890abcdefXXXX';
+  const homePath = join(homedir(), 'notes', 'todo.txt');
+
+  function transcript(): SessionEntry[] {
+    return [
+      {
+        type: 'message',
+        ts: '2026-12-19T10:00:00.000Z',
+        message: {
+          role: 'user',
+          content: `AWS secret ${opaqueSecret} saved to ${homePath}`,
+        },
+      },
+      {
+        type: 'title',
+        ts: '2026-12-19T10:00:01.000Z',
+        title: `notes at ${homePath}`,
+      },
+    ];
+  }
+
+  it('F-4: scrubs an unlabelled high-entropy secret from every export format', () => {
+    const entries = transcript();
+    const jsonl = exportSessionJsonl(entries);
+    const html = exportSessionHtml(entries, { sessionId: 's-1' });
+    const json = JSON.stringify(redactValue({ entries, messages: [] }));
+    for (const exportText of [jsonl, html, json]) {
+      expect(exportText).not.toContain(opaqueSecret);
+      expect(exportText).toContain('[REDACTED]');
+    }
+  });
+
+  it('F-4: keeps ordinary identifiers and short tokens intact', () => {
+    expect(redactSecrets('sha256:abc')).toBe('sha256:abc');
+    const uuid = '3f9c4d2e-7a1b-4c6d-9e8f-0a1b2c3d4e5f';
+    const exported = exportSessionJsonl([
+      {
+        type: 'message',
+        ts: '2026-12-19T10:00:00.000Z',
+        message: { role: 'user', content: `session ${uuid} ok` },
+      },
+    ]);
+    expect(exported).toContain(uuid);
+  });
+
+  it('F-5: replaces the absolute home directory with a tilde in every export format', () => {
+    const entries = transcript();
+    const jsonl = exportSessionJsonl(entries);
+    const html = exportSessionHtml(entries, { sessionId: 's-1' });
+    const json = JSON.stringify(redactValue({ entries, messages: [] }));
+    for (const exportText of [jsonl, html, json]) {
+      expect(exportText).not.toContain(homedir());
+      expect(exportText).toContain('~/notes/todo.txt');
+    }
   });
 });

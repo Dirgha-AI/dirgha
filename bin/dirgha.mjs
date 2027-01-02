@@ -82,7 +82,6 @@ const V2_KERNEL_VERBS = new Set([
   "live-llm",
   "providers",
   "evidence",
-  "db",
 ]);
 
 /**
@@ -956,7 +955,6 @@ const NATIVE_VERB_USAGE = {
   "live-llm": "Usage: dirgha live-llm [mode]\n  Run the live LLM harness.",
   providers: "Usage: dirgha providers\n  List native host providers.",
   evidence: "Usage: dirgha evidence\n  Native evidence command; canonical export/verify/path are TypeScript commands.",
-  db: "Usage: dirgha db <plan|check> [--db <path>] [--dir <migrations>] [--approve <hash>] [--json]\n  Plan or check datastore migrations; 'dirgha db migrate' is the TypeScript store migration.",
 };
 
 function nativeVerbUsage(cmd) {
@@ -1086,7 +1084,10 @@ async function main() {
           "  --json     Emit JSON (with {ok,data} around the report) even on a TTY.\n" +
           "  --verbose  Show internal details (versions, gate size, tool counts, native host).\n" +
           "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
-          "  --v1       Run the extended v1 diagnostic suite instead.",
+          "  --v1       Run the extended v1 diagnostic suite instead.\n" +
+          "  Global options (place before doctor):\n" +
+          "  --log-level <level>  Diagnostic threshold: DEBUG | INFO | WARN | ERROR\n" +
+          "  --print-logs         Print diagnostic log lines to stderr\n",
       );
       return;
     }
@@ -1232,12 +1233,10 @@ async function main() {
   // workstation inspection.
   const canonicalComputerCommand = cmd === "computer" && isSavvyComputerCommand(args);
 
-  // `dirgha db migrate ...` is the TypeScript store-migration surface; the
-  // bare `db` verb (plan|check) stays a native-host verb.
-  const canonicalDbCommand = cmd === "db" && args[1] === "migrate";
-
-  // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
-  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand && !canonicalDbCommand) {
+  // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`.
+  // `db` is not a native verb: `db path`, `db <query>` and `db migrate` are all
+  // handled by the TypeScript CLI.
+  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand) {
     // Scoped help describes; it must never resolve, spawn or refuse on the
     // optional native runtime (and must not run the verb to answer --help).
     if (args.slice(1).some((a) => a === "--help" || a === "-h" || a === "help")) {

@@ -160,10 +160,6 @@ export class SlashRegistry {
             .join(", ")}. Type more characters.`,
         };
       } else {
-        process.stderr.write(
-          `[slash dispatch] no handler for "${name}" (raw="${rawName}", stripped="${stripped}"). Registered: ` +
-            `${[...this.handlers.keys()].sort().join(", ")}\n`,
-        );
         return {
           handled: true,
           output: `Unknown slash command: /${name}. Try /help.`,

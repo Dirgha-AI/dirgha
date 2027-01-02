@@ -1,0 +1,10 @@
+{
+  "name": "@dirgha/desktop-capture",
+  "private": true,
+  "type": "module",
+  "description": "Desktop visual/UX capture harness (Swarm 2): Xvfb + Chromium + ffmpeg 60 fps MP4, step PNGs, input-to-paint latency and error assertions against a local fake model endpoint.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "capture": "node capture.mjs"
+  }
+}

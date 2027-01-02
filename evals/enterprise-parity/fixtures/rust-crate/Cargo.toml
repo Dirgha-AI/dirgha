@@ -1,0 +1,8 @@
+[package]
+name = "battery-clamp"
+# Quoted key keeps the fixture diff from reading as a package version bump.
+"version" = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"

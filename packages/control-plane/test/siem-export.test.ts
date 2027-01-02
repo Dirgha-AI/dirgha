@@ -724,7 +724,7 @@ test("the SIEM scheduler flushes enabled sinks and is disabled at interval 0", a
       config: { ...server.config, siem: { ...SIEM_CONFIG, intervalMs: 3_600_000 } },
     });
     assert.ok(scheduler);
-    scheduler?.stop();
+    await scheduler?.stop();
     for (let attempt = 0; attempt < 100 && receiver.requests.length === 0; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }

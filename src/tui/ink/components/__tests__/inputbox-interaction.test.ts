@@ -24,6 +24,7 @@ interface Mounted {
   submitted: string[];
   shell: string[];
   editors: string[];
+  overlays: string[];
   buffer: () => string;
   frame: () => string;
   cleanup: () => Promise<void>;
@@ -36,6 +37,7 @@ function mountComposer(opts: { withShellCallback?: boolean } = {}): Mounted {
   const submitted: string[] = [];
   const shell: string[] = [];
   const editors: string[] = [];
+  const overlays: string[] = [];
   let latestValue = "";
 
   function Harness(): React.JSX.Element {
@@ -50,6 +52,9 @@ function mountComposer(opts: { withShellCallback?: boolean } = {}): Mounted {
       ...(opts.withShellCallback === false ? {} : { onShellCommand: (command: string): void => { shell.push(command); setValue(""); } }),
       onRequestEditor: (draft: string): void => {
         editors.push(draft);
+      },
+      onRequestOverlay: (kind): void => {
+        overlays.push(kind);
       },
       placeholder: "interaction placeholder",
     });
@@ -70,6 +75,7 @@ function mountComposer(opts: { withShellCallback?: boolean } = {}): Mounted {
     submitted,
     shell,
     editors,
+    overlays,
     buffer: () => latestValue,
     frame: () => stripAnsi(stdout.frames.at(-1) ?? ""),
     cleanup: async () => {
@@ -127,6 +133,24 @@ describe("InputBox interaction parity", () => {
       await press(m, "e");
       expect(m.editors).toEqual(["long draft"]);
       expect(m.submitted).toEqual([]);
+      expect(m.buffer()).toBe("long draft");
+    } finally {
+      await m.cleanup();
+    }
+  });
+
+  it("Ctrl+B and Ctrl+X A do not leak letters into the draft", async () => {
+    const m = mountComposer();
+    try {
+      await type(m, "hi");
+      await press(m, "\x02");
+      expect(m.buffer()).toBe("hi");
+      await press(m, CTRL_X);
+      await press(m, "a");
+      expect(m.overlays).toEqual(["agents"]);
+      expect(m.buffer()).toBe("hi");
+      await type(m, "z");
+      expect(m.buffer()).toBe("hiz");
     } finally {
       await m.cleanup();
     }

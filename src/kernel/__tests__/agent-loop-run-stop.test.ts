@@ -151,10 +151,17 @@ describe("agent-tool cancellation contract", () => {
   });
 
   it("cancels a real tool invocation directly under the run's wall-clock signal", async () => {
-    const stop = createRunStopController({ maxWallClockMs: 10 });
+    // Fire the wall-clock deadline only after the tool is running: a 10 ms
+    // timer that expires during setup aborts the signal before the tool
+    // starts, so `settled` never flips (the coverage-instrumented flake).
+    let reachDeadline!: () => void;
+    const deadline = new Promise<void>((resolve) => { reachDeadline = resolve; });
+    let toolEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { toolEntered = resolve; });
+    const stop = createRunStopController({ maxWallClockMs: 10, wait: () => deadline });
     try {
       let settled = false;
-      const result = await runAgentLoop({
+      const running = runAgentLoop({
         sessionId: "signal-session",
         model: "offline",
         messages: [{ role: "user", content: "abort" }],
@@ -163,6 +170,7 @@ describe("agent-tool cancellation contract", () => {
         provider: provider(),
         toolExecutor: { execute: async (_call, signal) => {
           expect(signal.aborted).toBe(false);
+          toolEntered();
           await new Promise<void>((resolve) => signal.addEventListener("abort", () => {
             settled = true;
             resolve();
@@ -172,6 +180,9 @@ describe("agent-tool cancellation contract", () => {
         events: createEventStream(),
         signal: stop.signal,
       });
+      await entered;
+      reachDeadline();
+      const result = await running;
       expect(result.stopReason).toBe("aborted");
       expect(settled).toBe(true);
     } finally {

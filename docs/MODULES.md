@@ -21,14 +21,14 @@ cross-checks recorded versions against this repository.
 |---|---|---|---|---|---|---|
 | `dirgha` | Dirgha | `dirgha` | built-in | 2.2.10 | Apache-2.0 | `npm install -g @dirgha/code` |
 | `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.10 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
-| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` (PyPI `lokahi` 1.3.3) |
+| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.4 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` (PyPI `lokahi` 1.3.4) |
 | `witness` | Dirgha Witness (Hetu) | `hetu` | separate | 0.1.0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` (`dirgha-witness` CLI; no package index install published; PyPI `hetu` is unrelated) |
 | `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.10 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
 | `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.10 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
 | `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI; `@dirgha/abundance` not yet published) |
 | `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | 0.1.1 | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`; no public package) |
-| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.3.0 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.3.0 npm package prepared, publish pending |
-| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.0 | Apache-2.0 | `dirgha computer setup` (installs `dirgha-savvy` 0.2.0, records the model, enables, smoke tests) |
+| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.4.1 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.4.1 published on npm |
+| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.1 | Apache-2.0 | `dirgha computer setup` (installs `dirgha-savvy` 0.2.1, records the model, enables, smoke tests) |
 | `health` | Dirgha Health (Sancho) | `sancho` | separate | 0.2.2 | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase; package private) |
 | `science` | Dirgha Science | `science` | separate | 0.1.0-snapshot.f4d7a9a0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI, `python -m dirgha_science.cli`); `dirgha science` prefers the installed engine and falls back to the vendored `packages/science-kit` snapshot with a warning |
 | `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`; `@dirgha/lab-sdk` is bundled, not separately published) |
@@ -44,9 +44,10 @@ Status values:
 `unknown` means no version is verified in this repository; the manifest records
 `version: null` and `source: null` rather than guessing. A recorded version
 always carries its `source` and `verifiedAt` date. No module version drift is
-recorded as of 27 December 2026: Dirgha Guard 1.3.3 is tagged v1.3.3, and
-Dirgha Scan 0.3.0 agrees across `package.json`, `Cargo.toml` and the
-compatibility manifest. PyPI names `hetu`, `abundance` and `savvy` belong to
+recorded as of 1 January 2027: Dirgha Guard 1.3.4 is tagged v1.3.4 and on PyPI
+as `lokahi` 1.3.4, Dirgha Scan 0.4.1 agrees across `package.json`, `Cargo.toml`,
+tag v0.4.1 and npm `@dirgha/arniko` 0.4.1, and Dirgha Computer Use 0.2.1 matches
+tag v0.2.1 and PyPI `dirgha-savvy` 0.2.1. PyPI names `hetu`, `abundance` and `savvy` belong to
 unrelated packages; Dirgha publishes under its own names (`dirgha-*`, `lokahi`) or
 scoped npm names. The tested combination lives in
 [`docs/compatibility/README.md`](compatibility/README.md).

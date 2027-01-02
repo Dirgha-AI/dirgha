@@ -103,6 +103,10 @@ export async function runDirect(
         cwd: opts.cwd,
         env: opts.env,
         stdio: stdio as never,
+        // Own process group on POSIX so a timeout or abort reaps the whole
+        // tree (Seatbelt and the no-op adapter have no PID namespace), not
+        // just the wrapper process.
+        detached: process.platform !== "win32",
       });
     } catch (err) {
       for (const extra of opts.extraFds ?? []) {
@@ -151,14 +155,30 @@ export async function runDirect(
     const stderr: Buffer[] = [];
     let timedOut = false;
 
+    const killTree = (): void => {
+      if (process.platform !== "win32" && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+          return;
+        } catch {
+          // The group is gone; fall back to the direct child handle.
+        }
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      killTree();
     }, opts.timeoutMs);
 
     if (opts.signal) {
       const onAbort = (): void => {
-        child.kill("SIGKILL");
+        killTree();
       };
       opts.signal.addEventListener("abort", onAbort, { once: true });
     }
