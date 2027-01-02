@@ -73,6 +73,12 @@ class UpstreamRuntime:
         self.state_dir = Path(state_dir).resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         (self.state_dir / "deepcode-home").mkdir(parents=True, exist_ok=True)
+        try:
+            from . import shared_provider_config
+
+            shared_provider_config.migrate_legacy_provider_config(desktop_home=self.state_dir / "deepcode-home")
+        except Exception:  # pragma: no cover - migration never blocks startup
+            pass
         self.max_message_bytes = max_message_bytes
         self.gate_checker = gate_checker
         # Set before any upstream import: the pinned runtime reads

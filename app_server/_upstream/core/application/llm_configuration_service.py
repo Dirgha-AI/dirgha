@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from app_server import shared_provider_config
 from app_server._upstream.core.application.config_store import (
     ConfigRevisionConflict,
     ConfigStore,
@@ -81,10 +82,11 @@ class LLMConfigurationService:
     def list_connections(self, project_id: str | None = None) -> dict[str, Any]:
         config = self._config(project_id=project_id)
         resolver = ConnectionResolver(config, self.credentials)
+        shared_profiles = resolver.config.providers.profiles
         connections = []
         for connection in resolver.list_connections(include_unconfigured=True):
             view = connection.public_view()
-            explicit = config.providers.profiles.get(connection.id)
+            explicit = shared_profiles.get(connection.id)
             if explicit is not None:
                 view["apiKeyEnv"] = explicit.api_key_env
                 view["explicit"] = True
@@ -152,6 +154,11 @@ class LLMConfigurationService:
                 raise InvalidArgumentError(
                     "Use provider login for OAuth connections, or select API-key authentication"
                 )
+            shared_provider_config.upsert_shared_connection(
+                _shared_connection_payload(connection_id, normalized),
+                api_key=api_key,
+                clear_api_key=clear_api_key,
+            )
             profiles[connection_id] = normalized
             providers["profiles"] = profiles
             return {**current, "providers": providers}
@@ -224,6 +231,7 @@ class LLMConfigurationService:
             return {key: value for key, value in current.items() if key != "providers"}
 
         self._mutate_config(transform, expected_revision)
+        shared_provider_config.remove_shared_connection(clean_id)
         credential_removed = self.credentials.clear(clean_id)
         return {
             "removed": removed or credential_removed,
@@ -928,6 +936,22 @@ def _profile_seed(
         "modelCatalog": "auto",
         "manualModels": [],
         "enabled": True,
+    }
+
+
+def _shared_connection_payload(connection_id: str, normalized: dict[str, Any]) -> dict[str, Any]:
+    """Map a normalized Desktop profile onto the shared provider file."""
+    manual = normalized.get("manualModels")
+    ids = [i if isinstance(i, str) else i.get("id") for i in manual] if isinstance(manual, list) else []
+    return {
+        "id": connection_id, "label": normalized.get("label"),
+        "template": normalized.get("template"), "adapter": normalized.get("adapter"),
+        "protocol": normalized.get("protocol"), "auth": normalized.get("auth"),
+        "baseUrl": normalized.get("apiBase"), "apiKeyEnv": normalized.get("apiKeyEnv"),
+        "modelCatalog": normalized.get("modelCatalog"), "manualModels": manual,
+        "models": [i for i in ids if isinstance(i, str) and i] or None,
+        "compat": normalized.get("compat"), "extraHeaders": normalized.get("extraHeaders"),
+        "enabled": normalized.get("enabled", True),
     }
 
 

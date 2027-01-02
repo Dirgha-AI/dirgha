@@ -13,6 +13,7 @@ from typing import Any
 
 from loguru import logger
 
+from app_server import shared_provider_config
 from app_server._upstream.core.config import deepcode_home
 from app_server._upstream.core.file_lock import exclusive_file_lock
 from app_server._upstream.core.private_storage import (
@@ -61,6 +62,11 @@ class CredentialStore:
         self.lock_path = self.path.with_suffix(self.path.suffix + ".lock")
 
     def get(self, connection_id: str) -> str | None:
+        # The shared CLI/Desktop provider file is authoritative; the legacy
+        # credentials.json remains a fallback for pre-migration installs.
+        shared_value = shared_provider_config.shared_credential(connection_id)
+        if shared_value:
+            return shared_value
         value = self._read().get("connections", {}).get(connection_id)
         if isinstance(value, str) and value:
             return value
