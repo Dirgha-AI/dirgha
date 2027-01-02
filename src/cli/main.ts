@@ -179,6 +179,15 @@ async function main(): Promise<void> {
     exit(2);
   }
 
+  if (positionals.length === 0 && unknownFlags.length > 0 && !flags.help && !flags.h) {
+    const shown = unknownFlags.map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`)).join(", ");
+    process.stderr.write(
+      `dirgha: unknown option${unknownFlags.length === 1 ? "" : "s"}: ${shown}\n` +
+        "Run 'dirgha --help' for global options, or place command-specific options after a command.\n",
+    );
+    exit(2);
+  }
+
   // Upfront typo detection — runs before any hardcoded dispatch so that
   // a misspelled verb (e.g. `logi`, `lgout`, `udpate`) never falls through
   // to interactive mode. Manifest-only since T-395: `suggestCommand` reads
@@ -628,9 +637,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        const { enrichProviderKeyError } = await import("./provider-defaults.js");
-        const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[${verb}] ${enrichProviderKeyError(message)}\n`);
+        code = await reportFatalError(err, {
+          json: flags.json === true || tail.some((arg) => arg === "--json"),
+        });
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold
@@ -670,22 +679,8 @@ if (flags.otel === true) {
     }
   }
 
-  // Stage 2: agent-loop modules. Loaded only after every subcommand
-  // dispatch above has had its chance to exit, so subcommand-only
-  // invocations never pay for the tools/providers/TUI graph.
-  //
-  // Unknown flags warn HERE, on the fall-through prompt path only: every
-  // dispatched verb above receives its raw argv tail and parses its own
-  // flags (demo --offline, keys --raw, ...), so warning at top level would
-  // false-alarm on legitimate verb flags. On this path the top-level parse
-  // is the parse that counts, and `--bogus "prompt"` must say so instead
-  // of silently treating the flag as a value carrier.
-  if (unknownFlags.length > 0 && !flags.help && !flags.h) {
-    const shown = unknownFlags.map((f) => (f.length === 1 ? `-${f}` : `--${f}`)).join(", ");
-    process.stderr.write(
-      `dirgha: warning: unknown flag(s) ${shown} (ignored; they do not take a value)\n`,
-    );
-  }
+  // Only the prompt path below parses global options. A dispatched verb
+  // receives its raw argv tail and validates its own command options.
 
   // Stage-1 startup services run first (T-395): BYOK hydration must precede
   // config/provider resolution on the prompt path, as it did when Stage 1

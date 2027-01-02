@@ -76,6 +76,7 @@ describe("dirgha resume short ids", () => {
     const code = await resumeSubcommand.run(["deadbeef"]);
     expect(code).toBe(1);
     expect(err.join("")).toContain("not found");
+    expect(err.join("")).toContain("dirgha resume");
   });
 
   it("keeps accepting the full id", async () => {

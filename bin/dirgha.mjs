@@ -237,12 +237,19 @@ export function nativeBuildRemediation(installationRoot = rootDir) {
 export function parseGatewayPort(args, fallback = 8080) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    let raw;
-    if (arg.startsWith("--port=")) raw = arg.slice("--port=".length);
-    else if (arg === "--port") raw = args[i + 1];
-    else continue;
-    const port = Number.parseInt(raw ?? "", 10);
-    if (Number.isInteger(port) && port > 0 && port < 65536) return port;
+    const raw = arg.startsWith("--port=")
+      ? arg.slice("--port=".length)
+      : arg === "--port"
+        ? args[i + 1]
+        : undefined;
+    if (raw === undefined && arg !== "--port") continue;
+    if (typeof raw !== "string" || !/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
+      throw new Error(
+        `Invalid value for --port${raw ? `: ${JSON.stringify(raw)}` : ""}. ` +
+          "Use an integer from 1 to 65535, for example --port 8080.",
+      );
+    }
+    return Number(raw);
   }
   return fallback;
 }
@@ -251,12 +258,16 @@ export function parseGatewayPort(args, fallback = 8080) {
 export function parseGatewayHost(args, fallback = "127.0.0.1") {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg.startsWith("--host=")) {
-      const host = arg.slice("--host=".length);
-      if (host) return host;
-    } else if (arg === "--host" && args[i + 1]) {
-      return args[i + 1];
+    const raw = arg.startsWith("--host=")
+      ? arg.slice("--host=".length)
+      : arg === "--host"
+        ? args[i + 1]
+        : undefined;
+    if (raw === undefined && arg !== "--host") continue;
+    if (typeof raw !== "string" || !raw.trim() || raw.startsWith("-")) {
+      throw new Error("Invalid value for --host. Use a hostname or IP address, for example --host 127.0.0.1.");
     }
+    return raw;
   }
   return fallback;
 }
@@ -934,8 +945,8 @@ Environment:
                              Bearer / x-api-key required for remote binds
 
 Health: GET /health (or /v1/health) on the bound address.
-Exit codes: 1 refused to start (port in use, missing build); the server keeps
-running until interrupted.
+Exit codes: 1 failed to start (port in use, missing build); 2 invalid option;
+the server keeps running until interrupted.
 `;
 
 /** Usage for native-kernel verbs, printed before the optional host is resolved. */
@@ -1172,8 +1183,16 @@ async function main() {
       process.exit(1);
     }
 
-    const port = parseGatewayPort(args, 8080);
-    const host = parseGatewayHost(args, "127.0.0.1");
+    let port;
+    let host;
+    try {
+      port = parseGatewayPort(args, 8080);
+      host = parseGatewayHost(args, "127.0.0.1");
+    } catch (error) {
+      console.error(`Cannot start gateway: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 2;
+      return;
+    }
     const gatewayDistPath = path.join(rootDir, "dist", "gateway", "server.js");
     if (fs.existsSync(gatewayDistPath)) {
       const mod = await import(pathToFileURL(gatewayDistPath).href);

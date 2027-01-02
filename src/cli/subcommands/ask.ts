@@ -65,6 +65,7 @@ import {
 
 const DEFAULT_ASK_MAX_TURNS = 30;
 const ASK_EXIT_USAGE = 2;
+const ASK_EXIT_RUNTIME = 1;
 
 /** Flags `ask` itself reads. */
 const ASK_FLAGS = new Set([
@@ -420,9 +421,13 @@ export const askSubcommand: Subcommand = {
       const { enrichProviderKeyError } = await import("../provider-defaults.js");
       const raw = err instanceof Error ? err.message : String(err);
       const message = enrichProviderKeyError(raw);
-      if (json) events.emit({ type: "error", message, reason: "provider" });
-      stderr.write(`[ask] ${message}\n`);
-      return ASK_EXIT_USAGE;
+      if (json) {
+        events.emit({ type: "error", message, reason: "provider" });
+      } else {
+        const { firstRunHint } = await import("../first-run.js");
+        stderr.write(`[ask] ${message}\n${firstRunHint()}\n`);
+      }
+      return ASK_EXIT_RUNTIME;
     }
 
     taskDelegatorRef.current = new SubagentDelegator({

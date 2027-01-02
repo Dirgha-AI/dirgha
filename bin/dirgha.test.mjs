@@ -15,6 +15,7 @@ import {
   doctorWantsHumanOutput,
   resolveNativeBinary,
   parseGatewayPort,
+  parseGatewayHost,
   formatGatewayListenError,
   formatGatewayHealthError,
   handleGatewayServer,
@@ -155,7 +156,17 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
   assert.equal(parseGatewayPort(["gateway"]), 8080);
-  assert.equal(parseGatewayPort(["gateway", "--port=not-a-port"]), 8080);
+  for (const args of [
+    ["gateway", "--port", "not-a-port"],
+    ["gateway", "--port", "8080oops"],
+    ["gateway", "--port", "0"],
+    ["gateway", "--port", "65536"],
+    ["gateway", "--port"],
+  ]) {
+    assert.throws(() => parseGatewayPort(args), /--port.*1 to 65535/);
+  }
+  assert.equal(parseGatewayHost(["gateway", "--host", "localhost"]), "localhost");
+  assert.throws(() => parseGatewayHost(["gateway", "--host"]), /--host/);
   const err = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
   const message = formatGatewayListenError(err, { port: 18080, host: "127.0.0.1" });
   assert.match(message, /EADDRINUSE/);
