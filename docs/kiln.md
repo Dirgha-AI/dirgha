@@ -108,6 +108,32 @@ evaluation metrics, and the receipt verified offline (`valid: true`). A GPU
 1–3B run on an approved GPU box has not been executed by the author of this
 change; that is the next verification step.
 
+## Trainer knobs (recipe `methodParams`)
+
+All three methods (`lora`, `qlora`, `sft`) accept three boolean trainer
+knobs. The driver resolves them explicitly instead of inheriting TRL's
+`SFTConfig` defaults (TRL 1.21.0 turns `gradient_checkpointing` ON, which
+cost 28% of step time on our workload), and records the effective
+`SFTConfig` arguments in `result.json` and in the signed receipt as
+`trainerArgs`.
+
+| param | default | measured on 1× A10G, Qwen2.5-1.5B LoRA r=16, batch 4, maxSeqLen 512, 500 steps |
+|---|---|---|
+| `gradientCheckpointing` | `false` | off: 0.222 s/step, 8.26 GB peak alloc; on: 0.310 s/step, 3.45 GB |
+| `paddingFree` | `true` | on top of GC off: 0.208 s/step, 6.28 GB (−6.5% step time, −24% VRAM) |
+| `packing` | `false` | opt-in for epoch runs: 1.50× wall per example (40.9 vs 61.5 ms/row); disables `padding_free`; packed steps and tokens per step differ |
+
+Turn `gradientCheckpointing` on when VRAM is the binding constraint (it
+trades ~28% step time for ~2.4× less peak memory).
+
+## Dataset text and chat templates
+
+A `text` column is trained verbatim: `SFTTrainer` does not apply a chat
+template to preformatted text, and neither does Kiln. `messages` rows are
+rendered with the tokenizer's chat template. For an instruct model, pass
+`messages` or pre-template the `text` column yourself — templating is a
+data-preparation choice, not an implicit step.
+
 ## What a kiln receipt proves — and what it does not
 
 A completed live run binds, offline-verifiably: recipe digest, derived GPU

@@ -123,6 +123,18 @@ const COMMON_PARAMS: Record<string, ParamKind> = {
   learningRate: "learningRate",
   batchSize: "batchSize",
   maxSeqLen: "maxSeqLen",
+  // Trainer knobs. Defaults are owned by the driver (train_sft.py), not by
+  // TRL: SFTConfig turns gradient_checkpointing ON, which cost 28% step time.
+  // Measured on one A10G, Qwen2.5-1.5B LoRA r=16, batch 4, maxSeqLen 512,
+  // 500 steps (plans/2027-01-02-unsloth-parity.md):
+  //   gradientCheckpointing=false  0.222 s/step, 8.26 GB VRAM (default)
+  //   gradientCheckpointing=true   0.310 s/step, 3.45 GB VRAM
+  //   paddingFree=true (default)   0.208 s/step, 6.28 GB VRAM
+  //   packing=true (opt-in)        1.50x wall per example; disables
+  //                                padding_free, packed step counts differ.
+  gradientCheckpointing: "boolean",
+  paddingFree: "boolean",
+  packing: "boolean",
 };
 
 const METHOD_PARAMS: Record<TinkerMethod, Record<string, ParamKind>> = {
@@ -142,7 +154,6 @@ const METHOD_PARAMS: Record<TinkerMethod, Record<string, ParamKind>> = {
   },
   sft: {
     ...COMMON_PARAMS,
-    packing: "boolean",
   },
 };
 

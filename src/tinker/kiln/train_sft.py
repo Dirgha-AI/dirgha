@@ -156,6 +156,17 @@ def main() -> None:
     learning_rate = float(params.get("learningRate", 1e-4))
     max_seq_len = int(params.get("maxSeqLen", 1024))
 
+    # Trainer knobs are resolved here so TRL's SFTConfig defaults never win
+    # silently. Measured on one A10G, Qwen2.5-1.5B LoRA r=16, batch 4,
+    # maxSeqLen 512, 500 steps (plans/2027-01-02-unsloth-parity.md):
+    #   gradient_checkpointing off -> 0.222 s/step, 8.26 GB VRAM
+    #   gradient_checkpointing on  -> 0.310 s/step, 3.45 GB VRAM (TRL default)
+    #   padding_free on            -> 0.208 s/step, 6.28 GB VRAM
+    #   packing on                 -> 1.50x wall per example (opt-in)
+    gradient_checkpointing = bool(params.get("gradientCheckpointing", False))
+    packing = bool(params.get("packing", False))
+    padding_free = bool(params.get("paddingFree", True)) and not packing
+
     config_fields = set(getattr(SFTConfig, "__dataclass_fields__", {}).keys())
     config_kwargs = {
         "output_dir": str(adapter_dir),
@@ -180,8 +191,12 @@ def main() -> None:
                 break
         if "dataset_text_field" in config_fields:
             config_kwargs["dataset_text_field"] = "text"
-        if "packing" in config_fields and bool(params.get("packing", False)):
-            config_kwargs["packing"] = True
+        if "gradient_checkpointing" in config_fields:
+            config_kwargs["gradient_checkpointing"] = gradient_checkpointing
+        if "padding_free" in config_fields:
+            config_kwargs["padding_free"] = padding_free
+        if "packing" in config_fields:
+            config_kwargs["packing"] = packing
         if not cuda and "use_cpu" in config_fields:
             config_kwargs["use_cpu"] = True
         config_kwargs = {
@@ -272,12 +287,23 @@ def main() -> None:
     if eval_loss < 50.0 and not any(r["metric"] == "perplexity" for r in eval_results):
         eval_results.append({"metric": "perplexity", "value": float(math.exp(eval_loss))})
 
+    trainer_args = {}
+    for field_name in sorted(getattr(SFTConfig, "__dataclass_fields__", {}).keys()):
+        if field_name in ("output_dir", "logging_dir"):
+            continue
+        value = getattr(sft_config, field_name, None)
+        if value is None or isinstance(value, (bool, int, float, str)):
+            trainer_args[field_name] = value
+        else:
+            trainer_args[field_name] = str(value)
+
     result = {
         "trlVersion": str(getattr(trl, "__version__", "unknown")),
         "peftVersion": str(getattr(peft, "__version__", "unknown")),
         "torchVersion": str(getattr(torch, "__version__", "unknown")),
         "trainingLog": training_log,
         "evalResults": eval_results,
+        "trainerArgs": trainer_args,
         "gpuSeconds": max(0.001, ended_wall - started_wall),
         "startedAt": started_at,
         "endedAt": ended_at,

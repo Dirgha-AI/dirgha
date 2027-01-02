@@ -315,6 +315,7 @@ export async function runRecipe(input: RunRecipeInput): Promise<RunRecipeResult>
       artifactDigest: run.artifactDigest,
       trainingLogDigest: trainingLogDigest(run.trainingLog),
       evalResults: run.evalResults,
+      ...(run.trainerArgs ? { trainerArgs: run.trainerArgs } : {}),
       cost: {
         currency: "USD",
         quotedUsd,
