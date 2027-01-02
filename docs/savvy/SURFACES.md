@@ -84,9 +84,25 @@ list by `src/savvy/__tests__/contract.test.ts`.
   value is ever interpolated into a shell command. Output is capped at 8 MiB
   and every call has a timeout.
 - Health and capability probes use the engine's real CLI:
-  `savvy doctor --json`, `savvy task --help`, `savvy task screenshots --help`.
+  `savvy doctor --json`, `savvy task --help`, and a capture probe — a
+  throwaway task in its own temp `--state-dir` plus
+  `savvy task screenshots --capture --task-id <id>`. The task grammar's
+  `--help` exits 0 even on a dry-run adapter whose `capture()` refuses, so
+  `capabilities.screenshots` is true only when that capture exits 0.
+- `startTask` runs the engine's governed model loop when a model endpoint is
+  configured (`savvy.model`/`baseUrl` from config; `savvy run` needs one of
+  `--base-url` or `--script`):
+  `savvy run --instruction <text> --json [--model <id>] [--base-url <url>]
+  [--api-key-env <VAR>]`. The `RunResult` is mapped onto a task snapshot
+  (`status: "done"` → `completed`, anything else → `failed` with the engine's
+  `reason`/`final_text`), events derived from its steps, and an empty
+  screenshot list, all kept in memory for the adapter's lifetime. The run is
+  synchronous: `status`/`events`/`screenshots` answer from that record, and
+  `pause`/`inject`/`respond` refuse with `unsupported`. Without a configured
+  endpoint `startTask` falls back to `savvy task start --goal <text>
+  [--task-id <id>]`, which is a lifecycle record only.
 - Task verbs spoken (argv contract from `task_cli.py`; the CLI prints JSON on
-  stdout and has no `--json` flag):
+  stdout and has no `--json` flag except `savvy run`):
   - `savvy task start --goal <text> [--task-id <id>]`
   - `savvy task status|pause|stop --task-id <id>`
   - `savvy task inject --task-id <id> --message <text>`
