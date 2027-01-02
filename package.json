@@ -227,6 +227,7 @@
     "wasm"
   ],
   "dependencies": {
+    "@noble/post-quantum": "0.8.2",
     "ink": "^7.0.2",
     "ink-text-input": "^6.0.0",
     "react": "^19.2.0"
