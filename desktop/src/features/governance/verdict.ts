@@ -176,6 +176,14 @@ export function readKernelGate(source: unknown): KernelGateVerdict | null {
         ruleId: textField(verdict.Deny, "rule_id"),
       };
     }
+    if (isRecord(verdict.Ask)) {
+      return {
+        decision: "escalate",
+        reason:
+          textField(verdict.Ask, "reason") ?? textField(verdict.Ask, "rule_id"),
+        ruleId: textField(verdict.Ask, "rule_id"),
+      };
+    }
     if (isRecord(verdict.DenyTimeout)) {
       const waited = verdict.DenyTimeout.waited_ms;
       return {

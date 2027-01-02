@@ -31,6 +31,10 @@
     {
       "path": "cli/config_errors.py",
       "reason": "User-visible configuration error copy names Dirgha instead of the upstream codename (Dirgha is not configured yet / dirgha init)."
+    },
+    {
+      "path": "core/agent_runtime/runner.py",
+      "reason": "Kernel gate escalation (Ask) reaches the approval layer with the gate record instead of refusing before the permission check; a deny, an unreachable kernel or an unreadable verdict still short-circuit fail-closed, and nothing runs without an approver. Upstream behaviour is unchanged when no gate check is attached."
     }
   ]
 }
