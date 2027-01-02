@@ -1,6 +1,9 @@
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   allocateLinearCodeSession, buildLinearCodePrompt, linearCodeArgv,
@@ -11,6 +14,7 @@ import {
   type LinearCodeCommandInput, type LinearCodeConfiguration, type LinearCodeInput,
 } from '../linear-code.js';
 
+const exec = promisify(execFile);
 const dirs: string[] = [];
 const OLD_HOME = process.env.HOME;
 afterEach(() => { process.env.HOME = OLD_HOME; });
@@ -19,6 +23,16 @@ async function temporary(prefix: string): Promise<string> {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
+}
+async function repository(): Promise<string> {
+  const root = await temporary('dirgha-linear-code-repo-');
+  await exec('git', ['init', '--initial-branch=main'], { cwd: root });
+  await exec('git', ['config', 'user.email', 'linear-code-tests@example.invalid'], { cwd: root });
+  await exec('git', ['config', 'user.name', 'Linear Code Tests'], { cwd: root });
+  await writeFile(path.join(root, 'tracked.txt'), 'base\n');
+  await exec('git', ['add', 'tracked.txt'], { cwd: root });
+  await exec('git', ['commit', '-m', 'Initial fixture'], { cwd: root });
+  return root;
 }
 function configuration(root: string, patch: Record<string, unknown> = {}): LinearCodeConfiguration {
   return parseLinearCodeConfiguration({ version: 1, environments: [{ id: 'repo-one', repository: root, issues: ['ENG', 'B2'], commands: { implement: ['agent', '{{prompt}}'], test: ['test'] }, ...patch }] });

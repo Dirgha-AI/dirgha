@@ -16,16 +16,19 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative as pathRelative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative as pathRelative, resolve, sep, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { stderr } from 'node:process';
 import { safeEnvironment } from '../utils/env.js';
 
 const execFileAsync = promisify(execFile);
+const MAX_OUTPUT_BYTES = 1024 * 1024;
 const OUTPUT_TAIL_CHARS = 16_000;
+const TERMINATION_GRACE_MS = 1_000;
 const COMMIT_OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 // Keep configured runs bounded to one day, safely below Node's timer limit.
 export const LINEAR_CODE_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -670,6 +673,8 @@ export async function allocateLinearCodeSession(
   await saveLinearCodeSessionState(allocation, input, scoped);
   return allocation;
 }
+function tail(value: string): string { return value.slice(-OUTPUT_TAIL_CHARS); }
+
 export async function runLinearCodeSession(
   config: LinearCodeConfiguration,
   allocation: LinearCodeExecution,
