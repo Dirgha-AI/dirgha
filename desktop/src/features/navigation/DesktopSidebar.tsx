@@ -423,15 +423,21 @@ export function DesktopSidebar({
 
       <div className={styles.destinationScroller}>
         <nav
-        ref={destinationsRef}
-        className={styles.destinations}
-        aria-label={t("sidebar.destinations", "Dirgha destinations")}
-        data-at-end={!hasMoreDestinations}
-        onScroll={(event) => {
-          const target = event.currentTarget;
-          setHasMoreDestinations(target.scrollTop + target.clientHeight < target.scrollHeight - 2);
-        }}
-      >
+          ref={destinationsRef}
+          className={styles.destinations}
+          aria-label={t("sidebar.destinations", "Dirgha destinations")}
+          data-at-end={!hasMoreDestinations}
+          onScroll={(event) => {
+            const target = event.currentTarget;
+            const moreButton = target.nextElementSibling;
+            if (target.scrollTop + target.clientHeight >= target.scrollHeight - 2 &&
+                moreButton?.contains(document.activeElement)) {
+              const destinations = target.querySelectorAll<HTMLButtonElement>("button[data-destination]");
+              destinations[destinations.length - 1]?.focus({ preventScroll: true });
+            }
+            setHasMoreDestinations(target.scrollTop + target.clientHeight < target.scrollHeight - 2);
+          }}
+        >
         {DESTINATION_GROUPS.map((group) => {
           const headingId = `destination-group-${group.id}`;
           return (

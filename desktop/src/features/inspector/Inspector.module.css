@@ -4,7 +4,7 @@
   min-width: 0;
   /* Not a flat 54px: the row holds text, and text now tracks --font-size-base,
      so a fixed height would clip the tabs at the larger end of the slider. */
-  grid-template-rows: 54px minmax(0, 1fr);
+  grid-template-rows: minmax(54px, auto) minmax(0, 1fr);
   overflow: hidden;
   background: var(--surface-raised);
 }

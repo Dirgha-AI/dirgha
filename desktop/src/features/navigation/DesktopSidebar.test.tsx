@@ -228,8 +228,16 @@ describe("DesktopSidebar keyboard routing", () => {
     expect(document.activeElement).toBe(document.body);
     fireEvent.click(more);
     expect(scrollBy).toHaveBeenCalledWith({ top: 208 });
+    more.focus();
+    Object.defineProperty(navigation, "scrollTop", { configurable: true, value: 220 });
+    fireEvent.scroll(navigation);
+    expect(navigation.getAttribute("data-at-end")).toBe("false");
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
     Object.defineProperty(navigation, "scrollTop", { configurable: true, value: 460 });
     fireEvent.scroll(navigation);
+    const finalDestination = screen.getByRole("button", { name: /^Enterprise$/ });
+    expect(document.activeElement).toBe(finalDestination);
     expect(screen.queryByRole("button", { name: "More destinations" })).toBeNull();
     expect(navigation.getAttribute("data-at-end")).toBe("true");
   });
