@@ -16,9 +16,9 @@ const repoRoot = resolve(here, "..", "..", "..");
 
 /** The six first-level groups of the --help command index. */
 const HELP_GROUPS = [
-  "Run: coding and automation:",
-  "Govern: control, approvals, policy and connections:",
-  "Train & serve: models, servers and integrations:",
+  "Run: coding and automation",
+  "Govern: control, approvals, policy and connections",
+  "Train & serve: models, servers and integrations",
   "Evidence:",
   "Diagnostics:",
   "Reference:",
