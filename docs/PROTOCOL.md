@@ -160,7 +160,7 @@ guard scope and therefore reports those two lifecycle methods in
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (107):** `approval/respond`, `artifact/list`, `artifact/read`,
+**implemented (108):** `approval/respond`, `artifact/list`, `artifact/read`,
 `automation/create`, `automation/list`, `automation/remove`, `automation/run`,
 `automation/runs`, `automation/update`, `browser/proof/list`,
 `browser/proof/read`, `checkpoint/delete`, `checkpoint/list`,
@@ -179,7 +179,7 @@ undeclared-disposition gate.
 `project/add`, `project/list`, `project/update`, `provider/discover`,
 `provider/list`, `provider/logout`, `provider/remove`, `provider/test`,
 `provider/upsert`, `savvy/set-enabled`, `savvy/setup`, `savvy/status`,
-`settings/read`,
+`savvy/task`, `settings/read`,
 `settings/update`, `shutdown`, `skill/read`, `skills/delete`, `skills/import`,
 `skills/list`, `skills/set-enabled`, `telemetry/consent/get`,
 `telemetry/consent/set`, `terminal/close`, `terminal/create`, `terminal/list`,
