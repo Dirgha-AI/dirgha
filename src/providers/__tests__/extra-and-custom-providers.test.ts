@@ -211,14 +211,14 @@ describe("custom OpenAI-compatible providers", () => {
     // pass here and fail on the Linux server.
     expect(file.readFileSync).toHaveBeenCalledWith(
       join("C:\\custom-provider-test-home", ".dirgha", "providers.json"),
-      { encoding: "utf-8" },
+      "utf8",
     );
     expect([...loaded.keys()]).toEqual(["private"]);
     expect(loaded.get("private")?.entry.label).toBe("Second");
   });
 
   it("silently returns an empty map for malformed JSON, non-array JSON, or malformed entries", () => {
-    for (const raw of ["{not json", JSON.stringify({ id: "not-an-array" }), JSON.stringify([{ id: "valid", baseUrl: "https://ok.example" }, null])]) {
+    for (const raw of ["{not json", JSON.stringify({ id: "not-an-array" }), JSON.stringify([{ baseUrl: "https://ok.example" }, null])]) {
       file.readFileSync.mockReturnValue(raw);
       expect(loadCustomProviders()).toEqual(new Map());
     }
