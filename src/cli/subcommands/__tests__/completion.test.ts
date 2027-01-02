@@ -74,8 +74,8 @@ describe("dirgha completion", () => {
       if (line.trim() === "Options:") break;
       if (line.trim() === "") continue;
       if (!line.startsWith("  ")) {
-        // Group header, e.g. "Work:".
-        expect(line, `group header: ${line}`).toMatch(/^[A-Z][A-Za-z]+:$/);
+        // Group header, for example "Run: coding and automation".
+        expect(line, `group header: ${line}`).toMatch(/^[A-Z][A-Za-z &]*:(?: .+)?$/);
         continue;
       }
       if (line.startsWith("   ")) continue;

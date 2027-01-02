@@ -14,15 +14,14 @@ import { SUBCOMMAND_MANIFEST } from "../subcommands/index.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..", "..");
 
-/** The seven first-level groups of the --help command index. */
+/** The six first-level groups of the --help command index. */
 const HELP_GROUPS = [
-  "Work",
-  "Control",
-  "Automation",
-  "Connect",
-  "Evidence",
-  "Diagnostics",
-  "Reference",
+  "Run: coding and automation:",
+  "Govern: control, approvals, policy and connections:",
+  "Train & serve: models, servers and integrations:",
+  "Evidence:",
+  "Diagnostics:",
+  "Reference:",
 ];
 
 /** Verbs main.ts / the launcher dispatch outside SUBCOMMAND_MANIFEST. */
@@ -85,7 +84,7 @@ describe("CLI --help drift guard", () => {
     );
   });
 
-  it("indexes every subcommand under the seven help groups", () => {
+  it("indexes every subcommand under the six help groups", () => {
     const start = CLI_HELP.indexOf("Subcommands:");
     const end = CLI_HELP.indexOf("Options:");
     const lines = CLI_HELP.slice(start, end).split("\n").slice(1);
@@ -101,7 +100,7 @@ describe("CLI --help drift guard", () => {
         groups.set(current, (groups.get(current) ?? 0) + 1);
       }
     }
-    expect([...groups.keys()]).toEqual(HELP_GROUPS.map((name) => `${name}:`));
+    expect([...groups.keys()]).toEqual(HELP_GROUPS);
     for (const [name, count] of groups) {
       expect(count, `commands in ${name}`).toBeGreaterThan(0);
     }
