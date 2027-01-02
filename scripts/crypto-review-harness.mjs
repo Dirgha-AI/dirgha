@@ -721,11 +721,14 @@ test("M-08", "rfc6962", "signed ledger + checkpoint verifies; tamper, reorder, d
   const truncated = entries.slice(0, 4);
   const tr = R.verifyLedger(truncated, { keyResolver: baseResolver, checkpoint });
   assert(!tr.ok && tr.truncated === true, `truncate must fail with truncated=true, got ${JSON.stringify({ ok: tr.ok, truncated: tr.truncated })}`);
-  // crash-window tail: extra entry after checkpoint is allowed if prefix matches
+  // PENTEST-2 F-1: an entry appended past the signed checkpoint is rejected
+  // even when the checkpoint prefix still matches.
   const extraReceipt = makeReceipt({ payload: { action_id: "act-5", decision: "ALLOW" }, nonce: "nonce-0005-0000000000000000" });
   const extended = R.createReceiptChain([...receipts, extraReceipt]);
   const ext = R.verifyLedger(extended, { keyResolver: baseResolver, checkpoint });
-  assert(ext.ok === true, `crash-window tail must verify: ${ext.errors.join("; ")}`);
+  assert(!ext.ok && ext.truncated === false, `appended entry must fail without claiming truncation: ${JSON.stringify({ ok: ext.ok, truncated: ext.truncated })}`);
+  assert(ext.errors.some((e) => e.includes("entries_beyond_checkpoint")), `appended entry must name entries_beyond_checkpoint: ${ext.errors.join("; ")}`);
+  assert(!ext.errors.some((e) => e.includes("merkle_root mismatch")), `checkpoint prefix must still match: ${ext.errors.join("; ")}`);
   // checkpoint tamper
   const badCp = structuredClone(checkpoint);
   badCp.merkle_root = Buffer.alloc(32, 7).toString("hex");
