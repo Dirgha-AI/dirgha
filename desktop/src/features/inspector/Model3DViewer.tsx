@@ -25,45 +25,11 @@ export function Model3DViewer({
     setFailed(false);
     void (async () => {
       try {
-        const [THREE, { GLTFLoader }, { OrbitControls }] = await Promise.all([
-          import("three"),
-          import("three/examples/jsm/loaders/GLTFLoader.js"),
-          import("three/examples/jsm/controls/OrbitControls.js"),
-        ]);
+        const { mountModel } = await import("./threeRuntime");
         if (cancelled || !host.current) return;
-        const width = host.current.clientWidth || 480;
-        const height = host.current.clientHeight || 320;
-        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        renderer.setPixelRatio(window.devicePixelRatio || 1);
-        renderer.setSize(width, height);
-        host.current.appendChild(renderer.domElement);
-        const scene = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(45, width / height, 0.01, 1000);
-        scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
-        scene.add(new THREE.DirectionalLight(0xffffff, 2));
-        const controls = new OrbitControls(camera, renderer.domElement);
-        controls.addEventListener("change", () => renderer.render(scene, camera));
         const url = modelObjectUrl(content, mediaType);
         const fail = () => { URL.revokeObjectURL(url); if (!cancelled) setFailed(true); };
-        new GLTFLoader().load(
-          url,
-          (gltf) => {
-            if (cancelled) return;
-            URL.revokeObjectURL(url);
-            scene.add(gltf.scene);
-            const box = new THREE.Box3().setFromObject(gltf.scene);
-            const size = box.getSize(new THREE.Vector3());
-            const center = box.getCenter(new THREE.Vector3());
-            const extent = Math.max(size.x, size.y, size.z, 0.01);
-            camera.position.set(center.x, center.y, center.z + extent * 2.5);
-            controls.target.copy(center);
-            controls.update();
-            renderer.render(scene, camera);
-          },
-          undefined,
-          fail,
-        );
-        stop = () => { controls.dispose(); renderer.dispose(); renderer.domElement.remove(); };
+        stop = mountModel(host.current, url, { onFail: fail, isCancelled: () => cancelled });
       } catch {
         if (!cancelled) setFailed(true);
       }
