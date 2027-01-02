@@ -122,6 +122,7 @@
     "test:pack-hygiene": "node scripts/check-pack-hygiene.mjs",
     "modules:check": "node scripts/check-modules-manifest.mjs",
     "test:modules": "node --test scripts/check-modules-manifest.test.mjs",
+    "check:test-integrity": "node scripts/check-test-integrity.mjs",
     "doctor": "node ./bin/dirgha.mjs doctor",
     "eval": "node ./bin/dirgha.mjs eval",
     "eval:smoke": "node ./bin/dirgha.mjs eval run datasets/eval/regression-smoke.json --gate smoke",
