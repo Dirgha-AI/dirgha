@@ -12,15 +12,9 @@
  * executable is present. No background service, no automatic install.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
-import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { ensurePrivateDirSync, writePrivateFileSync } from "../../utils/fs.js";
+import { dirname } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand } from "./index.js";
 import {
@@ -66,7 +60,7 @@ export function writeSavvyConfig(
 ): void {
   const cfgPath = configPath;
   const dir = dirname(cfgPath);
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDirSync(dir);
 
   let raw: Record<string, unknown> = {};
   let malformed = false;
@@ -95,9 +89,7 @@ export function writeSavvyConfig(
   if (patch.bin !== undefined) nextSavvy.bin = patch.bin;
   raw.savvy = nextSavvy;
 
-  const tmpPath = join(dir, `.config.json.${process.pid}.${randomUUID()}.tmp`);
-  writeFileSync(tmpPath, JSON.stringify(raw, null, 2), "utf8");
-  renameSync(tmpPath, cfgPath);
+  writePrivateFileSync(cfgPath, JSON.stringify(raw, null, 2));
 }
 
 /** Persist `savvy.enabled` into `~/.dirgha/config.json`. */

@@ -10,7 +10,8 @@
  *   await pushAuditEntries(sessionId, entries, token);
  */
 
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { appendPrivateFile, ensurePrivateDir } from '../utils/fs.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -68,7 +69,7 @@ export function createAuditLog(opts: AuditLogOptions = {}): AuditLog {
       };
       entry.hash = computeHash(lastHash, kind, entry.ts, sessionId, payload);
       lastHash = entry.hash;
-      await appendFile(join(dir, fileFor()), `${JSON.stringify(entry)}\n`, 'utf8');
+      await appendPrivateFile(join(dir, fileFor()), `${JSON.stringify(entry)}\n`);
       _pendingBuffer.push(entry);
     },
     async read(date) {
@@ -108,8 +109,7 @@ function fileFor(date?: string): string {
 }
 
 async function ensure(dir: string): Promise<void> {
-  const info = await stat(dir).catch(() => undefined);
-  if (!info) await mkdir(dir, { recursive: true });
+  await ensurePrivateDir(dir);
 }
 
 /**

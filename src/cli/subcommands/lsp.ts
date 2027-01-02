@@ -6,14 +6,8 @@
  * query or the agent asks for diagnostics/navigation.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
-import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { ensurePrivateDirSync, writePrivateFileSync } from "../../utils/fs.js";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
@@ -39,7 +33,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function writeLspEnabled(enabled: boolean): void {
   const cfgPath = lspConfigPath();
   const dir = dirname(cfgPath);
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDirSync(dir);
   let raw: Record<string, unknown> = {};
   let malformed = false;
   try {
@@ -58,9 +52,7 @@ export function writeLspEnabled(enabled: boolean): void {
   }
   const existing = isPlainObject(raw.lsp) ? raw.lsp : {};
   raw.lsp = { ...existing, enabled };
-  const tmpPath = join(dir, `.config.json.${process.pid}.${randomUUID()}.tmp`);
-  writeFileSync(tmpPath, JSON.stringify(raw, null, 2), "utf8");
-  renameSync(tmpPath, cfgPath);
+  writePrivateFileSync(cfgPath, JSON.stringify(raw, null, 2));
 }
 
 function usage(): string {
