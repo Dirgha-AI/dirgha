@@ -7,7 +7,11 @@
  * end.
  */
 
-import { NIM_CATALOGUE } from "./nim-catalogue.js";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { NIM_CATALOGUE, NIM_DEPRECATED } from "./nim-catalogue.js";
+import { isEntryEnabled, isOpenAiCompatibleEntry, readProviderEntries } from "./custom-provider.js";
 
 export type ProviderId =
   | "anthropic"
@@ -155,7 +159,91 @@ const RULES: RoutingRule[] = [
   },
 ];
 
-export function routeModel(modelId: string): ProviderId {
+export class ModelRetiredError extends Error {
+  readonly code = "MODEL_RETIRED";
+
+  constructor(readonly modelId: string, readonly provider: ProviderId, liveIds: string[] = []) {
+    const example = liveIds.length > 0 ? ` Live ids include: ${liveIds.slice(0, 3).join(", ")}.` : "";
+    super(`Model "${modelId}" is no longer served by ${provider} (retired). Run \`dirgha models refresh\` and choose a current model id.${example}`);
+    this.name = "ModelRetiredError";
+  }
+}
+
+export interface RouteModelOptions {
+  /** Explicit model → provider map; beats the heuristic rules. */
+  modelMap?: Record<string, ProviderId>;
+  /** Additional live NVIDIA NIM model ids. */
+  nvidiaModels?: Iterable<string>;
+  /** Extra ids to reject with a clear retired-model error. */
+  retiredModels?: Iterable<string>;
+  /** Read the cached live model catalogue (default true). */
+  useLiveCatalogue?: boolean;
+  /** Read the shared provider config for explicit model routes (default true). */
+  useSharedConfig?: boolean;
+}
+
+/** Live NIM ids from the cache `dirgha models refresh` writes. */
+function liveNimIds(): Set<string> {
+  const ids = new Set<string>();
+  try {
+    const path = process.env.DIRGHA_MODELS_CACHE?.trim() || join(homedir(), ".dirgha", "models-cache.json");
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { providers?: unknown; models?: unknown };
+    for (const provider of Array.isArray(parsed.providers) ? parsed.providers : []) {
+      const p = provider as { name?: string; baseUrl?: string; models?: unknown[] };
+      if (p.name !== "nvidia" && !(p.baseUrl ?? "").includes("integrate.api.nvidia.com")) continue;
+      for (const id of p.models ?? []) if (typeof id === "string" && id) ids.add(id);
+    }
+    for (const model of Array.isArray(parsed.models) ? parsed.models : []) {
+      const m = model as { provider?: string; id?: string };
+      if (m.provider === "nvidia" && m.id) ids.add(m.id);
+    }
+  } catch {
+    // No cache yet — fall back to the static catalogue.
+  }
+  return ids;
+}
+
+function sharedModelRouteMap(): Record<string, ProviderId> {
+  const map: Record<string, ProviderId> = {};
+  for (const entry of readProviderEntries()) {
+    // Only enabled OpenAI-compatible entries declare routes here. A native
+    // adapter (for example `adapter: "anthropic"`) never speaks this transport
+    // and must not hijack vendor-prefixed slugs such as `anthropic/claude-...`.
+    if (!isKnownProvider(entry.id) || !isEntryEnabled(entry) || !isOpenAiCompatibleEntry(entry)) {
+      continue;
+    }
+    for (const id of [entry.defaultModel, ...(entry.models ?? [])]) {
+      if (id && !map[id]) map[id] = entry.id;
+    }
+  }
+  return map;
+}
+
+export function routeModel(
+  modelId: string,
+  options: RouteModelOptions = {},
+): ProviderId {
+  const liveNim = new Set<string>(options.nvidiaModels ?? []);
+  if (options.useLiveCatalogue !== false) for (const id of liveNimIds()) liveNim.add(id);
+
+  // Explicit routes win over every heuristic, including retirement: a model
+  // the user mapped to a provider is theirs to route.
+  const explicit: Record<string, ProviderId> = {
+    ...(options.useSharedConfig !== false ? sharedModelRouteMap() : {}),
+    ...(options.modelMap ?? {}),
+  };
+  if (explicit[modelId]) return explicit[modelId];
+
+  const retired = new Set<string>(NIM_DEPRECATED);
+  for (const id of options.retiredModels ?? []) retired.add(id);
+  if (liveNim.size > 0) for (const entry of NIM_CATALOGUE) if (!liveNim.has(entry.id)) retired.add(entry.id);
+  if (retired.has(modelId)) throw new ModelRetiredError(modelId, "nvidia", [...liveNim]);
+
+  if (!modelId.endsWith(":free")) {
+    if (modelId.startsWith("nvidia/")) return "nvidia";
+    if (liveNim.has(modelId)) return "nvidia";
+  }
+
   for (const rule of RULES) {
     if (rule.match(modelId)) return rule.provider;
   }

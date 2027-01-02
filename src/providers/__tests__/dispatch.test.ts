@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { routeModel, isKnownProvider } from "../dispatch.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ModelRetiredError, routeModel, isKnownProvider, type RouteModelOptions } from "../dispatch.js";
+import { NvidiaProvider } from "../nvidia.js";
+import { upsertProviderEntry } from "../custom-provider.js";
 
 describe("routeModel", () => {
   // Bare native IDs (no slash) → respective first-party providers.
@@ -76,8 +81,8 @@ describe("routeModel", () => {
     it("google/gemini-2.5-pro → openrouter", () => {
       expect(routeModel("google/gemini-2.5-pro")).toBe("openrouter");
     });
-    it("minimaxai/minimax-m2 → openrouter (NIM_DEPRECATED, no auto-migration)", () => {
-      expect(routeModel("minimaxai/minimax-m2")).toBe("openrouter");
+    it("minimaxai/minimax-m2 raises a retired-model error (NIM_DEPRECATED)", () => {
+      expect(() => routeModel("minimaxai/minimax-m2")).toThrow(ModelRetiredError);
     });
     it("z-ai/glm-5.1 → zai (1.10.1: native Z.AI provider)", () => {
       // Used to fall through to openrouter; 1.10.1 added native Z.AI dispatch
@@ -148,5 +153,71 @@ describe("isKnownProvider", () => {
   });
   it("rejects unknown", () => {
     expect(isKnownProvider("bedrock")).toBe(false);
+  });
+});
+
+describe("routeModel with the live NVIDIA NIM catalogue", () => {
+  const dirs: string[] = [];
+  const saved = new Map<string, string | undefined>();
+  const setEnv = (name: string, value: string) => {
+    if (!saved.has(name)) saved.set(name, process.env[name]);
+    process.env[name] = value;
+  };
+  function setup(models: string[], shared?: Record<string, unknown>): void {
+    const dir = mkdtempSync(join(tmpdir(), "dirgha-live-nim-"));
+    dirs.push(dir);
+    const cache = join(dir, "models-cache.json");
+    writeFileSync(cache, JSON.stringify({ providers: [{ name: "nvidia", models }] }), "utf8");
+    setEnv("DIRGHA_MODELS_CACHE", cache);
+    setEnv("DIRGHA_PROVIDER_CONFIG", join(dir, "providers.json"));
+    if (shared) upsertProviderEntry(shared as never, join(dir, "providers.json"));
+  }
+  afterEach(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    saved.clear();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  });
+
+  it("routes live ids and rejects ids missing from the live catalogue", () => {
+    setup(["qwen/qwen4-35b-a3b"]);
+    expect(routeModel("qwen/qwen4-35b-a3b")).toBe("nvidia");
+    let thrown: unknown;
+    try {
+      routeModel("moonshotai/kimi-k2.6");
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ModelRetiredError);
+    const message = (thrown as Error).message;
+    expect(message).toMatch(/no longer served by nvidia \(retired\)/);
+    expect(message).toContain("qwen/qwen4-35b-a3b");
+  });
+
+  it("lets explicit model maps beat the retired-model heuristic", () => {
+    setup(["qwen/qwen4-35b-a3b"]);
+    expect(() => routeModel("moonshotai/kimi-k2-instruct")).toThrow(ModelRetiredError);
+    const explicit: RouteModelOptions = { modelMap: { "moonshotai/kimi-k2-instruct": "openrouter" }, useLiveCatalogue: false, useSharedConfig: false };
+    expect(routeModel("moonshotai/kimi-k2-instruct", explicit)).toBe("openrouter");
+  });
+
+  it("uses enabled shared routes and ignores disabled ones", () => {
+    setup([], { id: "nvidia", label: "NIM", baseUrl: "https://integrate.api.nvidia.com/v1", models: ["vendor/shared-model"] });
+    expect(routeModel("vendor/shared-model", { useLiveCatalogue: false })).toBe("nvidia");
+    setup([], { id: "nvidia", label: "NIM", baseUrl: "https://integrate.api.nvidia.com/v1", models: ["vendor/shared-model"], enabled: false });
+    expect(routeModel("vendor/shared-model", { useLiveCatalogue: false })).toBe("openrouter");
+  });
+
+  it("turns an HTTP 410 response into a retired-model error", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ detail: "end of life" }), { status: 410 }));
+    const provider = new NvidiaProvider({ apiKey: "nvapi-test" });
+    await expect(async () => {
+      for await (const _event of provider.stream({ model: "qwen/qwen4-35b-a3b", messages: [{ role: "user", content: "hi" }] })) {
+        // no events expected
+      }
+    }).rejects.toThrow(/retired.*410.*dirgha models refresh/is);
   });
 });
