@@ -163,8 +163,8 @@ export const desktopSubcommand: Subcommand = {
           stdout.write(JSON.stringify({ url, status: "ready", mode: "desktop" }) + "\n");
         } else {
           stdout.write(`\n${style(defaultTheme.success, "✓")} Dirgha Desktop Workbench running at ${style(defaultTheme.accent, url)}\n`);
-          stdout.write(`  Protocol: dirgha.rpc (WebSockets on ${url}/api/rpc)\n`);
-          stdout.write(`  Engine: Dirgha 2.0 Kernel + Lokahi Capability Gate\n`);
+          stdout.write(`  Serving the static desktop web bundle from ${distRoot}\n`);
+          stdout.write(`  The workbench's RPC/engine runs in the native app-server (Tauri shell), not in this server.\n`);
           stdout.write(`  Press Ctrl+C to stop.\n\n`);
         }
       });
