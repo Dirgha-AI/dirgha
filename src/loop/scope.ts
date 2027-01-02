@@ -25,6 +25,7 @@ export const FOUNDER_GATE_PATTERNS: readonly string[] = [
   '.github/workflows/ci-fast.yml',
   '.github/workflows/ci-heavy.yml',
   '.github/workflows/auto-merge.yml',
+  '.github/workflows/review-guard.yml',
   '.github/workflows/drift-gate.yml',
   '.github/workflows/scorecard.yml',
   '.github/workflows/cargo-deny.yml',

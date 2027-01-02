@@ -34,6 +34,7 @@ import { createErrorClassifier } from '../../intelligence/error-classifier.js';
 import { parseFlags } from '../flags.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
+import { createHeadlessPermissionEngine } from '../../safety/headless-policy.js';
 import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
 import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
@@ -58,6 +59,7 @@ export const resumeSubcommand: Subcommand = {
       stdout.write('       dirgha resume --search <query>               Filter the resume picker by transcript text\n');
     stdout.write('       dirgha resume <id> --no-replay [prompt]     Continue without replaying saved history\n');
     stdout.write('       dirgha resume <id> --replay-limit <n>       Replay only the last n saved messages\n');
+      stdout.write('       dirgha resume <id> --headless [prompt]      Force the headless policy engine (default without a TTY)\n');
       return 0;
     }
     if (flags.session === true) {
@@ -131,7 +133,19 @@ export const resumeSubcommand: Subcommand = {
     const json = flags.json === true;
 
     const sessions = createSessionStore();
-    const session = await sessions.open(sessionId);
+    let session = await sessions.open(sessionId);
+    if (!session) {
+      const matches = (await sessions.list()).filter((id) => id.startsWith(sessionId!));
+      if (matches.length === 1) {
+        sessionId = matches[0]!;
+        session = await sessions.open(sessionId);
+      } else if (matches.length > 1) {
+        stderr.write(
+          `Session id ${sessionId} is ambiguous — matches: ${matches.sort().slice(0, 5).join(", ")}\n`,
+        );
+        return 1;
+      }
+    }
     if (!session) {
       stderr.write(`Session ${sessionId} not found in ~/.dirgha/sessions/\n`);
       return 1;
@@ -210,13 +224,24 @@ export const resumeSubcommand: Subcommand = {
       typeof flags.mode === 'string' && (MODES as readonly string[]).includes(flags.mode)
         ? (flags.mode as Mode)
         : await resolveMode();
-    const permission = createRuntimePermissionEngine({
-      cwd: process.cwd(),
-      modules: config.modules,
-      executionMode: mode,
-      guardLog,
-    });
     const autoApprove = isAutoApprove(mode);
+    // With no TTY there is no approval prompt, so the interactive engine
+    // would block every write/exec on an approval that can never arrive.
+    // Use the headless policy engine (the one `dirgha run` uses) for a
+    // scripted resume; --headless forces it, --yolo keeps the runtime
+    // engine's auto-approve path.
+    const useHeadless = !autoApprove && (flags.headless === true || process.stdin.isTTY !== true);
+    const permission = useHeadless
+      ? createHeadlessPermissionEngine(process.cwd(), {
+          guardLog,
+          onAdvisory: (msg) => stderr.write(`${msg}\n`),
+        })
+      : createRuntimePermissionEngine({
+          cwd: process.cwd(),
+          modules: config.modules,
+          executionMode: mode,
+          guardLog,
+        });
     const executor = createToolExecutor({
       registry,
       cwd: process.cwd(),

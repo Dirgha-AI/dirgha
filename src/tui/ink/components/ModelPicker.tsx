@@ -42,6 +42,8 @@ export interface ModelPickerProps {
   pinnedFamilies?: string[];
   /** Configured default model — marked ★ and sorted first when the query is empty. */
   defaultModel?: string;
+  /** Favourite model ids, starred by `dirgha models favourite <id>` — sorted after the default, before recent. */
+  favouriteModels?: string[];
   /** Recently used model ids, most recent first — marked ↺ and sorted after the default. */
   recentModels?: string[];
 }
@@ -126,10 +128,11 @@ function ModelPickerInner(props: ModelPickerProps): React.JSX.Element {
     () =>
       new ModelPickerController(choices, {
         defaultModel: props.defaultModel,
+        favouriteModels: props.favouriteModels,
         recentModels: props.recentModels,
         pageSize,
       }),
-    [choices, props.defaultModel, props.recentModels],
+    [choices, props.defaultModel, props.favouriteModels, props.recentModels],
   );
   const [, bump] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {

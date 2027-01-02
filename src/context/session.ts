@@ -5,8 +5,9 @@
  * file path derives from the id plus the store's base directory.
  */
 
-import { mkdir, open, readFile, stat, writeFile, rename, readdir, unlink } from "node:fs/promises";
+import { open, readFile, stat, writeFile, rename, readdir, unlink } from "node:fs/promises";
 import { join, basename } from "node:path";
+import { ensurePrivateDir } from "../utils/fs.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { createReadStream } from "node:fs";
@@ -595,7 +596,7 @@ export class SessionStore {
     const exists = await stat(path)
       .then(() => true)
       .catch(() => false);
-    if (!exists) await writeFile(path, "", "utf8");
+    if (!exists) await writeFile(path, "", { encoding: "utf8", mode: 0o600 });
     dbOpenSession(id);
     return new SessionImpl(id, path);
   }
@@ -696,8 +697,7 @@ export class SessionStore {
   }
 
   private async ensure(): Promise<void> {
-    const info = await stat(this.dir).catch(() => undefined);
-    if (!info) await mkdir(this.dir, { recursive: true });
+    await ensurePrivateDir(this.dir);
   }
 }
 
@@ -759,8 +759,9 @@ class SessionFileWriter {
 
   private async writeBatch(text: string): Promise<void> {
     await withSessionFileLock(this.path, async () => {
-      const fh = await open(this.path, "a");
+      const fh = await open(this.path, "a", 0o600);
       try {
+        await fh.chmod(0o600).catch(() => {});
         // Check the file's last byte on every flush: a crash (or another writer
         // appending a partial line) leaves a tail without a trailing newline.
         let prefix = "";
@@ -803,7 +804,7 @@ export async function withSessionFileLock<T>(
   const deadline = Date.now() + SESSION_LOCK_WAIT_MS;
   for (;;) {
     try {
-      const handle = await open(lockPath, "wx");
+      const handle = await open(lockPath, "wx", 0o600);
       try {
         await handle.write(`${process.pid}\n`);
       } finally {

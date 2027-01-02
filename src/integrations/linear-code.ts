@@ -16,19 +16,16 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative as pathRelative, resolve, sep, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative as pathRelative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { stderr } from 'node:process';
 import { safeEnvironment } from '../utils/env.js';
 
 const execFileAsync = promisify(execFile);
-const MAX_OUTPUT_BYTES = 1024 * 1024;
 const OUTPUT_TAIL_CHARS = 16_000;
-const TERMINATION_GRACE_MS = 1_000;
 const COMMIT_OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 // Keep configured runs bounded to one day, safely below Node's timer limit.
 export const LINEAR_CODE_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -392,7 +389,7 @@ function externalEnvironment(environment: LinearCodeEnvironmentDefinition, inher
   return safeEnvironment({ ...clean, ...environment.env });
 }
 
-function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
+export function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
   const env = externalEnvironment(environment, inherited);
   for (const name of environment.prepareEnv ?? []) {
     if (inherited[name] !== undefined) env[name] = inherited[name]!;
@@ -401,7 +398,7 @@ function prepareEnvironment(environment: LinearCodeEnvironmentDefinition, inheri
   return env;
 }
 
-function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
+export function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherited: NodeJS.ProcessEnv): Record<string, string> {
   // Prepare-only variables, including inherited LINEAR_API_KEY and provider credentials,
   // never pass to code or test commands. Ordinary repository overrides are allowed.
   const env: Record<string, string> = externalEnvironment(environment, inherited);
@@ -409,7 +406,7 @@ function codingEnvironment(environment: LinearCodeEnvironmentDefinition, inherit
   return env;
 }
 
-async function* commandsFor(
+export async function* commandsFor(
   environment: LinearCodeEnvironmentDefinition,
   phase: 'prepare' | LinearCodeMode,
   prompt: string,
@@ -445,8 +442,6 @@ async function git(repository: string, args: string[]): Promise<string> {
   }
   return (await execFileAsync('git', args, { cwd: repository, env })).stdout.trim();
 }
-
-function tail(value: string): string { return value.slice(-OUTPUT_TAIL_CHARS); }
 
 function sessionRoot(options: LinearCodeRunOptions): string {
   return resolve(options.worktreeRoot ?? resolve(options.homeDir ?? homedir(), '.dirgha', 'linear-code', 'worktrees'));

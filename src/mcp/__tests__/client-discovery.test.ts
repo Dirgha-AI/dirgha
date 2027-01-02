@@ -397,12 +397,20 @@ describe("MCP client discovery", () => {
   });
 
   it("uses its own initialization deadline independently of the ordinary request deadline", async () => {
-    const { client: transport } = fixture((request) => {
-      if (request.method === "initialize") return undefined; // startup never replies
-      return {};
-    });
-    const client = new DefaultMcpClient(transport, { requestTimeoutMs: 10_000, initializationTimeoutMs: 25 });
-    await expect(client.initialize()).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("25ms") });
-    await client.close();
+    // Advance the wall clock on every read so a recomputed remainder is always
+    // 1 ms short of the configured deadline (the 24 ms race this test caught).
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1));
+    try {
+      const { client: transport } = fixture((request) => {
+        if (request.method === "initialize") return undefined; // startup never replies
+        return {};
+      });
+      const client = new DefaultMcpClient(transport, { requestTimeoutMs: 10_000, initializationTimeoutMs: 25 });
+      await expect(client.initialize()).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("25ms") });
+      await client.close();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

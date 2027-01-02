@@ -171,7 +171,7 @@ async function runControlPlaneLogin(url: string, token: string): Promise<number>
     return 1;
   }
 
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writePrivateFile(
     controlPlaneConfigPath(),
     JSON.stringify(
@@ -209,7 +209,7 @@ async function readKeys(): Promise<Record<string, string>> {
 }
 
 async function writeKeys(store: Record<string, string>): Promise<void> {
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writePrivateFile(keyStorePath(), JSON.stringify(store, null, 2) + "\n");
 }
 

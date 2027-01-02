@@ -96,6 +96,8 @@ export async function resolveConfiguredMcpSpecs(opts: {
 export interface LoadedHeadlessMcp {
   tools: Tool[];
   serverNames: string[];
+  /** Usage instructions from each server's initialize reply, keyed by server name. */
+  instructions: Record<string, string>;
   shutdown: () => Promise<void>;
 }
 
@@ -108,7 +110,7 @@ export async function loadHeadlessMcpTools(opts: {
   for (const warning of warnings) opts.onWarn?.(warning);
   const serverNames = Object.keys(specs);
   if (serverNames.length === 0) {
-    return { tools: [], serverNames: [], shutdown: async () => {} };
+    return { tools: [], serverNames: [], instructions: {}, shutdown: async () => {} };
   }
   const { loadMcpServers } = await import("../mcp/loader.js");
   const loaded = await loadMcpServers(specs, {
@@ -117,6 +119,7 @@ export async function loadHeadlessMcpTools(opts: {
   return {
     tools: loaded.tools,
     serverNames,
+    instructions: loaded.instructions,
     shutdown: loaded.shutdown,
   };
 }

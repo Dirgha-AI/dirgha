@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 279,
-    "riskyFlows": 153,
+    "scannedFiles": 282,
+    "riskyFlows": 154,
     "dryRunCovered": 13,
-    "acceptedRisk": 140,
+    "acceptedRisk": 141,
     "acceptedRiskFromDefaults": 114,
     "unclassified": 0
   },
@@ -1474,6 +1474,19 @@
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-code",
+      "file": "src/integrations/linear-code.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "local worktree allocation and configured argv execution",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Creates persistent local worktrees and session metadata and executes operator-configured subprocesses without a shell. There is no integration transport, hosted execution, commit or dry-run mode; the worktree is retained and is not an OS sandbox."
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "integration:linear-oauth",

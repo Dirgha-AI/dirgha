@@ -18,6 +18,7 @@ import {
   CHAIN_ENTRY_SCHEMA,
   GUARD_DECISION_LOG_HEAD_KIND,
   RECEIPT_SCHEMA,
+  ReplayGuard,
   TrustStore,
   summarizeReceiptKind,
   verifyAnyReceipt,
@@ -25,6 +26,7 @@ import {
   verifyLedger,
   verifyReceipt,
   type AggregateVerification,
+  type LedgerVerificationResult,
   type ReceiptCheckpoint,
   type ReceiptVerification,
   type ReceiptVerifyOptions,
@@ -81,12 +83,29 @@ export const receiptStdin = {
   },
 };
 
-function withKind(result: ReceiptVerification): ReceiptVerification {
-  const payload = result.payload;
-  if (!isRecord(payload) || typeof result.kind !== "string") return result;
-  const summary = summarizeReceiptKind(result.kind, payload);
-  if (summary === null) return { ...result, kind_known: false };
-  return { ...result, kind_known: true, kind_summary: summary };
+function withKind(
+  result: ReceiptVerification,
+  freshnessChecked: boolean,
+): ReceiptVerification {
+  const annotated =
+    !freshnessChecked && result.format === "canonical"
+      ? { ...result, freshness_unchecked: true }
+      : result;
+  const payload = annotated.payload;
+  if (!isRecord(payload) || typeof annotated.kind !== "string") return annotated;
+  const summary = summarizeReceiptKind(annotated.kind, payload);
+  if (summary === null) return { ...annotated, kind_known: false };
+  return { ...annotated, kind_known: true, kind_summary: summary };
+}
+
+function writeLedgerResult(result: LedgerVerificationResult): number {
+  stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  if (result.truncation_unchecked) {
+    stderr.write(
+      "note: truncation_unchecked — no --checkpoint supplied; a tail-truncated ledger still verifies\n",
+    );
+  }
+  return result.ok && result.state === "verified" ? 0 : 1;
 }
 
 function verifyHeadPin(
@@ -364,12 +383,12 @@ export const receiptSubcommand: Subcommand = {
           return 1;
         }
         if (list.every((item) => isRecord(item) && item.schema === CHAIN_ENTRY_SCHEMA)) {
-          const result = verifyLedger(list, {
-            ...verifyOptions,
-            ...(checkpoint ? { checkpoint } : {}),
-          });
-          stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-          return result.ok && result.state === "verified" ? 0 : 1;
+          return writeLedgerResult(
+            verifyLedger(list, {
+              ...verifyOptions,
+              ...(checkpoint ? { checkpoint } : {}),
+            }),
+          );
         }
         if (checkpoint) {
           const result = failResult("receipt-list", "checkpoint_requires_chain_entries");
@@ -381,9 +400,11 @@ export const receiptSubcommand: Subcommand = {
           stdout.write(`${JSON.stringify(result, null, 2)}\n`);
           return result.ok && result.state === "verified" ? 0 : 1;
         }
+        const replayGuard = new ReplayGuard();
+        const freshnessChecked = verifyOptions.maxAgeSeconds !== undefined;
         const results = list
-          .map((item) => verifyAnyReceipt(item, verifyOptions))
-          .map((result) => withKind(result));
+          .map((item) => verifyAnyReceipt(item, { ...verifyOptions, replayGuard }))
+          .map((result) => withKind(result, freshnessChecked));
         const result = aggregate(results, "receipt-list");
         stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return result.ok && result.state === "verified" ? 0 : 1;
@@ -391,27 +412,33 @@ export const receiptSubcommand: Subcommand = {
 
       const value = parsedInput;
       if (isRecord(value) && value.schema === CHAIN_ENTRY_SCHEMA) {
-        const result = verifyLedger([value], {
-          ...verifyOptions,
-          ...(checkpoint ? { checkpoint } : {}),
-        });
-        stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-        return result.ok && result.state === "verified" ? 0 : 1;
+        return writeLedgerResult(
+          verifyLedger([value], {
+            ...verifyOptions,
+            ...(checkpoint ? { checkpoint } : {}),
+          }),
+        );
       }
       if (checkpoint) {
         const result = failResult("single-record", "checkpoint_requires_chain_entries");
         stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return 1;
       }
+      const freshnessChecked = verifyOptions.maxAgeSeconds !== undefined;
       let result: ReceiptVerification | AggregateVerification;
       if (isRecord(value) && value.schema === HEAD_PIN_SCHEMA) {
         result = verifyHeadPin(value, verifyOptions);
       } else if (isRecord(value) && value.schema === RECEIPT_SCHEMA) {
-        result = withKind(verifyReceipt(value, verifyOptions));
+        result = withKind(verifyReceipt(value, verifyOptions), freshnessChecked);
       } else {
-        result = withKind(verifyAnyReceipt(value, verifyOptions));
+        result = withKind(verifyAnyReceipt(value, verifyOptions), freshnessChecked);
       }
       stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      if (result.freshness_unchecked && result.state === "verified") {
+        stderr.write(
+          "note: freshness_unchecked — no --max-age supplied; a replayed receipt still verifies\n",
+        );
+      }
       return result.ok && result.state === "verified" ? 0 : 1;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

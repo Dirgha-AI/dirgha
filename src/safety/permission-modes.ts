@@ -25,7 +25,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ApprovalBus } from "../kernel/types.js";
 import type { Mode } from "../context/mode.js";
 
-export type PermissionAction = "read" | "write" | "exec" | "delete" | "network";
+export type PermissionAction = "read" | "write" | "exec" | "delete" | "network" | "question";
 
 export type PermissionRuleClass =
   | "read"
@@ -164,6 +164,7 @@ export function destructiveCommandId(command: string): string | null {
 }
 
 export function actionForTool(tool: string): PermissionAction {
+  if (tool === "ask_user") return "question";
   if (READ_TOOLS.has(tool)) return "read";
   if (WRITE_TOOLS.has(tool)) return "write";
   if (EXEC_TOOLS.has(tool)) return "exec";

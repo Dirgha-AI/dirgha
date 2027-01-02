@@ -713,7 +713,8 @@
           "state": "failed",
           "errors": [
             "entry[1]: sequence mismatch (expected 1)",
-            "entry[1]: prev_hash mismatch"
+            "entry[1]: prev_hash mismatch",
+            "entry[1]: replay_detected (receipt nonce already used at entry[0])"
           ]
         }
       },
@@ -1520,7 +1521,7 @@
         }
       },
       {
-        "name": "crash_window_tail",
+        "name": "tail_beyond_checkpoint",
         "entries": [
           {
             "schema": "dirgha.receipt-chain-entry/v1",
@@ -1619,12 +1620,15 @@
           "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
         },
         "expected": {
-          "ok": true,
+          "ok": false,
           "verified": 4,
           "total": 4,
           "truncated": false,
-          "state": "verified",
-          "errors": [],
+          "state": "failed",
+          "errors": [
+            "entry[3]: replay_detected (receipt nonce already used at entry[0])",
+            "entries_beyond_checkpoint: checkpoint covers 3 entries but 4 are present"
+          ],
           "anchor": {
             "present": false
           }

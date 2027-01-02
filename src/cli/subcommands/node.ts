@@ -69,7 +69,7 @@ function cpuCount(): number {
 }
 
 async function writePid(): Promise<void> {
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writeFile(pidFilePath(), String(process.pid), 'utf8');
 }
 

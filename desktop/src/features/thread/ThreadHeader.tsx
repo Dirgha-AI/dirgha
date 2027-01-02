@@ -1,5 +1,6 @@
 import {
   ArrowRightLeft,
+  Download,
   Files,
   FolderX,
   GitFork,
@@ -32,6 +33,8 @@ interface ThreadHeaderProps {
   onToggleInspector(): void;
   /** Opens the "Continue on another device" handoff dialog. */
   onHandoff?(): void;
+  /** Downloads this Session's transcript as Markdown (no cloud target). */
+  onExportTranscript?(): void;
   /** Focus returns here when the floating review panel closes. */
   reviewButtonId?: string;
 }
@@ -75,6 +78,7 @@ export function ThreadHeader({
   onCreatePaperThread,
   onToggleInspector,
   onHandoff,
+  onExportTranscript,
   reviewButtonId,
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
@@ -162,6 +166,20 @@ export function ThreadHeader({
               {t("thread.fork", "Fork")}
             </button>
           </>
+        ) : null}
+
+        {thread && onExportTranscript ? (
+          <button
+            type="button"
+            onClick={onExportTranscript}
+            title={t(
+              "thread.exportTooltip",
+              "Download this Session transcript as Markdown",
+            )}
+          >
+            <Download size={16} />
+            {t("thread.export", "Export")}
+          </button>
         ) : null}
 
         {thread && onHandoff ? (

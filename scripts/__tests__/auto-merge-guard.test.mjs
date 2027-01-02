@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { evaluate, renderMarkdown, reviewCreatorFromStatuses, reviewSignals } from "../auto-merge-guard.mjs";
+import { evaluate, renderMarkdown, reviewCreatorFromStatuses, reviewSignals, reviewVerdictFromBody } from "../auto-merge-guard.mjs";
 
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), "..", "auto-merge-guard.mjs");
 
 const BODY = ["## Ticket", "- ID: local-1", "", "## Scope", "- src/work/**", "- CHANGELOG.md"].join("\n");
+const HEAD = "a".repeat(40);
+const APPROVAL = [{ id: 1, state: "APPROVED", user: { login: "reviewer" }, commit_id: HEAD, submitted_at: "2027-01-01T09:00:00Z" }];
 
-test("passes a scoped change with a test", () => {
+test("passes a scoped change with a test and an exact-head approval", () => {
   const verdict = evaluate({
     files: [
       { path: "src/work/agent.ts", additions: 10, deletions: 2 },
@@ -21,6 +23,9 @@ test("passes a scoped change with a test", () => {
     diffText: "diff --git a/src/work/agent.ts b/src/work/agent.ts\n+const x = 1;\n",
     body: BODY,
     labels: ["auto-merge", "risk:low"],
+    author: "worker",
+    headSha: HEAD,
+    reviews: APPROVAL,
   });
   assert.equal(verdict.ok, true);
   assert.equal(verdict.autoMergeEligible, true);
@@ -84,6 +89,9 @@ test("ignores generated fixtures for blast radius and warns on missing scope", (
     diffText: "",
     body: "no scope",
     labels: ["auto-merge"],
+    author: "worker",
+    headSha: HEAD,
+    reviews: APPROVAL,
   });
   assert.equal(fixtures.blastRadius.files, 1);
   assert.equal(fixtures.blastRadius.exceeds, false);
@@ -240,6 +248,7 @@ test("disarms an armed auto-merge when the current head is not eligible", () => 
 test("arms auto-merge without disarming when the current head is eligible", () => {
   const { result, calls } = runMergeWithFakeGh(prView(), {
     statuses: { statuses: [{ context: "river-review", state: "success", creator: { login: "reviewer" }, updated_at: "2026-12-28T10:00:00Z" }] },
+    reviews: APPROVAL,
   });
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
@@ -354,6 +363,8 @@ test("an independent REQUEST_CHANGES comment blocks, and the author's own is ign
     body: BODY,
     labels: ["auto-merge"],
     author: "worker",
+    headSha: HEAD,
+    reviews: APPROVAL,
     comments: [{ body: "REQUEST_CHANGES: self note", user: { login: "worker" } }],
   });
   assert.equal(own.ok, true);
@@ -364,6 +375,7 @@ test("an independent REQUEST_CHANGES comment blocks, and the author's own is ign
     body: BODY,
     labels: ["auto-merge"],
     author: "worker",
+    headSha: HEAD,
     comments: [{ body: "REQUEST_CHANGES: two blocking findings", user: { login: "reviewer" } }],
   });
   assert.equal(blocking.ok, false);
@@ -423,16 +435,18 @@ test("a founder-gate label passes with an approving review from a non-author", (
   assert.equal(authorSelfApproval.founderGateApproved, false);
 });
 
-test("risk:high passes only with the founder-gate-approved label or a non-author approval", () => {
+test("risk:high needs the founder-gate-approved label and an independent approval on the head", () => {
   const unapproved = evaluate({
     files: CLEAN_FILES,
     diffText: "",
     body: BODY,
     labels: ["auto-merge", "risk:high"],
     author: "worker",
+    headSha: HEAD,
   });
   assert.equal(unapproved.ok, false);
   assert.ok(unapproved.findings.some((finding) => finding.rule === "founder_gate_approval_missing"));
+  assert.ok(unapproved.findings.some((finding) => finding.rule === "review_approval_missing"));
 
   const labelled = evaluate({
     files: CLEAN_FILES,
@@ -440,13 +454,163 @@ test("risk:high passes only with the founder-gate-approved label or a non-author
     body: BODY,
     labels: ["auto-merge", "risk:high", "founder-gate-approved"],
     author: "worker",
+    headSha: HEAD,
   });
-  assert.equal(labelled.ok, true);
   assert.equal(labelled.founderGateApproved, true);
+  assert.equal(labelled.ok, false);
+  assert.ok(labelled.findings.some((finding) => finding.rule === "review_approval_missing"));
+
+  const approved = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["auto-merge", "risk:high", "founder-gate-approved"],
+    author: "worker",
+    headSha: HEAD,
+    reviews: APPROVAL,
+  });
+  assert.equal(approved.ok, true);
 });
 
-test("green checks with no findings pass the review guard", () => {
-  const review = runGuardWithFakeGh("review", prView(), { statuses: GREEN_STATUSES });
+test("green checks with an independent approval on the exact head pass the review guard", () => {
+  const review = runGuardWithFakeGh("review", prView(), { statuses: GREEN_STATUSES, reviews: APPROVAL });
   assert.equal(review.result.status, 0, review.result.stdout);
   assert.match(review.result.stdout, /Automated review — PASS/);
+});
+
+test("a green PR with no independent review fails the review guard closed", () => {
+  for (const labels of [[{ name: "auto-merge" }], [{ name: "risk:low" }]]) {
+    const review = runGuardWithFakeGh("review", prView({ labels }), { statuses: GREEN_STATUSES, reviews: [] });
+    assert.equal(review.result.status, 1, review.result.stdout);
+    assert.match(review.result.stdout, /review_approval_missing/);
+  }
+  const merge = runGuardWithFakeGh("merge", prView(), { statuses: GREEN_STATUSES, reviews: [] });
+  assert.equal(merge.result.status, 0, merge.result.stderr);
+  const output = JSON.parse(merge.result.stdout);
+  assert.equal(output.eligible, false);
+  assert.ok(output.verdict.findings.some((finding) => finding.rule === "review_approval_missing"));
+});
+
+test("an approval on an older head never counts for the current head", () => {
+  const oldHead = "a".repeat(40);
+  const newHead = "b".repeat(40);
+  const staleReview = {
+    id: 1,
+    state: "COMMENTED",
+    user: { login: "reviewer" },
+    commit_id: oldHead,
+    body: `**APPROVE** — independent review (second model), head \`${oldHead}\`.`,
+    submitted_at: "2027-01-01T09:00:00Z",
+  };
+  const verdict = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "worker",
+    headSha: newHead,
+    reviews: [staleReview],
+  });
+  assert.equal(verdict.ok, false);
+  assert.deepEqual(verdict.approvedBy, []);
+  assert.deepEqual(verdict.staleApprovedBy, ["reviewer"]);
+  assert.ok(verdict.findings.some((finding) => finding.rule === "review_approval_missing"));
+
+  const namedMismatch = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "worker",
+    headSha: newHead,
+    reviews: [{ ...staleReview, commit_id: newHead }],
+  });
+  assert.equal(namedMismatch.ok, false);
+  assert.deepEqual(namedMismatch.approvedBy, []);
+
+  const review = runGuardWithFakeGh("review", prView({ headRefOid: newHead, labels: [{ name: "risk:low" }] }), {
+    statuses: GREEN_STATUSES,
+    reviews: [staleReview],
+  });
+  assert.equal(review.result.status, 1, review.result.stdout);
+  assert.match(review.result.stdout, /review_approval_missing/);
+});
+
+test("a shared-account independent APPROVE comment review counts only on the exact head", () => {
+  const head = "c".repeat(40);
+  const approve = {
+    id: 1,
+    state: "COMMENTED",
+    user: { login: "salikshah" },
+    commit_id: head,
+    body: `**APPROVE** — independent review (second model), head \`${head}\`.\n\nChecked the diff.`,
+    submitted_at: "2027-01-01T12:48:37Z",
+  };
+  const onHead = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "salikshah",
+    headSha: head,
+    reviews: [approve],
+  });
+  assert.equal(onHead.ok, true);
+  assert.deepEqual(onHead.approvedBy, ["salikshah"]);
+
+  const wrongHead = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "salikshah",
+    headSha: "d".repeat(40),
+    reviews: [approve],
+  });
+  assert.equal(wrongHead.ok, false);
+  assert.deepEqual(wrongHead.approvedBy, []);
+  assert.ok(wrongHead.findings.some((finding) => finding.rule === "review_approval_missing"));
+
+  const plainComment = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "salikshah",
+    headSha: head,
+    reviews: [{ ...approve, body: "APPROVE: looks fine" }],
+  });
+  assert.equal(plainComment.ok, false);
+});
+
+test("a shared-account REQUEST_CHANGES verdict blocks the review guard", () => {
+  const head = "c".repeat(40);
+  const request = {
+    id: 1,
+    state: "COMMENTED",
+    user: { login: "salikshah" },
+    commit_id: head,
+    body: `**REQUEST_CHANGES** — independent review (second model), head \`${head}\`.\n\nTwo blocking findings.`,
+    submitted_at: "2027-01-01T08:30:09Z",
+  };
+  const verdict = evaluate({
+    files: CLEAN_FILES,
+    diffText: "",
+    body: BODY,
+    labels: ["risk:low"],
+    author: "salikshah",
+    headSha: head,
+    reviews: [request],
+  });
+  assert.equal(verdict.ok, false);
+  assert.deepEqual(verdict.changesRequestedBy, ["salikshah"]);
+  assert.ok(verdict.findings.some((finding) => finding.rule === "review_changes_requested"));
+});
+
+test("parses APPROVE and REQUEST_CHANGES verdicts from bold comment-review bodies", () => {
+  assert.equal(reviewVerdictFromBody("**APPROVE** — independent review (second model), head `abc1234`."), "APPROVE");
+  assert.equal(reviewVerdictFromBody("**REQUEST_CHANGES** — independent review (second model), head `abc1234`."), "REQUEST_CHANGES");
+  assert.equal(reviewVerdictFromBody("Independent review (second model, PLAN CRITIC thread) — **APPROVE**, head `abc1234`."), "APPROVE");
+  assert.equal(reviewVerdictFromBody("APPROVE WITH CHANGES — head `abc1234`."), null);
+  assert.equal(reviewVerdictFromBody("LGTM"), null);
 });
