@@ -5,13 +5,16 @@
  * to crash resume with "message.content is not iterable"; legacy broken
  * imports already on disk must still load.
  */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionStore } from "../../../context/session.js";
 import { normaliseImportedMessage, normaliseStoredMessage } from "../../../context/session-import.js";
-import { importSessionSubcommand } from "../import-session.js";
+import { importSessionSubcommand, parseSessionImport } from "../import-session.js";
+import { askSubcommand } from "../ask.js";
+import { CUSTOM_PROVIDERS } from "../../../providers/custom-provider.js";
+import type { AgentEvent, Provider, StreamRequest } from "../../../kernel/types.js";
 import { resumeSubcommand } from "../resume.js";
 
 async function capture(run: () => Promise<number>): Promise<{ code: number; out: string; err: string }> {
@@ -145,4 +148,86 @@ describe("message content normalisation", () => {
     expect(normaliseImportedMessage({ text: "no role" })).toBeNull();
     expect(normaliseImportedMessage(null)).toBeNull();
   });
+});
+
+describe("native export preservation and unwritable session store resilience", () => {
+  let root: string;
+  let savedDir: string | undefined;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "dirgha-shared-sessions-resilience-"));
+    savedDir = process.env.DIRGHA_SESSIONS_DIR;
+  });
+
+  afterEach(() => {
+    CUSTOM_PROVIDERS.delete("resilience-test");
+    if (savedDir === undefined) delete process.env.DIRGHA_SESSIONS_DIR;
+    else process.env.DIRGHA_SESSIONS_DIR = savedDir;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("preserves thinking signatures and image blocks when importing a native export", () => {
+    const nativeExport = {
+      schema: "dirgha.session-export/v1",
+      entries: [
+        {
+          type: "message",
+          ts: "2027-01-02T00:00:00.000Z",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", text: "reasoned step", signature: "sig-abc-123" },
+              { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
+              { type: "text", text: "done" },
+            ],
+          },
+        },
+      ],
+    };
+    const parsed = parseSessionImport(nativeExport);
+    expect(parsed.entries).toHaveLength(1);
+    const entry = parsed.entries[0]!;
+    expect(entry.type).toBe("message");
+    if (entry.type === "message") {
+      expect(entry.message.content).toEqual(nativeExport.entries[0]!.message.content);
+    }
+  });
+
+  it("ask warns and continues without failing or hanging when sessions dir is unwritable or uncreatable", async () => {
+    const provider: Provider = {
+      id: "resilience-test",
+      supportsTools: () => false,
+      supportsThinking: () => false,
+      async *stream(_req: StreamRequest): AsyncIterable<AgentEvent> {
+        yield { type: "text_start" };
+        yield { type: "text_delta", delta: "ok" };
+        yield { type: "text_end" };
+        yield { type: "turn_end" };
+      },
+    };
+    CUSTOM_PROVIDERS.set(
+      "resilience-test",
+      provider as unknown as Parameters<typeof CUSTOM_PROVIDERS.set>[1],
+    );
+
+    const readOnlyDir = join(root, "ro-sessions");
+    mkdirSync(readOnlyDir, { recursive: true });
+    chmodSync(readOnlyDir, 0o500);
+    const blockingFile = join(root, "not-a-dir");
+    writeFileSync(blockingFile, "x", "utf8");
+
+    try {
+      for (const badDir of [readOnlyDir, join(blockingFile, "nested")]) {
+        process.env.DIRGHA_SESSIONS_DIR = badDir;
+        const res = await capture(() =>
+          askSubcommand.run(["-m", "resilience-test/stub", "say hi"], { cwd: root }),
+        );
+        expect(res.code).toBe(0);
+        expect(res.out).toContain("ok");
+        expect(res.err).toContain("session persistence unavailable");
+      }
+    } finally {
+      chmodSync(readOnlyDir, 0o700);
+    }
+  }, 30_000);
 });

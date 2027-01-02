@@ -16,7 +16,7 @@ import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
 import { importSessionJsonl } from '../../observability/session-export.js';
 import type { Message } from '../../kernel/types.js';
-import { normaliseImportedMessage } from '../../context/session-import.js';
+import { normaliseImportedMessage, normaliseStoredMessage } from '../../context/session-import.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
 import { runImportConfig } from './import-config.js';
@@ -65,8 +65,8 @@ export function parseSessionImport(raw: unknown): { entries: SessionEntry[] } {
         entries.push(entry);
         continue;
       }
-      const normalised = normaliseImportedMessage(entry.message);
-      if (normalised) entries.push(messageEntry(normalised, entry.ts || ts));
+      const normalised = normaliseStoredMessage(entry.message);
+      entries.push(messageEntry(normalised, entry.ts || ts));
     }
     return { entries };
   }

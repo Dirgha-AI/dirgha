@@ -53,7 +53,7 @@ import {
 import { ledgerScope, renderLedgerContext } from "../../context/ledger.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
-import { createSessionStore } from "../../context/session.js";
+import { createSessionStore, type Session } from "../../context/session.js";
 import { appendStepCost } from "../../intelligence/cost-ledger.js";
 import { registerSession } from "../../state/index.js";
 import { loadHeadlessMcpTools } from "../headless-mcp.js";
@@ -436,41 +436,55 @@ export const askSubcommand: Subcommand = {
 
     // Every headless run persists its session to the shared JSONL store
     // (~/.dirgha/sessions/<id>.jsonl) before the loop starts, so a killed or
-    // interrupted run is resumable and `dirgha history` sees it.
-    const session = await createSessionStore().create(sessionId);
-    void registerSession(sessionId, model).catch(() => {});
-
+    // interrupted run is resumable and `dirgha history` sees it. When the store
+    // cannot be written (read-only HOME or sandboxed CI), warn and continue
+    // without persistence instead of failing or leaking open handles.
     const messages: Message[] = [];
     if (systemText.length > 0) {
       messages.push({ role: "system", content: systemText });
+    }
+    messages.push({ role: "user", content: prompt });
+
+    let session: Session | undefined;
+    try {
+      session = await createSessionStore().create(sessionId);
+      void registerSession(sessionId, model).catch(() => {});
+      if (systemText.length > 0) {
+        await session.append({
+          type: "message",
+          ts: new Date().toISOString(),
+          message: { role: "system", content: systemText },
+        });
+      }
+      // The user prompt reaches disk before any model call so a crash mid-stream
+      // still leaves a recoverable transcript prefix.
       await session.append({
         type: "message",
         ts: new Date().toISOString(),
-        message: { role: "system", content: systemText },
+        message: { role: "user", content: prompt },
       });
+    } catch (err) {
+      session = undefined;
+      stderr.write(
+        `[ask] warning: session persistence unavailable (${err instanceof Error ? err.message : String(err)}); continuing without saving\n`,
+      );
     }
-    messages.push({ role: "user", content: prompt });
-    // The user prompt reaches disk before any model call so a crash mid-stream
-    // still leaves a recoverable transcript prefix.
-    await session.append({
-      type: "message",
-      ts: new Date().toISOString(),
-      message: { role: "user", content: prompt },
-    });
 
     events.subscribe(async (ev) => {
       try {
         if (ev.type === "step_cost") {
-          await session.append({
-            type: "usage",
-            ts: new Date().toISOString(),
-            usage: {
-              inputTokens: ev.inputTokens,
-              outputTokens: ev.outputTokens,
-              cachedTokens: ev.cachedTokens,
-              costUsd: ev.costUsd ?? 0,
-            },
-          });
+          if (session) {
+            await session.append({
+              type: "usage",
+              ts: new Date().toISOString(),
+              usage: {
+                inputTokens: ev.inputTokens,
+                outputTokens: ev.outputTokens,
+                cachedTokens: ev.cachedTokens,
+                costUsd: ev.costUsd ?? 0,
+              },
+            });
+          }
           await appendStepCost({
             sessionId,
             threadId: sessionId,
@@ -501,7 +515,7 @@ export const askSubcommand: Subcommand = {
         provider: resolvedProvider,
         toolExecutor: executor,
         events,
-        session,
+        ...(session ? { session } : {}),
         ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
         ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
       });
