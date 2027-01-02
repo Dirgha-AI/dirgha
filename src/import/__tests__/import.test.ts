@@ -210,7 +210,103 @@ describe('codex importer', () => {
   });
 });
 
+function writeOpencodeModern(dbPath: string): void {
+  // OpenCode 1.19+ schema: session / message / part, with JSON payloads in data.
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_created INTEGER, time_updated INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+  `);
+  db.prepare('INSERT INTO session VALUES (?,?,?,?,?)').run(
+    'ses_new_1',
+    'Stress the free models',
+    '/data/home/ocstress/projects/ocdemo',
+    1798862027165,
+    1798862038045,
+  );
+  db.prepare('INSERT INTO message VALUES (?,?,?,?,?)').run(
+    'msg_u1',
+    'ses_new_1',
+    1798862027186,
+    1798862027186,
+    JSON.stringify({ role: 'user', time: { created: 1798862027186 }, agent: 'build' }),
+  );
+  db.prepare('INSERT INTO message VALUES (?,?,?,?,?)').run(
+    'msg_a1',
+    'ses_new_1',
+    1798862027554,
+    1798862029905,
+    JSON.stringify({ role: 'assistant', time: { created: 1798862027554 }, agent: 'build' }),
+  );
+  db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(
+    'prt_1',
+    'msg_u1',
+    'ses_new_1',
+    1798862027206,
+    1798862027206,
+    JSON.stringify({ type: 'text', text: 'what number is in the attached file?' }),
+  );
+  db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(
+    'prt_2',
+    'msg_a1',
+    'ses_new_1',
+    1798862028708,
+    1798862028708,
+    JSON.stringify({ type: 'step-start' }),
+  );
+  db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(
+    'prt_3',
+    'msg_a1',
+    'ses_new_1',
+    1798862028709,
+    1798862029777,
+    JSON.stringify({ type: 'reasoning', text: 'thinking about the file' }),
+  );
+  db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(
+    'prt_4',
+    'msg_a1',
+    'ses_new_1',
+    1798862029854,
+    1798862029898,
+    JSON.stringify({
+      type: 'tool',
+      tool: 'bash',
+      callID: 'call_a360',
+      state: { status: 'completed', input: { command: 'echo hi' }, output: 'hi' },
+    }),
+  );
+  db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(
+    'prt_5',
+    'msg_a1',
+    'ses_new_1',
+    1798862030791,
+    1798862030796,
+    JSON.stringify({ type: 'text', text: 'DONE' }),
+  );
+  db.close();
+}
+
 describe('opencode importer', () => {
+  it('reads the 1.19+ session / message / part schema', () => {
+    const dir = scratch();
+    const dbPath = join(dir, 'opencode.db');
+    writeOpencodeModern(dbPath);
+    const thread = parseOpencodeSession(dbPath);
+
+    expect(thread.source.sessionId).toBe('ses_new_1');
+    expect(thread.source.title).toBe('Stress the free models');
+    expect(thread.source.project).toBe('/data/home/ocstress/projects/ocdemo');
+    expect(thread.messages.map((message) => message.text)).toEqual(['what number is in the attached file?', 'DONE']);
+    expect(thread.messages[1].toolCalls).toEqual([
+      { name: 'bash', callId: 'call_a360', input: { command: 'echo hi' }, output: 'hi' },
+    ]);
+    expect(thread.unsupported.map((entry) => entry.record)).toEqual(
+      expect.arrayContaining(['opencode:session_part:step-start', 'opencode:session_part:reasoning']),
+    );
+    expect(discoverSessions('opencode', dbPath).map((session) => session.sessionId)).toEqual(['ses_new_1']);
+  });
+
   it('reads one session read-only, preferring parts over message content', () => {
     const dir = scratch();
     const dbPath = join(dir, 'opencode.db');
