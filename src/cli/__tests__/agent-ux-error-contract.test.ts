@@ -17,19 +17,14 @@ type Result = {
 };
 
 function run(args: string[], home: string, extraEnv: NodeJS.ProcessEnv = {}): Result {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of Object.keys(env)) {
-    if (
-      name.startsWith("DIRGHA_") ||
-      name.startsWith("VITEST") ||
-      name.startsWith("XDG_") ||
-      name.endsWith("_API_KEY") ||
-      name.endsWith("_API_TOKEN") ||
-      ["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "NODE_OPTIONS", "NODE_ENV", "NPM_CONFIG_USERCONFIG", "ATLASSIAN_SITE", "ATLASSIAN_USER_EMAIL"].includes(name)
-    ) {
-      delete env[name];
-    }
-  }
+  // Do not let arbitrary provider tokens, endpoints or config from the test
+  // runner leak into a credential-free child. Keep only OS/runtime basics;
+  // each test opts into any fake credential it deliberately exercises.
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) =>
+      /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|SYSTEMDRIVE|WINDIR|TMPDIR|TEMP|TMP|LANG|LC_ALL)$/i.test(name),
+    ),
+  );
   Object.assign(env, {
     HOME: home,
     USERPROFILE: home,
