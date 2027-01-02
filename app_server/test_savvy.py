@@ -314,6 +314,19 @@ def test_resolve_dirgha_cli_prefers_explicit_path(tmp_path):
     assert resolved == [str(cli)]
 
 
+def test_resolve_dirgha_cli_runs_explicit_mjs_through_node(tmp_path):
+    script = tmp_path / "bin" / "dirgha.mjs"
+    script.parent.mkdir(parents=True)
+    script.write_text("", encoding="utf-8")
+    resolved = savvy.resolve_dirgha_cli(
+        env={"DIRGHA_CLI_PATH": str(script)},
+        frozen=False,
+        which=lambda name: "/usr/bin/node" if name == "node" else None,
+        repo_root=tmp_path,
+    )
+    assert resolved == ["/usr/bin/node", str(script)]
+
+
 def test_resolve_dirgha_cli_finds_bundled_copy_beside_frozen_sidecar(tmp_path):
     sidecar = tmp_path / "app-server" / "dirgha-app-server"
     sidecar.parent.mkdir(parents=True)
