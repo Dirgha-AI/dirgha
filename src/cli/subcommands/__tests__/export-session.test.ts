@@ -53,6 +53,11 @@ describe("dirgha export-session", () => {
     expect(parsed.id).toBe("exp-1");
     expect(parsed.entries).toHaveLength(2);
     expect(parsed.messages.map((message) => message.content)).toEqual(["hello", "world"]);
+    const envelope = parsed as { schema?: string; source?: string; format?: string; redacted?: boolean };
+    expect(envelope.schema).toBe("dirgha.export-envelope/v1");
+    expect(envelope.source).toBe("dirgha");
+    expect(envelope.format).toBe("session-json");
+    expect(envelope.redacted).toBe(false);
   });
 
   it("writes a jsonl export to a file in the given cwd", async () => {
@@ -69,6 +74,28 @@ describe("dirgha export-session", () => {
     expect(out).toContain("wrote");
     const content = await readFile(outPath, "utf8");
     expect(content.trim().split("\n")).toHaveLength(2);
+  });
+
+  it("F-4/F-5: redacts an opaque secret and the home path in the default export", async () => {
+    const secret = "DUMMYawssecretkey1234567890abcdefXXXX";
+    const homeFile = join(homedir(), "secret-notes.txt");
+    await mkdir(sessionsDir(), { recursive: true });
+    await writeFile(
+      join(sessionsDir(), "exp-secret.jsonl"),
+      JSON.stringify({
+        type: "message",
+        ts: "2026-12-27T10:00:00Z",
+        message: { role: "user", content: `token ${secret} at ${homeFile}` },
+      }) + "\n",
+      "utf8",
+    );
+    const { code, out } = await capture(() =>
+      exportSessionSubcommand.run(["exp-secret", "-"], { cwd: process.cwd() }),
+    );
+    expect(code).toBe(0);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain(homedir());
+    expect(out).toContain("secret-notes.txt");
   });
 
   it("rejects an unknown format, a missing id and an unknown session", async () => {

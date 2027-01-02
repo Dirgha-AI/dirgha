@@ -6,7 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .checkpoints import (
     delete_checkpoint,
@@ -14,7 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import marketplace, savvy, telemetry_consent, worktree_list
+from . import marketplace, savvy, savvy_tasks, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -54,6 +54,23 @@ def _gate_decision(verdict: Any, allowed: Any) -> tuple[str, str | None]:
     return ("allow" if allowed is True else "deny"), None
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+
+
+def _iter_text_lines(stream: Any) -> Iterator[str]:
+    """Yield lines with undecodable bytes replaced instead of raising.
+
+    The default text stream decodes stdin as strict UTF-8, so one invalid
+    byte kills the server process with UnicodeDecodeError. Read the raw
+    byte lines when the stream exposes a binary buffer and decode with
+    errors="replace" so a malformed frame becomes an ordinary parse error.
+    """
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        for raw in buffer:
+            yield raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        return
+    for line in stream:
+        yield line.decode("utf-8", errors="replace") if isinstance(line, bytes) else line
 
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
@@ -712,6 +729,8 @@ class AppServer:
             return savvy.set_savvy_enabled(enabled)
         if method == "savvy/setup":
             return savvy.run_savvy_setup(params)
+        if method == "savvy/task":
+            return savvy_tasks.handle_savvy_task(params)
         if method == "marketplace/status":
             return self._marketplace_service().status(params)
         if method == "marketplace/wallet":
@@ -1000,7 +1019,7 @@ class AppServer:
             self._serve_upstream(input)
             return
         stream = input or sys.stdin
-        for line in stream:
+        for line in _iter_text_lines(stream):
             line = line.strip()
             if not line:
                 continue
@@ -1035,7 +1054,7 @@ class AppServer:
         peer = None
         try:
             peer = runtime.connect(send, self._dispatch)
-            for line in stream:
+            for line in _iter_text_lines(stream):
                 if peer.closed:
                     break
                 line = line.strip()

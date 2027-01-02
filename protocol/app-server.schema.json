@@ -840,6 +840,9 @@
         "savvy/setup": {
           "$ref": "#/definitions/SavvySetupParams"
         },
+        "savvy/task": {
+          "$ref": "#/definitions/SavvyTaskParams"
+        },
         "telemetry/consent/get": {
           "$ref": "#/definitions/EmptyParams"
         },
@@ -949,6 +952,7 @@
         "savvy/set-enabled",
         "savvy/setup",
         "savvy/status",
+        "savvy/task",
         "settings/read",
         "settings/update",
         "shutdown",
@@ -1360,6 +1364,70 @@
         "ok",
         "steps"
       ]
+    },
+    "SavvyTaskParams": {
+      "description": "One `savvy/task` operation for the Desktop Computer Use panel. `op` selects the call; `intent` and `target` for start, `taskId` for task verbs, `text` for inject, `approvalId` and `decision` for respond, `after` and `limit` for events.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "health",
+            "capabilities",
+            "start",
+            "status",
+            "pause",
+            "stop",
+            "inject",
+            "respond",
+            "events",
+            "screenshots"
+          ],
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "target": {
+          "enum": [
+            "desktop",
+            "browser",
+            "terminal",
+            "phone"
+          ],
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "approvalId": {
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "deny"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ]
+    },
+    "SavvyTaskResult": {
+      "description": "Result of one `savvy/task` operation: a health, capabilities or task snapshot object, or an `{events}` / `{screenshots}` list envelope.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {}
     },
     "ProviderUpsertParams": {
       "type": "object",
@@ -2228,6 +2296,11 @@
         },
         "title": {
           "type": "string"
+        },
+        "fromMessageIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Keep only the first N messages of the source thread (rewind-to-message)."
         }
       },
       "required": [
@@ -5580,6 +5653,9 @@
         "savvy/setup": {
           "$ref": "#/definitions/SavvySetupResult"
         },
+        "savvy/task": {
+          "$ref": "#/definitions/SavvyTaskResult"
+        },
         "telemetry/consent/get": {
           "$ref": "#/definitions/TelemetryConsentResult"
         },
@@ -5689,6 +5765,7 @@
         "savvy/set-enabled",
         "savvy/setup",
         "savvy/status",
+        "savvy/task",
         "settings/read",
         "settings/update",
         "shutdown",

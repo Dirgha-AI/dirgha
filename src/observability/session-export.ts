@@ -12,6 +12,7 @@
  * lossless archive.
  */
 
+import { homedir } from 'node:os';
 import type { SessionEntry } from '../context/session.js';
 
 export interface SessionExportMeta {
@@ -58,6 +59,13 @@ const SECRET_PATTERNS: RegExp[] = [
   /((?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization)\s*[:=]\s*["']?)[^\s"',;]{8,}/gi,
 ];
 
+export const SECRET_PATTERN_SOURCES: ReadonlyArray<{ source: string; flags: string }> = SECRET_PATTERNS.map((pattern) => ({
+  source: pattern.source,
+  flags: pattern.flags,
+}));
+
+export const EXPORT_ENVELOPE_SCHEMA = "dirgha.export-envelope/v1" as const;
+
 const SECRET_KEY =
   /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization|auth|cookie|set-cookie|private[_-]?key|session[_-]?token|bearer)$/i;
 
@@ -74,13 +82,56 @@ export function redactSecrets(text: string): string {
   return out;
 }
 
+/** Candidate opaque tokens: long base64/hex-ish runs with no valid prefixes. */
+const OPAQUE_TOKEN = /[A-Za-z0-9+/_=-]{32,}/g;
+const MIN_OPAQUE_ENTROPY = 3.5;
+
+function shannonEntropy(token: string): number {
+  const counts = new Map<string, number>();
+  for (const char of token) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const p = count / token.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}
+
+function isOpaqueSecret(token: string): boolean {
+  if (token.length < 32) return false;
+  // Absolute Unix paths share the token alphabet; they are not credentials.
+  if (token.startsWith('/')) return false;
+  if (!/[a-z]/.test(token) || !/[A-Z]/.test(token) || !/[0-9]/.test(token)) return false;
+  return shannonEntropy(token) >= MIN_OPAQUE_ENTROPY;
+}
+
+/**
+ * Scrub unlabelled high-entropy credentials (e.g. a bare AWS secret access
+ * key or a random API secret) that carry no provider prefix.
+ */
+export function redactOpaqueSecrets(text: string): string {
+  return text.replace(OPAQUE_TOKEN, (token) => (isOpaqueSecret(token) ? REDACTED : token));
+}
+
+/** Replace the user's home directory with `~` so exports carry no absolute paths. */
+export function redactHomePath(text: string): string {
+  const home = homedir();
+  if (home.length < 2) return text;
+  return text.split(home).join('~');
+}
+
+/** Full public-export scrub: home paths first, then known and opaque secrets. */
+export function redactExportText(text: string): string {
+  return redactOpaqueSecrets(redactSecrets(redactHomePath(text)));
+}
+
 /**
  * Deep redaction for JSON-shaped values: strings go through
- * `redactSecrets`, and values under secret-looking keys are dropped
+ * `redactExportText`, and values under secret-looking keys are dropped
  * wholesale (covers opaque credentials no pattern would recognise).
  */
 export function redactValue(value: unknown): unknown {
-  if (typeof value === 'string') return redactSecrets(value);
+  if (typeof value === 'string') return redactExportText(value);
   if (Array.isArray(value)) return value.map((item) => redactValue(item));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -191,7 +242,7 @@ export function exportSessionHtml(
     if (entry.type === 'message') {
       const role = String(entry.message.role ?? 'unknown');
       const cls = role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'system';
-      const text = escapeHtml(redactSecrets(messageText(entry.message.content)));
+      const text = escapeHtml(redactExportText(messageText(entry.message.content)));
       blocks.push(
         `<div class="msg ${cls}"><span class="role">${escapeHtml(role)}</span><div class="body">${text.replace(/\n/g, '<br>')}</div></div>`,
       );
@@ -201,10 +252,10 @@ export function exportSessionHtml(
         `<div class="usage">usage · in=${u.inputTokens} out=${u.outputTokens} cached=${u.cachedTokens} · ${escapeHtml(entry.ts)}</div>`,
       );
     } else if (entry.type === 'title') {
-      blocks.push(`<div class="event">title · ${escapeHtml(redactSecrets(entry.title))}</div>`);
+      blocks.push(`<div class="event">title · ${escapeHtml(redactExportText(entry.title))}</div>`);
     } else if (entry.type === 'model_change') {
       blocks.push(
-        `<div class="event">model · ${escapeHtml(redactSecrets(entry.from))} → ${escapeHtml(redactSecrets(entry.to))}</div>`,
+        `<div class="event">model · ${escapeHtml(redactExportText(entry.from))} → ${escapeHtml(redactExportText(entry.to))}</div>`,
       );
     }
   }
@@ -231,7 +282,7 @@ h1{color:#58a6ff;font-size:1.3em;border-bottom:1px solid #21262d;padding-bottom:
 </head>
 <body>
 <h1>${title}</h1>
-<div class="meta">model: ${escapeHtml(meta.model ?? 'unknown')} · exported: ${escapeHtml(exportedAt)} · entries: ${entries.length}</div>
+<div class="meta">model: ${escapeHtml(redactExportText(meta.model ?? 'unknown'))} · exported: ${escapeHtml(exportedAt)} · entries: ${entries.length}</div>
 ${blocks.join('\n')}
 </body>
 </html>

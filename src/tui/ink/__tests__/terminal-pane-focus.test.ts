@@ -4,7 +4,7 @@
  * pane's buffer, not in the main prompt.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as React from "react";
 import { render } from "ink";
 import { mkdtempSync } from "node:fs";
@@ -20,6 +20,7 @@ import { DEFAULT_CONFIG } from "../../../cli/config.js";
 import { createDefaultSlashRegistry, registerBuiltinSlashCommands } from "../../../cli/slash.js";
 import { builtinSlashCommands } from "../../../cli/slash/index.js";
 import { CaptureStream, FakeStdin, settle, stripAnsi } from "../components/__tests__/fake-terminal.js";
+import { TerminalPane } from "../components/TerminalPane.js";
 
 describe("/terminal pane focus", () => {
   it("routes typed input to the pane, not the main prompt", async () => {
@@ -71,6 +72,39 @@ describe("/terminal pane focus", () => {
       const current = frame();
       expect(current).toContain("› echo hi");
       expect(current).not.toContain("❯ echo hi");
+    } finally {
+      ink.unmount();
+      await settle(20);
+    }
+  });
+
+  it("accepts and executes a command typed as one input burst", async () => {
+    const stdout = new CaptureStream();
+    const stderr = new CaptureStream();
+    const stdin = new FakeStdin();
+    const run = vi.fn(async () => ({ output: "TUI_MARKER", exitCode: 0 }));
+    const ink = render(
+      React.createElement(TerminalPane, { cwd: "/workspace", onClose: () => undefined, run }),
+      {
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        stderr: stderr as unknown as NodeJS.WriteStream,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        exitOnCtrlC: false,
+        patchConsole: false,
+        debug: true,
+      },
+    );
+    const frame = (): string => stripAnsi(stdout.frames.at(-1) ?? "");
+    try {
+      await settle(150);
+      stdin.write("echo TUI_MARKER");
+      await settle(150);
+      expect(frame()).toContain("› echo TUI_MARKER");
+      stdin.write("\r");
+      await settle(150);
+      expect(run).toHaveBeenCalledWith("echo TUI_MARKER", "/workspace");
+      expect(frame()).toContain("$ echo TUI_MARKER");
+      expect(frame()).toContain("TUI_MARKER");
     } finally {
       ink.unmount();
       await settle(20);

@@ -23,10 +23,11 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
+import { appendPrivateFile, ensurePrivateDir } from "../../utils/fs.js";
 import {
   createDecisionAudit,
   type DecisionAudit,
@@ -193,6 +194,8 @@ export interface GuardLogVerifyResult {
   head: string;
   brokenAtSeq?: number;
   reason?: string;
+  /** True when no head pin / expected count was supplied, so truncation is unchecked. */
+  truncation_unchecked?: boolean;
 }
 
 export interface GuardDecisionLog {
@@ -515,7 +518,13 @@ export function verifyDecisionLogRecords(
   if (expectedCount !== undefined && expectedCount !== records.length) {
     return pinMismatch("count_mismatch");
   }
-  return { valid: true, schema, count: records.length, head };
+  return {
+    valid: true,
+    schema,
+    count: records.length,
+    head,
+    truncation_unchecked: expectedHead === undefined && expectedCount === undefined,
+  };
 }
 
 export function verifyDecisionLogText(
@@ -597,8 +606,8 @@ export function createGuardDecisionLog(
       return;
     }
     const target = resolvedFilePath ?? resolve(defaultGuardLogPath());
-    await mkdir(dirname(target), { recursive: true });
-    await appendFile(target, line, "utf8");
+    await ensurePrivateDir(dirname(target));
+    await appendPrivateFile(target, line);
   };
 
   const currentHead = (): string =>

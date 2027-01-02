@@ -32,6 +32,7 @@ import { roundUsd } from "../gpu/cost-ledger.js";
 import {
   FAKE_TRAINING_PROVIDER_STAMP,
   type EvalMetricResult,
+  type TrainerArgs,
 } from "./fake-provider.js";
 import { KILN_PROVIDER_ID, isKilnLiveStamp } from "./kiln-provider.js";
 
@@ -74,6 +75,8 @@ export interface TinkerJobReceipt {
   artifactDigest: string;
   trainingLogDigest: string;
   evalResults: EvalMetricResult[];
+  /** Effective trainer arguments the run used (resolved by train_sft.py, not TRL defaults). */
+  trainerArgs?: TrainerArgs;
   cost: TinkerReceiptCost;
   outcome: "completed";
   startedAt: string;
@@ -105,6 +108,7 @@ export interface TinkerReceiptInput {
   artifactDigest: string;
   trainingLogDigest: string;
   evalResults: EvalMetricResult[];
+  trainerArgs?: TrainerArgs;
   cost: TinkerReceiptCost;
   outcome: "completed";
   startedAt: string;
@@ -140,6 +144,7 @@ const RECEIPT_FIELDS = new Set([
   "artifactDigest",
   "trainingLogDigest",
   "evalResults",
+  "trainerArgs",
   "cost",
   "outcome",
   "startedAt",
@@ -191,6 +196,7 @@ function payloadOf(source: ReceiptPayload | TinkerJobReceipt): ReceiptPayload {
     artifactDigest: source.artifactDigest,
     trainingLogDigest: source.trainingLogDigest,
     evalResults: source.evalResults.map((r) => ({ metric: r.metric, value: r.value })),
+    ...(source.trainerArgs ? { trainerArgs: { ...source.trainerArgs } } : {}),
     cost: {
       currency: source.cost.currency,
       quotedUsd: source.cost.quotedUsd,
@@ -311,6 +317,7 @@ export function buildTinkerReceipt(
     artifactDigest: input.artifactDigest,
     trainingLogDigest: input.trainingLogDigest,
     evalResults: input.evalResults.map((r) => ({ metric: r.metric, value: r.value })),
+    ...(input.trainerArgs ? { trainerArgs: { ...input.trainerArgs } } : {}),
     cost: {
       currency: input.cost.currency,
       quotedUsd: input.cost.quotedUsd,
@@ -404,6 +411,22 @@ export function verifyTinkerReceipt(
     }
     if (typeof result.metric !== "string" || !isFiniteNonNegative(result.value)) {
       return rejected("eval_result_invalid");
+    }
+  }
+
+  if (input.trainerArgs !== undefined) {
+    if (!isRecord(input.trainerArgs)) return rejected("trainer_args_invalid");
+    for (const value of Object.values(input.trainerArgs)) {
+      if (
+        !(
+          value === null ||
+          typeof value === "string" ||
+          typeof value === "boolean" ||
+          (typeof value === "number" && Number.isFinite(value))
+        )
+      ) {
+        return rejected("trainer_args_invalid");
+      }
     }
   }
 

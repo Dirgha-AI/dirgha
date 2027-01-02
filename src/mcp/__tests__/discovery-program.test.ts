@@ -28,6 +28,27 @@ describe("typed MCP projection", () => {
     expect(calls).toBe(0);
   });
 
+  it("keeps a server-prefixed tool name without doubling the prefix", async () => {
+    const client = {
+      listTools: async () => [{ name: "savvy_policy_check", inputSchema: { type: "object" } }],
+      callTool: async () => ({ content: [{ type: "text" as const, text: "done" }] }),
+    } as McpClient;
+    const bridged = await bridgeMcpTools(client, { serverName: "savvy" });
+    expect(bridged[0]!.name).toBe("savvy_policy_check");
+    expect(projectMcpTool("savvy", {
+      name: "savvy_policy_check",
+      inputSchema: { type: "object" },
+    }).projectedName).toBe("savvy_policy_check");
+    const unprefixed = await bridgeMcpTools(
+      {
+        listTools: async () => [{ name: "observe", inputSchema: { type: "object" } }],
+        callTool: async () => ({ content: [] }),
+      } as McpClient,
+      { serverName: "savvy" },
+    );
+    expect(unprefixed[0]!.name).toBe("savvy_observe");
+  });
+
   it("projects bridge names without widening exact-name tool permissions", () => {
     const forged = projectMcpTool("tools", { name: "_fs_read", inputSchema: { type: "object" } });
     expect(forged.projectedName).toBe("tools__fs_read");

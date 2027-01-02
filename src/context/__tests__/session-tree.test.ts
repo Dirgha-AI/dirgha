@@ -28,6 +28,9 @@ function message(text: string, ts: string): SessionEntry {
 function branch(parentId: string, name: string, ts: string): SessionEntry {
   return { type: "branch", ts, parentId, name };
 }
+function parentSession(parentId: string, kind: string, ts: string): SessionEntry {
+  return { type: "system", ts, event: "parent_session", data: { parentId, kind } };
+}
 function usage(inputTokens: number, outputTokens: number, ts: string): SessionEntry {
   return {
     type: "usage",
@@ -110,6 +113,41 @@ describe("session lineage tree", () => {
     expect(forest.byId.get("grand-c")!.depth).toBe(2);
     expect(forest.byId.get("child-d")!.depth).toBe(1);
     expect(forest.byId.get("root-z")!.depth).toBe(0);
+  });
+
+  it("nests subagent children under their recorded parent_session link", async () => {
+    writeSession("parent", [message("parent", "2026-12-01T00:00:00.000Z")]);
+    writeSession("parent-sub-a", [
+      parentSession("parent", "subagent", "2026-12-02T00:00:00.000Z"),
+      message("first child", "2026-12-02T00:00:01.000Z"),
+    ]);
+    writeSession("parent-sub-b", [
+      parentSession("parent", "subagent", "2026-12-02T12:00:00.000Z"),
+      message("second child", "2026-12-02T12:00:01.000Z"),
+    ]);
+    const forest = await loadSessionForest(new SessionStore(tmpDir));
+
+    expect(forest.roots.map((node) => node.id)).toEqual(["parent"]);
+    expect(forest.byId.get("parent-sub-a")).toMatchObject({ parentId: "parent", depth: 1 });
+    expect(forest.byId.get("parent-sub-b")).toMatchObject({ parentId: "parent", depth: 1 });
+    expect(forest.byId.get("parent")!.children.map((node) => node.id)).toEqual([
+      "parent-sub-a",
+      "parent-sub-b",
+    ]);
+
+    const rendered = renderSessionTree(forest, { now: NOW });
+    expect(rendered).toContain("├─ ● parent-sub-a");
+    expect(rendered).toContain("└─ ● parent-sub-b");
+
+    const json = sessionForestJson(forest, NOW);
+    expect(json).toHaveLength(1);
+    const child = (json[0]!.children as Array<Record<string, unknown>>)[0]!;
+    expect(Object.keys(child)).toEqual([
+      "id", "title", "parentId", "branchName", "depth", "status", "age",
+      "createdAt", "updatedAt", "entryCount", "messageCount", "tokens",
+      "costUsd", "orphan", "cycle", "children",
+    ]);
+    expect(child).toMatchObject({ id: "parent-sub-a", parentId: "parent", depth: 1 });
   });
 
   it("reads title, token totals and age inputs from the log", async () => {

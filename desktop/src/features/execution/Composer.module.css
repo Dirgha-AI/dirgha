@@ -36,6 +36,13 @@
     var(--shadow-float);
 }
 
+.composer[data-drop-active] {
+  border-color: var(--signal);
+  box-shadow:
+    0 0 0 3px var(--signal-soft),
+    var(--shadow-float);
+}
+
 .promptLabel {
   position: absolute;
   width: 1px;

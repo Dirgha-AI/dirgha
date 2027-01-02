@@ -84,9 +84,25 @@ list by `src/savvy/__tests__/contract.test.ts`.
   value is ever interpolated into a shell command. Output is capped at 8 MiB
   and every call has a timeout.
 - Health and capability probes use the engine's real CLI:
-  `savvy doctor --json`, `savvy task --help`, `savvy task screenshots --help`.
+  `savvy doctor --json`, `savvy task --help`, and a capture probe — a
+  throwaway task in its own temp `--state-dir` plus
+  `savvy task screenshots --capture --task-id <id>`. The task grammar's
+  `--help` exits 0 even on a dry-run adapter whose `capture()` refuses, so
+  `capabilities.screenshots` is true only when that capture exits 0.
+- `startTask` runs the engine's governed model loop when a model endpoint is
+  configured (`savvy.model`/`baseUrl` from config; `savvy run` needs one of
+  `--base-url` or `--script`):
+  `savvy run --instruction <text> --json [--model <id>] [--base-url <url>]
+  [--api-key-env <VAR>]`. The `RunResult` is mapped onto a task snapshot
+  (`status: "done"` → `completed`, anything else → `failed` with the engine's
+  `reason`/`final_text`), events derived from its steps, and an empty
+  screenshot list, all kept in memory for the adapter's lifetime. The run is
+  synchronous: `status`/`events`/`screenshots` answer from that record, and
+  `pause`/`inject`/`respond` refuse with `unsupported`. Without a configured
+  endpoint `startTask` falls back to `savvy task start --goal <text>
+  [--task-id <id>]`, which is a lifecycle record only.
 - Task verbs spoken (argv contract from `task_cli.py`; the CLI prints JSON on
-  stdout and has no `--json` flag):
+  stdout and has no `--json` flag except `savvy run`):
   - `savvy task start --goal <text> [--task-id <id>]`
   - `savvy task status|pause|stop --task-id <id>`
   - `savvy task inject --task-id <id> --message <text>`
@@ -213,7 +229,8 @@ via `SlashContext.getApprovalBus()`.
 install to a working engine in four reported steps:
 
 1. `engine` — detect `savvy`; when missing, `pip install --user --upgrade
-   dirgha-savvy` (falling back to a dedicated virtualenv at
+   dirgha-savvy==0.2.1` (the pin is the `SAVVY_VERSION` constant in
+   `computer-setup.ts`; falling back to a dedicated virtualenv at
    `~/.dirgha/savvy-venv` when the system Python refuses user installs) and
    record `savvy.bin` in `~/.dirgha/config.json` when the console script lands
    outside PATH. Detection order is `SAVVY_BIN`, recorded `savvy.bin`, PATH.
@@ -232,11 +249,13 @@ the bare `dirgha computer` verb stays the native-host workstation inspection.
 `--api-key-env <VAR>` names the environment variable holding a hosted
 OpenAI-compatible endpoint's key: the key is read from the environment for the
 `/models` probe and is never written to config or printed; only the variable
-name is recorded (`savvy.apiKeyEnv`). `savvy.model`, `savvy.baseUrl` and
-`savvy.apiKeyEnv` are recorded for the operator and for later setup runs — the
-Savvy engine's MCP server and task CLI do not read `~/.dirgha/config.json`
-today, so pass `--base-url`/`--model` to `savvy run` (the setup report prints
-the exact command) or configure the engine directly.
+name is recorded (`savvy.apiKeyEnv`). `SavvyProcessAdapter` forwards the
+recorded selection to every engine process it spawns: `savvy.model` as
+`SAVVY_GROUNDER_MODEL` (the variable Savvy reads), `savvy.baseUrl` as
+`SAVVY_BASE_URL`, `savvy.apiKeyEnv` as `SAVVY_API_KEY_ENV`, and the key's
+value copied from that variable into `SAVVY_API_KEY` (never into argv).
+`savvy run` still takes `--base-url`/`--model`/`--api-key-env` explicitly, and
+the setup report prints that exact command in its next steps.
 
 ### Desktop
 

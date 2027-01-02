@@ -97,7 +97,20 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     const { status, stdout, stderr } = run(["--help"]);
     expect(status).toBe(0);
     expect(stdout).toContain("Usage:");
+    expect(stdout).toMatch(/--log-level <level>\s+.*DEBUG \| INFO \| WARN \| ERROR/);
+    expect(stdout).toMatch(/--print-logs\s+.*stderr/);
     expect(stderr).toBe("");
+  });
+
+  it("doctor help lists the global diagnostics options on both help paths", () => {
+    for (const args of [["doctor", "--help"], ["doctor", "--v1", "--help"]]) {
+      const { status, stdout } = run(args);
+      expect(status).toBe(0);
+      expect(stdout).toContain("--log-level <level>");
+      expect(stdout).toContain("DEBUG | INFO | WARN | ERROR");
+      expect(stdout).toContain("--print-logs");
+      expect(stdout).toContain("stderr");
+    }
   });
 
   it("--version exits 0 and prints the package version", () => {
@@ -114,6 +127,15 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(stderr).toContain('unknown command "logi"');
     expect(stderr).toContain('Did you mean "login"?');
     expect(stderr).toContain('dirgha ask "logi"');
+  });
+
+  it("an unknown verb with no close match exits 2 with an unknown-command hint", () => {
+    const { status, stdout, stderr } = run(["does-not-exist"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain('unknown command "does-not-exist"');
+    expect(stderr).toContain('dirgha ask "does-not-exist"');
+    expect(stderr).not.toContain("DEEPSEEK_API_KEY");
   });
 
   it("a value option with no value is refused (exit 2) instead of falling back", () => {

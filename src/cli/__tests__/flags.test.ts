@@ -1,7 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { parseFlags } from "../flags.js";
+import { LINEAR_CODE_PARSE_OPTIONS } from "../linear-code-options.js";
 
 describe("parseFlags", () => {
+  it("keeps Linear-only names unknown by default and never eats another command's argv", () => {
+    for (const flag of ["--environment", "--session-id", "--mcp", "--reprepare", "-e"]) {
+      const parsed = parseFlags([flag, "literal", "prompt"]);
+      expect(parsed.flags[flag.replace(/^-+/, "")]).toBe(true);
+      expect(parsed.positionals).toEqual(["literal", "prompt"]);
+      expect(parsed.unknownFlags).toEqual([flag.replace(/^-+/, "")]);
+    }
+  });
+
+  it("extends value and boolean rules only for an explicitly scoped invocation", () => {
+    const parsed = parseFlags([
+      "--config", "dev.json", "--session-id", "session", "-s", "session", "-e", "checkout",
+      "--mcp", "--reprepare", "list",
+    ], LINEAR_CODE_PARSE_OPTIONS);
+    expect(parsed.flags).toMatchObject({
+      config: "dev.json", "session-id": "session", e: "checkout",
+      s: "session", mcp: true, reprepare: true,
+    });
+    expect(parsed.positionals).toEqual(["list"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
   it("known value flag consumes the next token (--model x prompt)", () => {
     const parsed = parseFlags(["--model", "deepseek-x", "hello"]);
     expect(parsed.flags.model).toBe("deepseek-x");

@@ -130,7 +130,7 @@ fn checkpoint_chain_links_match() {
 }
 
 #[test]
-fn ledger_truncation_and_crash_window_match() {
+fn ledger_truncation_and_tail_beyond_checkpoint_match() {
     let fixture = fixture();
     let keys = trusted_keys(&fixture);
     let clock = parse_timestamp_micros(fixture["clock"].as_str().unwrap()).unwrap();

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Dirgha-AI/dirgha/blob/main/src/spend/spend-envelope.schema.json",
+  "title": "Dirgha spend envelope policy (dirgha.spend-envelope/v1)",
+  "description": "The spend-envelope policy fields shared by the Dirgha run-cap ledger (currency: usd_cents | micro_usdc | sats) and the Abundance money rail (currency: {chainId, token}). Owned by Dirgha-AI/dirgha; Abundance vendors a byte-identical copy and the Dirgha-AI/.github contracts check fails on drift.",
+  "type": "object",
+  "required": [
+    "workspaceId",
+    "scope",
+    "currency",
+    "perTxCap",
+    "dayCap",
+    "lifetimeCap",
+    "cumulativeCap",
+    "payeeAllowlist",
+    "expiresAt"
+  ],
+  "properties": {
+    "workspaceId": { "type": "string", "minLength": 1 },
+    "scope": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "currency": {
+      "oneOf": [
+        { "type": "string", "enum": ["usd_cents", "micro_usdc", "sats"] },
+        {
+          "type": "object",
+          "required": ["chainId", "token"],
+          "additionalProperties": false,
+          "properties": {
+            "chainId": { "type": "integer", "minimum": 1 },
+            "token": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" }
+          }
+        }
+      ]
+    },
+    "perTxCap": { "$ref": "#/$defs/cap" },
+    "dayCap": { "$ref": "#/$defs/cap" },
+    "lifetimeCap": { "$ref": "#/$defs/cap" },
+    "cumulativeCap": { "$ref": "#/$defs/cap" },
+    "payeeAllowlist": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    "expiresAt": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "format": "date-time" }
+      ]
+    },
+    "policyVersionHash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+  },
+  "$defs": {
+    "cap": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+  }
+}

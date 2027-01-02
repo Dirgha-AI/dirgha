@@ -112,8 +112,8 @@ describe("dirgha modules subcommand", () => {
     expect(text).toContain("Dirgha Guard (Lokahi)");
     expect(text).toContain("Dirgha Computer Use (Savvy)");
     expect(text).toContain(PACKAGE_VERSION);
-    expect(text).toContain("1.3.3");
-    expect(text).toContain("0.3.0");
+    expect(text).toContain("1.3.4");
+    expect(text).toContain("0.4.1");
     expect(text).toContain("not checked");
     expect(text).toContain("built-in");
     expect(text).toContain("separate");

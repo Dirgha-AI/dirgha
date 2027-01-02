@@ -13,17 +13,17 @@ All 95 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
 [`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-27:
 
-- 137 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 138 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
 - 95 detected called methods in non-test desktop sources,
-- 107 implemented app-server methods,
+- 108 implemented app-server methods,
 - 0 detected called methods delegated to the pinned upstream app-server
   dispatcher,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The 37 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
+The 38 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
 `app_server/marketplace.py`) are artifact storage, browser proofs, plugins,
 checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
 Savvy, telemetry consent and the marketplace bridge. The 70 methods that used to delegate to the pinned upstream

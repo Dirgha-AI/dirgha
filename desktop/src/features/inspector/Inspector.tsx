@@ -396,7 +396,6 @@ export function InspectorView({
             onOpenSettings={onOpenSettings}
           />
         ) : null}
-        {tab === "browser" ? <BrowserUsePanel /> : null}
         {tab === "tests" ? (
           <TestsPanel
             trusted={trusted}

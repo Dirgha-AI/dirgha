@@ -161,6 +161,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
 
   entry("codemap", async () => (await import("./codemap.js")).codemapSubcommand, ["repomap"]),
   entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
+  entry("linear-code", async () => (await import("./linear-code.js")).linearCodeSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("prompt", async () => (await import("./prompt.js")).promptSubcommand, ["prompts"]),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
@@ -178,6 +179,10 @@ export function findSubcommandManifest(
   return SUBCOMMAND_MANIFEST.find(
     (e) => e.name === verb || (e.aliases ?? []).includes(verb),
   );
+}
+
+export function isKnownVerb(verb: string): boolean {
+  return findSubcommandManifest(verb) !== undefined || TOP_LEVEL_VERBS.includes(verb);
 }
 
 /**
