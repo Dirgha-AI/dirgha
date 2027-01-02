@@ -24,14 +24,19 @@ async function temporary(prefix: string): Promise<string> {
   dirs.push(dir);
   return dir;
 }
-async function repository(): Promise<string> {
+async function repository(tracked = 'base'): Promise<string> {
   const root = await temporary('dirgha-linear-code-repo-');
   await exec('git', ['init', '--initial-branch=main'], { cwd: root });
   await exec('git', ['config', 'user.email', 'linear-code-tests@example.invalid'], { cwd: root });
   await exec('git', ['config', 'user.name', 'Linear Code Tests'], { cwd: root });
-  await writeFile(path.join(root, 'tracked.txt'), 'base\n');
+  await writeFile(path.join(root, 'tracked.txt'), `${tracked}\n`);
   await exec('git', ['add', 'tracked.txt'], { cwd: root });
-  await exec('git', ['commit', '-m', 'Initial fixture'], { cwd: root });
+  // Fixed dates keep fixture commits deterministic: two equal fixtures share a
+  // commit id, and two distinct fixtures differ, regardless of wall-clock time.
+  await exec('git', ['commit', '-m', 'Initial fixture'], {
+    cwd: root,
+    env: { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' },
+  });
   return root;
 }
 function configuration(root: string, patch: Record<string, unknown> = {}): LinearCodeConfiguration {
@@ -351,7 +356,12 @@ describe('Linear Code session allocation and execution', () => {
   });
   it('uses the configured repository despite inherited Git and GIT_* selectors', async () => {
     const root = await repository();
-    const otherRoot = await repository();
+    const otherRoot = await repository('other');
+    // Resolve the expected commit before the inherited selectors can redirect
+    // Git, and prove the other repository has a different commit to ignore.
+    const expectedBase = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
+    const otherHead = (await exec('git', ['rev-parse', 'HEAD'], { cwd: otherRoot })).stdout.trim();
+    expect(otherHead).not.toBe(expectedBase);
     const previousSelectors = {
       GIT_DIR: process.env.GIT_DIR,
       GIT_WORK_TREE: process.env.GIT_WORK_TREE,
@@ -363,7 +373,7 @@ describe('Linear Code session allocation and execution', () => {
       const config = configuration(root);
       const worktreeRoot = await temporary('dirgha-linear-code-git-env-');
       const allocation = await allocateLinearCodeSession(config, input(), { worktreeRoot });
-      expect(allocation.baseCommit).toBe((await exec('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim());
+      expect(allocation.baseCommit).toBe(expectedBase);
       expect(await readFile(path.join(allocation.workspace, 'tracked.txt'), 'utf8')).toBe('base\n');
     } finally {
       for (const [name, value] of Object.entries(previousSelectors)) {
