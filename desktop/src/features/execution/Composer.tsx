@@ -67,6 +67,7 @@ import {
   attachmentsFromDropTransfer,
   fileName,
   isInsideWorkspace,
+  transferHasFiles,
   withContextFiles,
   type DroppedAttachments,
 } from "./droppedAttachments";
@@ -528,21 +529,27 @@ export function Composer({
       unlisten?.();
     };
   }, []);
+  // File drags are always claimed so the browser never navigates to a dropped
+  // file, even while the composer cannot take attachments; text and link drags
+  // fall through to the browser's own drop handling.
   const onComposerDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (!editable || busy) return;
+    if (!transferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
-    setDropActive(true);
+    if (editable && !busy) setDropActive(true);
   };
   const onComposerDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!editable || busy) return;
+    if (!transferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = editable && !busy ? "copy" : "none";
+    }
   };
   const onComposerDragLeave = (event: DragEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     setDropActive(false);
   };
   const onComposerDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!transferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
     setDropActive(false);
     if (!editable || busy) return;

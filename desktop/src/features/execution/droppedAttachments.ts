@@ -18,8 +18,10 @@ export interface DroppedTransferLike {
 export interface DroppedAttachments {
   /** Paths that join the composer's existing attachment list. */
   accepted: string[];
-  /** Drop entries that were not attached: outside the workspace, non-file payloads, nameless files. */
+  /** File entries that were refused: outside the workspace, parent traversal, nameless files. */
   rejected: string[];
+  /** Non-file payload types (text, links) that are not attachments and are left to the browser. */
+  ignored: string[];
 }
 
 export function normalizedPath(path: string): string {
@@ -58,29 +60,69 @@ export function withContextFiles(
   ].join("\n");
 }
 
+/** True when a drag carries files, so the composer should claim the drop. */
+export function transferHasFiles(
+  transfer: DroppedTransferLike | null | undefined,
+): boolean {
+  if (!transfer) return false;
+  if (transfer.files && transfer.files.length > 0) return true;
+  if (!transfer.items) return false;
+  for (const item of Array.from(transfer.items)) {
+    if (item.kind === "file") return true;
+  }
+  return false;
+}
+
+function createDropCollector(workspace: string | undefined) {
+  const accepted: string[] = [];
+  const rejected: string[] = [];
+  const ignored: string[] = [];
+  const seen = new Set<string>();
+  const takePath = (raw: string) => {
+    const path = typeof raw === "string" ? raw.trim() : "";
+    if (!path) {
+      rejected.push("(empty path)");
+      return;
+    }
+    if (workspace && !isInsideWorkspace(path, workspace)) {
+      rejected.push(path);
+      return;
+    }
+    const key = normalizedPath(path);
+    if (seen.has(key)) return;
+    seen.add(key);
+    accepted.push(path);
+  };
+  const takeFile = (file: DroppedFileLike) => {
+    const hostPath = typeof file.path === "string" ? file.path.trim() : "";
+    if (hostPath) {
+      takePath(hostPath);
+      return;
+    }
+    // Browsers never expose the host path of a dropped File, so its name is
+    // the workspace-relative reference the attachment pipeline carries.
+    const name = typeof file.name === "string" ? file.name.trim() : "";
+    if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
+      rejected.push(name || "(unnamed file)");
+      return;
+    }
+    takePath(workspace ? `${normalizedPath(workspace)}/${name}` : name);
+  };
+  return { accepted, rejected, ignored, takePath, takeFile };
+}
+
 /** Maps filesystem paths from a native drag-drop payload onto the attachment list. */
 export function attachmentsFromDroppedPaths(
   paths: readonly string[],
   workspace: string | undefined,
 ): DroppedAttachments {
-  const accepted: string[] = [];
-  const rejected: string[] = [];
-  for (const raw of paths) {
-    const path = typeof raw === "string" ? raw.trim() : "";
-    if (!path) {
-      rejected.push("(empty path)");
-      continue;
-    }
-    if (workspace && !isInsideWorkspace(path, workspace)) {
-      rejected.push(path);
-      continue;
-    }
-    const key = normalizedPath(path);
-    if (!accepted.some((candidate) => normalizedPath(candidate) === key)) {
-      accepted.push(path);
-    }
-  }
-  return { accepted, rejected };
+  const collector = createDropCollector(workspace);
+  for (const raw of paths) collector.takePath(raw);
+  return {
+    accepted: collector.accepted,
+    rejected: collector.rejected,
+    ignored: collector.ignored,
+  };
 }
 
 /** Maps DOM `DataTransfer` files onto the attachment list. */
@@ -88,56 +130,38 @@ export function attachmentsFromDroppedFiles(
   files: readonly DroppedFileLike[],
   workspace: string | undefined,
 ): DroppedAttachments {
-  const accepted: string[] = [];
-  const rejected: string[] = [];
-  for (const file of files) {
-    const hostPath = typeof file.path === "string" ? file.path.trim() : "";
-    if (hostPath) {
-      const mapped = attachmentsFromDroppedPaths([hostPath], workspace);
-      accepted.push(...mapped.accepted);
-      rejected.push(...mapped.rejected);
-      continue;
-    }
-    // Browsers never expose the host path of a dropped File, so its name is
-    // the workspace-relative reference the attachment pipeline carries.
-    const name = typeof file.name === "string" ? file.name.trim() : "";
-    if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
-      rejected.push(name || "(unnamed file)");
-      continue;
-    }
-    const reference = workspace ? `${normalizedPath(workspace)}/${name}` : name;
-    const key = normalizedPath(reference);
-    if (!accepted.some((candidate) => normalizedPath(candidate) === key)) {
-      accepted.push(reference);
-    }
-  }
-  return { accepted, rejected };
+  const collector = createDropCollector(workspace);
+  for (const file of files) collector.takeFile(file);
+  return {
+    accepted: collector.accepted,
+    rejected: collector.rejected,
+    ignored: collector.ignored,
+  };
 }
 
-/** Maps a DOM drop's `dataTransfer` onto the attachment list, rejecting non-file payloads. */
+/** Maps a DOM drop's `dataTransfer` onto the attachment list, ignoring non-file payloads. */
 export function attachmentsFromDropTransfer(
   transfer: DroppedTransferLike | null | undefined,
   workspace: string | undefined,
 ): DroppedAttachments {
+  const collector = createDropCollector(workspace);
   const items = transfer?.items ? Array.from(transfer.items) : [];
-  const files: DroppedFileLike[] = [];
-  const rejected: string[] = [];
   for (const item of items) {
     if (item.kind === "file") {
       const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
-      if (file) files.push(file);
-      else rejected.push(item.type || "file");
+      if (file) collector.takeFile(file);
+      else collector.rejected.push(item.type || "file");
       continue;
     }
     // Text, links and other non-file payloads are not workspace attachments.
-    rejected.push(item.type || item.kind || "item");
+    collector.ignored.push(item.type || item.kind || "item");
   }
   if (items.length === 0 && transfer?.files) {
-    files.push(...Array.from(transfer.files));
+    for (const file of Array.from(transfer.files)) collector.takeFile(file);
   }
-  const mapped = attachmentsFromDroppedFiles(files, workspace);
   return {
-    accepted: mapped.accepted,
-    rejected: [...rejected, ...mapped.rejected],
+    accepted: collector.accepted,
+    rejected: collector.rejected,
+    ignored: collector.ignored,
   };
 }

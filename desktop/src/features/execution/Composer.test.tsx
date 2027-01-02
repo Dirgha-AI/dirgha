@@ -15,6 +15,28 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import { Composer } from "./Composer";
 import type { ComposerCommand } from "./commands";
 
+const tauriWebview = vi.hoisted(() => ({
+  listeners: [] as Array<
+    (event: { payload: { type: string; paths?: string[] } }) => void
+  >,
+  unlisten: vi.fn(),
+  subscribe: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: (
+      callback: (event: {
+        payload: { type: string; paths?: string[] };
+      }) => void,
+    ) => {
+      tauriWebview.subscribe();
+      tauriWebview.listeners.push(callback);
+      return Promise.resolve(tauriWebview.unlisten);
+    },
+  }),
+}));
+
 beforeEach(() => {
   initI18n();
   __setLocaleForTests("en");
@@ -84,6 +106,7 @@ function renderComposer(
       messageId?: string,
     ) => Promise<InteractiveDelivery | null>;
     editable?: boolean;
+    busy?: boolean;
     disabledReason?: string | null;
   } = {},
 ) {
@@ -93,7 +116,7 @@ function renderComposer(
     <Composer
       editable={overrides.editable ?? true}
       canExecute
-      busy={false}
+      busy={overrides.busy ?? false}
       conversationStarted={false}
       executingTurn={executing}
       queuedTurns={[]}
@@ -364,26 +387,121 @@ describe("Composer file drop", () => {
     );
   });
 
-  it("ignores text payloads and rejects files outside the workspace", () => {
+  it("leaves text drags to the browser instead of treating them as attachments", () => {
     renderComposer(null);
     const prompt = screen.getByLabelText("Task instruction");
     const target = prompt.closest("div")!;
-    dispatchDrag(target, "drop", {
-      items: [{ kind: "string", type: "text/plain" }],
-    });
+    const textTransfer = { items: [{ kind: "string", type: "text/plain" }] };
+    expect(dispatchDrag(target, "dragover", textTransfer).defaultPrevented).toBe(
+      false,
+    );
+    expect(dispatchDrag(target, "drop", textTransfer).defaultPrevented).toBe(
+      false,
+    );
+    expect(screen.queryByLabelText("Attached context files")).toBeNull();
+    expect(
+      screen.queryByText(
+        "Only files inside this Session workspace can be attached.",
+      ),
+    ).toBeNull();
+  });
+
+  it("rejects files outside the workspace with the existing workspace error", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText("Task instruction");
+    const target = prompt.closest("div")!;
+    const outside = new File(["x"], "outside.txt", { type: "text/plain" });
+    Object.defineProperty(outside, "path", { value: "/etc/outside.txt" });
+    const transfer = {
+      items: [{ kind: "file", type: "text/plain", getAsFile: () => outside }],
+      files: [outside],
+    };
+    expect(dispatchDrag(target, "drop", transfer).defaultPrevented).toBe(true);
     expect(screen.queryByLabelText("Attached context files")).toBeNull();
     expect(
       screen.getByText(
         "Only files inside this Session workspace can be attached.",
       ),
     ).not.toBeNull();
+  });
 
-    const outside = new File(["x"], "outside.txt", { type: "text/plain" });
-    Object.defineProperty(outside, "path", { value: "/etc/outside.txt" });
-    dispatchDrag(target, "drop", {
-      items: [{ kind: "file", type: "text/plain", getAsFile: () => outside }],
-      files: [outside],
-    });
+  it("claims file drags while busy or disabled so the browser cannot navigate away", () => {
+    renderComposer(executingTurn, { busy: true });
+    let prompt = screen.getByLabelText("Task instruction");
+    let target = prompt.closest("div")!;
+    let file = new File(["x"], "busy.txt", { type: "text/plain" });
+    let transfer = {
+      items: [{ kind: "file", type: "text/plain", getAsFile: () => file }],
+      files: [file],
+    };
+    expect(dispatchDrag(target, "dragenter", transfer).defaultPrevented).toBe(
+      true,
+    );
+    expect(dispatchDrag(target, "dragover", transfer).defaultPrevented).toBe(
+      true,
+    );
+    expect(dispatchDrag(target, "drop", transfer).defaultPrevented).toBe(true);
     expect(screen.queryByLabelText("Attached context files")).toBeNull();
+    cleanup();
+
+    renderComposer(null, { editable: false });
+    prompt = screen.getByLabelText("Task instruction");
+    target = prompt.closest("div")!;
+    file = new File(["x"], "disabled.txt", { type: "text/plain" });
+    transfer = {
+      items: [{ kind: "file", type: "text/plain", getAsFile: () => file }],
+      files: [file],
+    };
+    expect(dispatchDrag(target, "dragover", transfer).defaultPrevented).toBe(
+      true,
+    );
+    expect(dispatchDrag(target, "drop", transfer).defaultPrevented).toBe(true);
+    expect(screen.queryByLabelText("Attached context files")).toBeNull();
+  });
+});
+
+describe("Composer Tauri drag-drop bridge", () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    tauriWebview.listeners.length = 0;
+    tauriWebview.unlisten.mockClear();
+    tauriWebview.subscribe.mockClear();
+  });
+
+  it("maps native Tauri drop paths onto the attachment list and unsubscribes on unmount", async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    renderComposer(null);
+    await waitFor(() =>
+      expect(tauriWebview.subscribe).toHaveBeenCalledTimes(1),
+    );
+    const listener = tauriWebview.listeners[0];
+    listener({ payload: { type: "enter", paths: ["/repo/ignored.txt"] } });
+    listener({ payload: { type: "over", paths: ["/repo/ignored.txt"] } });
+    listener({ payload: { type: "leave" } });
+    expect(screen.queryByLabelText("Attached context files")).toBeNull();
+    listener({
+      payload: { type: "drop", paths: ["/repo/native.txt", "/etc/passwd"] },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("Attached context files").textContent,
+      ).toContain("native.txt"),
+    );
+    const chip = screen.getByLabelText("Attached context files").textContent;
+    expect(chip).not.toContain("passwd");
+    expect(
+      screen.getByText(
+        "Only files inside this Session workspace can be attached.",
+      ),
+    ).not.toBeNull();
+    cleanup();
+    expect(tauriWebview.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not subscribe outside the Tauri host", async () => {
+    renderComposer(null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tauriWebview.subscribe).not.toHaveBeenCalled();
   });
 });
