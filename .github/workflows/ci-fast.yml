@@ -124,6 +124,28 @@ jobs:
         run: node scripts/check-public-docs.mjs
       - name: Loop guard, secret-scan and CI wiring tests
         run: node --test scripts/__tests__/secret-scan.test.mjs scripts/__tests__/ci-sdk-gate.test.mjs scripts/__tests__/ci-integrations-gate.test.mjs
+      - name: Test integrity check tests
+        run: node --test scripts/__tests__/check-test-integrity.test.mjs
+
+  test-integrity:
+    name: test-integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Flag weakened or deleted tests in the diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          base="${BASE_SHA:-origin/${{ github.event.repository.default_branch }}}"
+          node scripts/check-test-integrity.mjs --base "$base" --head "$HEAD_SHA" --summary "$GITHUB_STEP_SUMMARY"
 
   secret-scan:
     name: secret-scan
