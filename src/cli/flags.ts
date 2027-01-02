@@ -571,6 +571,14 @@ export function parseFlags(argv: readonly string[], options: ParseFlagOptions = 
       if (eq >= 0) {
         const key = arg.slice(2, eq);
         flags[key] = arg.slice(eq + 1);
+        if (
+          !BOOLEAN_FLAGS.has(key) &&
+          !VALUE_FLAGS.has(key) &&
+          !options.booleanFlags?.has(key) &&
+          !options.valueFlags?.has(key)
+        ) {
+          unknownFlags.push(key);
+        }
         if (MULTI_VALUE_FLAGS.has(key)) {
           multi[key] = [...(multi[key] ?? []), arg.slice(eq + 1)];
         }

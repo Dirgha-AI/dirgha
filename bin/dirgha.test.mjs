@@ -16,6 +16,7 @@ import {
   resolveNativeBinary,
   parseGatewayPort,
   parseGatewayHost,
+  readOptions,
   formatGatewayListenError,
   formatGatewayHealthError,
   handleGatewayServer,
@@ -165,8 +166,35 @@ test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names -
   ]) {
     assert.throws(() => parseGatewayPort(args), /--port.*1 to 65535/);
   }
+  assert.equal(parseGatewayPort(["gateway", "--port", "18081", "--port=18082"]), 18082);
+  assert.equal(parseGatewayPort(["gateway", "--port", "0"], 8080, true), 0);
+  assert.throws(
+    () => parseGatewayPort(["gateway", "--port", "18081", "--port", "bogus"]),
+    /--port.*1 to 65535/,
+  );
   assert.equal(parseGatewayHost(["gateway", "--host", "localhost"]), "localhost");
+  assert.equal(parseGatewayHost(["gateway", "--host", " localhost ", "--host= 127.0.0.1 "]), "127.0.0.1");
   assert.throws(() => parseGatewayHost(["gateway", "--host"]), /--host/);
+  assert.throws(() => parseGatewayHost(["gateway", "--host", "localhost", "--host= "]), /--host/);
+  assert.deepEqual(readOptions(["gateway", "--engine=native"]), {
+    engineValue: "native",
+    nativeRequested: true,
+  });
+  assert.deepEqual(readOptions(["gateway", "--engine", "native", "--engine", "typescript"]), {
+    engineValue: "typescript",
+    nativeRequested: false,
+  });
+  assert.equal(readOptions(["gateway", "--gateway-config", "/tmp/gateway.json"]).engineValue, "typescript");
+  assert.equal(readOptions(["gateway", "--gateway-config=/tmp/gateway.json"]).engineValue, "typescript");
+  for (const args of [
+    ["gateway", "--engine=bogus"],
+    ["gateway", "--engine"],
+    ["gateway", "--gateway-config"],
+    ["gateway", "--gateway-config="],
+    ["gateway", "--bogus"],
+  ]) {
+    assert.throws(() => readOptions(args));
+  }
   const err = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
   const message = formatGatewayListenError(err, { port: 18080, host: "127.0.0.1" });
   assert.match(message, /EADDRINUSE/);
@@ -259,6 +287,32 @@ test("gateway refuses a remote bind without a credential with auth remediation, 
   assert.match(stderr, /DIRGHA_GATEWAY_TOKEN/);
   assert.match(stderr, /--host 127\.0\.0\.1/);
   assert.doesNotMatch(stderr, /choose another port/);
+});
+
+test("gateway option errors exit 2 before either engine starts", () => {
+  for (const args of [
+    ["gateway", "--engine", "bogus"],
+    ["proxy", "--engine=bogus"],
+    ["gateway", "--bogus"],
+    ["gateway", "--port", "8080", "--port", "bogus"],
+    ["gateway", "--engine", "native", "--port", "not-a-port"],
+    ["gateway", "--engine=native", "--host="],
+    ["gateway", "--experimental-rust-gateway", "--bogus"],
+  ]) {
+    let failure;
+    try {
+      execFileSync(process.execPath, [cliPath, ...args], {
+        encoding: "utf8",
+        stdio: "pipe",
+        timeout: 30_000,
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(failure?.status, 2, `${args.join(" ")}: ${failure?.stderr}`);
+    assert.match(failure?.stderr ?? "", /Cannot start gateway:/);
+    assert.doesNotMatch(failure?.stdout ?? "", /Gateway active|Gateway listening/);
+  }
 });
 
 test("native remediation prints the source-build URL outside a source checkout", () => {
@@ -480,7 +534,7 @@ test("experimental native gateway is explicitly labelled and never the default",
   if (!resolveNativeBinary()) {
     let exitError;
     try {
-      execFileSync(process.execPath, [cliPath, "gateway", "--engine", "native", "--port", "0"], {
+      execFileSync(process.execPath, [cliPath, "gateway", "--engine=native", "--port", "0"], {
         encoding: "utf8",
         stdio: "pipe",
       });
@@ -495,7 +549,7 @@ test("experimental native gateway is explicitly labelled and never the default",
 
   const child = spawn(
     process.execPath,
-    [cliPath, "gateway", "--engine", "native", "--port", "0"],
+    [cliPath, "gateway", "--engine=native", "--port", "0"],
     { cwd: path.dirname(__dirname), stdio: ["ignore", "pipe", "pipe"] }
   );
   t.after(() => {

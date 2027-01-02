@@ -234,42 +234,89 @@ export function nativeBuildRemediation(installationRoot = rootDir) {
 }
 
 /** Parse `--port=<n>` and `--port <n>` (gateway/web shared convention). */
-export function parseGatewayPort(args, fallback = 8080) {
+export function parseGatewayPort(args, fallback = 8080, allowZero = false) {
+  let result = fallback;
+  const minimum = allowZero ? 0 : 1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const raw = arg.startsWith("--port=")
       ? arg.slice("--port=".length)
       : arg === "--port"
-        ? args[i + 1]
+        ? args[++i]
         : undefined;
     if (raw === undefined && arg !== "--port") continue;
-    if (typeof raw !== "string" || !/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
+    if (typeof raw !== "string" || !/^\d+$/.test(raw) || Number(raw) < minimum || Number(raw) > 65535) {
       throw new Error(
         `Invalid value for --port${raw ? `: ${JSON.stringify(raw)}` : ""}. ` +
-          "Use an integer from 1 to 65535, for example --port 8080.",
+          `Use an integer from ${minimum} to 65535, for example --port 8080.`,
       );
     }
-    return Number(raw);
+    result = Number(raw);
   }
-  return fallback;
+  return result;
 }
 
 /** Parse `--host=<h>` and `--host <h>`. */
 export function parseGatewayHost(args, fallback = "127.0.0.1") {
+  let result = fallback;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const raw = arg.startsWith("--host=")
       ? arg.slice("--host=".length)
       : arg === "--host"
-        ? args[i + 1]
+        ? args[++i]
         : undefined;
     if (raw === undefined && arg !== "--host") continue;
-    if (typeof raw !== "string" || !raw.trim() || raw.startsWith("-")) {
+    if (typeof raw !== "string" || !raw.trim() || raw.trim().startsWith("-")) {
       throw new Error("Invalid value for --host. Use a hostname or IP address, for example --host 127.0.0.1.");
     }
-    return raw;
+    result = raw.trim();
   }
-  return fallback;
+  return result;
+}
+
+/** Validate every gateway option before either engine is resolved or started. */
+export function readOptions(args) {
+  let engineValue = "typescript";
+  let experimental = false;
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (["--port", "--host", "--engine", "--gateway-config"].includes(arg)) {
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith("-")) {
+        throw new Error(`Missing value for ${arg}.`);
+      }
+      if (arg === "--engine") engineValue = value;
+      i++;
+      continue;
+    }
+    if (arg.startsWith("--engine=")) {
+      engineValue = arg.slice("--engine=".length);
+      continue;
+    }
+    if (arg.startsWith("--gateway-config=")) {
+      if (!arg.slice("--gateway-config=".length).trim()) {
+        throw new Error("Missing value for --gateway-config.");
+      }
+      continue;
+    }
+    if (
+      arg.startsWith("--port=") ||
+      arg.startsWith("--host=") ||
+      ["--json", "--experimental-rust-gateway", "--help", "-h"].includes(arg)
+    ) {
+      if (arg === "--experimental-rust-gateway") experimental = true;
+      continue;
+    }
+    throw new Error(`Unknown gateway option: ${arg}.`);
+  }
+  if (!["typescript", "native", "rust"].includes(engineValue)) {
+    throw new Error(`Unknown gateway engine: ${JSON.stringify(engineValue)}. Use typescript or native.`);
+  }
+  return {
+    engineValue,
+    nativeRequested: experimental || ["native", "rust"].includes(engineValue),
+  };
 }
 
 /** Strip credentials from a gateway error detail before it is printed. */
@@ -1126,10 +1173,19 @@ async function main() {
       process.stdout.write(GATEWAY_USAGE);
       return;
     }
-    const engineIdx = args.indexOf("--engine");
-    const engineValue = engineIdx !== -1 ? args[engineIdx + 1] : undefined;
-    const nativeRequested =
-      args.includes("--experimental-rust-gateway") || engineValue === "native";
+    let options;
+    let port;
+    let host;
+    try {
+      options = readOptions(args);
+      port = parseGatewayPort(args, 8080, options.nativeRequested);
+      host = parseGatewayHost(args, "127.0.0.1");
+    } catch (error) {
+      process.stderr.write(`Cannot start gateway: ${error instanceof Error ? error.message : String(error)}\n${GATEWAY_USAGE}`);
+      process.exitCode = 2;
+      return;
+    }
+    const nativeRequested = options.nativeRequested;
 
     if (nativeRequested) {
       console.error(
@@ -1161,6 +1217,7 @@ async function main() {
           i += 1;
           continue;
         }
+        if (args[i].startsWith("--engine=")) continue;
         nativeArgs.push(args[i]);
       }
       const { spawnSync } = await loadChildProcess();
@@ -1178,21 +1235,6 @@ async function main() {
       process.exit(res.status ?? 1);
     }
 
-    if (engineIdx !== -1 && engineValue !== "typescript") {
-      console.error("Unsupported gateway engine. Use --engine typescript.");
-      process.exit(1);
-    }
-
-    let port;
-    let host;
-    try {
-      port = parseGatewayPort(args, 8080);
-      host = parseGatewayHost(args, "127.0.0.1");
-    } catch (error) {
-      console.error(`Cannot start gateway: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 2;
-      return;
-    }
     const gatewayDistPath = path.join(rootDir, "dist", "gateway", "server.js");
     if (fs.existsSync(gatewayDistPath)) {
       const mod = await import(pathToFileURL(gatewayDistPath).href);

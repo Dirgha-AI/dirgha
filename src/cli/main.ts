@@ -179,7 +179,11 @@ async function main(): Promise<void> {
     exit(2);
   }
 
-  if (positionals.length === 0 && unknownFlags.length > 0 && !flags.help && !flags.h) {
+  const dispatchedVerb = positionals[0];
+  const hasKnownVerb =
+    dispatchedVerb === "config" ||
+    (dispatchedVerb !== undefined && isKnownVerb(dispatchedVerb));
+  if (!hasKnownVerb && unknownFlags.length > 0 && !flags.help && !flags.h) {
     const shown = unknownFlags.map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`)).join(", ");
     process.stderr.write(
       `dirgha: unknown option${unknownFlags.length === 1 ? "" : "s"}: ${shown}\n` +
@@ -637,11 +641,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        await reportFatalError(err, {
+        code = await reportFatalError(err, {
           json: flags.json === true || tail.some((arg) => arg === "--json"),
         });
-        // A verb-boundary throw is a runtime failure. Preserve the existing
-        // exit contract while routing it through the shared JSON boundary.
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold

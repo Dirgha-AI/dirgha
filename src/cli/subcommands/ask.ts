@@ -417,14 +417,22 @@ export const askSubcommand: Subcommand = {
     try {
       resolvedProvider = providers.forModel(model);
     } catch (err) {
-      const { enrichProviderKeyError } = await import("../provider-defaults.js");
+      const { authenticatedProviderEnvs, enrichProviderKeyError } =
+        await import("../provider-defaults.js");
       const raw = err instanceof Error ? err.message : String(err);
       const message = enrichProviderKeyError(raw);
       if (json) {
         events.emit({ type: "error", message, reason: "provider" });
       } else {
-        const { firstRunHint } = await import("../first-run.js");
-        stderr.write(`[ask] ${message}\n${firstRunHint()}\n`);
+        const needsOnboarding =
+          err instanceof Error &&
+          err.name === "ProviderError" &&
+          raw.includes("_API_KEY is required") &&
+          authenticatedProviderEnvs().length === 0;
+        const hint = needsOnboarding
+          ? `\n${(await import("../first-run.js")).firstRunHint()}`
+          : "";
+        stderr.write(`[ask] ${message}${hint}\n`);
       }
       return ASK_EXIT_USAGE;
     }
