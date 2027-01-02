@@ -8,6 +8,8 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
+import { formatRemaining, remainingSeconds } from "../controlplane/approvalWindow";
+import { useNow } from "../controlplane/useNow";
 import type { PlanGateDecision } from "../plan/planReview.logic";
 import { readKernelGate } from "../governance/verdict";
 import { approvalCategoryLabel } from "./itemPresentation";
@@ -72,7 +74,7 @@ function requestTool(approval: Approval, t: (key: string, defaultValue: string) 
   return typeof tool === "string" && tool.trim() ? tool : t("approval.sensitiveOperation", "Sensitive operation");
 }
 
-function requestArguments(approval: Approval): string | null {
+function requestArguments(approval: Approval, full: boolean): string | null {
   const argumentsValue = approval.request.arguments;
   if (
     typeof argumentsValue !== "object" ||
@@ -83,7 +85,7 @@ function requestArguments(approval: Approval): string | null {
   }
   const serialized = JSON.stringify(argumentsValue, null, 2);
   if (!serialized || serialized === "{}") return null;
-  return serialized.length > 4000
+  return !full && serialized.length > 4000
     ? `${serialized.slice(0, 4000)}\n… truncated`
     : serialized;
 }
@@ -134,8 +136,21 @@ export function ApprovalCard({
   kernelGate = null,
 }: ApprovalCardProps) {
   const { t } = useTranslation();
-  const argumentsPreview = requestArguments(approval);
+  const inlineArguments =
+    approval.category === "network" || approval.category === "destructive";
+  const argumentsPreview = requestArguments(approval, inlineArguments);
   const state = approvalState(approval.status);
+  const expiresAt = approval.request.expiresAt;
+  const hasExpiry = typeof expiresAt === "string" && expiresAt.length > 0;
+  const validExpiry = hasExpiry && Number.isFinite(Date.parse(expiresAt));
+  const now = useNow(250, state.status === "pending" && validExpiry);
+  const remaining = validExpiry
+    ? remainingSeconds(
+        { status: approval.status === "pending" ? "pending" : "approved", expiresAt },
+        now,
+        0,
+      )
+    : 0;
   const gated = planGate !== null && planGate.action !== "allow";
   const requestRecord = approval.request as Record<string, unknown>;
   const gate = readKernelGate(
@@ -162,11 +177,27 @@ export function ApprovalCard({
       </div>
       <p>{requestDetail(approval, t)}</p>
       {argumentsPreview ? (
-        <details className={styles.arguments}>
-          <summary>{t("approval.reviewArguments", "Review arguments")}</summary>
-          <pre>{argumentsPreview}</pre>
-        </details>
+        inlineArguments ? (
+          <pre className={`${styles.arguments} ${styles.inlineArguments}`}>{argumentsPreview}</pre>
+        ) : (
+          <details className={styles.arguments}>
+            <summary>{t("approval.reviewArguments", "Review arguments")}</summary>
+            <pre>{argumentsPreview}</pre>
+          </details>
+        )
       ) : null}
+      <p className={styles.expiry} data-expiry={validExpiry ? "set" : hasExpiry ? "invalid" : "none"}>
+        {validExpiry ? (
+          <>
+            <time dateTime={expiresAt}>{t("approval.expiresAt", "Expires {{time}}", { time: expiresAt })}</time>
+            {state.status === "pending" ? ` · ${formatRemaining(remaining)} ${t("approval.remaining", "remaining")}` : null}
+          </>
+        ) : hasExpiry ? (
+          t("approval.invalidExpiry", "Expiry unavailable")
+        ) : (
+          t("approval.noExpiry", "No expiry set")
+        )}
+      </p>
       {gated ? (
         <p className={styles.planGate} data-plan-gate={planGate.action} role="status">
           {planGate.reason ??
