@@ -11,6 +11,7 @@
 
 import {
   APPROVAL_KINDS,
+  APPROVAL_MAX_TTL_SECONDS,
   APPROVAL_RISK_LEVELS,
   APPROVAL_STATUSES,
   APPROVAL_REQUESTER_KINDS,
@@ -93,8 +94,19 @@ export function approvalRecordViolations(value: unknown): string[] {
       violations.push("action.s2ActionHash must be a string or null");
     }
   }
-  if ("resource" in value && (!isRecord(value.resource) || typeof value.resource.summary !== "string")) {
-    violations.push("resource must be {summary}");
+  if ("resource" in value) {
+    const resource = value.resource;
+    const nullableString = (v: unknown) => v === null || typeof v === "string";
+    if (
+      !isRecord(resource) ||
+      typeof resource.summary !== "string" ||
+      !("diffRef" in resource) ||
+      !("contextRef" in resource) ||
+      !nullableString(resource.diffRef) ||
+      !nullableString(resource.contextRef)
+    ) {
+      violations.push("resource must be {summary, diffRef: string|null, contextRef: string|null}");
+    }
   }
   if ("stepUp" in value) {
     const stepUp = value.stepUp;
@@ -104,8 +116,11 @@ export function approvalRecordViolations(value: unknown): string[] {
       violations.push("stepUp.methods must be strings");
     }
   }
-  if ("ttlSeconds" in value && !(Number.isInteger(value.ttlSeconds) && (value.ttlSeconds as number) >= 1)) {
-    violations.push("ttlSeconds must be an integer >= 1");
+  if ("ttlSeconds" in value) {
+    const ttl = value.ttlSeconds;
+    if (!Number.isInteger(ttl) || (ttl as number) < 1 || (ttl as number) > APPROVAL_MAX_TTL_SECONDS) {
+      violations.push(`ttlSeconds must be an integer between 1 and ${APPROVAL_MAX_TTL_SECONDS}`);
+    }
   }
   for (const field of ["createdAt", "expiresAt"] as const) {
     if (field in value && !isIsoDateTime(value[field])) violations.push(`${field} must be a date-time`);
@@ -119,6 +134,24 @@ export function approvalRecordViolations(value: unknown): string[] {
       isIsoDateTime(decision.decidedAt) &&
       isNonEmptyString(decision.idempotencyKey);
     if (!complete) violations.push("decision must be null or a complete {outcome: approve|deny, decidedBy, decidedAt, idempotencyKey}");
+    else {
+      for (const field of ["reason", "signature"] as const) {
+        if (!(field in decision) || (decision[field] !== null && typeof decision[field] !== "string")) {
+          violations.push(`decision.${field} must be present as a string or null`);
+        }
+      }
+      const stepUp = decision.stepUp;
+      const stepUpOk =
+        "stepUp" in decision &&
+        (stepUp === null ||
+          (isRecord(stepUp) &&
+            typeof stepUp.verified === "boolean" &&
+            "method" in stepUp &&
+            "proofDigest" in stepUp &&
+            (stepUp.method === null || typeof stepUp.method === "string") &&
+            (stepUp.proofDigest === null || typeof stepUp.proofDigest === "string")));
+      if (!stepUpOk) violations.push("decision.stepUp must be null or {verified, method, proofDigest}");
+    }
   }
   if ("quorum" in value && value.quorum !== null && value.quorum !== undefined) {
     const quorum = value.quorum;
@@ -137,8 +170,15 @@ export function approvalRecordViolations(value: unknown): string[] {
   }
   if ("cancelled" in value && value.cancelled !== null) {
     const cancelled = value.cancelled;
-    if (!isRecord(cancelled) || !isNonEmptyString(cancelled.cancelledBy) || !isIsoDateTime(cancelled.cancelledAt) || !isNonEmptyString(cancelled.idempotencyKey)) {
-      violations.push("cancelled must be null or {cancelledBy, cancelledAt, idempotencyKey}");
+    if (
+      !isRecord(cancelled) ||
+      !isNonEmptyString(cancelled.cancelledBy) ||
+      !isIsoDateTime(cancelled.cancelledAt) ||
+      !isNonEmptyString(cancelled.idempotencyKey) ||
+      !("reason" in cancelled) ||
+      (cancelled.reason !== null && typeof cancelled.reason !== "string")
+    ) {
+      violations.push("cancelled must be null or {cancelledBy, cancelledAt, reason: string|null, idempotencyKey}");
     }
   }
   return violations;

@@ -67,7 +67,7 @@ describe("dirgha.approval-record/v1", () => {
     expect(approvalRecordViolations({ ...RECORD, action: { tool: "shell" } })).toContain(
       "action must be {tool, action, target, inputDigest}",
     );
-    expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 0 })).toContain("ttlSeconds must be an integer >= 1");
+    expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 0 })).toContain("ttlSeconds must be an integer between 1 and 3600");
   });
 
   it("rejects values the schema rejects (types, not just presence)", () => {
@@ -94,11 +94,42 @@ describe("dirgha.approval-record/v1", () => {
     expect(
       approvalRecordViolations({
         ...RECORD,
-        decision: { outcome: "approve", decidedBy: "human-1", decidedAt: NOW.toISOString(), idempotencyKey: "k" },
+        decision: {
+          outcome: "approve",
+          decidedBy: "human-1",
+          decidedAt: NOW.toISOString(),
+          reason: null,
+          idempotencyKey: "k",
+          stepUp: null,
+          signature: null,
+        },
       }),
     ).toEqual([]);
     expect(approvalRecordViolations({ ...RECORD, decision: { outcome: "approve" } })).toContain(
       "decision must be null or a complete {outcome: approve|deny, decidedBy, decidedAt, idempotencyKey}",
     );
+    expect(approvalRecordViolations({ ...RECORD, decision: { outcome: "maybe" } })).toContain(
+      "decision must be null or a complete {outcome: approve|deny, decidedBy, decidedAt, idempotencyKey}",
+    );
+  });
+
+  it("enforces the ttl upper bound and the nested required members", () => {
+    expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 3601 })).toContain("ttlSeconds must be an integer between 1 and 3600");
+    expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 3600 })).toEqual([]);
+    expect(approvalRecordViolations({ ...RECORD, resource: { summary: "x" } })).toContain(
+      "resource must be {summary, diffRef: string|null, contextRef: string|null}",
+    );
+    expect(
+      approvalRecordViolations({
+        ...RECORD,
+        decision: { outcome: "approve", decidedBy: "h", decidedAt: NOW.toISOString(), idempotencyKey: "k" },
+      }),
+    ).toContain("decision.reason must be present as a string or null");
+    expect(
+      approvalRecordViolations({
+        ...RECORD,
+        cancelled: { cancelledBy: "h", cancelledAt: NOW.toISOString(), idempotencyKey: "k" },
+      }),
+    ).toContain("cancelled must be null or {cancelledBy, cancelledAt, reason: string|null, idempotencyKey}");
   });
 });

@@ -156,7 +156,8 @@
     "ttlSeconds": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 3600
+      "maximum": 3600,
+      "description": "Seconds the approval stays pending; 1..3600 (APPROVAL_MAX_TTL_SECONDS)."
     },
     "createdAt": {
       "type": "string",
@@ -284,7 +285,8 @@
               "type": "integer",
               "minimum": 1
             }
-          }
+          },
+          "description": "m-of-n threshold. JSON Schema cannot express n >= m; the validator (approvalRecordViolations via validateQuorumConfig) enforces m >= 1 and n >= m."
         }
       ]
     },
