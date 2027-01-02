@@ -173,7 +173,7 @@ describe("dirgha computer setup", () => {
   });
 
   it("pins the pip install to one released dirgha-savvy version", async () => {
-    expect(SAVVY_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(SAVVY_VERSION).toBe("0.2.2");
     expect(SAVVY_PACKAGE_SPEC).toBe(`${SAVVY_PACKAGE}==${SAVVY_VERSION}`);
     const dir = tempDir("pin");
     const { runner } = scriptedRunner(() => undefined);
