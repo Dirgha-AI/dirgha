@@ -35,6 +35,13 @@ import { writeSavvyConfig } from "./savvy.js";
 export const DEFAULT_SAVVY_MODEL = "ui-tars-1.5-7b";
 export const DEFAULT_SAVVY_BASE_URL = "http://127.0.0.1:8000/v1";
 export const SAVVY_PACKAGE = "dirgha-savvy";
+/**
+ * Released `dirgha-savvy` version the setup installs. Pinned so an unpinned
+ * `pip install --upgrade` cannot silently jump to a different engine release;
+ * bump this constant with the engine contract it was verified against.
+ */
+export const SAVVY_VERSION = "0.2.1";
+export const SAVVY_PACKAGE_SPEC = `${SAVVY_PACKAGE}==${SAVVY_VERSION}`;
 
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const INSTALL_TIMEOUT_MS = 300_000;
@@ -259,7 +266,7 @@ async function ensureEngine(params: {
       step: {
         id: "engine",
         status: "skipped",
-        detail: `Would install ${SAVVY_PACKAGE} with ${python} -m pip install --user --upgrade ${SAVVY_PACKAGE}`,
+        detail: `Would install ${SAVVY_PACKAGE_SPEC} with ${python} -m pip install --user --upgrade ${SAVVY_PACKAGE_SPEC}`,
         hint: null,
       },
     };
@@ -272,7 +279,7 @@ async function ensureEngine(params: {
         id: "engine",
         status: "fail",
         detail: "Savvy engine is not installed and --no-install was passed",
-        hint: `Install it with: ${python} -m pip install --user --upgrade ${SAVVY_PACKAGE} (or set SAVVY_BIN)`,
+        hint: `Install it with: ${python} -m pip install --user --upgrade ${SAVVY_PACKAGE_SPEC} (or set SAVVY_BIN)`,
       },
     };
   }
@@ -322,8 +329,8 @@ async function ensureEngine(params: {
   }
   const inVenv = probe.exitCode === 0 && envLine === "venv";
   const pipArgs = inVenv
-    ? ["-m", "pip", "install", "--upgrade", SAVVY_PACKAGE]
-    : ["-m", "pip", "install", "--user", "--upgrade", SAVVY_PACKAGE];
+    ? ["-m", "pip", "install", "--upgrade", SAVVY_PACKAGE_SPEC]
+    : ["-m", "pip", "install", "--user", "--upgrade", SAVVY_PACKAGE_SPEC];
   let attempt = await runner.run([python, ...pipArgs], { timeoutMs: INSTALL_TIMEOUT_MS });
 
   let venvDir: string | null = null;
@@ -340,7 +347,7 @@ async function ensureEngine(params: {
           ? join(venvDir, "Scripts", "python.exe")
           : join(venvDir, "bin", "python");
       attempt = await runner.run(
-        [venvPython, "-m", "pip", "install", "--upgrade", SAVVY_PACKAGE],
+        [venvPython, "-m", "pip", "install", "--upgrade", SAVVY_PACKAGE_SPEC],
         { timeoutMs: INSTALL_TIMEOUT_MS },
       );
       installedViaVenv = attempt.exitCode === 0;
@@ -360,8 +367,8 @@ async function ensureEngine(params: {
         step: {
           id: "engine",
           status: "fail",
-          detail: `pip install ${SAVVY_PACKAGE} failed: ${reason}${venvNote}`,
-          hint: `Install Python 3.11+ with pip, then retry; or install manually: ${python} -m pip install --user ${SAVVY_PACKAGE}`,
+          detail: `pip install ${SAVVY_PACKAGE_SPEC} failed: ${reason}${venvNote}`,
+          hint: `Install Python 3.11+ with pip, then retry; or install manually: ${python} -m pip install --user ${SAVVY_PACKAGE_SPEC}`,
         },
       };
     }
@@ -419,7 +426,7 @@ async function ensureEngine(params: {
     step: {
       id: "engine",
       status: "pass",
-      detail: `Installed ${SAVVY_PACKAGE}${where}; savvy at ${detection.command}${recorded}`,
+      detail: `Installed ${SAVVY_PACKAGE_SPEC}${where}; savvy at ${detection.command}${recorded}`,
       hint: null,
     },
   };
@@ -705,7 +712,7 @@ async function smokeStep(params: {
       id: "smoke",
       status: "fail",
       detail: `savvy demo failed: ${reason}`,
-      hint: "Reinstall the engine: pip install --upgrade dirgha-savvy",
+      hint: `Reinstall the engine: pip install --upgrade ${SAVVY_PACKAGE_SPEC}`,
     };
   }
   const demoLine =
@@ -798,6 +805,10 @@ export async function runComputerSetup(
   } else {
     if (modelOutcome.step.status === "warn" && modelOutcome.step.hint) {
       nextSteps.push(modelOutcome.step.hint);
+    } else {
+      nextSteps.push(
+        `Point the engine at your model: savvy run --instruction "..." --base-url ${baseUrl} --model ${model}${apiKeyEnv ? ` --api-key-env ${apiKeyEnv}` : ""}`,
+      );
     }
     nextSteps.push("Check the engine: dirgha computer status --json");
     nextSteps.push('Start a task: dirgha computer start "open the settings app" --target desktop');

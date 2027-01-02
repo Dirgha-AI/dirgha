@@ -49,8 +49,14 @@ export interface CommandResult {
   timedOut?: boolean;
 }
 
+export interface CommandRunOptions {
+  timeoutMs?: number;
+  /** Extra child environment entries layered over the parent environment. */
+  env?: Record<string, string>;
+}
+
 export interface CommandRunner {
-  run(argv: readonly string[], options?: { timeoutMs?: number }): Promise<CommandResult>;
+  run(argv: readonly string[], options?: CommandRunOptions): Promise<CommandResult>;
 }
 
 /** Real runner: argv-only child process, no shell, bounded output. */
@@ -68,6 +74,7 @@ export function createSpawnRunner(
           shell: false,
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
+          ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
         });
         let stdout = "";
         let stderr = "";
@@ -106,12 +113,29 @@ export function createSpawnRunner(
   };
 }
 
+/** Model selection recorded in `~/.dirgha/config.json` under `savvy.*`. */
+export interface SavvyEngineSelection {
+  model?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+}
+
 export interface ProcessAdapterOptions {
   /** Savvy executable; defaults to plain `savvy` resolved by the OS. */
   binary?: string;
   runner?: CommandRunner;
   timeoutMs?: number;
+  /** Model selection forwarded to the engine process. */
+  engine?: SavvyEngineSelection;
+  /** Base environment used to resolve `apiKeyEnv` (defaults to process.env). */
+  env?: Record<string, string | undefined>;
 }
+
+/** Savvy's own variables for the model selection it can read. */
+export const SAVVY_GROUNDER_MODEL_ENV = "SAVVY_GROUNDER_MODEL";
+export const SAVVY_BASE_URL_ENV = "SAVVY_BASE_URL";
+export const SAVVY_API_KEY_ENV_NAME = "SAVVY_API_KEY_ENV";
+export const SAVVY_API_KEY_VAR = "SAVVY_API_KEY";
 
 interface DoctorJson {
   ok: boolean;
@@ -205,15 +229,45 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   private readonly binary: string;
   private readonly runner: CommandRunner;
   private readonly timeoutMs: number;
+  private readonly engine: SavvyEngineSelection;
+  private readonly env: Record<string, string | undefined>;
 
   constructor(options: ProcessAdapterOptions = {}) {
     this.binary = options.binary ?? "savvy";
     this.runner = options.runner ?? createSpawnRunner();
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.engine = options.engine ?? {};
+    this.env = options.env ?? process.env;
+  }
+
+  /**
+   * Forward the configured model selection to the engine process. The model
+   * goes to `SAVVY_GROUNDER_MODEL`, the variable Savvy reads; the endpoint
+   * and key-variable name travel alongside, and the key itself is copied
+   * from the named variable into `SAVVY_API_KEY` so the engine can reach a
+   * hosted endpoint without ever putting the key in argv.
+   */
+  private engineEnv(): Record<string, string> | undefined {
+    const forwarded: Record<string, string> = {};
+    const model = this.engine.model?.trim();
+    if (model) forwarded[SAVVY_GROUNDER_MODEL_ENV] = model;
+    const baseUrl = this.engine.baseUrl?.trim();
+    if (baseUrl) forwarded[SAVVY_BASE_URL_ENV] = baseUrl;
+    const apiKeyEnv = this.engine.apiKeyEnv?.trim();
+    if (apiKeyEnv) {
+      forwarded[SAVVY_API_KEY_ENV_NAME] = apiKeyEnv;
+      const key = this.env[apiKeyEnv]?.trim();
+      if (key) forwarded[SAVVY_API_KEY_VAR] = key;
+    }
+    return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
   private async runCli(argv: readonly string[]): Promise<CommandResult> {
-    return this.runner.run([this.binary, ...argv], { timeoutMs: this.timeoutMs });
+    const env = this.engineEnv();
+    return this.runner.run([this.binary, ...argv], {
+      timeoutMs: this.timeoutMs,
+      ...(env ? { env } : {}),
+    });
   }
 
   private async taskOp(verb: string, args: readonly string[]): Promise<ReturnType<typeof parseTaskSnapshot>> {

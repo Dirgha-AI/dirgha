@@ -10,6 +10,7 @@ import {
 
 class ScriptedRunner implements CommandRunner {
   readonly calls: Array<readonly string[]> = [];
+  readonly envs: Array<Record<string, string> | undefined> = [];
   private readonly replies: CommandResult[] = [];
 
   reply(result: Partial<CommandResult>): this {
@@ -22,8 +23,12 @@ class ScriptedRunner implements CommandRunner {
     return this;
   }
 
-  async run(argv: readonly string[]): Promise<CommandResult> {
+  async run(
+    argv: readonly string[],
+    options?: { env?: Record<string, string> },
+  ): Promise<CommandResult> {
     this.calls.push([...argv]);
+    this.envs.push(options?.env);
     return (
       this.replies.shift() ?? {
         exitCode: 0,
@@ -70,6 +75,7 @@ describe("SavvyProcessAdapter", () => {
         "open settings; rm -rf / --no-preserve-root",
       ],
     ]);
+    expect(runner.envs).toEqual([undefined]);
   });
 
   it("maps every task operation to its documented verb", async () => {
@@ -101,10 +107,37 @@ describe("SavvyProcessAdapter", () => {
     ]);
   });
 
+  it("forwards the configured model selection to the engine process environment", async () => {
+    const runner = new ScriptedRunner().reply({ stdout: DOCTOR_OK });
+    const adapter = new SavvyProcessAdapter({
+      binary: "/opt/savvy",
+      runner,
+      engine: {
+        model: "ui-tars-1.5-7b",
+        baseUrl: "http://127.0.0.1:8000/v1",
+        apiKeyEnv: "MODEL_ENDPOINT_KEY",
+      },
+      env: { MODEL_ENDPOINT_KEY: "not-a-real-key" },
+    });
+    await adapter.health();
+    expect(runner.calls).toEqual([["/opt/savvy", "doctor", "--json"]]);
+    expect(runner.envs[0]).toEqual({
+      SAVVY_GROUNDER_MODEL: "ui-tars-1.5-7b",
+      SAVVY_BASE_URL: "http://127.0.0.1:8000/v1",
+      SAVVY_API_KEY_ENV: "MODEL_ENDPOINT_KEY",
+      SAVVY_API_KEY: "not-a-real-key",
+    });
+  });
+
   it("default spawn runner uses shell:false and an argument array", async () => {
-    const calls: Array<{ command: string; args: readonly string[]; shell: unknown }> = [];
-    const fakeSpawn = ((command: string, args: readonly string[], options: { shell?: unknown }) => {
-      calls.push({ command, args, shell: options.shell });
+    const calls: Array<{
+      command: string;
+      args: readonly string[];
+      shell: unknown;
+      env?: Record<string, string | undefined>;
+    }> = [];
+    const fakeSpawn = ((command: string, args: readonly string[], options: { shell?: unknown; env?: Record<string, string | undefined> }) => {
+      calls.push({ command, args, shell: options.shell, env: options.env });
       const child = new EventEmitter() as EventEmitter & {
         stdout: EventEmitter;
         stderr: EventEmitter;
@@ -120,11 +153,17 @@ describe("SavvyProcessAdapter", () => {
       return child;
     }) as unknown as typeof import("node:child_process").spawn;
     const runner = createSpawnRunner(fakeSpawn);
-    const result = await runner.run(["savvy", "task", "stop", "--task-id", "a;b"]);
+    const result = await runner.run(["savvy", "task", "stop", "--task-id", "a;b"], {
+      env: { SAVVY_GROUNDER_MODEL: "ui-tars-1.5-7b" },
+    });
     expect(result).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
-    expect(calls).toEqual([
-      { command: "savvy", args: ["task", "stop", "--task-id", "a;b"], shell: false },
-    ]);
+    expect(calls[0]).toMatchObject({
+      command: "savvy",
+      args: ["task", "stop", "--task-id", "a;b"],
+      shell: false,
+    });
+    expect(calls[0]?.env?.SAVVY_GROUNDER_MODEL).toBe("ui-tars-1.5-7b");
+    expect(calls[0]?.env).toMatchObject(process.env);
   });
 
   it("reports health from doctor --json and fails closed on missing engine", async () => {
