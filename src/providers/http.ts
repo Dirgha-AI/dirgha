@@ -138,6 +138,7 @@ function timeoutError(providerName: string, timeoutMs: number): ProviderError {
     providerName,
     408,
     true,
+    "PROVIDER_TIMEOUT",
   );
 }
 

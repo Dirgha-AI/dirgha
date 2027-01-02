@@ -243,6 +243,7 @@ describe("streamSSE", () => {
     expect(err).toBeInstanceOf(ProviderError);
     expect((err as ProviderError).status).toBe(408);
     expect((err as ProviderError).retryable).toBe(true);
+    expect((err as ProviderError).code).toBe("PROVIDER_TIMEOUT");
     expect((err as Error).message).toContain("Request timed out after 20ms");
   });
 

@@ -18,6 +18,8 @@ import type {
   AgentResult,
   ToolCall,
   ToolResult,
+  ToolControlSignal,
+  QuestionHandler,
   ToolDefinition,
   UsageTotal,
   StopReason,
@@ -55,6 +57,7 @@ import {
 } from "./context-transform.js";
 import { assembleTurn, extractToolUses, appendToolResults } from "./message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
+import { ProviderError } from "../providers/iface.js";
 import {
   recordFailover,
 } from "../intelligence/failover-chain.js";
@@ -108,6 +111,7 @@ export interface AgentLoopConfig {
   toolExecutor: ToolExecutor;
   events: EventStream;
   approvalBus?: ApprovalBus;
+  askQuestion?: QuestionHandler;
   errorClassifier?: ErrorClassifier;
   hooks?: AgentHooks;
   contextTransform?: (
@@ -245,6 +249,29 @@ export interface AgentLoopConfig {
    * artifacts from tool results into `progress.json`.
    */
   progressLedger?: ProgressLedgerTracker;
+}
+
+function toolControlSignal(result: ToolResult): ToolControlSignal | undefined {
+  const direct = result.signal;
+  const metadata = result.metadata;
+  const kind = direct?.signal ?? metadata?.signal;
+  if (kind === "question") {
+    const question = direct?.signal === "question" ? direct.question : metadata?.question;
+    if (typeof question !== "string" || question.trim().length === 0) return undefined;
+    const rawOptions = direct?.signal === "question" ? direct.options : metadata?.options;
+    const options = Array.isArray(rawOptions)
+      ? rawOptions.filter((option): option is string => typeof option === "string")
+      : [];
+    return { signal: "question", question, options };
+  }
+  if (kind === "doom_loop") {
+    const reason = direct?.signal === "doom_loop" ? direct.reason : metadata?.reason;
+    return {
+      signal: "doom_loop",
+      ...(typeof reason === "string" && reason.trim().length > 0 ? { reason } : {}),
+    };
+  }
+  return undefined;
 }
 
 // ── History repair helpers ────────────────────────────────────────────────────
@@ -1489,6 +1516,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         events.emit({
           type: "error",
           message: errMsg,
+          ...(err instanceof ProviderError && err.code !== undefined
+            ? { code: err.code }
+            : {}),
           reason: classified?.reason ?? (isModelNotFound ? "model_not_found" : undefined),
           retryable: classified?.retryable ?? (isModelNotFound ? false : false),
           ...(classified?.userMessage !== undefined
@@ -1939,6 +1969,84 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         });
         break;
       }
+      let doomLoop: { reason: string } | undefined;
+      let unansweredQuestion: string | undefined;
+      for (const tr of toolResults) {
+        const control = toolControlSignal(tr.result);
+        if (control?.signal !== "doom_loop") continue;
+        const reason = control.reason ?? (tr.result.content || `Tool "${tr.call.name}" requested doom_loop`);
+        tr.result = {
+          content: tr.result.content || reason,
+          isError: true,
+          ...(tr.result.durationMs !== undefined ? { durationMs: tr.result.durationMs } : {}),
+          metadata: { ...tr.result.metadata, signal: "doom_loop" },
+        };
+        doomLoop = { reason };
+        break;
+      }
+      if (!doomLoop) {
+        for (const tr of toolResults) {
+          const control = toolControlSignal(tr.result);
+          if (control?.signal !== "question") continue;
+          if (!cfg.askQuestion) {
+            unansweredQuestion = `Tool "${tr.call.name}" asked a question but no interactive answer handler is available. Resume in an interactive session to answer it.`;
+            tr.result = {
+              content: `[QUESTION] ${unansweredQuestion}`,
+              isError: true,
+              ...(tr.result.durationMs !== undefined ? { durationMs: tr.result.durationMs } : {}),
+              metadata: { ...tr.result.metadata, signal: "question_unanswered" },
+            };
+            break;
+          }
+          let answer: string | null = null;
+          const removeAbort: { fn?: () => void } = {};
+          try {
+            answer = await Promise.race([
+              cfg.askQuestion(control.question, control.options ?? [], signal),
+              new Promise<null>((resolve) => {
+                if (signal.aborted) {
+                  resolve(null);
+                  return;
+                }
+                const onAbort = (): void => resolve(null);
+                signal.addEventListener("abort", onAbort, { once: true });
+                removeAbort.fn = () => signal.removeEventListener("abort", onAbort);
+              }),
+            ]);
+          } catch (error) {
+            unansweredQuestion = `Question handler failed for tool "${tr.call.name}": ${error instanceof Error ? error.message : String(error)}. Resume in an interactive session to answer it.`;
+          } finally {
+            removeAbort.fn?.();
+          }
+          if (unansweredQuestion) {
+            tr.result = {
+              content: `[QUESTION] ${unansweredQuestion}`,
+              isError: true,
+              ...(tr.result.durationMs !== undefined ? { durationMs: tr.result.durationMs } : {}),
+              metadata: { ...tr.result.metadata, signal: "question_unanswered" },
+            };
+            break;
+          }
+          if (answer === null) {
+            unansweredQuestion = signal.aborted
+              ? `Question from tool "${tr.call.name}" was cancelled before it was answered.`
+              : `Question from tool "${tr.call.name}" was not answered. Resume in an interactive session to answer it.`;
+            tr.result = {
+              content: `[QUESTION] ${unansweredQuestion}`,
+              isError: true,
+              ...(tr.result.durationMs !== undefined ? { durationMs: tr.result.durationMs } : {}),
+              metadata: { ...tr.result.metadata, signal: "question_unanswered" },
+            };
+            break;
+          }
+          tr.result = {
+            content: `The user answered: ${answer}`,
+            isError: false,
+            ...(tr.result.durationMs !== undefined ? { durationMs: tr.result.durationMs } : {}),
+            metadata: { ...tr.result.metadata, signal: "answered", answer },
+          };
+        }
+      }
       await observeProgress(cfg, {
         turn: turnIndex,
         assistantText: messageText(acceptedMessage),
@@ -2023,6 +2131,19 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         history.pop();
       }
 
+      if (doomLoop) {
+        await stopForLoop("doom_loop", doomLoop.reason, turnId, turnIndex);
+        break;
+      }
+      if (unansweredQuestion) {
+        if (signal.aborted) {
+          stopReason = "aborted";
+          events.emit({ type: "turn_end", turnId, stopReason });
+          break;
+        }
+        await stopForLoop("question_unanswered", unansweredQuestion, turnId, turnIndex);
+        break;
+      }
       if (toolOutcome.repeatFuse) {
         await stopForLoop("repeated_tool_call", toolOutcome.repeatFuse, turnId, turnIndex);
         break;

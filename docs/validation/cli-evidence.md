@@ -18,6 +18,10 @@ npx vitest run \
   src/tui/__tests__/usage-meter.test.ts \
   src/tui/__tests__/terminal-theme.test.ts \
   src/tui/__tests__/notification-sound.test.ts \
+  src/tui/ink/components/__tests__/tool-caption.test.tsx \
+  src/cli/subcommands/__tests__/mcp-client.test.ts \
+  src/kernel/__tests__/tool-control-signals.test.ts \
+  src/cli/__tests__/parity-docs.test.ts \
   --config vitest.offline.config.ts
 npx tsc --noEmit -p tsconfig.json
 ```
@@ -33,6 +37,9 @@ npx tsc --noEmit -p tsconfig.json
 | CLI-24 | Per-turn tokens, TPS and context-% meter | `src/tui/usage-meter.ts` measures output tokens, duration, tokens/second and context-window percentage from the event stream with an injectable clock; `renderStatusBar` renders `+N tok · N tok/s · ctx N%`. `usage-meter.test.ts` drives synthetic streams, a live mid-turn snapshot, the estimated-token fallback and the 100% clamp. Artifact: `cli-24-usage-meter.json`. |
 | CLI-15 | Terminal-derived theme and live reload | `src/tui/terminal-theme.ts` derives colour depth and light/dark from `TERM`/`COLORTERM`/`COLORFGBG`/`TERM_BACKGROUND`/`NO_COLOR` and watches a theme file through an injectable watch factory + loader. `terminal-theme.test.ts` covers the capability matrix and reload (initial, duplicate event collapsed, changed, malformed JSON, missing file, stop). Artifacts: `cli-15-terminal-theme.json`, `cli-15-theme-reload.json`. |
 | CLI-22 | Notification sound alerts | `src/tui/notification-sound.ts` puts alerts behind an injectable audio sink and a host-audio probe; both approval buses accept the sound object. `notification-sound.test.ts` proves approval events reach the sink, a disabled alert is silent, a headless host is silent, a throwing sink cannot break the flow, and the bell sink writes `BEL`. Artifact: `cli-22-notification-sound.json`. |
+| M-10 | MCP source captions in the TUI | `tool-caption.test.tsx` mounts the Ink transcript components and proves `<server>_<tool>` survives while built-in friendly labels remain. `mcp-client.test.ts` proves `/mcp connect` and `/mcp list` include the server name and prompts remain `<server>:<prompt>`. |
+| R-13 | Runtime `question` and `doom_loop` consumption | `tool-control-signals.test.ts` uses a fake provider to prove a deferred answer suspends the turn and resumes with `The user answered: ...`, and `doom_loop` stops after one turn with a resumable checkpoint, escalation, and error. |
+| X-02 | CLI parity documentation | `parity-docs.test.ts` proves the existing CLI page documents MCP captions plus both control signals and that this table contains M-10, R-13, and X-02. |
 
 ## Configuration
 

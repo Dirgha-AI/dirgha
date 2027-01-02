@@ -46,6 +46,17 @@ describe("fs_edit exact path", () => {
     expect(result.data).toMatchObject({ usedFuzzyMatch: false });
   });
 
+  it("inserts dollar replacement patterns literally on the single-edit path", async () => {
+    writeFileSync(join(dir, "a.ts"), "const x = 1;\nconst x = 2;\n", "utf8");
+    const result = await fsEditTool.execute(
+      { path: "a.ts", oldString: "const x = 1;", newString: "const x = '$$ $& $1';" },
+      ctx(),
+    );
+    expect(result.isError).toBe(false);
+    expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe("const x = '$$ $& $1';\nconst x = 2;\n");
+    expect(result.metadata).toMatchObject({ usedFuzzyMatch: false, replacements: 1 });
+  });
+
   it("reports occurrence line numbers for an ambiguous exact match", async () => {
     writeFileSync(join(dir, "a.ts"), "foo\nbar\nfoo\nbaz\nfoo\n", "utf8");
     const result = await fsEditTool.execute(

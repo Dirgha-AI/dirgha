@@ -7,7 +7,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { OpenRouterProvider, ProviderRegistry } from "../index.js";
+import { OpenRouterProvider, ProviderRegistry, CUSTOM_PROVIDERS } from "../index.js";
+import { CustomProvider } from "../custom-provider.js";
 
 function timeoutOf(provider: unknown): number | undefined {
   return (provider as { timeoutMs?: number }).timeoutMs;
@@ -35,6 +36,33 @@ describe("provider request timeout", () => {
       openrouter: { apiKey: "sk-or-test", timeoutMs: 45_000 },
     });
     expect(timeoutOf(registry.forModel("nvidia/nemotron-3.5-lightning:free"))).toBe(45_000);
+  });
+
+  it("applies the registry timeout to named custom providers without mutating them", () => {
+    const id = "timeout-test-custom";
+    const custom = new CustomProvider({ id, label: "Test", baseUrl: "http://127.0.0.1:1/v1" });
+    CUSTOM_PROVIDERS.set(id, custom);
+    try {
+      const registry = new ProviderRegistry({ timeoutMs: 500 });
+      const configured = registry.forModel(`${id}/model`) as CustomProvider;
+      expect(configured).not.toBe(custom);
+      expect(configured.entry.timeoutMs).toBe(500);
+      expect(registry.forModel(`${id}/model`)).not.toBe(custom);
+      expect(custom.entry.timeoutMs).toBeUndefined();
+    } finally {
+      CUSTOM_PROVIDERS.delete(id);
+    }
+  });
+
+  it("preserves an explicit named custom provider timeout", () => {
+    const id = "timeout-test-explicit-custom";
+    const custom = new CustomProvider({ id, label: "Test", baseUrl: "http://127.0.0.1:1/v1", timeoutMs: 750 });
+    CUSTOM_PROVIDERS.set(id, custom);
+    try {
+      expect(new ProviderRegistry({ timeoutMs: 500 }).forModel(`${id}/model`)).toBe(custom);
+    } finally {
+      CUSTOM_PROVIDERS.delete(id);
+    }
   });
 
   it("without a registry-level timeout each provider keeps its own default", () => {

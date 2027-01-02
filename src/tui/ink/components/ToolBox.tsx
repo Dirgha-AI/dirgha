@@ -52,7 +52,7 @@ const TOOL_LABEL: Record<string, string> = {
 // Module-level constants removed — see renderDiffLines for theme usage.
 
 function prettyName(name: string): string {
-  return TOOL_LABEL[name] ?? name.replace(/_/g, " ");
+  return TOOL_LABEL[name] ?? name;
 }
 
 function formatElapsed(ms: number): string {

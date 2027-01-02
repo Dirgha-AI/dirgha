@@ -125,9 +125,12 @@ describe("MCP prompts as <server>:<prompt> commands (M-07)", () => {
     const { mcpCommand } = await import("../../slash/mcp.js");
     const slashCtx = { getSession: () => undefined } as unknown as Parameters<typeof mcpCommand.execute>[1];
     const connected = await mcpCommand.execute(["connect", "stdio", "fake", process.execPath, serverScript], slashCtx);
+    expect(String(connected)).toContain("Tools available: fake_echo");
     expect(String(connected)).toContain("Prompts available: fake:summarize");
-    const listed = await mcpCommand.execute(["prompts"], slashCtx);
-    expect(String(listed)).toContain("fake:summarize");
+    const listed = await mcpCommand.execute(["list"], slashCtx);
+    expect(String(listed)).toContain("fake_echo: Echo text");
+    const prompts = await mcpCommand.execute(["prompts"], slashCtx);
+    expect(String(prompts)).toContain("fake:summarize");
     const ran = await mcpCommand.execute(["fake:summarize", "topic=launch"], slashCtx);
     expect(String(ran)).toBe("[user] Summarize launch");
     const unknown = await mcpCommand.execute(["fake:nope"], slashCtx);
