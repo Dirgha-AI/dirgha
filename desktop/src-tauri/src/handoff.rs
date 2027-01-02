@@ -97,7 +97,7 @@ pub(crate) async fn export_handoff(
                 format!("handoff export task failed: {error}"),
                 true,
             )
-        })
+        })?
 }
 
 #[cfg(test)]
