@@ -377,6 +377,28 @@ def test_terminal_lifecycle_on_non_windows(server, tmp_path):
     ]
 
 
+def test_peer_survives_invalid_utf8_frame(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / "original-home"))
+    sink = io.StringIO()
+    app = AppServer(
+        ArtifactStore(tmp_path / "artifacts"),
+        sink,
+        plugins=PluginCatalog(tmp_path / "plugins", state_path=tmp_path / "plugins.json"),
+        state_dir=tmp_path / "state",
+    )
+    valid = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": INITIALIZE_PARAMS}
+    )
+    raw = b"\xff\xfe\n" + valid.encode("utf-8") + b"\n"
+    try:
+        app.serve(io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+    finally:
+        app.close()
+    messages = [json.loads(line) for line in sink.getvalue().splitlines()]
+    responses = {message["id"]: message for message in messages if "id" in message}
+    assert responses[1]["result"]["capabilities"]["requestRetry"]
+
+
 def test_peer_serves_local_methods_notifications_unknown_and_shutdown(tmp_path, monkeypatch):
     original_home = str(tmp_path / "original-home")
     monkeypatch.setenv("DEEPCODE_HOME", original_home)

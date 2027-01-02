@@ -195,8 +195,14 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
 }
 
 async function loadTrustStore(path: string): Promise<TrustStore> {
-  if (!existsSync(path)) return new TrustStore();
-  return TrustStore.load(path);
+  try {
+    return await TrustStore.load(path);
+  } catch (error) {
+    if (error instanceof TrustStoreError && error.code === "store_not_found") {
+      return new TrustStore();
+    }
+    throw error;
+  }
 }
 
 async function loadPrivateKeys(path: string): Promise<PrivateKeyFile> {

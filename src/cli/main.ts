@@ -33,9 +33,11 @@ import { createRequire } from "node:module";
 // precisely because the barrel holds no static subcommand imports.
 import {
   findSubcommandManifest,
+  isKnownVerb,
   loadSubcommand,
   suggestCommand,
 } from "./subcommands/index.js";
+import { extractLinearCodeCliTail, isLinearCodeListTail, LINEAR_CODE_PARSE_OPTIONS } from "./linear-code-options.js";
 
 // Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
 // extensions) is lazy-loaded inside main() — see the staged imports there.
@@ -113,7 +115,18 @@ async function main(): Promise<void> {
     if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
-  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2));
+  const linearCodeTail = extractLinearCodeCliTail(rawArgs);
+  const parseOptions = linearCodeTail === undefined ? undefined : LINEAR_CODE_PARSE_OPTIONS;
+  let { flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(
+    argv.slice(2),
+    parseOptions,
+  );
+  if (linearCodeTail !== undefined && positionals[0] !== "linear-code") {
+    // A global boolean that shares a letter with a Linear-only short option
+    // (e.g. `-i`) leaves the option's value as a positional; the tail
+    // extractor already found the verb, so keep dispatch on it.
+    positionals = ["linear-code", ...positionals.filter((token) => token !== "linear-code")];
+  }
 
   // A global help flag before the verb (`dirgha -h mcp`, `dirgha --help mcp
   // start`) is a help request for that verb, not a request to run it with
@@ -123,7 +136,7 @@ async function main(): Promise<void> {
     const verb = positionals[0]!;
     rawArgs.splice(0, rawArgs.length, verb, "--help");
     argv.splice(2, argv.length - 2, verb, "--help");
-    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2)));
+    ({ flags, positionals, unknownFlags, multi, missingValueFlags } = parseFlags(argv.slice(2), parseOptions));
   }
 
   let extraWorkspaceRoots: string[] = [];
@@ -139,7 +152,6 @@ async function main(): Promise<void> {
     extraWorkspaceRoots = addDirResult.roots;
     toolWritableRoots = workspaceRoots(cwd(), extraWorkspaceRoots);
   }
-
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
@@ -178,7 +190,7 @@ async function main(): Promise<void> {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
       const knownVerb =
-        verb === "config" || findSubcommandManifest(verb) !== undefined;
+        verb === "config" || isKnownVerb(verb);
       const suggestion = knownVerb ? undefined : suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
@@ -197,6 +209,18 @@ async function main(): Promise<void> {
             `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
+      }
+      if (
+        !knownVerb &&
+        !suggestion &&
+        positionals.length === 1 &&
+        !/\s/.test(verb)
+      ) {
+        process.stderr.write(
+          `dirgha: unknown command "${verb}"\n\n` +
+            `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
+        );
+        exit(2);
       }
     }
   }
@@ -563,9 +587,12 @@ if (flags.otel === true) {
     if (verb && manifestEntry) {
       const verbIdx = rawArgs.indexOf(verb);
       let tail =
-        verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+        linearCodeTail ?? (verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1));
       const helpScoped = isHelpTail(tail);
-      if (!helpScoped) await ensureStage1();
+      // Profile inspection is intentionally inert: no provider hydration,
+      // update check, extension loading or telemetry precedes the local read.
+      const inertScoped = helpScoped || (verb === "linear-code" && isLinearCodeListTail(tail));
+      if (!inertScoped) await ensureStage1();
       const cmd = await loadSubcommand(verb);
       if (cmd) {
       // Propagate top-level --mode=<value> into the subcommand's argv so
@@ -592,9 +619,9 @@ if (flags.otel === true) {
       // false. Events that don't land within 1s drop silently — the
       // sender's internal 8s budget keeps the request alive in case
       // Node's event loop survives long enough for it to flush.
-      // Help-scoped invocations skip telemetry entirely (T-395): printing
-      // usage must not import the telemetry sender graph.
-      if (!helpScoped) {
+      // Inert invocations skip telemetry too (T-395): inspecting local state
+      // must not import the sender graph or trigger unrelated network work.
+      if (!inertScoped) {
         try {
           const { trackCommand } = await import("../telemetry/sender.js");
           await Promise.race([

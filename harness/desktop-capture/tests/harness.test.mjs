@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { ensureXvfb, stopXvfb, xSocketAlive } from "../capture.mjs";
 import { FAKE_MODELS, fakeReply, startFakeModelServer } from "../fake-model-server.mjs";
 import { COLD_START_BUDGET_MS, FRAME_DROP_GAP_MS, LATENCY_BUDGET_MS, RESULT_SCHEMA, VIDEO_FPS, WORKFLOWS, finalizeWorkflow, summarizeLatency, summarizeRun, validateResult } from "../metrics.mjs";
 import { SCENARIOS, createScenario } from "../scenario.mjs";
@@ -92,4 +96,57 @@ test("entry mounts the real desktop App and capture drives Xvfb + 60 fps x11grab
   assert.ok(entry.includes('from "../../desktop/src/App"') && entry.includes("createCaptureRuntime"));
   const capture = readFileSync(path.join(root, "capture.mjs"), "utf8");
   for (const token of ["x11grab", "libx264", "Xvfb", "addInitScript(PROBE_SOURCE)", "desktop-capture.mp4"]) assert.ok(capture.includes(token), token);
+});
+
+test("xSocketAlive rejects missing and stale sockets and accepts a live unix socket", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dirgha-xvfb-probe-"));
+  try {
+    const missing = path.join(dir, "X70");
+    assert.equal(await xSocketAlive(missing), false);
+    writeFileSync(missing, "");
+    assert.equal(await xSocketAlive(missing), false);
+    if (process.platform === "win32") return t.skip("unix domain sockets are not available on Windows");
+    const live = path.join(dir, "X71");
+    const server = createServer();
+    await new Promise((resolve) => server.listen(live, resolve));
+    try {
+      assert.equal(await xSocketAlive(live), true);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.equal(await xSocketAlive(live), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensureXvfb replaces a stale socket, reuses a live one and stopXvfb cleans up what it spawned", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dirgha-xvfb-ensure-"));
+  try {
+    const staleSocket = path.join(dir, "X72");
+    writeFileSync(staleSocket, "");
+    const spawned = [];
+    const fakeSpawn = (command, args) => {
+      const child = new EventEmitter();
+      child.exitCode = null;
+      child.kill = (signal) => { child.killed = signal; child.exitCode = signal === "SIGKILL" ? 137 : 0; child.emit("exit", child.exitCode, signal); return true; };
+      spawned.push({ command, args, child });
+      writeFileSync(staleSocket, "");
+      return child;
+    };
+    const started = await ensureXvfb(":72", 640, 480, { spawnProcess: fakeSpawn, socketDir: dir });
+    assert.deepEqual([started.spawned, started.socket, spawned.length, spawned[0].command], [true, staleSocket, 1, "Xvfb"]);
+    assert.deepEqual(spawned[0].args.slice(0, 4), [":72", "-screen", "0", "640x480x24"]);
+    await stopXvfb(started);
+    assert.equal(spawned[0].child.killed, "SIGTERM");
+    assert.equal(existsSync(staleSocket), false);
+
+    const liveSocket = path.join(dir, "X73");
+    writeFileSync(liveSocket, "");
+    const reused = await ensureXvfb(":73", 640, 480, { socketDir: dir, probe: async () => true, spawnProcess: () => { throw new Error("must not spawn while a live X server owns the socket"); } });
+    assert.deepEqual([reused.spawned, reused.socket], [false, liveSocket]);
+    assert.equal(existsSync(liveSocket), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
