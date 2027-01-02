@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,10 +49,23 @@ function parseArgs(argv) {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function ensureXvfb(display, width, height) {
-  const socket = `/tmp/.X11-unix/X${display.replace(/^:/, "").split(".")[0]}`;
-  if (existsSync(socket)) return { spawned: false, socket };
-  const child = spawn("Xvfb", [display, "-screen", "0", `${width}x${height}x24`, "-nolisten", "tcp"], { stdio: "ignore" });
+function xSocketAlive(socket, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    const probe = connect(socket);
+    const finish = (alive) => { probe.destroy(); resolve(alive); };
+    probe.setTimeout(timeoutMs, () => finish(false));
+    probe.once("connect", () => finish(true));
+    probe.once("error", () => finish(false));
+  });
+}
+
+async function ensureXvfb(display, width, height, { spawnProcess = spawn, socketDir = "/tmp/.X11-unix", probe = xSocketAlive } = {}) {
+  const socket = path.join(socketDir, `X${display.replace(/^:/, "").split(".")[0]}`);
+  if (existsSync(socket)) {
+    if (await probe(socket)) return { spawned: false, socket };
+    rmSync(socket, { force: true });
+  }
+  const child = spawnProcess("Xvfb", [display, "-screen", "0", `${width}x${height}x24`, "-nolisten", "tcp"], { stdio: "ignore" });
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (existsSync(socket)) return { spawned: true, child, socket };
     if (child.exitCode !== null) throw new Error(`Xvfb exited early with code ${child.exitCode}`);
@@ -59,6 +73,21 @@ async function ensureXvfb(display, width, height) {
   }
   child.kill("SIGKILL");
   throw new Error(`Xvfb did not create ${socket} in 5s`);
+}
+
+async function stopXvfb(xvfb) {
+  if (!xvfb?.spawned || !xvfb.child) return;
+  const { child, socket } = xvfb;
+  if (child.exitCode === null) {
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    const stopped = await Promise.race([exited.then(() => true), sleep(2000).then(() => false)]);
+    if (!stopped && child.exitCode === null) {
+      child.kill("SIGKILL");
+      await Promise.race([exited, sleep(1000)]);
+    }
+  }
+  rmSync(socket, { force: true });
 }
 
 function startFfmpeg({ display, width, height, output }) {
@@ -88,7 +117,7 @@ async function main() {
   const { chromium } = playwrightModule.default ?? playwrightModule;
   const modules = path.join(repoRoot, "desktop", "node_modules");
   const alias = [[/^react$/, "react/index.js"], [/^react\/jsx-runtime$/, "react/jsx-runtime.js"], [/^react\/jsx-dev-runtime$/, "react/jsx-dev-runtime.js"], [/^react-dom$/, "react-dom/index.js"], [/^react-dom\/client$/, "react-dom/client.js"]].map(([find, file]) => ({ find, replacement: path.join(modules, file) }));
-  const cacheDir = path.join(os.tmpdir(), "dirgha-desktop-capture-vite");
+  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "dirgha-desktop-capture-vite-"));
   let xvfb = null; let ffmpeg = null; let server = null; let browser = null; let fake = null; let summary = null;
   const errors = { console: [], pageErrors: [] };
   try {
@@ -130,9 +159,13 @@ async function main() {
     if (browser) await browser.close().catch(() => {});
     if (server) await server.close().catch(() => {});
     if (fake) await fake.close().catch(() => {});
-    if (xvfb?.spawned && xvfb.child) xvfb.child.kill("SIGKILL");
+    await stopXvfb(xvfb).catch(() => {});
     rmSync(cacheDir, { recursive: true, force: true });
   }
   if (summary?.failed) process.exitCode = 1;
 }
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+export { ensureXvfb, stopXvfb, xSocketAlive };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => { console.error(error); process.exitCode = 1; });
+}

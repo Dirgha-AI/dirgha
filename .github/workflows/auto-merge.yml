@@ -43,6 +43,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - name: Fetch the shared auto-merge guard
+        env:
+          GUARD_REF: 7588425a8262d7a82a0a32a1ead56d13df041192
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/Dirgha-AI/.github/${GUARD_REF}/scripts/auto-merge-guard.mjs" -o "$RUNNER_TEMP/auto-merge-guard.mjs"
       - name: Resolve pull request number
         id: pr
         run: |
@@ -61,11 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ ! -f scripts/auto-merge-guard.mjs ]; then
-            echo "auto-merge-guard: scripts/auto-merge-guard.mjs is not on the base branch yet; nothing to do"
-            exit 0
-          fi
-          OUT=$(node scripts/auto-merge-guard.mjs --mode merge --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}")
+          OUT=$(node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode merge --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}")
           echo "$OUT"
           printf '%s\n' "$OUT" > guard-result.json
           BOUNCE=$(node -e 'const r=require("./guard-result.json");process.stdout.write(r.bounce?"true":"false")')
@@ -74,4 +76,4 @@ jobs:
         if: steps.guard.outputs.bounce == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/auto-merge-guard.mjs --mode bounce --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}"
+        run: node "$RUNNER_TEMP/auto-merge-guard.mjs" --mode bounce --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}"

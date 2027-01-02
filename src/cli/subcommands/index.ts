@@ -181,6 +181,10 @@ export function findSubcommandManifest(
   );
 }
 
+export function isKnownVerb(verb: string): boolean {
+  return findSubcommandManifest(verb) !== undefined || TOP_LEVEL_VERBS.includes(verb);
+}
+
 /**
  * Load exactly one subcommand module by verb (name or alias). Returns
  * undefined without loading anything when the verb is unknown — the common

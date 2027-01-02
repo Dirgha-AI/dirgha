@@ -1,7 +1,10 @@
 import base64
 import io
 import json
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -200,6 +203,41 @@ def test_serve_loop_emits_valid_unsupported_error(store):
             ),
         },
     }
+
+
+def test_serve_loop_survives_invalid_utf8_frame(store):
+    sink = io.StringIO()
+    server = AppServer(store, sink, enable_upstream=False)
+    raw = (
+        b"\xff\xfe\n"
+        + json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": "artifact/list", "params": {}}
+        ).encode("utf-8")
+        + b"\n"
+    )
+    server.serve(io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+    frames = [json.loads(line) for line in sink.getvalue().splitlines()]
+    assert frames[0]["error"]["code"] == -32700
+    assert frames[1]["result"]["artifacts"] == []
+
+
+def test_invalid_utf8_on_real_stdio_does_not_exit_nonzero(tmp_path):
+    root = Path(__file__).resolve().parent.parent
+    env = dict(
+        os.environ,
+        DIRGHA_STATE_DIR=str(tmp_path / "state"),
+        DEEPCODE_HOME=str(tmp_path / "home"),
+    )
+    completed = subprocess.run(
+        [sys.executable, "-m", "app_server"],
+        input=b"\xff\n",
+        cwd=root,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    assert "UnicodeDecodeError" not in completed.stderr.decode("utf-8", "replace")
+    assert completed.returncode == 0
 
 
 def test_serve_loop_line_framing(store, capsys):

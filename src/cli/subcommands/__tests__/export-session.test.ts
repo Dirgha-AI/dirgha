@@ -53,6 +53,11 @@ describe("dirgha export-session", () => {
     expect(parsed.id).toBe("exp-1");
     expect(parsed.entries).toHaveLength(2);
     expect(parsed.messages.map((message) => message.content)).toEqual(["hello", "world"]);
+    const envelope = parsed as { schema?: string; source?: string; format?: string; redacted?: boolean };
+    expect(envelope.schema).toBe("dirgha.export-envelope/v1");
+    expect(envelope.source).toBe("dirgha");
+    expect(envelope.format).toBe("session-json");
+    expect(envelope.redacted).toBe(false);
   });
 
   it("writes a jsonl export to a file in the given cwd", async () => {

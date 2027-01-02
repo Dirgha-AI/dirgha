@@ -181,6 +181,7 @@ const EXPECTED_UNCALLED: readonly string[] = [
   "provider/login/cancel",
   "provider/login/poll",
   "provider/login/start",
+  "savvy/task",
   "skills/reload",
   "thread/context/clear",
   "thread/context/compact",
