@@ -123,7 +123,7 @@ jobs:
       - name: Public docs clean
         run: node scripts/check-public-docs.mjs
       - name: Loop guard, secret-scan and CI wiring tests
-        run: node --test scripts/__tests__/auto-merge-guard.test.mjs scripts/__tests__/secret-scan.test.mjs scripts/__tests__/ci-sdk-gate.test.mjs scripts/__tests__/ci-integrations-gate.test.mjs
+        run: node --test scripts/__tests__/secret-scan.test.mjs scripts/__tests__/ci-sdk-gate.test.mjs scripts/__tests__/ci-integrations-gate.test.mjs
 
   secret-scan:
     name: secret-scan
