@@ -5,6 +5,17 @@ name: ci-heavy
 on:
   push:
     branches: [main]
+  # D-15: run the heavy verification before merge when its own paths change,
+  # so a PR cannot land a change this workflow would have rejected post-merge.
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'desktop/**'
+      - 'control-plane/**'
+      - 'packages/control-plane/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci-heavy.yml'
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
