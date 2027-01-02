@@ -802,7 +802,7 @@ class AppServerGateIntegrationTest(unittest.TestCase):
         self.assertFalse(payload["gate"]["allowed"])
         self.assertIn("hi", payload["resultPreview"])
 
-    def test_kernel_unavailable_offers_approval_and_fails_closed(self) -> None:
+    def test_kernel_unavailable_fails_closed_with_unmeasurable_step(self) -> None:
         kernel = FakeGateKernel(respond=False)
         server, _root, workspace, _state_dir, thread = self._server(kernel)
         provider = ScriptedProvider(
@@ -821,24 +821,12 @@ class AppServerGateIntegrationTest(unittest.TestCase):
             turn_id = self._start_turn(
                 server, thread["id"], provider, "Write blocked.txt"
             )
-            snapshot = self._wait(
-                server, turn_id, lambda s: self._pending_approval(s) is not None
-            )
-            approval = self._pending_approval(snapshot)
-            assert approval is not None
-            gate = approval["request"]["kernelGate"]
-            self.assertEqual(gate["decision"], "kernel_unavailable")
-            self.assertIn("kernel unavailable", gate["reason"])
-            _rpc(
-                server,
-                "approval/respond",
-                {"approvalId": approval["id"], "decision": "denied"},
-            )
             snapshot = self._wait(server, turn_id, self._terminal)
 
         self.assertEqual(snapshot["turn"]["status"], "completed")
+        self.assertEqual(snapshot["approvals"], [])
         item = next(item for item in snapshot["items"] if item["kind"] == "file_change")
-        self.assertEqual(item["status"], "declined")
+        self.assertEqual(item["status"], "failed")
         payload = item["payload"]
         self.assertEqual(payload["verdict"], "UNMEASURABLE")
         self.assertEqual(payload["decision"], "INDETERMINATE")
@@ -847,8 +835,7 @@ class AppServerGateIntegrationTest(unittest.TestCase):
         self.assertEqual(payload["gate"]["decision"], "kernel_unavailable")
         self.assertFalse(payload["gate"]["allowed"])
         self.assertEqual(payload["gate"]["error"]["code"], "kernel_unavailable")
-        self.assertEqual(payload["approval"], "refused")
-        self.assertIn("user rejected", payload["resultPreview"])
+        self.assertIn("gate unavailable", payload["resultPreview"])
         self.assertFalse((workspace / "blocked.txt").exists())
 
     def test_human_deny_keeps_gate_receipt_and_marks_step_refused(self) -> None:

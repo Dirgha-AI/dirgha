@@ -122,7 +122,6 @@ export type KernelGateDecision =
   | "allow"
   | "deny"
   | "escalate"
-  | "unmeasurable"
   | "kernel_unavailable";
 
 export interface KernelGateVerdict {
@@ -209,18 +208,10 @@ export function readKernelGate(source: unknown): KernelGateVerdict | null {
     }
   }
   const decision = source.decision;
-  if (decision === "gate_check_failed") {
-    return {
-      decision: "unmeasurable",
-      reason: textField(source, "reason"),
-      ruleId: textField(source, "ruleId"),
-    };
-  }
   if (
     decision === "allow" ||
     decision === "deny" ||
     decision === "escalate" ||
-    decision === "unmeasurable" ||
     decision === "kernel_unavailable"
   ) {
     return {

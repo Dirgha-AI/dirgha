@@ -39,8 +39,6 @@ function kernelGateLabel(
       return t("approval.kernelGate.deny", "Kernel gate: deny");
     case "escalate":
       return t("approval.kernelGate.escalate", "Kernel gate: escalate");
-    case "unmeasurable":
-      return t("approval.kernelGate.unmeasurable", "Kernel gate: unmeasurable");
     default:
       return t(
         "approval.kernelGate.unavailable",

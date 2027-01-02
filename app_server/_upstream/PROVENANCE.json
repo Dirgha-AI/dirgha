@@ -34,7 +34,7 @@
     },
     {
       "path": "core/agent_runtime/runner.py",
-      "reason": "Kernel gate escalation (Ask) and an unreadable gate verdict reach the approval layer with the gate record instead of refusing before the permission check; a deny still short-circuits fail-closed and nothing runs without an approver. Upstream behaviour is unchanged when no gate check is attached."
+      "reason": "Kernel gate escalation (Ask) reaches the approval layer with the gate record instead of refusing before the permission check; a deny, an unreachable kernel or an unreadable verdict still short-circuit fail-closed, and nothing runs without an approver. Upstream behaviour is unchanged when no gate check is attached."
     }
   ]
 }

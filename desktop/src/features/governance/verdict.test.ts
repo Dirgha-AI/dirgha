@@ -605,16 +605,6 @@ describe("readKernelGate", () => {
       reason: "Tool 'bash' requires human approval",
       ruleId: "RULE-19-TOOL-APPROVAL",
     });
-    expect(
-      readKernelGate({
-        decision: "gate_check_failed",
-        reason: "gate returned an unrecognised verdict",
-      }),
-    ).toEqual({
-      decision: "unmeasurable",
-      reason: "gate returned an unrecognised verdict",
-      ruleId: null,
-    });
   });
 
   it("reads the kernel_unavailable error honestly and ignores non-verdicts", () => {

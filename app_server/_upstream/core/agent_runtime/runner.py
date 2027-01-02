@@ -1623,27 +1623,35 @@ class AgentRunner:
                 pre_contexts = list(getattr(pre, "additional_contexts", None) or [])
 
         # The gate evaluates the final arguments (after any PreToolUse rewrite)
-        # and before the permission engine. A denial refuses the call
-        # fail-closed; an escalation (`Ask`), an unreachable kernel or an
-        # unreadable verdict never allows the call on its own either — it
-        # reaches the approval layer with the gate record attached, so a human
-        # sees the verdict and can approve or refuse it.
+        # and before the permission engine. A denial, an unreachable kernel or
+        # an unreadable verdict refuses the call fail-closed; an escalation
+        # (`Ask`) never allows it on its own either, but it reaches the
+        # approval layer with the gate record attached, so a human sees the
+        # verdict and can approve or refuse it.
         gate = await self._evaluate_gate(spec, tool_call)
+        gate_verdict = gate.get("verdict") if gate is not None else None
         gate_requires_approval = (
             gate is not None
             and not gate.get("allowed")
-            and gate.get("decision") != "deny"
+            and isinstance(gate_verdict, dict)
+            and "Ask" in gate_verdict
         )
         if gate is not None and not gate.get("allowed") and not gate_requires_approval:
             decision = gate.get("decision")
             reason = str(gate.get("reason") or "gate denied")
             if decision == "deny":
                 refusal_reason = f"gate denied: {reason}"
+            elif decision == "kernel_unavailable":
+                refusal_reason = f"gate unavailable: {reason}"
             else:
                 refusal_reason = f"gate check failed: {reason}"
             event = {
                 "name": tool_call.name,
-                "status": "denied",
+                "status": (
+                    "error"
+                    if decision in ("kernel_unavailable", "gate_check_failed")
+                    else "denied"
+                ),
                 "detail": reason.replace("\n", " ").strip()[:120],
                 "gate": gate,
                 "approval": "not_requested",
@@ -1978,8 +1986,8 @@ class AgentRunner:
         ``ask`` is denied with an explanatory reason, so autonomy never
         silently escalates.
 
-        ``require_approval`` is set when the kernel gate escalated or could
-        not be read: the permission engine may still deny (deny wins), but a
+        ``require_approval`` is set when the kernel gate asked for a human
+        (`Ask`): the permission engine may still deny (deny wins), but a
         policy ``allow`` cannot run the call without a human answering.
         """
         checker = spec.permission_checker
