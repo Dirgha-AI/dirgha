@@ -226,4 +226,17 @@ describe("SARIF export", () => {
       ARNIKO_BUILTIN_SCANNER_VERSION,
     );
   });
+
+  it("does not report a scanner that never ran as executionSuccessful", async () => {
+    const dir = makeRepo({ "leak.ts": `export const k = "${FAKE_AWS_KEY}";\n` });
+    const report = await runArnikoScan({ targetDir: dir, runner: missingRunner });
+    const sarif = toSarifV210(report) as {
+      runs: Array<{ invocations: Array<{ executionSuccessful: boolean; properties: { status: string } }> }>;
+    };
+    const skipped = sarif.runs.filter((run) => run.invocations[0]?.properties.status === "skipped_cli_missing");
+    expect(skipped.length).toBeGreaterThan(0);
+    for (const run of skipped) expect(run.invocations[0]?.executionSuccessful).toBe(false);
+    const completed = sarif.runs.filter((run) => run.invocations[0]?.properties.status === "completed");
+    for (const run of completed) expect(run.invocations[0]?.executionSuccessful).toBe(true);
+  });
 });
