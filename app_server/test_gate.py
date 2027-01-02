@@ -312,6 +312,35 @@ class CheckToolTest(unittest.TestCase):
         self.assertEqual(gate["receipt"]["actionId"], "bash:call_2")
         self.assertEqual(gate["auditEntry"]["verdict"]["Deny"]["rule_id"], "SEC-008")
 
+    def test_ask_verdict_builds_escalate_receipt(self) -> None:
+        ask = check_tool(
+            FakeGateKernel(
+                verdict={
+                    "Ask": {
+                        "rule_id": "RULE-19-TOOL-APPROVAL",
+                        "reason": "Tool 'bash' requires human approval",
+                    }
+                }
+            ),
+            "bash",
+            {"command": "echo hi"},
+            call_id="call_ask",
+        )
+        self.assertFalse(ask["allowed"])
+        self.assertEqual(ask["decision"], "escalate")
+        self.assertEqual(ask["label"], "ESCALATE")
+        self.assertEqual(ask["reason"], "Tool 'bash' requires human approval")
+        self.assertEqual(ask["ruleId"], "RULE-19-TOOL-APPROVAL")
+        self.assertEqual(ask["receipt"]["decision"], "ESCALATE")
+        self.assertEqual(ask["receipt"]["reasonCode"], "RULE-19-TOOL-APPROVAL")
+        self.assertIsNone(ask["error"])
+        self.assertEqual(
+            ask["actionDigest"], action_digest("bash", {"command": "echo hi"})
+        )
+        self.assertEqual(
+            ask["auditEntry"]["verdict"]["Ask"]["rule_id"], "RULE-19-TOOL-APPROVAL"
+        )
+
     def test_escalation_verdicts_build_escalate_receipts(self) -> None:
         timeout = check_tool(
             FakeGateKernel(
@@ -718,7 +747,62 @@ class AppServerGateIntegrationTest(unittest.TestCase):
         self.assertEqual(len(provider.calls), 2)
         self.assertFalse((workspace / "native-smoke.txt").exists())
 
-    def test_kernel_unavailable_fails_closed_with_unmeasurable_step(self) -> None:
+    def test_gate_ask_prompts_approval_and_runs_approved_command(self) -> None:
+        kernel = FakeGateKernel(
+            verdict={
+                "Ask": {
+                    "rule_id": "RULE-19-TOOL-APPROVAL",
+                    "reason": "Tool 'bash' requires human approval",
+                }
+            }
+        )
+        server, _root, _workspace, _state_dir, thread = self._server(kernel)
+        provider = ScriptedProvider(
+            [
+                _tool_call("bash", {"command": "echo hi"}, call_id="call_ask"),
+                LLMResponse(content="Done.", finish_reason="stop"),
+            ]
+        )
+        with mock.patch(
+            "app_server._upstream.core.agent_setup.get_workflow_provider",
+            return_value=(provider, None),
+        ):
+            turn_id = self._start_turn(server, thread["id"], provider, "Run echo hi")
+            snapshot = self._wait(
+                server, turn_id, lambda s: self._pending_approval(s) is not None
+            )
+            approval = self._pending_approval(snapshot)
+            assert approval is not None
+            gate = approval["request"]["kernelGate"]
+            self.assertEqual(gate["decision"], "escalate")
+            self.assertEqual(gate["reason"], "Tool 'bash' requires human approval")
+            self.assertEqual(gate["ruleId"], "RULE-19-TOOL-APPROVAL")
+            self.assertEqual(gate["verdict"]["Ask"]["rule_id"], "RULE-19-TOOL-APPROVAL")
+            self.assertEqual(gate["receipt"]["decision"], "ESCALATE")
+            self.assertEqual(gate["receipt"]["reasonCode"], "RULE-19-TOOL-APPROVAL")
+            _rpc(
+                server,
+                "approval/respond",
+                {"approvalId": approval["id"], "decision": "approved_once"},
+            )
+            snapshot = self._wait(server, turn_id, self._terminal)
+
+        self.assertEqual(snapshot["turn"]["status"], "completed")
+        item = next(
+            item for item in snapshot["items"] if item["kind"] == "command_execution"
+        )
+        self.assertEqual(item["status"], "completed")
+        payload = item["payload"]
+        self.assertEqual(payload["verdict"], "ESCALATE")
+        self.assertEqual(payload["decision"], "ESCALATE")
+        self.assertEqual(payload["reason"], "Tool 'bash' requires human approval")
+        self.assertEqual(payload["approval"], "approved")
+        self.assertEqual(payload["receipt"]["decision"], "ESCALATE")
+        self.assertEqual(payload["gate"]["decision"], "escalate")
+        self.assertFalse(payload["gate"]["allowed"])
+        self.assertIn("hi", payload["resultPreview"])
+
+    def test_kernel_unavailable_offers_approval_and_fails_closed(self) -> None:
         kernel = FakeGateKernel(respond=False)
         server, _root, workspace, _state_dir, thread = self._server(kernel)
         provider = ScriptedProvider(
@@ -737,12 +821,24 @@ class AppServerGateIntegrationTest(unittest.TestCase):
             turn_id = self._start_turn(
                 server, thread["id"], provider, "Write blocked.txt"
             )
+            snapshot = self._wait(
+                server, turn_id, lambda s: self._pending_approval(s) is not None
+            )
+            approval = self._pending_approval(snapshot)
+            assert approval is not None
+            gate = approval["request"]["kernelGate"]
+            self.assertEqual(gate["decision"], "kernel_unavailable")
+            self.assertIn("kernel unavailable", gate["reason"])
+            _rpc(
+                server,
+                "approval/respond",
+                {"approvalId": approval["id"], "decision": "denied"},
+            )
             snapshot = self._wait(server, turn_id, self._terminal)
 
         self.assertEqual(snapshot["turn"]["status"], "completed")
-        self.assertEqual(snapshot["approvals"], [])
         item = next(item for item in snapshot["items"] if item["kind"] == "file_change")
-        self.assertEqual(item["status"], "failed")
+        self.assertEqual(item["status"], "declined")
         payload = item["payload"]
         self.assertEqual(payload["verdict"], "UNMEASURABLE")
         self.assertEqual(payload["decision"], "INDETERMINATE")
@@ -751,7 +847,8 @@ class AppServerGateIntegrationTest(unittest.TestCase):
         self.assertEqual(payload["gate"]["decision"], "kernel_unavailable")
         self.assertFalse(payload["gate"]["allowed"])
         self.assertEqual(payload["gate"]["error"]["code"], "kernel_unavailable")
-        self.assertIn("gate unavailable", payload["resultPreview"])
+        self.assertEqual(payload["approval"], "refused")
+        self.assertIn("user rejected", payload["resultPreview"])
         self.assertFalse((workspace / "blocked.txt").exists())
 
     def test_human_deny_keeps_gate_receipt_and_marks_step_refused(self) -> None:
@@ -812,6 +909,7 @@ class RealKernelGateIntegrationTest(unittest.TestCase):
         *,
         approve: bool | None,
         prompt: str,
+        gate_decision: str = "allow",
     ) -> tuple[dict, Path, Path, Path]:
         binary = _native_host_binary()
         assert binary is not None
@@ -880,7 +978,8 @@ class RealKernelGateIntegrationTest(unittest.TestCase):
                     )
                     if pending is not None and approve is not None:
                         self.assertEqual(
-                            pending["request"]["kernelGate"]["decision"], "allow"
+                            pending["request"]["kernelGate"]["decision"],
+                            gate_decision,
                         )
                         _rpc(
                             server,
@@ -991,6 +1090,47 @@ class RealKernelGateIntegrationTest(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["verdict"]["Deny"]["rule_id"], "SEC-001")
         self.assertFalse((workspace / "native-smoke.txt").exists())
+
+    def test_real_kernel_ask_prompts_approval_and_runs_approved_command(self) -> None:
+        snapshot, _workspace, state_dir, _home = self._run(
+            [
+                _tool_call(
+                    "bash", {"command": "echo hi"}, call_id="call_real_ask"
+                ),
+                LLMResponse(content="Done.", finish_reason="stop"),
+            ],
+            approve=True,
+            prompt="Run echo hi",
+            gate_decision="escalate",
+        )
+        item = next(
+            item for item in snapshot["items"] if item["kind"] == "command_execution"
+        )
+        self.assertEqual(item["status"], "completed")
+        payload = item["payload"]
+        self.assertEqual(payload["verdict"], "ESCALATE")
+        self.assertEqual(payload["decision"], "ESCALATE")
+        self.assertEqual(payload["approval"], "approved")
+        self.assertEqual(payload["receipt"]["schema"], RECEIPT_SCHEMA)
+        self.assertEqual(payload["receipt"]["decision"], "ESCALATE")
+        self.assertEqual(payload["receipt"]["reasonCode"], "RULE-19-TOOL-APPROVAL")
+        self.assertEqual(payload["gate"]["decision"], "escalate")
+        self.assertEqual(
+            payload["gate"]["auditEntry"]["verdict"]["Ask"]["rule_id"],
+            "RULE-19-TOOL-APPROVAL",
+        )
+        self.assertIn("hi", payload["resultPreview"])
+        chain = state_dir / "kernel" / "data" / "audit-chain.jsonl"
+        self.assertTrue(chain.is_file())
+        entries = [
+            json.loads(line)
+            for line in chain.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(
+            entries[0]["verdict"]["Ask"]["rule_id"], "RULE-19-TOOL-APPROVAL"
+        )
 
 
 if __name__ == "__main__":

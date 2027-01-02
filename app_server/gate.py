@@ -238,6 +238,20 @@ def _normalise_verdict(
                 str(reason),
                 str(rule_id) if rule_id is not None else None,
             )
+        if isinstance(verdict.get("Ask"), dict):
+            # `Ask` is the kernel escalating to a human: it never allows the
+            # call on its own, and it is not a refusal either — the approval
+            # path decides. Mapping it here is what makes a plain command
+            # reach the approver instead of failing as an unknown verdict.
+            body = verdict["Ask"]
+            rule_id = body.get("rule_id")
+            reason = body.get("reason") or rule_id or "requires human approval"
+            return (
+                "ESCALATE",
+                "ESCALATE",
+                str(reason),
+                str(rule_id) if rule_id is not None else None,
+            )
         if isinstance(verdict.get("DenyTimeout"), dict):
             body = verdict["DenyTimeout"]
             waited = body.get("waited_ms")

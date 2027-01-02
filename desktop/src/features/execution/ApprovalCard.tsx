@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import type { PlanGateDecision } from "../plan/planReview.logic";
-import { readKernelGate } from "../governance/verdict";
+import { readKernelGate, type KernelGateDecision } from "../governance/verdict";
 import { approvalCategoryLabel } from "./itemPresentation";
 import { approvalState, canRespond } from "./approvalState";
 import styles from "./ApprovalCard.module.css";
@@ -29,7 +29,7 @@ interface ApprovalCardProps {
 }
 
 function kernelGateLabel(
-  decision: "allow" | "deny" | "escalate" | "kernel_unavailable",
+  decision: KernelGateDecision,
   t: (key: string, defaultValue: string) => string,
 ): string {
   switch (decision) {
@@ -39,6 +39,8 @@ function kernelGateLabel(
       return t("approval.kernelGate.deny", "Kernel gate: deny");
     case "escalate":
       return t("approval.kernelGate.escalate", "Kernel gate: escalate");
+    case "unmeasurable":
+      return t("approval.kernelGate.unmeasurable", "Kernel gate: unmeasurable");
     default:
       return t(
         "approval.kernelGate.unavailable",

@@ -1623,28 +1623,27 @@ class AgentRunner:
                 pre_contexts = list(getattr(pre, "additional_contexts", None) or [])
 
         # The gate evaluates the final arguments (after any PreToolUse rewrite)
-        # and before the permission engine. A denial or an unreachable kernel
-        # refuses the call fail-closed; the gate record travels with the event
-        # so the step carries its verdict and receipt.
+        # and before the permission engine. A denial refuses the call
+        # fail-closed; an escalation (`Ask`), an unreachable kernel or an
+        # unreadable verdict never allows the call on its own either — it
+        # reaches the approval layer with the gate record attached, so a human
+        # sees the verdict and can approve or refuse it.
         gate = await self._evaluate_gate(spec, tool_call)
-        if gate is not None and not gate.get("allowed"):
+        gate_requires_approval = (
+            gate is not None
+            and not gate.get("allowed")
+            and gate.get("decision") != "deny"
+        )
+        if gate is not None and not gate.get("allowed") and not gate_requires_approval:
             decision = gate.get("decision")
             reason = str(gate.get("reason") or "gate denied")
             if decision == "deny":
                 refusal_reason = f"gate denied: {reason}"
-            elif decision == "escalate":
-                refusal_reason = f"gate escalated: {reason}"
-            elif decision == "kernel_unavailable":
-                refusal_reason = f"gate unavailable: {reason}"
             else:
                 refusal_reason = f"gate check failed: {reason}"
             event = {
                 "name": tool_call.name,
-                "status": (
-                    "error"
-                    if decision in ("kernel_unavailable", "gate_check_failed")
-                    else "denied"
-                ),
+                "status": "denied",
                 "detail": reason.replace("\n", " ").strip()[:120],
                 "gate": gate,
                 "approval": "not_requested",
@@ -1661,7 +1660,7 @@ class AgentRunner:
         # become errors-as-data results the model can read and react to,
         # never exceptions — a blocked tool must not abort the run.
         refusal, approval_status = await self._check_permission(
-            spec, tool_call, gate=gate
+            spec, tool_call, gate=gate, require_approval=gate_requires_approval
         )
         if refusal is not None:
             event = {
@@ -1969,6 +1968,7 @@ class AgentRunner:
         tool_call: ToolCallRequest,
         *,
         gate: dict[str, Any] | None = None,
+        require_approval: bool = False,
     ) -> tuple[_Refusal | None, str]:
         """Return why the call may not run and what the approval layer said.
 
@@ -1977,35 +1977,46 @@ class AgentRunner:
         rejected → reason); with no approval callback (headless runs) an
         ``ask`` is denied with an explanatory reason, so autonomy never
         silently escalates.
+
+        ``require_approval`` is set when the kernel gate escalated or could
+        not be read: the permission engine may still deny (deny wins), but a
+        policy ``allow`` cannot run the call without a human answering.
         """
         checker = spec.permission_checker
         if checker is None:
-            return None, "not_requested"
-        try:
-            outcome = checker(tool_call.name, tool_call.arguments)
-            if inspect.isawaitable(outcome):
-                outcome = await outcome
-            decision, reason = outcome
-        except Exception:
-            logger.exception(
-                "permission_checker failed for {}; denying by default",
-                tool_call.name,
-            )
-            return (
-                _Refusal("permission check errored (fail-closed)", errored=True),
-                "refused",
-            )
+            if not require_approval:
+                return None, "not_requested"
+            value, reason = "ask", None
+        else:
+            try:
+                outcome = checker(tool_call.name, tool_call.arguments)
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+                decision, reason = outcome
+            except Exception:
+                logger.exception(
+                    "permission_checker failed for {}; denying by default",
+                    tool_call.name,
+                )
+                return (
+                    _Refusal("permission check errored (fail-closed)", errored=True),
+                    "refused",
+                )
 
-        value = self._decision_value(decision)
-        if value == "allow":
-            return None, "not_requested"
-        if value == "deny":
-            return _Refusal(reason or "denied by policy"), "not_requested"
+            value = self._decision_value(decision)
+            if value == "deny":
+                return _Refusal(reason or "denied by policy"), "not_requested"
+            if value == "allow" and not require_approval:
+                return None, "not_requested"
+
+        if require_approval and not reason and gate is not None:
+            reason = str(gate.get("reason") or "") or None
 
         # ask — a PermissionRequest hook may resolve it before the human is
         # prompted: a hook "deny" blocks, "allow" permits, no verdict falls
-        # through to the approver below.
-        if spec.permission_request_hook is not None:
+        # through to the approver below. A gate escalation skips the hook: the
+        # kernel asked for a person, so a hook cannot approve in their place.
+        if spec.permission_request_hook is not None and not require_approval:
             verdict = await self._call_tool_hook(
                 spec.permission_request_hook, tool_call.name, tool_call.arguments
             )

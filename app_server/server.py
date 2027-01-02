@@ -33,6 +33,9 @@ def _gate_decision(verdict: Any, allowed: Any) -> tuple[str, str | None]:
         if isinstance(verdict.get("Deny"), dict):
             body = verdict["Deny"]
             return "deny", body.get("reason") or body.get("rule_id")
+        if isinstance(verdict.get("Ask"), dict):
+            body = verdict["Ask"]
+            return "escalate", body.get("reason") or body.get("rule_id")
         if isinstance(verdict.get("DenyTimeout"), dict):
             body = verdict["DenyTimeout"]
             waited = body.get("waited_ms")

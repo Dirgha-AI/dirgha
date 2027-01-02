@@ -122,6 +122,7 @@ export type KernelGateDecision =
   | "allow"
   | "deny"
   | "escalate"
+  | "unmeasurable"
   | "kernel_unavailable";
 
 export interface KernelGateVerdict {
@@ -176,6 +177,14 @@ export function readKernelGate(source: unknown): KernelGateVerdict | null {
         ruleId: textField(verdict.Deny, "rule_id"),
       };
     }
+    if (isRecord(verdict.Ask)) {
+      return {
+        decision: "escalate",
+        reason:
+          textField(verdict.Ask, "reason") ?? textField(verdict.Ask, "rule_id"),
+        ruleId: textField(verdict.Ask, "rule_id"),
+      };
+    }
     if (isRecord(verdict.DenyTimeout)) {
       const waited = verdict.DenyTimeout.waited_ms;
       return {
@@ -200,10 +209,18 @@ export function readKernelGate(source: unknown): KernelGateVerdict | null {
     }
   }
   const decision = source.decision;
+  if (decision === "gate_check_failed") {
+    return {
+      decision: "unmeasurable",
+      reason: textField(source, "reason"),
+      ruleId: textField(source, "ruleId"),
+    };
+  }
   if (
     decision === "allow" ||
     decision === "deny" ||
     decision === "escalate" ||
+    decision === "unmeasurable" ||
     decision === "kernel_unavailable"
   ) {
     return {
