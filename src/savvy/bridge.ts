@@ -20,9 +20,13 @@ import {
   type SavvyHealth,
   type SavvyTaskClient,
 } from "./contract.js";
-import { SAVVY_INSTALL_HINT, detectSavvy } from "../mcp/savvy-mcp.js";
+import { SAVVY_INSTALL_HINT, detectSavvy, readSavvyEngineConfig } from "../mcp/savvy-mcp.js";
 import { SavvyHttpAdapter, type FetchLike } from "./httpAdapter.js";
-import { SavvyProcessAdapter, type CommandRunner } from "./processAdapter.js";
+import {
+  SavvyProcessAdapter,
+  type CommandRunner,
+  type SavvyEngineSelection,
+} from "./processAdapter.js";
 
 export * from "./contract.js";
 export { createApprovedSavvyClient, type ApprovedSavvyOptions } from "./approval.js";
@@ -49,6 +53,7 @@ export {
   type CommandResult,
   type CommandRunner,
   type ProcessAdapterOptions,
+  type SavvyEngineSelection,
 } from "./processAdapter.js";
 export {
   FakeSavvyTaskClient,
@@ -110,6 +115,10 @@ export interface SavvyBridgeConfig {
   runner?: CommandRunner;
   fetchFn?: FetchLike;
   timeoutMs?: number;
+  /** Model selection forwarded to the engine process (defaults to config). */
+  engine?: SavvyEngineSelection;
+  /** Config file read for `savvy.*` (defaults to ~/.dirgha/config.json). */
+  configPath?: string;
 }
 
 /**
@@ -163,6 +172,8 @@ export function createSavvyClient(config: SavvyBridgeConfig = {}): SavvyTaskClie
       binary,
       runner: config.runner,
       timeoutMs: config.timeoutMs,
+      engine: config.engine ?? readSavvyEngineConfig(config.configPath),
+      env,
     });
   }
 

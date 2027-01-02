@@ -40,7 +40,7 @@ async function ensureLoaded(): Promise<void> {
 
 async function persist(): Promise<void> {
   try {
-    await mkdir(DIRGHA_DIR, { recursive: true });
+    await mkdir(DIRGHA_DIR, { recursive: true, mode: 0o700 });
     let existing: Record<string, unknown> = {};
     try {
       const raw = await readFile(STATE_PATH, "utf8");
@@ -54,7 +54,7 @@ async function persist(): Promise<void> {
       lastError: telemetry.lastError,
       lastErrorTime: telemetry.lastErrorTime,
     };
-    await writeFile(STATE_PATH, JSON.stringify(existing, null, 2), "utf8");
+    await writeFile(STATE_PATH, JSON.stringify(existing, null, 2), { encoding: "utf8", mode: 0o600 });
   } catch {
     /* best-effort; don't recurse on persist failure */
   }
@@ -122,7 +122,7 @@ export async function flushDbTelemetry(): Promise<void> {
 
 export async function loadDbTelemetry(): Promise<void> {
   try {
-    await mkdir(DIRGHA_DIR, { recursive: true });
+    await mkdir(DIRGHA_DIR, { recursive: true, mode: 0o700 });
     const raw = await readFile(STATE_PATH, "utf8");
     const existing = JSON.parse(raw) as Record<string, unknown>;
     const dbErrors = existing.dbErrors as DbTelemetryData | undefined;

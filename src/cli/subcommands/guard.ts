@@ -415,6 +415,11 @@ export const guardSubcommand: Subcommand = {
         });
         if (asJson) {
           stdout.write(JSON.stringify(result, null, 2) + "\n");
+          if (result.truncation_unchecked) {
+            stderr.write(
+              "note: truncation_unchecked — pass --head, --expected-head or --expected-count to detect a truncated tail\n",
+            );
+          }
         } else if (result.valid) {
           stdout.write(
             `Guard decision log: VALID (${result.count} record${result.count === 1 ? "" : "s"}, head ${result.head})\n`,

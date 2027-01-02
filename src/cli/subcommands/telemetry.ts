@@ -150,7 +150,7 @@ export function auditSyncEnabledFor(
 /** Persist a telemetry config patch. Always writes to ~/.dirgha/config.json. */
 export function writeTelemetryConfig(patch: TelemetryConfigPatch): void {
   const dir = join(homedir(), ".dirgha");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const cfgFile = configPath();
   let raw: any = {};
   try {
@@ -170,10 +170,10 @@ export function writeTelemetryConfig(patch: TelemetryConfigPatch): void {
     next.auditSync = prev.auditSync;
   }
   raw.telemetry = next;
-  writeFileSync(cfgFile, JSON.stringify(raw, null, 2));
+  writeFileSync(cfgFile, JSON.stringify(raw, null, 2), { encoding: "utf8", mode: 0o600 });
   // Mint sessionId on first opt-in; keep across subsequent toggles.
   if (raw.telemetry.enabled && !existsSync(idPath())) {
-    writeFileSync(idPath(), `anon-${randomUUID()}`);
+    writeFileSync(idPath(), `anon-${randomUUID()}`, { encoding: "utf8", mode: 0o600 });
   }
 }
 

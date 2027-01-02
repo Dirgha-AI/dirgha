@@ -14,7 +14,7 @@
  *   as a counterexample);
  * - signed checkpoint verdicts (valid, tampered root, wrong key, unknown key,
  *   revoked key, malformed shape), checkpoint-chain links (digest, epoch,
- *   tree-size) and ledger truncation / crash-window-tail / root binding.
+ *   tree-size) and ledger truncation / tail-beyond-checkpoint / root binding.
  *
  * Regenerate with:
  *   GEN_RECEIPT_CHAIN_VECTORS=1 npx vitest run \
@@ -299,7 +299,7 @@ function ledgerCases() {
   return [
     add("valid_ledger", entries3, checkpoint1),
     add("truncated_prefix", entries3.slice(0, 2), checkpoint1),
-    add("crash_window_tail", tail, checkpoint1),
+    add("tail_beyond_checkpoint", tail, checkpoint1),
     add("wrong_signed_root", entries3, wrongRoot),
     add("anchor_present", entries3, anchored),
     add("missing_checkpoint", entries3),
@@ -390,7 +390,7 @@ describe("receipt chain vectors", () => {
     }
   });
 
-  it("freezes ledger truncation and crash-window semantics", () => {
+  it("freezes ledger truncation and tail-beyond-checkpoint semantics", () => {
     const truncated = vectors.cases.ledger.find((entry) => entry.name === "truncated_prefix")!;
     expect(truncated.expected.truncated).toBe(true);
     expect(truncated.expected.errors.join(" ")).toContain(
