@@ -361,6 +361,8 @@ export function App({
   const modelReady = providerConnections === null || hasConfiguredModel;
   const agentExecutionEnabled =
     composerEditable && selectedProject?.trustState === "trusted" && modelReady;
+  const runtimeOffline =
+    state.runtime.phase === "crashed" || state.runtime.phase === "stopped";
   const disabledReason =
     state.runtime.phase !== "ready"
       ? selectedProject?.trustState === "trusted"
@@ -368,7 +370,12 @@ export function App({
             "app.disabled.trustedWaiting",
             "Trusted — start the service to continue.",
           )
-        : t("app.disabled.waiting", "Waiting for the local App Server.")
+        : runtimeOffline
+          ? t(
+              "app.disabled.offline",
+              "Local service is offline — restart it to continue.",
+            )
+          : t("app.disabled.waiting", "Waiting for the local App Server.")
       : !selectedProject
         ? t("app.disabled.noProject", "Open a project to begin.")
         : !workspaceAvailable
@@ -1203,6 +1210,15 @@ export function App({
                       : []
                   }
                   disabledReason={disabledReason}
+                  runtimePhase={state.runtime.phase}
+                  onRestartRuntime={() => void controller.restartRuntime()}
+                  restartLabel={
+                    runtime.host?.kind === "browser" ||
+                    state.runtime.serverInfo?.serviceInfo?.shutdownScope ===
+                      "connection"
+                      ? t("runtime.reconnect", "Reconnect")
+                      : t("runtime.restart", "Restart service")
+                  }
                   transcriptMode={transcript.mode}
                   onTranscriptModeChange={transcript.selectMode}
                   onConfigureModel={() => ui.openSettings("agent-config")}

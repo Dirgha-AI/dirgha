@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Mic,
   Paperclip,
+  RotateCw,
   ShieldCheck,
   Sparkles,
   Square,
@@ -44,7 +45,7 @@ import {
   turnExecutionAccessLabel,
   turnExecutionAccessState,
 } from "../../app/accessPreset";
-import type { ClientRuntime } from "../../rpc/contracts";
+import type { ClientRuntime, SidecarStatus } from "../../rpc/contracts";
 import type { TranscriptMode } from "../thread/transcriptMode";
 import { RecommendationCards } from "../recommendations/RecommendationCards";
 import type { Recommendation } from "../recommendations/types";
@@ -96,6 +97,12 @@ interface ComposerProps {
   goalReviews?: readonly GoalReview[];
   goalTurns: readonly Turn[];
   disabledReason: string | null;
+  /** Current App Server lifecycle phase, surfaced as an inline reconnect strip when disconnected. */
+  runtimePhase?: SidecarStatus["phase"];
+  /** Restarts or reconnects the local App Server directly from the composer footer. */
+  onRestartRuntime?: () => void;
+  /** Label for the inline reconnect button (e.g. "Restart service" or "Reconnect"). */
+  restartLabel?: string;
   transcriptMode: TranscriptMode;
   onTranscriptModeChange(mode: TranscriptMode): void;
   onModelChange(
@@ -155,6 +162,9 @@ export function Composer({
   goalReviews,
   goalTurns,
   disabledReason,
+  runtimePhase,
+  onRestartRuntime,
+  restartLabel,
   transcriptMode,
   onTranscriptModeChange,
   onModelChange,
@@ -1031,7 +1041,7 @@ export function Composer({
               project={project}
               thread={thread}
               settings={settings}
-              disabled={busy}
+              disabled={!editable || busy}
               onConfigureModel={onConfigureModel}
               onChange={onModelChange}
             />
@@ -1039,7 +1049,7 @@ export function Composer({
               entries={presetCatalog.entries}
               current={presetCatalog.current}
               locked={conversationStarted}
-              busy={busy || presetCatalog.busy}
+              busy={!editable || busy || presetCatalog.busy}
               error={presetCatalog.error}
               onSelect={(presetId) => void presetCatalog.select(presetId)}
             />
@@ -1069,7 +1079,7 @@ export function Composer({
                     value ? (value as ExecutionAccessPreset) : null,
                   );
                 }}
-                disabled={busy || !thread}
+                disabled={!editable || busy || !thread}
               >
                 <option value="">
                   {t("composer.access.default", "Default · {{access}}", {
@@ -1126,6 +1136,35 @@ export function Composer({
           )}
         </div>
       </div>
+      {runtimePhase && runtimePhase !== "ready" ? (
+        <div
+          className={styles.runtimeBanner}
+          role="status"
+          data-runtime-phase={runtimePhase}
+        >
+          <span>
+            {disabledReason ??
+              (runtimePhase === "crashed" || runtimePhase === "stopped"
+                ? t(
+                    "app.disabled.offline",
+                    "Local service is offline — restart it to continue.",
+                  )
+                : t("app.disabled.waiting", "Waiting for the local App Server."))}
+          </span>
+          {(runtimePhase === "crashed" || runtimePhase === "stopped") &&
+          onRestartRuntime ? (
+            <button
+              className={styles.restartButton}
+              type="button"
+              onClick={onRestartRuntime}
+              disabled={busy}
+            >
+              <RotateCw size={13} aria-hidden="true" />
+              {restartLabel ?? t("runtime.restart", "Restart service")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <p className={styles.hint}>
         {commandError ??
           contextError ??
@@ -1133,7 +1172,7 @@ export function Composer({
           queue.notice?.text ??
           deliveryNotice ??
           dictationStatus ??
-          disabledReason ??
+          (runtimePhase && runtimePhase !== "ready" ? null : disabledReason) ??
           t(
             "composer.hint.sensitive",
             "Dirgha may ask before sensitive tools run.",

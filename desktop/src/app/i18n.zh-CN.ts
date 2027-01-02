@@ -1299,6 +1299,7 @@ export const ZH_CN: Record<string, string> = {
   "session.deleteNote": "对话和目标历史将被删除，工作区文件不受影响。",
   // App start states
   "app.disabled.waiting": "正在等待本地应用服务器。",
+  "app.disabled.offline": "本地服务已离线——请重启以继续。",
   "app.disabled.trustedWaiting": "已信任——启动服务后继续。",
   "app.disabled.noProject": "打开一个项目以开始。",
   "app.disabled.folderUnavailable": "原始文件夹不可用。此会话仍可阅读。",

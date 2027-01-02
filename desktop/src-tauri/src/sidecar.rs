@@ -961,11 +961,16 @@ fn sidecar_creation_flags() -> u32 {
     }
 }
 
-/// Launch the App Server without a visible console window (D-09): the
-/// release host is a GUI process, so the default creation flags would
-/// attach a fresh console to the sidecar. Off Windows this must stay a
-/// no-op, which the debug assert keeps honest if the flags ever grow.
-fn hide_console_window(command: &mut Command) {
+/// Configure a child process to launch without a visible console window on
+/// Windows (D-09).
+///
+/// Architecture note: the release desktop host uses `windows_subsystem =
+/// "windows"` and has no console of its own, so any console-mode child
+/// (`deepcode-app-server.exe`, `nvidia-smi`, `dirgha.cmd`/`dirgha.exe`, or LSP
+/// servers) spawned with default flags creates a visible black console window.
+/// Setting `CREATE_NO_WINDOW` (`0x0800_0000`) suppresses that window across the
+/// child tree. Off Windows this is a strict no-op, guarded by `debug_assert_eq!`.
+pub(crate) fn hide_console_window(command: &mut Command) {
     let flags = sidecar_creation_flags();
     #[cfg(windows)]
     {

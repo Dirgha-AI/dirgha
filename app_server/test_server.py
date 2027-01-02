@@ -240,6 +240,122 @@ def test_invalid_utf8_on_real_stdio_does_not_exit_nonzero(tmp_path):
     assert completed.returncode == 0
 
 
+def test_invalid_utf8_inside_json_param_returns_parse_error_without_dispatch(store):
+    sink = io.StringIO()
+    server = AppServer(store, sink, enable_upstream=False)
+    # Invalid UTF-8 bytes embedded inside an otherwise valid JSON object must be
+    # rejected as a JSON-RPC -32700 parse error rather than silently mutated via
+    # U+FFFD replacement and dispatched to a handler.
+    raw = (
+        b'{"jsonrpc":"2.0","id":2,"method":"artifact/list","params":{"threadId":"\xff\xfe\x80"}}\n'
+        + json.dumps(
+            {"jsonrpc": "2.0", "id": 3, "method": "artifact/list", "params": {}}
+        ).encode("utf-8")
+        + b"\n"
+    )
+    server.serve(io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+    frames = [json.loads(line) for line in sink.getvalue().splitlines()]
+    assert len(frames) == 2
+    assert frames[0]["id"] is None
+    assert frames[0]["error"]["code"] == -32700
+    assert "UTF-8" in frames[0]["error"]["message"]
+    assert frames[1] == {"jsonrpc": "2.0", "id": 3, "result": {"artifacts": []}}
+
+
+def test_serve_loop_survives_strict_text_stream_without_buffer(store):
+    class StrictTextStream:
+        def __init__(self, chunks):
+            self._chunks = list(chunks)
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if not self._chunks:
+                raise StopIteration
+            return self._chunks.pop(0).decode("utf-8")
+
+    sink = io.StringIO()
+    server = AppServer(store, sink, enable_upstream=False)
+    server.serve(
+        StrictTextStream(
+            [
+                b"\xff\n",
+                json.dumps(
+                    {"jsonrpc": "2.0", "id": 5, "method": "artifact/list", "params": {}}
+                ).encode("utf-8")
+                + b"\n",
+            ]
+        )
+    )
+    frames = [json.loads(line) for line in sink.getvalue().splitlines()]
+    assert len(frames) == 2
+    assert frames[0]["error"]["code"] == -32700
+    assert "UTF-8" in frames[0]["error"]["message"]
+    assert frames[1] == {"jsonrpc": "2.0", "id": 5, "result": {"artifacts": []}}
+
+
+def test_serve_loop_rejects_oversized_frame_and_continues(store):
+    from app_server.server import MAX_FRAME_BYTES
+
+    sink = io.StringIO()
+    server = AppServer(store, sink, enable_upstream=False)
+    oversized = b"x" * (MAX_FRAME_BYTES + 128) + b"\n"
+    valid = (
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 9, "method": "artifact/list", "params": {}}
+        ).encode("utf-8")
+        + b"\n"
+    )
+    server.serve(io.TextIOWrapper(io.BytesIO(oversized + valid), encoding="utf-8"))
+    frames = [json.loads(line) for line in sink.getvalue().splitlines()]
+    assert len(frames) == 2
+    assert frames[0]["error"]["code"] == -32700
+    assert frames[0]["error"]["message"] == "frame too large"
+    assert frames[1] == {"jsonrpc": "2.0", "id": 9, "result": {"artifacts": []}}
+
+
+def test_upstream_real_stdio_survives_ten_invalid_utf8_frames_and_answers_followup(tmp_path):
+    root = Path(__file__).resolve().parent.parent
+    env = dict(
+        os.environ,
+        DIRGHA_STATE_DIR=str(tmp_path / "state"),
+        DEEPCODE_HOME=str(tmp_path / "home"),
+    )
+    bad_frames = (
+        b"\xff\n" * 5
+        + b'{"jsonrpc":"2.0","id":2,"method":"settings/read","params":{"x":"\xff\xfe\x80"}}\n'
+        * 5
+    )
+    followup = (
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 99, "method": "artifact/list", "params": {}}
+        ).encode("utf-8")
+        + b"\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-m", "app_server"],
+        input=bad_frames + followup,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")
+    assert "UnicodeDecodeError" not in completed.stderr.decode("utf-8", "replace")
+    frames = [
+        json.loads(line)
+        for line in completed.stdout.decode("utf-8").splitlines()
+        if line.strip()
+    ]
+    parse_errors = [
+        frame for frame in frames if frame.get("error", {}).get("code") == -32700
+    ]
+    assert len(parse_errors) == 10
+    followup_reply = next(frame for frame in frames if frame.get("id") == 99)
+    assert followup_reply["result"]["artifacts"] == []
+
+
 def test_serve_loop_line_framing(store, capsys):
     server = AppServer(store, sys.stdout, enable_upstream=False)
     requests = "\n".join(

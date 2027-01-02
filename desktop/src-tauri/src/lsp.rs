@@ -60,6 +60,23 @@ const LSP_SERVERS: &[ServerSpec] = &[
     ServerSpec { language: "go", command: "gopls", args: &["serve"] },
 ];
 
+pub(crate) fn lsp_command(command: &str, args: &[String], cwd: &std::path::Path) -> Command {
+    let mut child_cmd = Command::new(command);
+    crate::sidecar::hide_console_window(&mut child_cmd);
+    child_cmd
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        child_cmd.process_group(0);
+    }
+    child_cmd
+}
+
 fn allowlisted(command: &str, args: &[String]) -> bool {
     LSP_SERVERS.iter().any(|spec| {
         spec.command == command
@@ -130,18 +147,7 @@ impl LspHost {
             ));
         }
         let cwd = canonical_cwd(&cwd)?;
-        let mut child_cmd = Command::new(&command);
-        child_cmd
-            .args(&args)
-            .current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            child_cmd.process_group(0);
-        }
+        let mut child_cmd = lsp_command(&command, &args, &cwd);
         let mut child = child_cmd.spawn().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 refusal(
@@ -357,6 +363,23 @@ fn kill_entry(entry: &LspEntry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsp_command_hides_console_and_preserves_args_and_cwd() {
+        let dir = std::env::temp_dir();
+        let args = vec!["--stdio".to_owned()];
+        let cmd = lsp_command("typescript-language-server", &args, &dir);
+        assert_eq!(
+            cmd.get_program(),
+            std::ffi::OsStr::new("typescript-language-server")
+        );
+        assert_eq!(cmd.get_current_dir(), Some(dir.as_path()));
+        let collected: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(collected, args);
+    }
 
     #[test]
     fn allows_exactly_the_allowlisted_servers() {

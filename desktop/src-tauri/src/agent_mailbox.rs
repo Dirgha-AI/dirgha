@@ -241,8 +241,15 @@ pub(crate) fn cli_program() -> String {
 /// the caller runs this on a blocking thread, exactly like `rpc_request`.
 /// Shared with `science_runs.rs`, which validates its own argv first and maps
 /// the same spawn failures to its own named codes.
+pub(crate) fn cli_command(program: &str, argv: &[String]) -> Command {
+    let mut command = Command::new(program);
+    crate::sidecar::hide_console_window(&mut command);
+    command.args(argv);
+    command
+}
+
 pub(crate) fn spawn_cli(argv: &[String]) -> std::io::Result<std::process::Output> {
-    Command::new(cli_program()).args(argv).output()
+    cli_command(&cli_program(), argv).output()
 }
 
 /// Run `dirgha <argv...>` and hand back its streams. Blocking by design:
@@ -425,6 +432,18 @@ mod tests {
 
     /// dirgha-M37: the science runner reuses `spawn_cli`, so pin that the
     /// agent command's validation still accepts only `agent ...`.
+    #[test]
+    fn cli_command_hides_console_and_preserves_program_and_args() {
+        let args = argv(&["agent", "inbox", "--json"]);
+        let command = cli_command("dirgha", &args);
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("dirgha"));
+        let collected: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(collected, args);
+    }
+
     #[test]
     fn agent_argv_validation_is_unchanged() {
         assert!(validate_argv(&argv(&["agent", "inbox", "cli", "--all", "--json"])).is_ok());
