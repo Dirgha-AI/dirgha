@@ -153,6 +153,7 @@ Module sources:
 ## App and clients
 
 - **Terminal.** A full TUI, plus `dirgha` for one task at a time. Durable [automations](docs/AUTOMATIONS.md) run commands or headless-agent prompts on a cron schedule or a named event, with a foreground scheduler suitable for a service manager.
+- **Linear issue environments.** [`dirgha linear-code`](docs/linear-code.md) selects a local repository by issue prefix, prepares an isolated worktree, and runs an agent investigation, implementation, or explicit test command. Sessions resume the same checkout; this is a local runner, not a hosted environment sandbox.
 - **Desktop.** Tauri app for Windows, macOS and Linux, with the same RPC contract as the terminal. Preview installers are unsigned.
 - **Web console and mobile.** Part of the self-hosted control plane in `packages/control-plane`.
 - **Gateway.** A loopback address that an Anthropic-wire or OpenAI-wire coding agent can point at, so its calls pass the same gate.
