@@ -42,5 +42,11 @@ describe("primary CLI command taxonomy", () => {
     }
     expect(run).not.toContain("kiln <recipe");
     expect(govern).not.toContain("server [--port <n>]");
+    for (const command of ["keys <list", "identity <show", "login / logout", "connect [options]"]) {
+      expect(govern).toContain(command);
+    }
+    for (const legacyEvidence of ["keys <list", "identity <show"]) {
+      expect(section("Evidence")).not.toContain(legacyEvidence);
+    }
   });
 });

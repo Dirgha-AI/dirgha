@@ -78,6 +78,11 @@ Run: coding and automation
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
+  automations <list|add|remove|pause|resume|run|emit|tick|serve>
+                                      Durable cron/event workflows for commands
+                                      and headless agents (foreground scheduler)
+  orchestra <up|list|attach|kill>     Multi-agent task orchestration
+  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
 
 Govern: control, approvals, policy and connections
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
@@ -104,10 +109,6 @@ Govern: control, approvals, policy and connections
                                       send-to-bot draft
   attach <session-id> [--url <url>]   Follow a running session's events (SSE)
 
-  automations <list|add|remove|pause|resume|run|emit|tick|serve>
-                                      Durable cron/event workflows for commands
-                                      and headless agents (foreground scheduler)
-
   shell [-c "<command>"] [--json]      Run an interactive shell or one command in
                                       a PTY (alias: pty)
 
@@ -115,8 +116,6 @@ Govern: control, approvals, policy and connections
                                       Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and
                                       approval-gated tag/push/publish/deploy
-  orchestra <up|list|attach|kill>     Multi-agent task orchestration
-  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
   triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
@@ -128,6 +127,27 @@ Govern: control, approvals, policy and connections
   redteam <catalog|self-audit|campaign|verify|archive>
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
+  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
+  team <list|show|members|roles> <id> Workspace teams, members and roles from
+                                      the control plane (--url/--token/--workspace)
+  skills <list|show|where|install>    Loadable skill packs + security scan
+  login / logout / setup / auth <login|logout|whoami>
+                                      Auth + first-run wizard
+  connect [options]                   Outbound machine bridge to a Dirgha control plane
+  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  plugin <install|list|enable|...>    Install and manage declarative plugins
+  acp                                 Serve Dirgha over the Agent Client Protocol (ACP) on stdio
+  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
+                                      Opt-in language-server diagnostics and navigation
+  register [--manifest <path>]        Register this agent from dirgha-agent.yaml
+  hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
+  linear-code <investigate|implement|test|list>
+                                      Local per-repository coding environments
+  linear-agent <serve|verify|auth|activity|session>
+                                      Linear Agent receiver, OAuth, signals, sessions
 
 Train & serve: models, servers and integrations
   gpu <list|providers|submit|certify|budget|jobs>
@@ -147,30 +167,6 @@ Train & serve: models, servers and integrations
   mcp serve                           Expose Dirgha tools as an MCP stdio server
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
-
-Evidence:
-  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
-  identity <show|list|create|import|export|verify|rotate|revoke|attest>
-                                      Dirgha ID: did:key identity, trust store,
-                                      rotation/revocation, attestation hook
-  team <list|show|members|roles> <id> Workspace teams, members and roles from
-                                      the control plane (--url/--token/--workspace)
-  skills <list|show|where|install>    Loadable skill packs + security scan
-  login / logout / setup / auth <login|logout|whoami>
-                                      Auth + first-run wizard
-  connect [options]                   Outbound machine bridge to a Dirgha control plane
-  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
-  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
-  plugin <install|list|enable|...>    Install and manage declarative plugins
-  acp                                 Serve Dirgha over the Agent Client Protocol (ACP) on stdio
-  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
-                                      Opt-in language-server diagnostics and navigation
-  register [--manifest <path>]        Register this agent from dirgha-agent.yaml
-  hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
-  linear-code <investigate|implement|test|list>
-                                      Local per-repository coding environments
-  linear-agent <serve|verify|auth|activity|session>
-                                      Linear Agent receiver, OAuth, signals, sessions
 
 Evidence:
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
