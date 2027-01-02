@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 282,
-    "riskyFlows": 154,
+    "scannedFiles": 283,
+    "riskyFlows": 155,
     "dryRunCovered": 13,
-    "acceptedRisk": 141,
+    "acceptedRisk": 142,
     "acceptedRiskFromDefaults": 114,
     "unclassified": 0
   },
@@ -483,6 +483,19 @@
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:linear-code",
+      "file": "src/cli/subcommands/linear-code.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "dirgha linear-code: local preparation, internal or external coding commands and tests",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit user-invoked local execution: runs configured preparation, coding and test commands in a per-session checkout. These are real side effects, not a dry-run or a hosted environment; no Linear API, git commit or push is performed."
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:login",

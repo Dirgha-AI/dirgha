@@ -23,7 +23,7 @@ interface StaticImport {
 
 /** Every top-level static `import ... from "spec"` in a source file. */
 function staticImports(source: string): StaticImport[] {
-  return [...source.matchAll(/^import\s+(type\s+)?([\s\S]*?)from\s+"([^"]+)";/gm)].map(
+  return [...source.matchAll(/^import\s+(type\s+)?([\s\S]*?)from\s+["']([^"']+)["'];/gm)].map(
     (match) => ({ typeOnly: Boolean(match[1]), spec: match[3] as string }),
   );
 }
@@ -104,15 +104,23 @@ describe("CLI startup path stays lazy", () => {
     });
   });
 
+  describe("src/cli/linear-code-options.ts", () => {
+    it("keeps readonly list detection limited to the shared flag parser", () => {
+      expect(staticImports(read("src/cli/linear-code-options.ts")).map(entry => entry.spec))
+        .toEqual(["./flags.js"]);
+    });
+  });
+
   describe("src/cli/main.ts", () => {
     const main = read("src/cli/main.ts");
 
-    it("statically imports only builtins, flag parsing, help text, the error boundary and the manifest barrel", () => {
+    it("statically imports only builtins, flag parsing, help text, the error boundary, the manifest barrel and the linear-code option manifest", () => {
       const allowed = new Set([
         "./flags.js",
         "./help-text.js",
         "./error-boundary.js",
         "./subcommands/index.js",
+        "./linear-code-options.js",
       ]);
       for (const { typeOnly, spec } of staticImports(main)) {
         if (isBuiltin(spec) || typeOnly) continue;

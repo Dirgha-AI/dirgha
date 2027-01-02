@@ -165,6 +165,8 @@ Connect:
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
+  linear-code <investigate|implement|test|list>
+                                      Local per-repository coding environments
   linear-agent <serve|verify|auth|activity|session>
                                       Linear Agent receiver, OAuth, signals, sessions
 
