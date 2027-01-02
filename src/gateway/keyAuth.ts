@@ -9,7 +9,7 @@
  * config refuses construction. The legacy single token is accepted on loopback
  * only and emits one deprecation warning.
  */import { createHash, timingSafeEqual } from 'node:crypto';
-import { presentedToken } from './auth.js';
+import { extractGatewayCredential } from './security.js';
 import type { TenantLimit } from './observability/budget.js';
 
 export interface GatewayKeyConfig {
@@ -137,6 +137,11 @@ export class GatewayKeyAuthenticator {
     return this.keys.length > 0 || Boolean(this.legacyToken);
   }
 
+  /** Read-only view of configured named keys (for per-key budget limit wiring). */
+  configuredKeys(): readonly GatewayKeyConfig[] {
+    return this.keys;
+  }
+
   /**
    * Authenticate one request. `remoteAddress` is the socket peer address
    * (`req.socket.remoteAddress`); the legacy token is refused outside loopback.
@@ -146,7 +151,7 @@ export class GatewayKeyAuthenticator {
     options: { remoteAddress?: string } = {},
   ): KeyAuthResult {
     if (!this.enabled()) return { ok: false, reason: 'no_keys_configured' };
-    const presented = presentedToken(headers);
+    const presented = extractGatewayCredential(headers as Parameters<typeof extractGatewayCredential>[0]);
     if (!presented) return { ok: false, reason: 'missing_token' };
     const presentedHash = createHash('sha256').update(presented, 'utf8').digest();
     let matched: GatewayKeyConfig | undefined;

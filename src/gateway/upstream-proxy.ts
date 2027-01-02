@@ -17,6 +17,8 @@ import {
   handleOpenAISSEStream,
 } from "./streaming.js";
 import { recordCompletedRequest } from "./observability/instrumentation.js";
+import { estimateUsdCost } from "./observability/prices.js";
+import { UNKNOWN_COST, type BudgetUsage } from "./observability/budget.js";
 import {
   createStreamUsageCollector,
   withOpenAIStreamUsageRequest,
@@ -149,28 +151,110 @@ function budgetDenyMessage(reason: string): string {
       return "The tenant has exceeded its token budget.";
     case "cost_budget_exceeded":
       return "The tenant has exceeded its cost budget.";
+    case "budget_store_busy":
+      return "The durable budget store is temporarily busy; retry shortly.";
     case "unknown_tenant":
     default:
       return "This tenant has no configured budget and is denied (fail-closed).";
   }
 }
 
+interface BudgetLease {
+  allowed: true;
+  reservationId?: string;
+  /** Settle with null on abort/upstream error so the reserved estimate is charged. */
+  settleAbort: () => void;
+  /** Mark reservation as settled by recordWireCompletion so close handlers do not double-charge. */
+  markSettled: () => void;
+}
+
+type BudgetEnforcementResult = BudgetLease | { allowed: false };
+
+function estimatePreFlightBudget(
+  payload: Record<string, any>,
+  bodyBytes: number,
+  model: string,
+  context: ProxyContext,
+): { estimatedTokens: number; estimatedUsd: number | typeof UNKNOWN_COST } {
+  const promptTokens = Math.max(1, Math.ceil(bodyBytes / 4));
+  const rawMax = payload.max_tokens ?? payload.max_completion_tokens;
+  const completionTokens =
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 0
+      ? Math.floor(rawMax)
+      : 1024;
+  const priceTable = context.instrumentation?.priceTable;
+  const estimatedUsd = priceTable
+    ? estimateUsdCost(priceTable, model, promptTokens, completionTokens)
+    : UNKNOWN_COST;
+  return { estimatedTokens: promptTokens + completionTokens, estimatedUsd };
+}
+
 /**
- * Enforces the tenant budget before any upstream work. Returns true when the
- * request may proceed and false when it wrote a `429` + `Retry-After`
- * response (recording the rejection for metrics/ledger).
+ * Enforces the tenant budget before any upstream work. When a durable SQLite
+ * `budgetStore` is configured, atomically reserves a slot + pre-flight estimate
+ * (BEGIN IMMEDIATE) and returns a lease settled on completion or abort.
  */
 function enforceTenantBudget(
   context: ProxyContext,
   res: http.ServerResponse,
   provider: string,
   model: string,
-): boolean {
-  const budgets = context.instrumentation?.budgets;
-  if (!budgets || !budgets.enabled()) return true;
+  payload: Record<string, any>,
+  bodyBytes: number,
+): BudgetEnforcementResult {
   const tenant = context.tenant || "default";
+  const store = context.instrumentation?.budgetStore;
+  if (store && store.enabled()) {
+    const estimates = estimatePreFlightBudget(payload, bodyBytes, model, context);
+    const decision = store.reserve(tenant, estimates);
+    if (!decision.allowed) {
+      const status = decision.reason === "budget_store_busy" ? 503 : 429;
+      writeGatewayError(
+        res,
+        status,
+        status === 503 ? "Budget Store Busy" : "Tenant Budget Exceeded",
+        budgetDenyMessage(decision.reason),
+        { "Retry-After": String(decision.retryAfterSec) },
+      );
+      if (context.instrumentation) {
+        recordCompletedRequest(context.instrumentation, {
+          requestId: context.requestId || "unknown",
+          tenant,
+          provider,
+          model,
+          promptTokens: 0,
+          completionTokens: 0,
+          latencyMs: 0,
+          status,
+          errorClass: decision.reason,
+        });
+      }
+      return { allowed: false };
+    }
+    let settled = false;
+    const reservationId = decision.reservationId;
+    return {
+      allowed: true,
+      reservationId,
+      settleAbort: () => {
+        if (settled) return;
+        settled = true;
+        store.settle(reservationId, null as BudgetUsage | null);
+      },
+      markSettled: () => {
+        settled = true;
+      },
+    };
+  }
+
+  const budgets = context.instrumentation?.budgets;
+  if (!budgets || !budgets.enabled()) {
+    return { allowed: true, settleAbort: () => {}, markSettled: () => {} };
+  }
   const decision = budgets.admit(tenant);
-  if (decision.allowed) return true;
+  if (decision.allowed) {
+    return { allowed: true, settleAbort: () => {}, markSettled: () => {} };
+  }
   writeGatewayError(
     res,
     429,
@@ -191,7 +275,7 @@ function enforceTenantBudget(
       errorClass: decision.reason,
     });
   }
-  return false;
+  return { allowed: false };
 }
 
 type TokenCount = number | "unknown";
@@ -205,19 +289,25 @@ function recordWireCompletion(
   promptTokens: TokenCount,
   completionTokens: TokenCount,
   errorClass?: string,
+  budget?: BudgetLease,
 ): void {
+  budget?.markSettled();
   if (!context.instrumentation) return;
-  recordCompletedRequest(context.instrumentation, {
-    requestId: context.requestId || "unknown",
-    tenant: context.tenant || "default",
-    provider,
-    model,
-    promptTokens,
-    completionTokens,
-    latencyMs: Date.now() - startedAt,
-    status,
-    ...(errorClass ? { errorClass } : {}),
-  });
+  recordCompletedRequest(
+    context.instrumentation,
+    {
+      requestId: context.requestId || "unknown",
+      tenant: context.tenant || "default",
+      provider,
+      model,
+      promptTokens,
+      completionTokens,
+      latencyMs: Date.now() - startedAt,
+      status,
+      ...(errorClass ? { errorClass } : {}),
+    },
+    budget?.reservationId ? { reservationId: budget.reservationId } : undefined,
+  );
 }
 
 /**
@@ -395,10 +485,12 @@ export async function handleAnthropicProxy(
   if (context.modelRouting) activePayload = { ...activePayload, model };
   const bodyToSend = activePayload === payload ? body : JSON.stringify(activePayload);
 
-  if (!enforceTenantBudget(context, res, route.providerId, requestedModel)) return;
+  const budget = enforceTenantBudget(context, res, route.providerId, model, activePayload, Buffer.byteLength(bodyToSend));
+  if (!budget.allowed) return;
 
   const credential = resolveProviderSecret(context, route.providerId, req);
   if (!credential.ok) {
+    budget.settleAbort();
     rejectWireRequest(
       context,
       res,
@@ -418,6 +510,7 @@ export async function handleAnthropicProxy(
       : providerCredentialFromHeader(req.headers["x-api-key"]) || process.env.ANTHROPIC_API_KEY || ""
     : credential.secret;
   if (credential.legacy && context.gatewayAuthConfigured && !providerKey) {
+    budget.settleAbort();
     writeGatewayError(res, 503, "Provider Credential Missing", "The gateway has no Anthropic provider credential configured.");
     return;
   }
@@ -435,6 +528,7 @@ export async function handleAnthropicProxy(
   let activeUpstreamRes: http.IncomingMessage | undefined;
 
   res.once("close", () => {
+    if (!res.writableEnded) budget.settleAbort();
     if (res.writableEnded || failure.isSettled()) return;
     failure.complete();
     if (activeUpstreamRes && !activeUpstreamRes.destroyed) activeUpstreamRes.destroy();
@@ -450,6 +544,7 @@ export async function handleAnthropicProxy(
       signal: abort.signal,
     });
   } catch (error) {
+    budget.settleAbort();
     if (abort.signal.aborted || res.destroyed || res.writableEnded) return;
     handleRouterFailure(error, res, "Anthropic upstream request failed");
     return;
@@ -458,12 +553,14 @@ export async function handleAnthropicProxy(
   const upstreamRes = routed.response;
   activeUpstreamRes = upstreamRes;
   if (failure.isSettled() || res.destroyed || res.writableEnded) {
+    budget.settleAbort();
     if (!upstreamRes.destroyed) upstreamRes.destroy();
     return;
   }
 
   const status = upstreamRes.statusCode ?? 0;
   if (status < 200 || status >= 300) {
+    budget.settleAbort();
     respondUpstreamStatus(status, upstreamRes, failure);
     return;
   }
@@ -490,6 +587,8 @@ export async function handleAnthropicProxy(
         startedAt,
         usage.promptTokens,
         usage.completionTokens,
+        undefined,
+        budget,
       );
     });
     handleAnthropicSSEStream(upstreamRes, res, context.cwd, {
@@ -513,6 +612,7 @@ export async function handleAnthropicProxy(
           usage.promptTokens,
           usage.completionTokens,
           "response_injection",
+          budget,
         );
       },
     });
@@ -560,6 +660,7 @@ export async function handleAnthropicProxy(
         usage.promptTokens,
         usage.completionTokens,
         "response_injection",
+        budget,
       );
       return { status: 502, body: responseInjectionRefusal(responseScan.ruleIds) };
     }
@@ -572,6 +673,8 @@ export async function handleAnthropicProxy(
       startedAt,
       usage.promptTokens,
       usage.completionTokens,
+      undefined,
+      budget,
     );
 
     return {
@@ -644,10 +747,12 @@ export async function handleOpenAIProxy(
   activePayload = withOpenAIStreamUsageRequest(activePayload, context.requestStreamUsage === true);
   const bodyToSend = activePayload === payload ? body : JSON.stringify(activePayload);
 
-  if (!enforceTenantBudget(context, res, route.providerId, requestedModel)) return;
+  const budget = enforceTenantBudget(context, res, route.providerId, model, activePayload, Buffer.byteLength(bodyToSend));
+  if (!budget.allowed) return;
 
   const credential = resolveProviderSecret(context, route.providerId, req);
   if (!credential.ok) {
+    budget.settleAbort();
     rejectWireRequest(
       context,
       res,
@@ -667,6 +772,7 @@ export async function handleOpenAIProxy(
       : providerCredentialFromHeader(req.headers.authorization) || `Bearer ${process.env.OPENAI_API_KEY || ""}`
     : credential.secret;
   if (credential.legacy && context.gatewayAuthConfigured && !providerKey) {
+    budget.settleAbort();
     writeGatewayError(res, 503, "Provider Credential Missing", "The gateway has no OpenAI provider credential configured.");
     return;
   }
@@ -682,6 +788,7 @@ export async function handleOpenAIProxy(
   let activeUpstreamRes: http.IncomingMessage | undefined;
 
   res.once("close", () => {
+    if (!res.writableEnded) budget.settleAbort();
     if (res.writableEnded || failure.isSettled()) return;
     failure.complete();
     if (activeUpstreamRes && !activeUpstreamRes.destroyed) activeUpstreamRes.destroy();
@@ -697,6 +804,7 @@ export async function handleOpenAIProxy(
       signal: abort.signal,
     });
   } catch (error) {
+    budget.settleAbort();
     if (abort.signal.aborted || res.destroyed || res.writableEnded) return;
     handleRouterFailure(error, res, "OpenAI upstream request failed");
     return;
@@ -705,12 +813,14 @@ export async function handleOpenAIProxy(
   const upstreamRes = routed.response;
   activeUpstreamRes = upstreamRes;
   if (failure.isSettled() || res.destroyed || res.writableEnded) {
+    budget.settleAbort();
     if (!upstreamRes.destroyed) upstreamRes.destroy();
     return;
   }
 
   const status = upstreamRes.statusCode ?? 0;
   if (status < 200 || status >= 300) {
+    budget.settleAbort();
     respondUpstreamStatus(status, upstreamRes, failure);
     return;
   }
@@ -737,6 +847,8 @@ export async function handleOpenAIProxy(
         startedAt,
         usage.promptTokens,
         usage.completionTokens,
+        undefined,
+        budget,
       );
     });
     handleOpenAISSEStream(upstreamRes, res, context.cwd, {
@@ -760,6 +872,7 @@ export async function handleOpenAIProxy(
           usage.promptTokens,
           usage.completionTokens,
           "response_injection",
+          budget,
         );
       },
     });
@@ -847,6 +960,7 @@ export async function handleOpenAIProxy(
         usage.promptTokens,
         usage.completionTokens,
         "response_injection",
+        budget,
       );
       return { status: 502, body: responseInjectionRefusal(responseScan.ruleIds) };
     }
@@ -859,6 +973,8 @@ export async function handleOpenAIProxy(
       startedAt,
       usage.promptTokens,
       usage.completionTokens,
+      undefined,
+      budget,
     );
 
     return {

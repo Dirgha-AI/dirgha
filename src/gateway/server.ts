@@ -7,7 +7,6 @@
 import * as http from "node:http";
 import { readFileSync } from "node:fs";
 import {
-  authenticateGatewayToken,
   DEFAULT_HEADERS_TIMEOUT_MS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
@@ -57,13 +56,19 @@ import {
 } from "./hardening/model-routing.js";
 import { resolveRequestId } from "./observability/trace.js";
 import {
+  GatewayKeyAuthenticator,
+  gatewayKeyAuthFromEnv,
+  type GatewayKeyConfig,
+} from "./keyAuth.js";
+import {
+  budgetDbPathFromEnv,
   budgetPolicyFromEnv,
   createGatewayInstrumentation,
   priceTableFromEnv,
   renderGatewayMetrics,
   type GatewayInstrumentation,
 } from "./observability/instrumentation.js";
-import type { BudgetPolicy } from "./observability/budget.js";
+import type { BudgetPolicy, TenantLimit } from "./observability/budget.js";
 import type { ModelPriceTable } from "./observability/prices.js";
 
 export interface GatewayProviderDefinition {
@@ -82,6 +87,16 @@ export interface GatewayServerOptions {
   anthropicBaseUrls?: string[];
   openaiBaseUrls?: string[];
   authToken?: string;
+  /** Named multi-key configs (SHA-256 hashes + tenant binding); also from `DIRGHA_GATEWAY_KEYS`. */
+  keys?: readonly GatewayKeyConfig[];
+  /** Pre-built multi-key authenticator (overrides `keys` / env). */
+  keyAuthenticator?: GatewayKeyAuthenticator;
+  /** SQLite file path for durable atomic tenant budgets; also from `DIRGHA_GATEWAY_BUDGET_DB`. */
+  budgetDbPath?: string;
+  /** TTL for in-flight durable budget reservations (default 120_000 ms). */
+  budgetReservationTtlMs?: number;
+  /** SQLite busy_timeout for durable budget transactions (default 5000 ms). */
+  budgetBusyTimeoutMs?: number;
   allowedHosts?: string[];
   allowedOrigins?: string[];
   upstreamTimeoutMs?: number;
@@ -173,8 +188,21 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
   const anthropicBaseUrl = options.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
   const openaiBaseUrl = options.openaiBaseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com";
   const authToken = options.authToken || process.env.DIRGHA_GATEWAY_TOKEN || process.env.DIRGHA_GATEWAY_KEY;
-  if (!isLocalBinding(host) && !authToken) {
-    throw new Error("Non-loopback Gateway binds require DIRGHA_GATEWAY_TOKEN, DIRGHA_GATEWAY_KEY, or an explicit authToken.");
+  const keyAuth: GatewayKeyAuthenticator | undefined =
+    options.keyAuthenticator ??
+    (options.keys
+      ? new GatewayKeyAuthenticator({ keys: options.keys, legacyToken: authToken })
+      : process.env.DIRGHA_GATEWAY_KEYS
+      ? gatewayKeyAuthFromEnv({
+          DIRGHA_GATEWAY_KEYS: process.env.DIRGHA_GATEWAY_KEYS,
+          ...(authToken ? { DIRGHA_GATEWAY_TOKEN: authToken } : {}),
+        })
+      : authToken
+      ? new GatewayKeyAuthenticator({ keys: [], legacyToken: authToken })
+      : undefined);
+  const authRequired = Boolean(keyAuth?.enabled());
+  if (!isLocalBinding(host) && !authRequired) {
+    throw new Error("Non-loopback Gateway binds require DIRGHA_GATEWAY_KEYS, DIRGHA_GATEWAY_TOKEN, DIRGHA_GATEWAY_KEY, or an explicit authToken.");
   }
   const configuredAllowedHosts = (options.allowedHosts || [])
     .map(parseHostAuthority)
@@ -270,7 +298,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
   // keeps a repeated primary from being attempted twice.
   const proxyContext: ProxyContext = {
     cwd,
-    gatewayAuthConfigured: Boolean(authToken),
+    gatewayAuthConfigured: authRequired,
     anthropicRouter,
     openaiRouter,
     providers: providerRuntimes,
@@ -286,10 +314,29 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
   // persisted usage ledger are opt-in (options or env). Fail-closed config
   // errors (malformed env JSON) propagate and abort startup rather than
   // silently disabling enforcement.
+  const baseBudgetPolicy = options.budgets ?? budgetPolicyFromEnv();
+  const keyLimitEntries: Array<[string, TenantLimit]> = (keyAuth?.configuredKeys() ?? [])
+    .filter((entry): entry is GatewayKeyConfig & { limits: TenantLimit } => entry.limits !== undefined)
+    .map((entry) => [entry.tenant_id, entry.limits]);
+  const effectiveBudgets: BudgetPolicy | undefined =
+    baseBudgetPolicy || keyLimitEntries.length > 0
+      ? {
+          unknownTenant: baseBudgetPolicy?.unknownTenant ?? "deny",
+          ...(baseBudgetPolicy?.defaultLimit ? { defaultLimit: baseBudgetPolicy.defaultLimit } : {}),
+          tenants: {
+            ...(baseBudgetPolicy?.tenants ?? {}),
+            ...Object.fromEntries(keyLimitEntries),
+          },
+        }
+      : undefined;
+
   const instrumentation: GatewayInstrumentation =
     options.instrumentation ??
     createGatewayInstrumentation({
-      budgets: options.budgets ?? budgetPolicyFromEnv(),
+      budgets: effectiveBudgets,
+      budgetDbPath: options.budgetDbPath ?? budgetDbPathFromEnv(),
+      reservationTtlMs: options.budgetReservationTtlMs,
+      busyTimeoutMs: options.budgetBusyTimeoutMs,
       priceTable: options.priceTable ?? priceTableFromEnv(),
       ledgerFile: options.usageLedgerFile,
     });
@@ -319,7 +366,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
       const mayInjectProviderCredential =
         ((pathname === "/v1/messages" || pathname === "/secure-claude") && mayInjectAnthropicCredential) ||
         (pathname === "/v1/chat/completions" && mayInjectOpenAICredential);
-      if (origin && !explicitlyAllowedOrigin && !authToken && mayInjectProviderCredential) {
+      if (origin && !explicitlyAllowedOrigin && !authRequired && mayInjectProviderCredential) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
           error: "Forbidden",
@@ -335,11 +382,10 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, x-dirgha-tenant, x-dirgha-team, x-dirgha-credential");
 
-      // Request correlation and tenant identity for observability. The request
-      // id is echoed back so a client can correlate logs/ledger/metrics.
+      // Request correlation id is echoed back so clients can correlate logs/ledger/metrics.
       const requestId = resolveRequestId(req.headers);
       const tenantHeader = req.headers["x-dirgha-tenant"];
-      const tenant = (Array.isArray(tenantHeader) ? tenantHeader[0] : tenantHeader) || "default";
+      let tenant = (Array.isArray(tenantHeader) ? tenantHeader[0] : tenantHeader) || "default";
       res.setHeader("X-Request-Id", requestId);
 
       if (req.method === "OPTIONS") {
@@ -348,14 +394,29 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
         return;
       }
 
-      // Authentication verification (if DIRGHA_GATEWAY_TOKEN / authToken configured)
-      if (authToken && !authenticateGatewayToken(req.headers, authToken)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          error: "Unauthorized",
-          message: "Valid Bearer token or x-api-key required for Dirgha Enterprise Gateway.",
-        }));
-        return;
+      // Multi-key authentication (WP-C3): named keys bind tenant_id server-side
+      // so x-dirgha-tenant cannot spoof another tenant. The legacy shared token
+      // is verified against the socket peer address (req.socket.remoteAddress),
+      // never request headers such as X-Forwarded-For, and refused off loopback.
+      if (keyAuth && authRequired) {
+        const authResult = keyAuth.authenticate(req.headers, {
+          remoteAddress: req.socket?.remoteAddress,
+        });
+        if (!authResult.ok) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            error: "Unauthorized",
+            code: authResult.reason,
+            message:
+              authResult.reason === "legacy_not_loopback"
+                ? "Legacy DIRGHA_GATEWAY_TOKEN is accepted on loopback connections only; configure DIRGHA_GATEWAY_KEYS."
+                : "Valid Bearer token or x-api-key required for Dirgha Enterprise Gateway.",
+          }));
+          return;
+        }
+        if (!authResult.legacy) {
+          tenant = authResult.tenantId;
+        }
       }
 
       // Health details include local paths and are authenticated on remote binds.
@@ -369,7 +430,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
             service: "Dirgha Agent Gateway",
             version: GATEWAY_VERSION,
             gate: "LOKAHI_WASM",
-            auth_required: Boolean(authToken),
+            auth_required: authRequired,
             tenant: healthTenant,
             team,
             host,
@@ -384,7 +445,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
       // Redacted (no prompts, keys, or headers); restricted to loopback or
       // authenticated binds to avoid leaking tenant/model usage externally.
       if (pathname === "/metrics" && req.method === "GET") {
-        if (!isLocalBinding(host) && !authToken) {
+        if (!isLocalBinding(host) && !authRequired) {
           res.writeHead(403, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "Forbidden", message: "Metrics require loopback or gateway authentication." }));
           return;
@@ -477,6 +538,10 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
   server.requestTimeout = DEFAULT_REQUEST_TIMEOUT_MS;
   server.keepAliveTimeout = DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
   server.maxHeadersCount = 100;
+
+  server.on("close", () => {
+    instrumentation.close?.();
+  });
 
   server.listen(port, host, () => {
     console.log(`\n======================================================`);

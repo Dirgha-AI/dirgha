@@ -60,7 +60,13 @@ export interface BudgetStoreOptions {
   policy: BudgetPolicy;
   now?: () => number;
   reservationTtlMs?: number;
+  busyTimeoutMs?: number;
   testOnlyMemory?: boolean;
+}
+
+export interface BudgetReserveEstimates {
+  estimatedUsd?: number | typeof UNKNOWN_COST;
+  estimatedTokens?: number;
 }
 
 interface WindowDelta {
@@ -99,6 +105,8 @@ CREATE TABLE IF NOT EXISTS budget_reservations (
 );
 CREATE INDEX IF NOT EXISTS budget_reservations_inflight
   ON budget_reservations (tenant_id, window_start, status);
+CREATE INDEX IF NOT EXISTS budget_reservations_expiry
+  ON budget_reservations (status, expires_at);
 `;
 
 function clampNonNegative(value: number): number {
@@ -111,6 +119,14 @@ function resolveLimit(policy: BudgetPolicy, tenant: string): TenantLimit | undef
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; errcode?: unknown; message?: unknown };
+  if (record.errcode === 5 || record.errcode === 6) return true;
+  const message = typeof record.message === 'string' ? record.message : '';
+  return /database is locked|database table is locked|SQLITE_BUSY/i.test(message);
 }
 
 export class BudgetStore {
@@ -145,7 +161,8 @@ export class BudgetStore {
     }
     try {
       const db = new (sqlite().DatabaseSync)(path);
-      db.exec('PRAGMA busy_timeout = 5000');
+      const busyTimeoutMs = Math.max(0, Math.floor(options.busyTimeoutMs ?? 5000));
+      db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
       if (path !== ':memory:') {
         db.exec('PRAGMA journal_mode = WAL');
         db.exec('PRAGMA synchronous = FULL');
@@ -166,54 +183,82 @@ export class BudgetStore {
     }
   }
 
-  /** Reserve one request slot for `tenant` in the current fixed window. */
+  /** Whether any tenant limit or fail-closed default policy is active. */
+  enabled(): boolean {
+    return Object.keys(this.policy.tenants).length > 0 || this.policy.unknownTenant === 'deny';
+  }
+
+  /**
+   * Reserve one request slot for `tenant` in the current fixed window.
+   *
+   * Fail-closed invariants:
+   * - Unknown/unpriced `estimatedUsd` is refused when `usdBudget` is set.
+   * - SQLite `BEGIN IMMEDIATE` lock contention returns `budget_store_busy`.
+   */
   reserve(
     tenant: string,
-    estimates: { estimatedUsd?: number; estimatedTokens?: number } = {},
+    estimates: BudgetReserveEstimates = {},
   ): BudgetReservationDecision {
     const limit = resolveLimit(this.policy, tenant);
     if (!limit) return { allowed: false, tenant, reason: 'unknown_tenant', retryAfterSec: 60 };
     const nowMs = this.now();
     const windowStart = Math.floor(nowMs / limit.windowMs) * limit.windowMs;
     const retryAfterSec = Math.max(1, Math.ceil((windowStart + limit.windowMs - nowMs) / 1000));
-    return this.tx(() => {
-      this.expireOrphansLocked(nowMs);
-      const row = this.windowLocked(tenant, windowStart, true);
-      const inFlight = asRecord(
+
+    const hasValidEstimatedUsd =
+      typeof estimates.estimatedUsd === 'number' &&
+      Number.isFinite(estimates.estimatedUsd) &&
+      estimates.estimatedUsd >= 0;
+    if (limit.usdBudget !== undefined && !hasValidEstimatedUsd) {
+      return { allowed: false, tenant, reason: 'cost_budget_exceeded', retryAfterSec };
+    }
+    const estimatedTokens = Math.floor(clampNonNegative(estimates.estimatedTokens ?? 0));
+    const estimatedUsd = hasValidEstimatedUsd ? (estimates.estimatedUsd as number) : null;
+
+    try {
+      return this.tx(() => {
+        this.expireOrphansLocked(nowMs);
+        const row = this.windowLocked(tenant, windowStart, true);
+        const inFlight = asRecord(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS count,
+                      COALESCE(SUM(estimated_tokens), 0) AS tokens,
+                      COALESCE(SUM(COALESCE(estimated_usd, 0)), 0) AS cost_usd,
+                      COALESCE(SUM(CASE WHEN estimated_usd IS NULL THEN 1 ELSE 0 END), 0) AS unknown_usd_count
+                 FROM budget_reservations
+                WHERE tenant_id = ? AND window_start = ? AND status = 'in_flight'`,
+            )
+            .get(tenant, windowStart),
+        );
+        if (Number(row.requests) + Number(inFlight.count ?? 0) >= limit.requests) {
+          return { allowed: false, tenant, reason: 'rate_limited', retryAfterSec };
+        }
+        const tokens = row.promptTokens + row.completionTokens + Number(inFlight.tokens ?? 0) + estimatedTokens;
+        if (limit.tokenBudget !== undefined && tokens >= limit.tokenBudget) {
+          return { allowed: false, tenant, reason: 'token_budget_exceeded', retryAfterSec };
+        }
+        const costUnknown = row.costUnknown > 0 || Number(inFlight.unknown_usd_count ?? 0) > 0;
+        const cost = row.costUsd + Number(inFlight.cost_usd ?? 0) + (estimatedUsd ?? 0);
+        if (limit.usdBudget !== undefined && (costUnknown || cost >= limit.usdBudget)) {
+          return { allowed: false, tenant, reason: 'cost_budget_exceeded', retryAfterSec };
+        }
+        const reservationId = randomUUID();
         this.db
           .prepare(
-            `SELECT COUNT(*) AS count,
-                    COALESCE(SUM(estimated_tokens), 0) AS tokens,
-                    COALESCE(SUM(COALESCE(estimated_usd, 0)), 0) AS cost_usd
-               FROM budget_reservations
-              WHERE tenant_id = ? AND window_start = ? AND status = 'in_flight'`,
+            `INSERT INTO budget_reservations
+               (reservation_id, tenant_id, window_start, estimated_tokens, estimated_usd, status, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, 'in_flight', ?, ?)`,
           )
-          .get(tenant, windowStart),
-      );
-      const estimatedTokens = Math.floor(clampNonNegative(estimates.estimatedTokens ?? 0));
-      const estimatedUsd = estimates.estimatedUsd === undefined ? null : clampNonNegative(estimates.estimatedUsd);
-      if (Number(row.requests) + Number(inFlight.count ?? 0) >= limit.requests) {
-        return { allowed: false, tenant, reason: 'rate_limited', retryAfterSec };
+          .run(reservationId, tenant, windowStart, estimatedTokens, estimatedUsd, nowMs, nowMs + this.reservationTtlMs);
+        return { allowed: true, tenant, reason: null, reservationId, windowStartedAt: windowStart };
+      });
+    } catch (error) {
+      if (isSqliteBusyError(error)) {
+        return { allowed: false, tenant, reason: 'budget_store_busy', retryAfterSec: 1 };
       }
-      const tokens = row.promptTokens + row.completionTokens + Number(inFlight.tokens ?? 0) + estimatedTokens;
-      if (limit.tokenBudget !== undefined && tokens >= limit.tokenBudget) {
-        return { allowed: false, tenant, reason: 'token_budget_exceeded', retryAfterSec };
-      }
-      const costUnknown = row.costUnknown > 0;
-      const cost = row.costUsd + Number(inFlight.cost_usd ?? 0) + (estimatedUsd ?? 0);
-      if (limit.usdBudget !== undefined && (costUnknown || cost >= limit.usdBudget)) {
-        return { allowed: false, tenant, reason: 'cost_budget_exceeded', retryAfterSec };
-      }
-      const reservationId = randomUUID();
-      this.db
-        .prepare(
-          `INSERT INTO budget_reservations
-             (reservation_id, tenant_id, window_start, estimated_tokens, estimated_usd, status, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, 'in_flight', ?, ?)`,
-        )
-        .run(reservationId, tenant, windowStart, estimatedTokens, estimatedUsd, nowMs, nowMs + this.reservationTtlMs);
-      return { allowed: true, tenant, reason: null, reservationId, windowStartedAt: windowStart };
-    });
+      throw error;
+    }
   }
 
   /**
@@ -241,7 +286,9 @@ export class BudgetStore {
         completionTokens =
           usage.completionTokens === UNKNOWN_COST ? 0 : Math.floor(clampNonNegative(usage.completionTokens));
         if (usage.costUsd === UNKNOWN_COST) {
-          costUnknown = estimateUsd === null ? 1 : 0;
+          // Unknown actual cost always taints the window fail-closed while
+          // retaining the reserved estimate as the conservative spend floor.
+          costUnknown = 1;
           costUsd = estimateUsd ?? 0;
         } else {
           costUsd = clampNonNegative(usage.costUsd);
@@ -298,6 +345,27 @@ export class BudgetStore {
     const windowStart = Math.floor(nowMs / limit.windowMs) * limit.windowMs;
     const row = this.windowLocked(tenant, windowStart, false);
     return this.snapshot(tenant, windowStart, row, limit);
+  }
+
+  /** Active-window snapshots for all tenants with rows in SQLite (for /metrics). */
+  allUsage(): UsageSnapshot[] {
+    const nowMs = this.now();
+    const tenants = this.db
+      .prepare('SELECT DISTINCT tenant_id FROM budget_windows ORDER BY tenant_id')
+      .all();
+    const snapshots: UsageSnapshot[] = [];
+    for (const entry of tenants) {
+      const tenant = String(asRecord(entry).tenant_id ?? '');
+      const limit = resolveLimit(this.policy, tenant);
+      if (!limit) continue;
+      const windowStart = Math.floor(nowMs / limit.windowMs) * limit.windowMs;
+      const row = this.windowLocked(tenant, windowStart, false);
+      if (row.requests === 0 && row.promptTokens === 0 && row.completionTokens === 0 && row.costUsd === 0 && row.costUnknown === 0) {
+        continue;
+      }
+      snapshots.push(this.snapshot(tenant, windowStart, row, limit));
+    }
+    return snapshots;
   }
 
   private tx<T>(fn: () => T): T {
