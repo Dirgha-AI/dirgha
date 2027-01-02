@@ -604,6 +604,18 @@ if (flags.otel === true) {
       if (topLevelMode && !tail.some((a) => a.startsWith("--mode"))) {
         tail = [`--mode=${topLevelMode}`, ...tail];
       }
+      // Same for -m/--model: `dirgha -m <model> chat "..."` parses -m at the top
+      // level, so without this the subcommand silently falls back to the stored
+      // default model (and that default's provider).
+      const topLevelModel =
+        typeof flags.model === "string"
+          ? flags.model
+          : typeof flags.m === "string"
+            ? flags.m
+            : undefined;
+      if (topLevelModel && !tail.some((a) => a === "-m" || a === "--model" || a.startsWith("--model") || a.startsWith("-m="))) {
+        tail = [`--model=${topLevelModel}`, ...tail];
+      }
       let code = 1;
       try {
         code = await cmd.run(tail, { cwd: cwd() });
