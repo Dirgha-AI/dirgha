@@ -17,6 +17,7 @@ import type {
 } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { confirmAction } from "../../platform/confirmAction";
+import { createRuntimeSavvyTaskClient } from "../computer/rpcSavvyClient";
 import { InspectorView } from "../inspector/Inspector";
 import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
@@ -144,6 +145,9 @@ export function SidePane({
     initialFile,
     onActiveFileChange,
   });
+  // One Savvy task client per runtime: the computer-use panel and browser
+  // adapter both talk to the app-server's `savvy/task` bridge.
+  const savvyClient = useMemo(() => createRuntimeSavvyTaskClient(runtime), [runtime]);
   const [zoomPath, setZoomPath] = useState("");
   const filePath = workbench.file?.path ?? null;
   const dirty = Boolean(
@@ -255,6 +259,7 @@ export function SidePane({
         >
           <InspectorView
             runtime={runtime}
+            savvyClient={savvyClient}
             thread={thread}
             trusted={trusted}
             turns={turns}

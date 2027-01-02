@@ -127,18 +127,20 @@ function Harness({
   runtime,
   issues = [],
   initialTab,
+  initialInspectorTab,
   fileOpenRequest = null,
   onFileOpenHandled,
 }: {
   runtime: ClientRuntime;
   issues?: SidePaneIssue[];
   initialTab?: DesktopSidePaneTab;
+  initialInspectorTab?: DesktopInspectorTab;
   fileOpenRequest?: { path: string; nonce: number } | null;
   onFileOpenHandled?: () => void;
 }) {
   const [tab, setTab] = useState<DesktopSidePaneTab>(initialTab ?? "overview");
   const [inspectorTab, setInspectorTab] =
-    useState<DesktopInspectorTab>("changes");
+    useState<DesktopInspectorTab>(initialInspectorTab ?? "changes");
   return (
     <SidePane
       runtime={runtime}
@@ -206,6 +208,42 @@ describe("SidePane tabs", () => {
     render(<Harness runtime={runtime} />);
     fireEvent.click(screen.getByRole("tab", { name: "Issues" }));
     expect(await screen.findByText("No issues right now.")).toBeTruthy();
+  });
+
+  it("hands the computer-use panel a live savvy/task client", async () => {
+    const base = workbenchRuntime();
+    const request = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === "savvy/task" && params.op === "health") {
+        return { available: true, reason: null, engine: "savvy", version: null };
+      }
+      if (method === "savvy/task" && params.op === "capabilities") {
+        return {
+          engine: "savvy",
+          version: null,
+          dryRunDefault: true,
+          taskControl: true,
+          approvals: true,
+          screenshots: false,
+          surfaces: ["desktop", "browser", "terminal", "phone"],
+        };
+      }
+      return (base.request as unknown as (m: string, p: unknown) => Promise<unknown>)(
+        method,
+        params,
+      );
+    });
+    render(
+      <Harness
+        runtime={{ request } as unknown as ClientRuntime}
+        initialInspectorTab="computer"
+      />,
+    );
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith("savvy/task", { op: "health" }),
+    );
+    expect(
+      await screen.findByText("Dirgha Computer Use engine available"),
+    ).toBeTruthy();
   });
 });
 

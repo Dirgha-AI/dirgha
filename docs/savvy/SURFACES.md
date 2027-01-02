@@ -205,11 +205,13 @@ to exercise honest offline states. No process, socket, or engine runs.
   drops issued approval ids; flows that need multi-request approvals must use
   the running server mode.
 - **Desktop:** the computer-use panel, browser-panel Savvy adapter and
-  offline state are wired and tested with fakes; the live app-server RPC
-  that would hand the desktop a process/HTTP client is not part of this
-  change (`Inspector` accepts an optional `savvyClient` prop; when absent
-  the browser tab keeps its iframe renderer and the computer tab shows the
-  unavailable state).
+  offline state are wired and tested with fakes; `SidePane` hands the
+  inspector a live `SavvyTaskClient` over the app-server's `savvy/task`
+  RPC (`desktop/src/features/computer/rpcSavvyClient.ts`). Screenshots
+  from that RPC carry artifact metadata only (id, media type, capture
+  time, sha256), so the panel shows a 0-byte artifact until a byte fetch
+  exists; when no `savvyClient` is attached the browser tab keeps its
+  iframe renderer and the computer tab shows the unavailable state.
 - **Mobile:** the view runs over the fake adapter in tests and over no
   client in the app (honest offline state); a paired-host HTTP client is
   not wired yet.

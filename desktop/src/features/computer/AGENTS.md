@@ -14,6 +14,8 @@ Entry points:
   runtime is attached.
 - `savvySetup.ts` — `SavvySetupRunner` over `ClientRuntime` (`savvy/setup`),
   model profile options and defaults.
+- `rpcSavvyClient.ts` — `SavvyTaskClient` over the app-server `savvy/task`
+  RPC; every reply field is validated before it reaches the panel.
 - `useComputerTask.ts` — hook over an injected `SavvyTaskClient`.
 - `savvyBrowserAdapter.ts` — `SavvyBrowserBridge` implements the D11
   `BrowserBridge` (`../browser/browserBridge.ts`) on top of the client.
