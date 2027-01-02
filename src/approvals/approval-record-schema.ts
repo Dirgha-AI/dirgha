@@ -75,6 +75,8 @@ export function approvalRecordViolations(value: unknown): string[] {
     const requester = value.requester;
     if (!isRecord(requester) || !isNonEmptyString(requester.id) || !isOneOf(APPROVAL_REQUESTER_KINDS, requester.kind)) {
       violations.push("requester must be {id, kind}");
+    } else if ("label" in requester && typeof requester.label !== "string") {
+      violations.push("requester.label must be a string");
     }
   }
   if ("action" in value) {
@@ -87,6 +89,8 @@ export function approvalRecordViolations(value: unknown): string[] {
       !isNonEmptyString(action.inputDigest)
     ) {
       violations.push("action must be {tool, action, target, inputDigest}");
+    } else if ("s2ActionHash" in action && action.s2ActionHash !== null && typeof action.s2ActionHash !== "string") {
+      violations.push("action.s2ActionHash must be a string or null");
     }
   }
   if ("resource" in value && (!isRecord(value.resource) || typeof value.resource.summary !== "string")) {
@@ -96,6 +100,8 @@ export function approvalRecordViolations(value: unknown): string[] {
     const stepUp = value.stepUp;
     if (!isRecord(stepUp) || typeof stepUp.required !== "boolean" || !Array.isArray(stepUp.methods)) {
       violations.push("stepUp must be {required, methods}");
+    } else if (!stepUp.methods.every((method) => typeof method === "string")) {
+      violations.push("stepUp.methods must be strings");
     }
   }
   if ("ttlSeconds" in value && !(Number.isInteger(value.ttlSeconds) && (value.ttlSeconds as number) >= 1)) {
@@ -106,16 +112,28 @@ export function approvalRecordViolations(value: unknown): string[] {
   }
   if ("decision" in value && value.decision !== null) {
     const decision = value.decision;
-    if (!isRecord(decision) || decision.outcome !== "approve" && decision.outcome !== "deny") {
-      violations.push("decision must be null or {outcome: approve|deny, ...}");
-    } else if (!isNonEmptyString(decision.decidedBy) || !isIsoDateTime(decision.decidedAt) || !isNonEmptyString(decision.idempotencyKey)) {
-      violations.push("decision must carry decidedBy, decidedAt and idempotencyKey");
-    }
+    const complete =
+      isRecord(decision) &&
+      (decision.outcome === "approve" || decision.outcome === "deny") &&
+      isNonEmptyString(decision.decidedBy) &&
+      isIsoDateTime(decision.decidedAt) &&
+      isNonEmptyString(decision.idempotencyKey);
+    if (!complete) violations.push("decision must be null or a complete {outcome: approve|deny, decidedBy, decidedAt, idempotencyKey}");
   }
   if ("quorum" in value && value.quorum !== null && value.quorum !== undefined) {
     const quorum = value.quorum;
     const error = isRecord(quorum) ? validateQuorumConfig({ m: quorum.m as number, n: quorum.n as number }) : "invalid_quorum:not_an_object";
     if (error) violations.push(error);
+  }
+  for (const field of ["auditRef", "receiptRef"] as const) {
+    if (field in value && value[field] !== null && typeof value[field] !== "string") {
+      violations.push(`${field} must be a string or null`);
+    }
+  }
+  if ("votes" in value) {
+    if (!Array.isArray(value.votes) || !value.votes.every((vote) => isRecord(vote))) {
+      violations.push("votes must be an array of objects");
+    }
   }
   if ("cancelled" in value && value.cancelled !== null) {
     const cancelled = value.cancelled;

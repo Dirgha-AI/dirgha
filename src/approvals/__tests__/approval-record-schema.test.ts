@@ -7,7 +7,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildApprovalRecord } from "../model.js";
+import {
+  APPROVAL_KINDS,
+  APPROVAL_REQUESTER_KINDS,
+  APPROVAL_RISK_LEVELS,
+  APPROVAL_STATUSES,
+  buildApprovalRecord,
+} from "../model.js";
 import {
   APPROVAL_RECORD_SCHEMA_FILE,
   APPROVAL_RECORD_SCHEMA_ID,
@@ -64,6 +70,26 @@ describe("dirgha.approval-record/v1", () => {
     expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 0 })).toContain("ttlSeconds must be an integer >= 1");
   });
 
+  it("rejects values the schema rejects (types, not just presence)", () => {
+    expect(approvalRecordViolations({ ...RECORD, auditRef: 42 })).toContain("auditRef must be a string or null");
+    expect(approvalRecordViolations({ ...RECORD, receiptRef: {} })).toContain("receiptRef must be a string or null");
+    expect(approvalRecordViolations({ ...RECORD, stepUp: { required: false, methods: [1] } })).toContain(
+      "stepUp.methods must be strings",
+    );
+    expect(approvalRecordViolations({ ...RECORD, requester: { ...RECORD.requester, label: 9 } })).toContain(
+      "requester.label must be a string",
+    );
+    expect(approvalRecordViolations({ ...RECORD, votes: [1] })).toContain("votes must be an array of objects");
+  });
+
+  it("keeps the schema enums equal to the model constants", () => {
+    const schema = JSON.parse(readFileSync(join(process.cwd(), APPROVAL_RECORD_SCHEMA_FILE), "utf8"));
+    expect(schema.properties.kind.enum).toEqual([...APPROVAL_KINDS]);
+    expect(schema.properties.status.enum).toEqual([...APPROVAL_STATUSES]);
+    expect(schema.properties.riskLevel.enum).toEqual([...APPROVAL_RISK_LEVELS]);
+    expect(schema.properties.requester.properties.kind.enum).toEqual([...APPROVAL_REQUESTER_KINDS]);
+  });
+
   it("rejects a partially filled decision", () => {
     expect(
       approvalRecordViolations({
@@ -72,7 +98,7 @@ describe("dirgha.approval-record/v1", () => {
       }),
     ).toEqual([]);
     expect(approvalRecordViolations({ ...RECORD, decision: { outcome: "approve" } })).toContain(
-      "decision must be null or {outcome: approve|deny, ...}",
+      "decision must be null or a complete {outcome: approve|deny, decidedBy, decidedAt, idempotencyKey}",
     );
   });
 });
