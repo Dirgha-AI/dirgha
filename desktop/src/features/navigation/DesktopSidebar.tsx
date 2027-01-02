@@ -70,7 +70,7 @@ const DESTINATION_GROUPS: ReadonlyArray<{
 }> = [
   {
     id: "work",
-    label: "Work",
+    label: "Run",
     destinations: [
       { id: "threads", label: "Sessions", icon: MessageSquare },
       { id: "marketplace", label: "Marketplace", icon: Store },
@@ -83,7 +83,7 @@ const DESTINATION_GROUPS: ReadonlyArray<{
   },
   {
     id: "build",
-    label: "Build",
+    label: "Train & serve",
     destinations: [
       { id: "skills", label: "Skills", icon: WandSparkles },
       { id: "plugins", label: "Plugins", icon: SlidersHorizontal },
@@ -93,18 +93,12 @@ const DESTINATION_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    id: "knowledge",
-    label: "Knowledge",
+    id: "workspace",
+    label: "Govern",
     destinations: [
       { id: "wiki", label: "Repo wiki", icon: BookOpen },
       { id: "science", label: "Science runs", icon: FlaskConical },
       { id: "evidence", label: "Evidence", icon: FileJson },
-    ],
-  },
-  {
-    id: "workspace",
-    label: "Workspace",
-    destinations: [
       { id: "control-plane", label: "Control plane", icon: ShieldCheck },
       { id: "enterprise", label: "Enterprise", icon: Building2 },
     ],
