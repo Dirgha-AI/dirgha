@@ -179,7 +179,14 @@ async function main(): Promise<void> {
     exit(2);
   }
 
-  const topLevelUnknownFlags = [...unknownFlags, ...unknownEqualsFlags];
+  // `--add-dir=<path>` is a global value option. parseFlags intentionally
+  // preserves the legacy unknownFlags assertion for equals spellings, so
+  // exclude this dispatched global from the separate string diagnostic only.
+  // Unknown `--typo=value` options remain top-level usage errors.
+  const topLevelUnknownFlags = [
+    ...unknownFlags,
+    ...unknownEqualsFlags.filter((key) => key !== "add-dir"),
+  ];
   const dispatchedVerb = positionals[0];
   const hasKnownVerb =
     dispatchedVerb === "config" ||

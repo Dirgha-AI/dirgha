@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +134,26 @@ describe("agent-facing CLI errors", () => {
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain("Stored keys: OPENROUTER_API_KEY");
       expect(result.stderr).not.toContain("New to Dirgha?");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves equals-form global workspace-root diagnostics", async () => {
+    const home = await mkdtemp(join(tmpdir(), "dirgha-cli-agent-ux-"));
+    try {
+      const result = await run(["--add-dir=packages", "Say hello", "--print"], home);
+      expect(result).toMatchObject({ code: 2 });
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("not found: packages");
+      expect(result.stderr).not.toContain("unknown option");
+
+      await mkdir(join(home, "packages"));
+      for (const spelling of ["--definitely-not-a-flag", "--definitely-not-a-flag=1"]) {
+        const invalid = await run(["--add-dir=packages", "Say hello", "--print", spelling], home);
+        expect(invalid).toMatchObject({ code: 2, stdout: "" });
+        expect(invalid.stderr).toContain("unknown option: --definitely-not-a-flag");
+      }
     } finally {
       await rm(home, { recursive: true, force: true });
     }
