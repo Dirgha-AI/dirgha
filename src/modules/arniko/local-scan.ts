@@ -519,7 +519,9 @@ export function toSarifV210(report: ArnikoScanReport): Record<string, unknown> {
     },
     invocations: [
       {
-        executionSuccessful: r.status !== "error",
+        // A scanner that never ran (CLI missing) or errored did not succeed;
+        // claiming otherwise lets a consumer read "no findings" as clean.
+        executionSuccessful: r.status === "completed",
         properties: {
           status: r.status,
           detail: r.detail,
