@@ -40,7 +40,7 @@ export const SAVVY_PACKAGE = "dirgha-savvy";
  * `pip install --upgrade` cannot silently jump to a different engine release;
  * bump this constant with the engine contract it was verified against.
  */
-export const SAVVY_VERSION = "0.2.1";
+export const SAVVY_VERSION = "0.2.2";
 export const SAVVY_PACKAGE_SPEC = `${SAVVY_PACKAGE}==${SAVVY_VERSION}`;
 
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

@@ -213,7 +213,7 @@ via `SlashContext.getApprovalBus()`.
 install to a working engine in four reported steps:
 
 1. `engine` — detect `savvy`; when missing, `pip install --user --upgrade
-   dirgha-savvy==0.2.1` (the pin is the `SAVVY_VERSION` constant in
+   dirgha-savvy==0.2.2` (the pin is the `SAVVY_VERSION` constant in
    `computer-setup.ts`; falling back to a dedicated virtualenv at
    `~/.dirgha/savvy-venv` when the system Python refuses user installs) and
    record `savvy.bin` in `~/.dirgha/config.json` when the console script lands
