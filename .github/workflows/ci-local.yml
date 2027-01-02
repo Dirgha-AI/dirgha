@@ -36,4 +36,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/ci-local.mjs --status --commit "$COMMIT" || echo "not signed off — run: make ci-local"
+        run: |
+          node scripts/ci-local.mjs --status --commit "$COMMIT" || echo "not signed off — run: make ci-local"

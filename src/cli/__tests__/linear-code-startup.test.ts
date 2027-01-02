@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,7 +149,7 @@ describe("linear-code raw CLI argv", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toBe("");
       expect(JSON.parse(result.stdout)).toEqual({
-        environments: [{ id: "demo", repository: path.join(root, "repository"), issues: ["B2"], commands: { test: [process.execPath, "test.js"] } }],
+        environments: [{ id: "demo", repository: await realpath(path.join(root, "repository")), issues: ["B2"], commands: { test: [process.execPath, "test.js"] } }],
         activeOnly: true,
       });
     }

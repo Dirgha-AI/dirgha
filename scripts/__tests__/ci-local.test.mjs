@@ -38,3 +38,16 @@ test("the ci-local workflow runs the same mapping and reports the signoff status
   assert.match(workflow, /scripts\/ci-local\.mjs --map/);
   assert.match(workflow, /scripts\/ci-local\.mjs --status --commit/);
 });
+
+test("the ci-local workflow has no YAML plain-scalar colon hazard on run lines", () => {
+  const workflow = readFileSync(resolve(ROOT, ".github/workflows/ci-local.yml"), "utf8");
+  for (const [index, line] of workflow.split(/\r?\n/).entries()) {
+    const match = /^\s*run:\s+([^|>"'].*)$/.exec(line);
+    if (!match) continue;
+    assert.equal(
+      /:\s/.test(match[1]),
+      false,
+      `.github/workflows/ci-local.yml:${index + 1} has an unquoted plain-scalar run line containing ": " — use a YAML block scalar (run: |)`,
+    );
+  }
+});
