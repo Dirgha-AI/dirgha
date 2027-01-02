@@ -57,23 +57,75 @@ def _gate_decision(verdict: Any, allowed: Any) -> tuple[str, str | None]:
     return ("allow" if allowed is True else "deny"), None
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+_OVERSIZED_DRAIN_CHUNK = 64 * 1024
 
 
-def _iter_text_lines(stream: Any) -> Iterator[str]:
-    """Yield lines with undecodable bytes replaced instead of raising.
+def _iter_framed_lines(
+    stream: Any, max_bytes: int = MAX_FRAME_BYTES
+) -> Iterator[tuple[str, str]]:
+    """Read newline-delimited JSON-RPC frames with strict UTF-8 and bounded RAM.
 
-    The default text stream decodes stdin as strict UTF-8, so one invalid
-    byte kills the server process with UnicodeDecodeError. Read the raw
-    byte lines when the stream exposes a binary buffer and decode with
-    errors="replace" so a malformed frame becomes an ordinary parse error.
+    Architecture note:
+    - RFC 8259 §8.1 requires JSON text exchanged between processes to be valid
+      UTF-8. Decoding stdio with ``errors="replace"`` avoids crashing on bare
+      garbage lines, but silently mutates invalid bytes embedded inside JSON
+      string parameters into U+FFFD and dispatches a corrupted RPC.
+    - Reading via ``buffer.readline(max_bytes + 1)`` bounds per-line memory to
+      ``max_bytes`` even on a hostile newline-free flood, draining the rest of
+      an oversized line in fixed chunks before yielding ``("too_large", ...)``.
+    - Invalid UTF-8 bytes yield ``("utf8_error", ...)`` so both ``serve()`` and
+      ``_serve_upstream()`` emit a structured JSON-RPC -32700 parse error and
+      keep serving subsequent frames instead of exiting 1 or corrupting params.
+    - Non-buffered text streams (e.g. ``io.StringIO`` or custom iterators) are
+      also guarded against ``UnicodeDecodeError`` so no caller can crash the
+      sidecar loop with an uncaught codec traceback.
     """
     buffer = getattr(stream, "buffer", None)
-    if buffer is not None:
-        for raw in buffer:
-            yield raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    if buffer is not None and hasattr(buffer, "readline"):
+        while True:
+            raw = buffer.readline(max_bytes + 1)
+            if not raw:
+                return
+            if len(raw) > max_bytes:
+                # Drain the remainder of this oversized frame without buffering it.
+                if not raw.endswith(b"\n"):
+                    while True:
+                        chunk = buffer.readline(_OVERSIZED_DRAIN_CHUNK)
+                        if not chunk or chunk.endswith(b"\n"):
+                            break
+                yield ("too_large", "frame too large")
+                continue
+            if isinstance(raw, bytes):
+                try:
+                    yield ("ok", raw.decode("utf-8"))
+                except UnicodeDecodeError as exc:
+                    yield ("utf8_error", f"parse error: invalid UTF-8 ({exc.reason})")
+            else:
+                yield ("ok", str(raw))
         return
-    for line in stream:
-        yield line.decode("utf-8", errors="replace") if isinstance(line, bytes) else line
+
+    iterator = iter(stream)
+    while True:
+        try:
+            line = next(iterator)
+        except StopIteration:
+            return
+        except UnicodeDecodeError as exc:
+            yield ("utf8_error", f"parse error: invalid UTF-8 ({exc.reason})")
+            continue
+        if isinstance(line, bytes):
+            if len(line) > max_bytes:
+                yield ("too_large", "frame too large")
+                continue
+            try:
+                yield ("ok", line.decode("utf-8"))
+            except UnicodeDecodeError as exc:
+                yield ("utf8_error", f"parse error: invalid UTF-8 ({exc.reason})")
+        else:
+            if len(line.encode("utf-8")) > max_bytes:
+                yield ("too_large", "frame too large")
+                continue
+            yield ("ok", line)
 
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
@@ -1022,13 +1074,13 @@ class AppServer:
             self._serve_upstream(input)
             return
         stream = input or sys.stdin
-        for line in _iter_text_lines(stream):
-            line = line.strip()
-            if not line:
-                continue
-            if len(line) > MAX_FRAME_BYTES:
+        for status, payload in _iter_framed_lines(stream, MAX_FRAME_BYTES):
+            if status in ("too_large", "utf8_error"):
                 self._emit({"jsonrpc": "2.0", "id": None,
-                            "error": {"code": -32700, "message": "frame too large"}})
+                            "error": {"code": -32700, "message": payload}})
+                continue
+            line = payload.strip()
+            if not line:
                 continue
             try:
                 request = json.loads(line)
@@ -1044,8 +1096,8 @@ class AppServer:
         """Serve stdio through the upstream peer.
 
         The peer owns framing, notifications, the request retry policy,
-        timeouts, and stable error data; Dirgha text framing and the
-        4 MiB oversized-frame check are kept around it.
+        timeouts, and stable error data; Dirgha text framing, strict UTF-8
+        validation, and the 4 MiB oversized-frame check are kept around it.
         """
         stream = input or sys.stdin
         runtime = self._runtime()
@@ -1057,10 +1109,14 @@ class AppServer:
         peer = None
         try:
             peer = runtime.connect(send, self._dispatch)
-            for line in _iter_text_lines(stream):
+            for status, payload in _iter_framed_lines(stream, MAX_FRAME_BYTES):
                 if peer.closed:
                     break
-                line = line.strip()
+                if status in ("too_large", "utf8_error"):
+                    self._emit({"jsonrpc": "2.0", "id": None,
+                                "error": {"code": -32700, "message": payload}})
+                    continue
+                line = payload.strip()
                 if not line:
                     continue
                 encoded = line.encode("utf-8")

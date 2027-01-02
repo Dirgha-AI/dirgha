@@ -395,8 +395,6 @@ fn merge_windows_browser_args(
     })
 }
 
-/// Installs the process-wide rustls crypto provider once.
-///
 /// Logical space kept free at the screen edge so a clamped first window
 /// never touches the bezel or the taskbar.
 const WINDOW_FIT_MARGIN: f64 = 16.0;
@@ -443,12 +441,20 @@ fn clamp_initial_window_to_monitor<R: tauri::Runtime>(window: &tauri::WebviewWin
     }
 }
 
-/// tauri-plugin-updater enables reqwest's `rustls-no-provider` feature, so
-/// reqwest 0.13 panics in `Client::builder().build()` unless a default provider
-/// is already installed. Every reqwest client here (local-model probes and the
-/// updater) runs after this call.
-fn install_rustls_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+/// Installs the process-wide rustls crypto provider once.
+///
+/// Architecture note: `tauri-plugin-updater` enables reqwest's
+/// `rustls-no-provider` feature across the Cargo graph, so reqwest 0.13 panics
+/// in `Client::builder().build()` (previously crashing Settings -> Agent config)
+/// unless a default `CryptoProvider` has been installed in the process. Calling
+/// this once at `run()` — and defensively before constructing any reqwest client
+/// in `local_models` — guarantees the ring provider is active regardless of
+/// entry point or test execution order.
+pub(crate) fn install_rustls_crypto_provider() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

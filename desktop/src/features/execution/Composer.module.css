@@ -692,6 +692,56 @@
   font-weight: var(--weight-bold);
 }
 
+/* Actionable reconnect strip below the disabled composer box so the restart
+   control stays full-contrast and clickable while the input looks inert. */
+.runtimeBanner {
+  display: flex;
+  width: min(790px, calc(100% - 24px));
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px auto 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  pointer-events: auto;
+}
+
+.runtimeBanner[data-runtime-phase="crashed"],
+.runtimeBanner[data-runtime-phase="stopped"] {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border-subtle));
+  background: var(--danger-soft);
+  color: var(--text-primary);
+}
+
+.restartButton {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.restartButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.restartButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .hint {
   display: flex;
   width: min(790px, calc(100% - 24px));

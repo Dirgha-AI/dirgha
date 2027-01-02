@@ -133,6 +133,7 @@ impl PullRegistry {
 }
 
 fn http_client(timeout: Duration) -> Result<reqwest::Client, BridgeError> {
+    crate::install_rustls_crypto_provider();
     reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(timeout)
@@ -189,17 +190,22 @@ pub(crate) fn gpu_from_nvidia_smi(output: &str) -> Option<(String, u64)> {
     None
 }
 
-fn nvidia_smi_gpu() -> Option<(String, u64)> {
-    let child = std::process::Command::new("nvidia-smi")
+pub(crate) fn nvidia_smi_command() -> std::process::Command {
+    let mut command = std::process::Command::new("nvidia-smi");
+    crate::sidecar::hide_console_window(&mut command);
+    command
         .args([
             "--query-gpu=name,memory.total",
             "--format=csv,noheader,nounits",
         ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+fn nvidia_smi_gpu() -> Option<(String, u64)> {
+    let child = nvidia_smi_command().spawn().ok()?;
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sender.send(child.wait_with_output());
@@ -602,6 +608,7 @@ pub(crate) async fn pull_ollama_model(
             false,
         ));
     }
+    crate::install_rustls_crypto_provider();
     let client = reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(PULL_CONNECT_TIMEOUT)
@@ -849,6 +856,29 @@ mod tests {
         let text = "MemTotal:        8000000 kB\nMemFree:         2000000 kB\n";
         assert_eq!(parse_meminfo(text), Some((8_000_000, 2_000_000)));
         assert_eq!(parse_meminfo("MemFree: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn http_client_installs_rustls_provider_and_builds() {
+        let client = http_client(Duration::from_secs(2));
+        assert!(
+            client.is_ok(),
+            "local_models http_client must build without panicking: {client:?}"
+        );
+    }
+
+    #[test]
+    fn nvidia_smi_command_hides_console_and_preserves_probe_args() {
+        let command = nvidia_smi_command();
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("nvidia-smi"));
+        let args: Vec<&std::ffi::OsStr> = command.get_args().collect();
+        assert_eq!(
+            args,
+            vec![
+                std::ffi::OsStr::new("--query-gpu=name,memory.total"),
+                std::ffi::OsStr::new("--format=csv,noheader,nounits"),
+            ]
+        );
     }
 
     #[test]

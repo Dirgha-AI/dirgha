@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type { InteractiveDelivery } from "../../app/interactiveTurnRouter";
 import type { Project, Thread, Turn } from "../../generated/app-server";
-import type { ClientRuntime } from "../../rpc/contracts";
+import type { ClientRuntime, SidecarStatus } from "../../rpc/contracts";
 import { Composer } from "./Composer";
 import type { ComposerCommand } from "./commands";
 
@@ -106,8 +106,12 @@ function renderComposer(
       messageId?: string,
     ) => Promise<InteractiveDelivery | null>;
     editable?: boolean;
+    canExecute?: boolean;
     busy?: boolean;
     disabledReason?: string | null;
+    runtimePhase?: SidecarStatus["phase"];
+    onRestartRuntime?: () => void;
+    restartLabel?: string;
   } = {},
 ) {
   const onCommand = overrides.onCommand ?? vi.fn(async () => true);
@@ -115,7 +119,7 @@ function renderComposer(
   render(
     <Composer
       editable={overrides.editable ?? true}
-      canExecute
+      canExecute={overrides.canExecute ?? true}
       busy={overrides.busy ?? false}
       conversationStarted={false}
       executingTurn={executing}
@@ -128,6 +132,9 @@ function renderComposer(
       goalOutcome={null}
       goalTurns={[]}
       disabledReason={overrides.disabledReason ?? null}
+      runtimePhase={overrides.runtimePhase}
+      onRestartRuntime={overrides.onRestartRuntime}
+      restartLabel={overrides.restartLabel}
       transcriptMode="normal"
       onTranscriptModeChange={vi.fn()}
       onModelChange={vi.fn()}
@@ -299,6 +306,51 @@ describe("Composer disabled state", () => {
     const prompt = screen.getByLabelText("Task instruction");
     expect(prompt.getAttribute("placeholder")).toMatch(/Type \/ for commands/);
     expect(prompt.closest("[data-disabled]")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows an actionable restart control and disables pickers when the App Server is offline", () => {
+    const onRestartRuntime = vi.fn();
+    renderComposer(null, {
+      editable: false,
+      canExecute: false,
+      disabledReason: "Local service is offline — restart it to continue.",
+      runtimePhase: "crashed",
+      onRestartRuntime,
+    });
+    const prompt = screen.getByLabelText("Task instruction") as HTMLTextAreaElement;
+    expect(prompt.disabled).toBe(true);
+    expect(prompt.closest("[data-disabled]")).not.toBeNull();
+    const accessSelect = screen.getByLabelText(
+      "New submissions access",
+    ) as HTMLSelectElement;
+    expect(accessSelect.disabled).toBe(true);
+    const sendButton = screen.getByRole("button", { name: "Run turn" }) as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+
+    const status = screen.getByRole("status");
+    expect(status.getAttribute("data-runtime-phase")).toBe("crashed");
+    expect(status.textContent).toContain(
+      "Local service is offline — restart it to continue.",
+    );
+    const restart = screen.getByRole("button", { name: "Restart service" });
+    fireEvent.click(restart);
+    expect(onRestartRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows connecting status without a restart button while the App Server is starting", () => {
+    const onRestartRuntime = vi.fn();
+    renderComposer(null, {
+      editable: false,
+      canExecute: false,
+      disabledReason: "Waiting for the local App Server.",
+      runtimePhase: "starting",
+      onRestartRuntime,
+    });
+    const status = screen.getByRole("status");
+    expect(status.getAttribute("data-runtime-phase")).toBe("starting");
+    expect(status.textContent).toContain("Waiting for the local App Server.");
+    expect(screen.queryByRole("button", { name: "Restart service" })).toBeNull();
   });
 });
 
