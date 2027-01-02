@@ -170,6 +170,15 @@
       }
     },
     {
+      "file": "src/cli/subcommands/linear-code.ts",
+      "category": "exec",
+      "entryPoint": "dirgha linear-code: local preparation, internal or external coding commands and tests",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Explicit user-invoked local execution: runs configured preparation, coding and test commands in a per-session checkout. These are real side effects, not a dry-run or a hosted environment; no Linear API, git commit or push is performed."
+      }
+    },
+    {
       "file": "src/cli/subcommands/spend.ts",
       "category": "spend",
       "entryPoint": "dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes)",
