@@ -2,6 +2,7 @@ mod agent_mailbox;
 mod browser_bridge;
 mod diagnostics;
 mod extensions;
+mod handoff;
 mod local_models;
 mod lsp;
 mod notifications;
@@ -491,6 +492,7 @@ pub fn run() {
             sidecar_status,
             sidecar_restart,
             export_diagnostics,
+            handoff::export_handoff,
             open_path,
             extension_registry,
             lsp_spawn,

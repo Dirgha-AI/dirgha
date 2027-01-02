@@ -16,6 +16,7 @@ import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
 import { importSessionJsonl } from '../../observability/session-export.js';
 import type { Message } from '../../kernel/types.js';
+import { normaliseImportedMessage, normaliseStoredMessage } from '../../context/session-import.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
 import { runImportConfig } from './import-config.js';
@@ -31,29 +32,52 @@ function isEntry(value: unknown): value is SessionEntry {
   return !!value && typeof value === 'object' && typeof (value as { type: unknown }).type === 'string';
 }
 
-function parse(raw: unknown): { entries: SessionEntry[] } {
+function messageEntry(message: Message, ts: string): SessionEntry {
+  return { type: 'message', ts, message };
+}
+
+/**
+ * Accept the native export shape, a bare message array, or a Desktop handoff
+ * bundle (messages carry `text` and metadata instead of `content`). Every
+ * message is normalised so `content` is a string or a block list before it is
+ * written to the store — a raw desktop item has no `content` at all and used
+ * to crash the read gate on resume.
+ */
+export function parseSessionImport(raw: unknown): { entries: SessionEntry[] } {
+  const ts = new Date().toISOString();
+  const fromMessages = (messages: unknown[], fallbackTs: string): SessionEntry[] => {
+    const entries: SessionEntry[] = [];
+    for (const message of messages) {
+      const normalised = normaliseImportedMessage(message);
+      if (normalised) entries.push(messageEntry(normalised, fallbackTs));
+    }
+    return entries;
+  };
   if (Array.isArray(raw)) {
     // Legacy: bare message array.
+    return { entries: fromMessages(raw, ts) };
+  }
+  const obj = raw as NativeExport & { format?: string; createdAt?: string };
+  if (Array.isArray(obj.entries) && obj.entries.every(isEntry)) {
     const entries: SessionEntry[] = [];
-    const ts = new Date().toISOString();
-    for (const message of raw as Message[]) {
-      if (message && typeof message === 'object' && 'role' in message && 'content' in message) {
-        entries.push({ type: 'message', ts, message });
+    for (const entry of obj.entries) {
+      if (entry.type !== 'message') {
+        entries.push(entry);
+        continue;
       }
+      const normalised = normaliseStoredMessage(entry.message);
+      entries.push(messageEntry(normalised, entry.ts || ts));
     }
     return { entries };
   }
-  const obj = raw as NativeExport;
-  if (Array.isArray(obj.entries) && obj.entries.every(isEntry)) {
-    return { entries: obj.entries };
-  }
   if (Array.isArray(obj.messages)) {
-    const ts = new Date().toISOString();
-    const entries: SessionEntry[] = obj.messages.map(m => ({ type: 'message', ts, message: m }));
-    return { entries };
+    const fallback = typeof obj.createdAt === 'string' ? obj.createdAt : ts;
+    return { entries: fromMessages(obj.messages, fallback) };
   }
   return { entries: [] };
 }
+
+const parse = parseSessionImport;
 
 export const importSessionSubcommand: Subcommand = {
   name: 'import-session',

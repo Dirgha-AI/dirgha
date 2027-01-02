@@ -53,6 +53,9 @@ import {
 import { ledgerScope, renderLedgerContext } from "../../context/ledger.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
+import { createSessionStore, type Session } from "../../context/session.js";
+import { appendStepCost } from "../../intelligence/cost-ledger.js";
+import { registerSession } from "../../state/index.js";
 import { loadHeadlessMcpTools } from "../headless-mcp.js";
 import {
   mergeLoopGuardConfig,
@@ -405,12 +408,10 @@ export const askSubcommand: Subcommand = {
       descriptionLimit: 200,
       allowlist: headlessAllowedTools(mcpToolNames),
     });
-    const messages: Message[] = [];
     const systemParts = [system, formatMcpInstructionsSection(mcpInstructions)].filter(
       (part): part is string => typeof part === "string" && part.trim().length > 0,
     );
-    if (systemParts.length > 0) messages.push({ role: "system", content: systemParts.join("\n\n") });
-    messages.push({ role: "user", content: prompt });
+    const systemText = systemParts.join("\n\n");
 
     let resolvedProvider: ReturnType<typeof providers.forModel>;
     try {
@@ -433,6 +434,76 @@ export const askSubcommand: Subcommand = {
       sandboxPolicy: HEADLESS_SHELL_SANDBOX,
     });
 
+    // Every headless run persists its session to the shared JSONL store
+    // (~/.dirgha/sessions/<id>.jsonl) before the loop starts, so a killed or
+    // interrupted run is resumable and `dirgha history` sees it. When the store
+    // cannot be written (read-only HOME or sandboxed CI), warn and continue
+    // without persistence instead of failing or leaking open handles.
+    const messages: Message[] = [];
+    if (systemText.length > 0) {
+      messages.push({ role: "system", content: systemText });
+    }
+    messages.push({ role: "user", content: prompt });
+
+    let session: Session | undefined;
+    try {
+      session = await createSessionStore().create(sessionId);
+      void registerSession(sessionId, model).catch(() => {});
+      if (systemText.length > 0) {
+        await session.append({
+          type: "message",
+          ts: new Date().toISOString(),
+          message: { role: "system", content: systemText },
+        });
+      }
+      // The user prompt reaches disk before any model call so a crash mid-stream
+      // still leaves a recoverable transcript prefix.
+      await session.append({
+        type: "message",
+        ts: new Date().toISOString(),
+        message: { role: "user", content: prompt },
+      });
+    } catch (err) {
+      session = undefined;
+      stderr.write(
+        `[ask] warning: session persistence unavailable (${err instanceof Error ? err.message : String(err)}); continuing without saving\n`,
+      );
+    }
+
+    events.subscribe(async (ev) => {
+      try {
+        if (ev.type === "step_cost") {
+          if (session) {
+            await session.append({
+              type: "usage",
+              ts: new Date().toISOString(),
+              usage: {
+                inputTokens: ev.inputTokens,
+                outputTokens: ev.outputTokens,
+                cachedTokens: ev.cachedTokens,
+                costUsd: ev.costUsd ?? 0,
+              },
+            });
+          }
+          await appendStepCost({
+            sessionId,
+            threadId: sessionId,
+            step: ev.turnIndex,
+            role: ev.role,
+            provider: ev.provider,
+            model: ev.model,
+            inputTokens: ev.inputTokens,
+            outputTokens: ev.outputTokens,
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd,
+            pricing: ev.pricing,
+          });
+        }
+      } catch {
+        /* never let persistence I/O break the run */
+      }
+    });
+
     let result: AgentResult;
     try {
       result = await runAgentLoop({
@@ -444,6 +515,7 @@ export const askSubcommand: Subcommand = {
         provider: resolvedProvider,
         toolExecutor: executor,
         events,
+        ...(session ? { session } : {}),
         ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
         ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
       });

@@ -172,3 +172,21 @@ Exports contain the full transcript, including tool output, file contents and
 anything a model quoted. HTML escaping prevents markup injection; it is not
 redaction. Review a bundle before sharing it, and treat share files as plain
 text secrets.
+
+## Desktop handoff bridge
+
+CLI and Desktop keep separate stores (`~/.dirgha/sessions/<id>.jsonl` and the
+Desktop's `deepcode.sqlite3`), and the `dirgha.session-handoff/1` JSON file is
+the bridge between them: the Desktop writes handoff messages as `{ role, text }`
+and `dirgha import-session <file>` normalises every message (`content` may be a
+string, a block list, a single block or a bare `text` field) before storing it,
+so `dirgha resume <id>` continues the Desktop conversation. Legacy session
+files written before the normaliser are repaired on read.
+
+Every headless `dirgha ask` run persists its session before the model call and
+appends each assistant/tool message as it completes, so a killed run is
+resumable with `dirgha resume <id>` and appears in `dirgha history`.
+
+In the Desktop, "Save .json" opens the native save dialog (defaulting to
+Downloads) and reports the chosen path instead of writing into the app install
+directory.

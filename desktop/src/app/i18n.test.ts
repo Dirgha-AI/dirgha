@@ -209,6 +209,7 @@ const EXTRA_EN: Record<string, string> = {
   "handoff.redacted": "{{count}} credential-like value(s) were replaced with [redacted].",
   "handoff.save": "Save .json",
   "handoff.saved": "Saved {{filename}}.",
+  "handoff.savedPath": "Saved to {{path}}.",
   "handoff.send": "Send from this device",
   "handoff.session": "Session",
   "handoff.size": "Bundle size",
