@@ -19,7 +19,7 @@ Usage:
                                       Headless JSONL stream (schema-validated)
 
 Subcommands:
-Work:
+Run: coding and automation
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
   run "<prompt>" [--output-format text|json|stream-json]
                                       Headless agent with schema-validated JSON/JSONL
@@ -58,12 +58,6 @@ Work:
                                       regression tests, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
-  gpu <list|providers|submit|certify|budget|jobs>
-                                      Open GPU Cloud Market & provider onboarding
-  kiln <recipe|licence|offer|data|eval|policy|run|serve|receipt>
-                                      First-party fine-tuning adapter (TRL SFT)
-  serve <probe|bench|keygen|verify>   Local vLLM serving benchmark with pinned
-                                      config and signed serve.benchmark receipts
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
@@ -84,8 +78,13 @@ Work:
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
+  automations <list|add|remove|pause|resume|run|emit|tick|serve>
+                                      Durable cron/event workflows for commands
+                                      and headless agents (foreground scheduler)
+  orchestra <up|list|attach|kill>     Multi-agent task orchestration
+  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
 
-Control:
+Govern: control, approvals, policy and connections
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   tools [list] [--json]               Built-in tools and their descriptions
   spend <status|authorize|commit|release|verify|...>
@@ -108,15 +107,7 @@ Control:
                                       Anchored comment threads on an artifact
                                       (.comments/<id>.md); send prints the
                                       send-to-bot draft
-  server [--port <n>] [--host 127.0.0.1]
-                                      Loopback HTTP/SSE session control plane,
-                                      one shared service per user
   attach <session-id> [--url <url>]   Follow a running session's events (SSE)
-
-Automation:
-  automations <list|add|remove|pause|resume|run|emit|tick|serve>
-                                      Durable cron/event workflows for commands
-                                      and headless agents (foreground scheduler)
 
   shell [-c "<command>"] [--json]      Run an interactive shell or one command in
                                       a PTY (alias: pty)
@@ -125,8 +116,6 @@ Automation:
                                       Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and
                                       approval-gated tag/push/publish/deploy
-  orchestra <up|list|attach|kill>     Multi-agent task orchestration
-  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
   triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
@@ -138,37 +127,46 @@ Automation:
   redteam <catalog|self-audit|campaign|verify|archive>
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
-
-Connect:
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
   identity <show|list|create|import|export|verify|rotate|revoke|attest>
                                       Dirgha ID: did:key identity, trust store,
                                       rotation/revocation, attestation hook
-  models <list|default|info> ...      Model catalogue + default (list: type to filter)
   team <list|show|members|roles> <id> Workspace teams, members and roles from
                                       the control plane (--url/--token/--workspace)
   skills <list|show|where|install>    Loadable skill packs + security scan
-  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   login / logout / setup / auth <login|logout|whoami>
                                       Auth + first-run wizard
   connect [options]                   Outbound machine bridge to a Dirgha control plane
-  gateway [--port <n>] [--host <addr>] [--engine typescript|native]
-                                      Loopback gateway for Anthropic/OpenAI-wire agents
-                                      (alias: proxy)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
   plugin <install|list|enable|...>    Install and manage declarative plugins
-  mcp serve                           Expose Dirgha tools as an MCP stdio server
   acp                                 Serve Dirgha over the Agent Client Protocol (ACP) on stdio
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   register [--manifest <path>]        Register this agent from dirgha-agent.yaml
-  node <start|stop>                   Node daemon for clustered/local compute
-  integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
   linear-code <investigate|implement|test|list>
                                       Local per-repository coding environments
   linear-agent <serve|verify|auth|activity|session>
                                       Linear Agent receiver, OAuth, signals, sessions
+
+Train & serve: models, servers and integrations
+  gpu <list|providers|submit|certify|budget|jobs>
+                                      Open GPU Cloud Market & provider onboarding
+  kiln <recipe|licence|offer|data|eval|policy|run|serve|receipt>
+                                      First-party fine-tuning adapter (TRL SFT)
+  serve <probe|bench|keygen|verify>   Local vLLM serving benchmark with pinned
+                                      config and signed serve.benchmark receipts
+  server [--port <n>] [--host 127.0.0.1]
+                                      Loopback HTTP/SSE session control plane,
+                                      one shared service per user
+  models <list|default|info> ...      Model catalogue + default (list: type to filter)
+  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
+  gateway [--port <n>] [--host <addr>] [--engine typescript|native]
+                                      Loopback gateway for Anthropic/OpenAI-wire agents
+                                      (alias: proxy)
+  mcp serve                           Expose Dirgha tools as an MCP stdio server
+  node <start|stop>                   Node daemon for clustered/local compute
+  integrations <command>              Governed third-party integrations
 
 Evidence:
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
