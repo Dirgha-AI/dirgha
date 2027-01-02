@@ -961,10 +961,12 @@ test("doctor human summary: source-checkout gate fix is an executable command", 
 test("doctor provider detection reads env, keys.json and keypool.json", () => {
   const home = mkdtempSync(path.join(tmpdir(), "dirgha-doctor-home-"));
   const savedHome = process.env.HOME;
-  const savedDeepseek = process.env.DEEPSEEK_API_KEY;
+  const savedCredentials = Object.entries(process.env).filter(
+    ([name]) => name.endsWith("_API_KEY") || name.endsWith("_API_TOKEN"),
+  );
   try {
     process.env.HOME = home;
-    delete process.env.DEEPSEEK_API_KEY;
+    for (const [name] of savedCredentials) delete process.env[name];
     mkdirSync(path.join(home, ".dirgha"), { recursive: true });
     writeFileSync(
       path.join(home, ".dirgha", "keys.json"),
@@ -986,8 +988,10 @@ test("doctor provider detection reads env, keys.json and keypool.json", () => {
   } finally {
     if (savedHome === undefined) delete process.env.HOME;
     else process.env.HOME = savedHome;
-    if (savedDeepseek === undefined) delete process.env.DEEPSEEK_API_KEY;
-    else process.env.DEEPSEEK_API_KEY = savedDeepseek;
+    for (const name of Object.keys(process.env)) {
+      if (name.endsWith("_API_KEY") || name.endsWith("_API_TOKEN")) delete process.env[name];
+    }
+    for (const [name, value] of savedCredentials) process.env[name] = value;
     rmSync(home, { recursive: true, force: true });
   }
 });
