@@ -52,7 +52,7 @@ export async function readFavouriteModels(): Promise<string[]> {
 }
 
 async function writeFavourites(list: string[]): Promise<void> {
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writeFile(favouriteModelsPath(), JSON.stringify(list, null, 2) + "\n", "utf8");
 }
 

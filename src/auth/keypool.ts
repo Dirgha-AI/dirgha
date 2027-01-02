@@ -61,7 +61,7 @@ function lockPath(home: string = homedir()): string {
 
 async function acquireLock(home: string): Promise<() => Promise<void>> {
   const lp = lockPath(home);
-  await mkdir(join(home, ".dirgha"), { recursive: true });
+  await mkdir(join(home, ".dirgha"), { recursive: true, mode: 0o700 });
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
       await writeFile(lp, String(process.pid), { flag: "wx" });
@@ -101,7 +101,7 @@ export async function readPool(home: string = homedir()): Promise<Pool> {
 }
 
 async function writePool(pool: Pool, home: string = homedir()): Promise<void> {
-  await mkdir(join(home, ".dirgha"), { recursive: true });
+  await mkdir(join(home, ".dirgha"), { recursive: true, mode: 0o700 });
   const target = poolPath(home);
   const tmp = `${target}.tmp-${randomBytes(4).toString("hex")}`;
   try {

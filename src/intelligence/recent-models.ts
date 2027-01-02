@@ -61,6 +61,6 @@ export async function recordRecentModel(id: string): Promise<void> {
     0,
     RECENT_MODELS_LIMIT,
   );
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writeFile(recentModelsPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
 }

@@ -81,6 +81,8 @@ export interface LedgerVerificationResult {
   verified: number;
   total: number;
   truncated: boolean;
+  /** True when no checkpoint was supplied, so tail truncation is unchecked. */
+  truncation_unchecked: boolean;
   state: VerificationState;
   chain: ChainVerificationResult;
   checkpoint?: CheckpointVerification;
@@ -171,6 +173,7 @@ export function verifyChain(
   const errors: string[] = [];
   let verified = 0;
   let prevHash: string | null = null;
+  const nonces = new Map<string, number>();
   for (let index = 0; index < entries.length; index += 1) {
     const raw = entries[index];
     if (!isRecord(raw)) {
@@ -216,6 +219,17 @@ export function verifyChain(
         verified += 1;
       } else {
         errors.push(`entry[${index}]: receipt is ${receiptResult.state}`);
+      }
+      const nonce = (receipt as CanonicalReceipt).nonce;
+      if (typeof nonce === "string" && nonce.length > 0) {
+        const firstIndex = nonces.get(nonce);
+        if (firstIndex !== undefined) {
+          errors.push(
+            `entry[${index}]: replay_detected (receipt nonce already used at entry[${firstIndex}])`,
+          );
+        } else {
+          nonces.set(nonce, index);
+        }
       }
     }
     prevHash =
@@ -497,6 +511,11 @@ export function verifyLedger(
         if (tree.rootHex() !== covering.merkle_root) {
           errors.push("checkpoint merkle_root mismatch");
         }
+        if (total > covering.tree_size) {
+          errors.push(
+            `entries_beyond_checkpoint: checkpoint covers ${covering.tree_size} entries but ${total} are present`,
+          );
+        }
       }
       if (covering.anchor) {
         anchor = { present: true };
@@ -518,6 +537,7 @@ export function verifyLedger(
     verified: chain.verified,
     total,
     truncated,
+    truncation_unchecked: !options.checkpoint,
     state: ok ? "verified" : "failed",
     chain,
     ...(checkpointResult !== undefined ? { checkpoint: checkpointResult } : {}),

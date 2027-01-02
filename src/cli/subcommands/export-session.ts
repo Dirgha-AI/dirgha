@@ -14,6 +14,7 @@ import { createSessionStore, type SessionEntry } from '../../context/session.js'
 import {
   exportSessionHtml,
   exportSessionJsonl,
+  redactValue,
 } from '../../observability/session-export.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
@@ -80,7 +81,7 @@ export const exportSessionSubcommand: Subcommand = {
         ? exportSessionJsonl(entries, { redact })
         : format === 'html'
           ? exportSessionHtml(entries, { sessionId: id, exportedAt })
-          : JSON.stringify(payload, null, 2) + '\n';
+          : JSON.stringify(redact ? redactValue(payload) : payload, null, 2) + '\n';
 
     if (!pathArg || pathArg === '-') {
       stdout.write(serialized);
