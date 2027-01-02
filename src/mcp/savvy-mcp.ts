@@ -138,6 +138,49 @@ export function readSavvyEnabled(configPath: string = savvyConfigPath()): boolea
   }
 }
 
+export interface SavvyEngineConfig {
+  model?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+}
+
+/**
+ * Read the engine model selection (`savvy.model`, `savvy.baseUrl`,
+ * `savvy.apiKeyEnv`) written by `dirgha computer setup`; absent or malformed
+ * fields are simply omitted.
+ */
+export function readSavvyEngineConfig(
+  configPath: string = savvyConfigPath(),
+): SavvyEngineConfig {
+  let savvy: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = existsSync(configPath)
+      ? JSON.parse(readFileSync(configPath, "utf8"))
+      : null;
+    const section =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>).savvy
+        : null;
+    if (section && typeof section === "object" && !Array.isArray(section)) {
+      savvy = section as Record<string, unknown>;
+    }
+  } catch {
+    savvy = {};
+  }
+  const pick = (key: string): string | undefined => {
+    const value = savvy[key];
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+  };
+  const model = pick("model");
+  const baseUrl = pick("baseUrl");
+  const apiKeyEnv = pick("apiKeyEnv");
+  return {
+    ...(model ? { model } : {}),
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(apiKeyEnv ? { apiKeyEnv } : {}),
+  };
+}
+
 export interface SavvyInjectionOptions extends SavvyDetectionOptions {
   enabled: boolean;
 }

@@ -14,6 +14,7 @@ import { createSessionStore, type SessionEntry } from '../../context/session.js'
 import {
   exportSessionHtml,
   exportSessionJsonl,
+  redactValue,
 } from '../../observability/session-export.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
@@ -68,19 +69,23 @@ export const exportSessionSubcommand: Subcommand = {
     }
 
     const exportedAt = new Date().toISOString();
+    const redact = !argv.includes('--no-redact');
     const payload = {
-      id,
+      schema: 'dirgha.export-envelope/v1',
+      source: 'dirgha',
+      format: format === 'jsonl' ? 'session-jsonl' : format === 'html' ? 'session-html' : 'session-json',
       exportedAt,
+      redacted: redact,
+      id,
       entries,
       messages,
     };
-    const redact = !argv.includes('--no-redact');
     const serialized =
       format === 'jsonl'
         ? exportSessionJsonl(entries, { redact })
         : format === 'html'
           ? exportSessionHtml(entries, { sessionId: id, exportedAt })
-          : JSON.stringify(payload, null, 2) + '\n';
+          : JSON.stringify(redact ? redactValue(payload) : payload, null, 2) + '\n';
 
     if (!pathArg || pathArg === '-') {
       stdout.write(serialized);

@@ -50,7 +50,7 @@ async function read(): Promise<KeyStore> {
 
 async function write(store: KeyStore): Promise<void> {
   const path = keyPath();
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await writePrivateFile(path, JSON.stringify(store, null, 2) + "\n");
 }
 

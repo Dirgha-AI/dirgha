@@ -73,6 +73,12 @@ def main() -> None:
 
     eval_loss = round(training_log[-1]["loss"] * 1.08, 6)
     accuracy = round(0.5 + seed * 0.25, 6)
+    packing = bool(params.get("packing", False))
+    trainer_args = {
+        "gradient_checkpointing": bool(params.get("gradientCheckpointing", False)),
+        "padding_free": bool(params.get("paddingFree", True)) and not packing,
+        "packing": packing,
+    }
     result = {
         "trlVersion": "0.0.0-fake-trainer",
         "peftVersion": "fake",
@@ -83,6 +89,7 @@ def main() -> None:
             {"metric": "accuracy", "value": accuracy},
             {"metric": "perplexity", "value": round(math.exp(min(eval_loss, 20.0)), 6)},
         ],
+        "trainerArgs": trainer_args,
         "gpuSeconds": max(0.001, ended - started),
         "startedAt": iso_utc(started),
         "endedAt": iso_utc(ended),

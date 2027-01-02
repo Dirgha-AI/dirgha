@@ -374,7 +374,7 @@ export function createLoopSubcommand(deps: LoopCliDeps = {}): Subcommand {
     });
     if (flags.apply === true) {
       const bodyPath = join(cwd, '.dirgha', 'loop', `review-pr-${pr}.md`);
-      await mkdir(join(cwd, '.dirgha', 'loop'), { recursive: true });
+      await mkdir(join(cwd, '.dirgha', 'loop'), { recursive: true, mode: 0o700 });
       await writeFile(bodyPath, comment, 'utf8');
       const posted = await gh(['pr', 'comment', String(pr), ...repoArgs, '--body-file', bodyPath], { cwd });
       if (posted.exitCode !== 0) {

@@ -299,6 +299,121 @@ describe("dirgha receipt command", () => {
     ).toBe(0);
     expect(JSON.parse(stdoutText())).toMatchObject({ ok: true, state: "verified" });
   });
+
+  it("F-1: rejects a duplicated receipt in a receipt list and a replayed ledger entry", async () => {
+    const trust = await writeTrustStore();
+
+    const listPath = join(directory, "duplicate-list.json");
+    await writeFile(listPath, JSON.stringify([receipt(), receipt()]), "utf8");
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", listPath, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "replay_detected",
+    });
+
+    const entries = createReceiptChain([receipt(0), receipt(1)]);
+    const checkpoint = createSignedCheckpoint(entries, privateKey, {
+      keyId: "canonical-2026-01",
+      epoch: 1,
+      issuedAt,
+    });
+    const replayed = createReceiptChain([receipt(0), receipt(1), receipt(0)]);
+    const ledgerPath = join(directory, "replay-ledger.jsonl");
+    const checkpointPath = join(directory, "replay-checkpoint.json");
+    await writeFile(
+      ledgerPath,
+      `${replayed.map((entry) => canonicalizeJcs(entry)).join("\n")}\n`,
+      "utf8",
+    );
+    await writeFile(checkpointPath, JSON.stringify(checkpoint), "utf8");
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(
+        [
+          "verify",
+          "--in",
+          ledgerPath,
+          "--checkpoint",
+          checkpointPath,
+          "--trust-store",
+          trust,
+        ],
+        { cwd: directory },
+      ),
+    ).toBe(1);
+    const output = JSON.parse(stdoutText()) as { ok: boolean; state: string; errors: string[] };
+    expect(output.ok).toBe(false);
+    expect(output.state).toBe("failed");
+    expect(output.errors.join(" ")).toContain("replay_detected");
+  });
+
+  it("F-2/F-3: reports truncation_unchecked without a checkpoint and freshness_unchecked without --max-age", async () => {
+    const trust = await writeTrustStore();
+    const receiptPath = join(directory, "receipt.json");
+    await writeFile(receiptPath, JSON.stringify(receipt()), "utf8");
+
+    stdout.mockClear();
+    stderr.mockClear();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", receiptPath, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      state: "verified",
+      freshness_unchecked: true,
+    });
+    expect(stderrText()).toContain("freshness_unchecked");
+
+    stdout.mockClear();
+    stderr.mockClear();
+    expect(
+      await receiptSubcommand.run(
+        [
+          "verify",
+          "--in",
+          receiptPath,
+          "--trust-store",
+          trust,
+          "--now",
+          "2026-12-19T00:00:10Z",
+          "--max-age",
+          "3600",
+        ],
+        { cwd: directory },
+      ),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).not.toHaveProperty("freshness_unchecked");
+
+    const entries = createReceiptChain([receipt(0), receipt(1), receipt(2)]);
+    const truncatedPath = join(directory, "truncated-ledger.jsonl");
+    await writeFile(
+      truncatedPath,
+      `${entries.slice(0, 2).map((entry) => canonicalizeJcs(entry)).join("\n")}\n`,
+      "utf8",
+    );
+    stdout.mockClear();
+    stderr.mockClear();
+    expect(
+      await receiptSubcommand.run(
+        ["verify", "--in", truncatedPath, "--trust-store", trust],
+        { cwd: directory },
+      ),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      state: "verified",
+      truncation_unchecked: true,
+    });
+    expect(stderrText()).toContain("truncation_unchecked");
+  });
 });
 
 const guardDecisionFixture = {

@@ -23,6 +23,9 @@ import { createComputerSubcommand } from "../computer.js";
 import {
   DEFAULT_SAVVY_BASE_URL,
   DEFAULT_SAVVY_MODEL,
+  SAVVY_PACKAGE,
+  SAVVY_PACKAGE_SPEC,
+  SAVVY_VERSION,
   formatComputerSetup,
   runComputerSetup,
   type ComputerSetupOptions,
@@ -169,6 +172,21 @@ describe("dirgha computer setup", () => {
     expect(existsSync(configPath)).toBe(false);
   });
 
+  it("pins the pip install to one released dirgha-savvy version", async () => {
+    expect(SAVVY_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(SAVVY_PACKAGE_SPEC).toBe(`${SAVVY_PACKAGE}==${SAVVY_VERSION}`);
+    const dir = tempDir("pin");
+    const { runner } = scriptedRunner(() => undefined);
+    const { out } = await runCli(["setup", "--dry-run", "--json"], {
+      runner,
+      probe: reachable,
+      configPath: join(dir, "config.json"),
+      env: { SAVVY_BIN: join(dir, "missing"), PATH: "" },
+      platform: "linux",
+    });
+    expect(jsonLine(out).data.steps[0].detail).toContain(`dirgha-savvy==${SAVVY_VERSION}`);
+  });
+
   it("passes all four steps when the engine is installed, the model server answers and smoke passes", async () => {
     const dir = tempDir("ready");
     const configPath = join(dir, "config.json");
@@ -210,6 +228,13 @@ describe("dirgha computer setup", () => {
       model: DEFAULT_SAVVY_MODEL,
       baseUrl: DEFAULT_SAVVY_BASE_URL,
     });
+    expect(
+      body.data.nextSteps.some(
+        (step: string) =>
+          step.includes(`--base-url ${DEFAULT_SAVVY_BASE_URL}`) &&
+          step.includes(`--model ${DEFAULT_SAVVY_MODEL}`),
+      ),
+    ).toBe(true);
   });
 
   it("installs the engine with pip --user, records savvy.bin when the script is outside PATH, then smoke tests", async () => {
@@ -256,7 +281,7 @@ describe("dirgha computer setup", () => {
     expect(calls[0][1]).toBe("-c");
     expect(calls[0][2]).toContain("sys.version_info");
     expect(calls[0][2]).toContain("sys.prefix");
-    expect(calls[1]).toEqual(["python3", "-m", "pip", "install", "--user", "--upgrade", "dirgha-savvy"]);
+    expect(calls[1]).toEqual(["python3", "-m", "pip", "install", "--user", "--upgrade", SAVVY_PACKAGE_SPEC]);
     expect(calls.some((argv) => argv[0] === installedBin && argv[1] === "doctor")).toBe(true);
     const cfg = readConfig(configPath);
     expect(cfg.savvy.bin).toBe(installedBin);
@@ -303,7 +328,7 @@ describe("dirgha computer setup", () => {
     expect(body.data.engine).toMatchObject({ installed: true, command: venvBin, source: "config", installedNow: true });
     expect(body.data.steps[0].detail).toContain("savvy-venv");
     expect(calls.some((argv) => argv[0] === "python3" && argv[1] === "-m" && argv[2] === "venv" && argv[3] === venvDir)).toBe(true);
-    expect(calls.some((argv) => argv[0] === venvPython && argv[2] === "pip" && argv.includes("dirgha-savvy"))).toBe(true);
+    expect(calls.some((argv) => argv[0] === venvPython && argv[2] === "pip" && argv.includes(SAVVY_PACKAGE_SPEC))).toBe(true);
     expect(readConfig(configPath).savvy.bin).toBe(venvBin);
   });
 
@@ -328,7 +353,7 @@ describe("dirgha computer setup", () => {
     expect(body.ok).toBe(true);
     expect(body.data.ok).toBe(false);
     expect(body.data.steps[0].status).toBe("fail");
-    expect(body.data.steps[0].detail).toContain("pip install dirgha-savvy failed");
+    expect(body.data.steps[0].detail).toContain(`pip install ${SAVVY_PACKAGE_SPEC} failed`);
     expect(body.data.steps[1].status).toBe("skipped");
     expect(body.data.steps[3].status).toBe("fail");
     expect(body.data.nextSteps.length).toBeGreaterThan(0);

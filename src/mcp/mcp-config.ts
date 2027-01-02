@@ -195,7 +195,7 @@ export async function loadMcpConfig(): Promise<Record<string, McpServerEntry>> {
 export async function saveMcpConfig(
   servers: Record<string, McpServerEntry>,
 ): Promise<void> {
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writePrivateFile(MCP_CONFIG_PATH, JSON.stringify(servers, null, 2));
 }
 

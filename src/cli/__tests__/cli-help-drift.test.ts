@@ -112,6 +112,23 @@ describe("CLI --help drift guard", () => {
     expect(CLI_HELP).toMatch(/-V, --version\s+Print the package version \(also: dirgha version\)/);
   });
 
+  it("documents the global diagnostics flags and their effect", () => {
+    expect(CLI_HELP).toMatch(/--log-level <level>\s+.*DEBUG \| INFO \| WARN \| ERROR/);
+    expect(CLI_HELP).toMatch(/--print-logs\s+.*stderr/);
+    expect(CLI_HELP).toContain("DIRGHA_LOG_LEVEL");
+    expect(CLI_HELP).toContain("DIRGHA_PRINT_LOGS");
+  });
+
+  it("keeps the diagnostics reference table and doctor examples in CLI-REFERENCE.md", () => {
+    const doc = readFileSync(join(repoRoot, "docs", "CLI-REFERENCE.md"), "utf8");
+    expect(doc).toContain("## Global diagnostics");
+    expect(doc).toContain("| `--log-level <level>` | `DEBUG`, `INFO`, `WARN`, `ERROR`");
+    expect(doc).toContain("| `--print-logs` | Boolean switch |");
+    expect(doc).toContain("## `doctor`");
+    expect(doc).toContain("dirgha --log-level DEBUG doctor --json");
+    expect(doc).toContain("dirgha --print-logs doctor --json");
+  });
+
   it("keeps docs/CLI-REFERENCE.md identical to --help", () => {
     const doc = readFileSync(join(repoRoot, "docs", "CLI-REFERENCE.md"), "utf8");
     expect(doc).toContain(CLI_HELP.trimEnd());

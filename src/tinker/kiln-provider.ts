@@ -41,6 +41,7 @@ import {
 } from "./licence.js";
 import type {
   EvalMetricResult,
+  TrainerArgs,
   TrainingLogStep,
   TrainingProvider,
   TrainingRunInput,
@@ -101,6 +102,8 @@ export interface KilnTrainerOutput {
   torchVersion?: string;
   trainingLog: TrainingLogStep[];
   evalResults: EvalMetricResult[];
+  /** Effective SFTConfig arguments the driver resolved (scalar data only). */
+  trainerArgs?: TrainerArgs;
   gpuSeconds: number;
   startedAt: string;
   endedAt: string;
@@ -179,6 +182,25 @@ function validateTrainerOutput(output: unknown): KilnTrainerOutput {
       ) {
         errors.push("eval_result");
         break;
+      }
+    }
+  }
+  if (output.trainerArgs !== undefined) {
+    if (!isRecord(output.trainerArgs)) {
+      errors.push("trainer_args");
+    } else {
+      for (const value of Object.values(output.trainerArgs)) {
+        if (
+          !(
+            value === null ||
+            typeof value === "string" ||
+            typeof value === "boolean" ||
+            (typeof value === "number" && Number.isFinite(value))
+          )
+        ) {
+          errors.push("trainer_args_value");
+          break;
+        }
       }
     }
   }
@@ -419,6 +441,7 @@ export class KilnTrainingProvider implements TrainingProvider {
       artifactDigest,
       trainingLog: output.trainingLog,
       evalResults: output.evalResults,
+      ...(output.trainerArgs ? { trainerArgs: output.trainerArgs } : {}),
       gpuSeconds: Math.max(1, Math.round(output.gpuSeconds)),
       startedAt: output.startedAt,
       endedAt: output.endedAt,

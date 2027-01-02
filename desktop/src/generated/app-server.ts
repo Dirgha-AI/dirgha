@@ -222,6 +222,7 @@ export interface MethodParams {
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
   "savvy/setup": SavvySetupParams;
+  "savvy/task": SavvyTaskParams;
   "telemetry/consent/get": EmptyParams;
   "telemetry/consent/set": TelemetryConsentSetParams;
   "marketplace/status": EmptyParams;
@@ -510,7 +511,9 @@ export interface ThreadPermissionUpdateParams {
 export interface ThreadForkParams {
   threadId: string;
   title?: string;
-  /** Keep only the first N messages of the source thread (rewind-to-message). */
+  /**
+   * Keep only the first N messages of the source thread (rewind-to-message).
+   */
   fromMessageIndex?: number;
 }
 export interface GoalSetParams {
@@ -944,6 +947,21 @@ export interface SavvySetupParams {
   apiKeyEnv?: string;
   dryRun?: boolean;
 }
+/**
+ * One `savvy/task` operation for the Desktop Computer Use panel. `op` selects the call; `intent` and `target` for start, `taskId` for task verbs, `text` for inject, `approvalId` and `decision` for respond, `after` and `limit` for events.
+ */
+export interface SavvyTaskParams {
+  op:
+    "health" | "capabilities" | "start" | "status" | "pause" | "stop" | "inject" | "respond" | "events" | "screenshots";
+  intent?: string;
+  target?: "desktop" | "browser" | "terminal" | "phone";
+  taskId?: string;
+  text?: string;
+  approvalId?: string;
+  decision?: "approve" | "deny";
+  after?: number;
+  limit?: number;
+}
 export interface TelemetryConsentSetParams {
   enabled: boolean;
   payloadVersion?: string;
@@ -1301,6 +1319,7 @@ export interface MethodResults {
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
   "savvy/setup": SavvySetupResult;
+  "savvy/task": SavvyTaskResult;
   "telemetry/consent/get": TelemetryConsentResult;
   "telemetry/consent/set": TelemetryConsentResult;
   "marketplace/status": MarketplaceStatusResult;
@@ -2954,6 +2973,12 @@ export interface SavvySetupStep {
   status: "pass" | "warn" | "fail" | "skipped";
   detail: string;
   hint: null | string;
+}
+/**
+ * Result of one `savvy/task` operation: a health, capabilities or task snapshot object, or an `{events}` / `{screenshots}` list envelope.
+ */
+export interface SavvyTaskResult {
+  [k: string]: unknown;
 }
 export interface TelemetryConsentResult {
   version: number;

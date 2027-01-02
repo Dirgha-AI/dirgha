@@ -165,6 +165,8 @@ Connect:
   node <start|stop>                   Node daemon for clustered/local compute
   integrations <command>              Governed third-party integrations
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
+  linear-code <investigate|implement|test|list>
+                                      Local per-repository coding environments
   linear-agent <serve|verify|auth|activity|session>
                                       Linear Agent receiver, OAuth, signals, sessions
 
@@ -236,6 +238,10 @@ Options:
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
       --animations / --no-animations  Enable/disable decorative TUI motion
       --debug-timing                  Print startup/first-draw timing to stderr
+      --log-level <level>             Global diagnostic threshold: DEBUG | INFO | WARN | ERROR
+                                       (case-insensitive; default INFO)
+      --print-logs                    Print diagnostic log lines to stderr, filtered by
+                                       --log-level
       --print                         Non-interactive; text output
       --json                          NDJSON event output
       --theme <name>                  TUI theme: default, high-contrast-dark,
@@ -261,6 +267,7 @@ Accessibility:
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
+  DIRGHA_LOG_LEVEL (DEBUG|INFO|WARN|ERROR), DIRGHA_PRINT_LOGS (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
   DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN,

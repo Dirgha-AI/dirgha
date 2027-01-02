@@ -238,6 +238,62 @@ describe("recipe documents", () => {
     expect(typedEpochs.errors).toContain("method_param_invalid:epochs");
   });
 
+  it("accepts the trainer knobs on every method and rejects non-boolean values", () => {
+    for (const method of ["lora", "qlora", "sft"]) {
+      const withKnobs = validateTinkerRecipe(
+        recipeRaw({
+          method,
+          methodParams: {
+            epochs: 1,
+            learningRate: 0.0002,
+            batchSize: 8,
+            ...(method === "sft" ? {} : { loraRank: 16 }),
+            gradientCheckpointing: false,
+            paddingFree: true,
+            packing: true,
+          },
+        }),
+        { now: NOW },
+      );
+      expect(withKnobs.valid, `${method}: ${withKnobs.errors.join(",")}`).toBe(true);
+      expect(withKnobs.recipe?.methodParams.gradientCheckpointing).toBe(false);
+      expect(withKnobs.recipe?.methodParams.paddingFree).toBe(true);
+      expect(withKnobs.recipe?.methodParams.packing).toBe(true);
+    }
+
+    const badKnob = validateTinkerRecipe(
+      recipeRaw({
+        methodParams: {
+          epochs: 1,
+          learningRate: 0.0002,
+          batchSize: 8,
+          loraRank: 16,
+          gradientCheckpointing: "off",
+        },
+      }),
+      { now: NOW },
+    );
+    expect(badKnob.valid).toBe(false);
+    expect(badKnob.errors).toContain("method_param_invalid:gradientCheckpointing");
+
+    const badPacking = validateTinkerRecipe(
+      recipeRaw({
+        methodParams: {
+          epochs: 1,
+          learningRate: 0.0002,
+          batchSize: 8,
+          loraRank: 16,
+          paddingFree: 1,
+          packing: "yes",
+        },
+      }),
+      { now: NOW },
+    );
+    expect(badPacking.valid).toBe(false);
+    expect(badPacking.errors).toContain("method_param_invalid:paddingFree");
+    expect(badPacking.errors).toContain("method_param_invalid:packing");
+  });
+
   it("refuses an invalid recipe before any provider call", async () => {
     const { result, provider } = await runOnce({
       recipe: recipeRaw({ script: "train.py --evil" }),
