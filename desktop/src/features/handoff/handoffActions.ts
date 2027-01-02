@@ -19,6 +19,36 @@ export function byteSize(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+export function isTauriWindow(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export interface SaveHandoffDeps {
+  /** Injected in tests; defaults to the Tauri `export_handoff` command. */
+  invoke?: (command: string, args: Record<string, unknown>) => Promise<string | null>;
+  /** Injected in tests; defaults to the browser download. */
+  fallback?: (text: string, filename: string) => void;
+}
+
+/**
+ * Save a handoff bundle to a user-chosen path. Inside the desktop app the
+ * native save dialog owns the destination (and returns the written path); a
+ * plain browser window falls back to a download and returns `null`.
+ */
+export async function saveHandoffFile(
+  text: string,
+  filename: string,
+  deps: SaveHandoffDeps = {},
+): Promise<string | null> {
+  if (deps.invoke || isTauriWindow()) {
+    const invoke =
+      deps.invoke ?? (await import("@tauri-apps/api/core")).invoke;
+    return await invoke("export_handoff", { text, filename });
+  }
+  (deps.fallback ?? download)(text, filename);
+  return null;
+}
+
 export function download(text: string, filename: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const anchor = document.createElement("a");

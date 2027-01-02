@@ -12,7 +12,13 @@ import {
   handoffFilename,
   type SessionHandoffBundle,
 } from "./handoffBundle";
-import { byteSize, copyBundle, download, kib, messageOf } from "./handoffActions";
+import {
+  byteSize,
+  copyBundle,
+  kib,
+  messageOf,
+  saveHandoffFile,
+} from "./handoffActions";
 import styles from "./HandoffDialog.module.css";
 
 export interface HandoffSendPanelProps {
@@ -20,7 +26,10 @@ export interface HandoffSendPanelProps {
   text: string | null;
   error: string | null;
   copyText?: (text: string) => Promise<void> | void;
-  saveText?: (text: string, filename: string) => Promise<void> | void;
+  saveText?: (
+    text: string,
+    filename: string,
+  ) => Promise<string | null | void> | string | null | void;
 }
 
 export function HandoffSendPanel({
@@ -66,9 +75,15 @@ export function HandoffSendPanel({
     setFailure(null);
     try {
       const filename = handoffFilename(bundle);
-      if (saveText) await saveText(text, filename);
-      else download(text, filename);
-      setNotice(t("handoff.saved", "Saved {{filename}}.", { filename }));
+      const chosen = saveText
+        ? await saveText(text, filename)
+        : await saveHandoffFile(text, filename);
+      const savedPath = typeof chosen === "string" && chosen.length > 0 ? chosen : null;
+      setNotice(
+        savedPath
+          ? t("handoff.savedPath", "Saved to {{path}}.", { path: savedPath })
+          : t("handoff.saved", "Saved {{filename}}.", { filename }),
+      );
     } catch (cause) {
       setFailure(messageOf(cause));
     }

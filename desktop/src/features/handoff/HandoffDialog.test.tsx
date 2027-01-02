@@ -207,6 +207,17 @@ describe("export", () => {
     );
   });
 
+  it("shows the chosen export path instead of only the filename", async () => {
+    const saveText = vi.fn().mockResolvedValue("/home/u/Downloads/dirgha-handoff-ship-the-auth-fix-20261202.json");
+    renderDialog({ saveText });
+    fireEvent.click(button("Save .json"));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain(
+        "Saved to /home/u/Downloads/dirgha-handoff-ship-the-auth-fix-20261202.json.",
+      ),
+    );
+  });
+
   it("reports that no Session is open", () => {
     renderDialog({ thread: null });
     expect(screen.getByText("Open a Session to hand off.")).toBeTruthy();

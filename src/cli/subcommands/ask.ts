@@ -53,6 +53,9 @@ import {
 import { ledgerScope, renderLedgerContext } from "../../context/ledger.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
+import { createSessionStore } from "../../context/session.js";
+import { appendStepCost } from "../../intelligence/cost-ledger.js";
+import { registerSession } from "../../state/index.js";
 import { loadHeadlessMcpTools } from "../headless-mcp.js";
 import {
   mergeLoopGuardConfig,
@@ -78,6 +81,7 @@ const ASK_FLAGS = new Set([
   "mode",
   "max-turns",
   "cwd",
+  "resume",
   "max-identical-refusals",
   "max-identical-errors",
   "max-repeated-tool-calls",
@@ -109,6 +113,7 @@ const ASK_USAGE = [
   "  --mode <plan|act|yolo|verify|ask>        Execution mode (default: act)",
   "  --max-turns <n>                          Max agent turns (default: 30)",
   "  --cwd <dir>                              Workspace directory for tools",
+  "  --resume <session-id>                    Continue a saved session (see dirgha resume)",
   "  --max-identical-refusals <n>             Loop guard: identical failing calls before abort (default 6)",
   "  --max-identical-errors <n>               Loop guard: identical error text before abort (default 6)",
   "  --max-repeated-tool-calls <n>            Loop guard: identical tool calls before abort (default 8)",
@@ -205,6 +210,7 @@ export const askSubcommand: Subcommand = {
       ["system", "--system"],
       ["s", "-s"],
       ["cwd", "--cwd"],
+      ["resume", "--resume"],
     ] as const) {
       if (flags[key] === true) {
         stderr.write(`dirgha ask: ${label} requires a value\n${ASK_USAGE}\n`);
@@ -337,7 +343,11 @@ export const askSubcommand: Subcommand = {
       } as any),
     );
 
-    const sessionId = randomUUID();
+    const resumeId =
+      typeof flags.resume === "string" && flags.resume.trim().length > 0
+        ? flags.resume.trim()
+        : undefined;
+    const sessionId = resumeId ?? randomUUID();
     const events = createEventStream();
 
     if (json)
@@ -405,12 +415,10 @@ export const askSubcommand: Subcommand = {
       descriptionLimit: 200,
       allowlist: headlessAllowedTools(mcpToolNames),
     });
-    const messages: Message[] = [];
     const systemParts = [system, formatMcpInstructionsSection(mcpInstructions)].filter(
       (part): part is string => typeof part === "string" && part.trim().length > 0,
     );
-    if (systemParts.length > 0) messages.push({ role: "system", content: systemParts.join("\n\n") });
-    messages.push({ role: "user", content: prompt });
+    const systemText = systemParts.join("\n\n");
 
     let resolvedProvider: ReturnType<typeof providers.forModel>;
     try {
@@ -433,6 +441,73 @@ export const askSubcommand: Subcommand = {
       sandboxPolicy: HEADLESS_SHELL_SANDBOX,
     });
 
+    // Every headless run persists its session to the shared JSONL store
+    // (~/.dirgha/sessions/<id>.jsonl) before the loop starts, so a killed or
+    // interrupted run is resumable and `dirgha history` sees it.
+    const sessions = createSessionStore();
+    const session = resumeId
+      ? await sessions.open(resumeId)
+      : await sessions.create(sessionId);
+    if (!session) {
+      stderr.write(`Session ${resumeId} not found in ~/.dirgha/sessions/\n`);
+      return ASK_EXIT_USAGE;
+    }
+    void registerSession(sessionId, model).catch(() => {});
+
+    const messages: Message[] = [];
+    if (resumeId) {
+      messages.push(...(await session.messages()));
+    } else {
+      if (systemText.length > 0) {
+        messages.push({ role: "system", content: systemText });
+      }
+      await session.append({
+        type: "message",
+        ts: new Date().toISOString(),
+        message: { role: "system", content: systemText },
+      });
+    }
+    messages.push({ role: "user", content: prompt });
+    // The user prompt reaches disk before any model call so a crash mid-stream
+    // still leaves a recoverable transcript prefix.
+    await session.append({
+      type: "message",
+      ts: new Date().toISOString(),
+      message: { role: "user", content: prompt },
+    });
+
+    events.subscribe(async (ev) => {
+      try {
+        if (ev.type === "step_cost") {
+          await session.append({
+            type: "usage",
+            ts: new Date().toISOString(),
+            usage: {
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cachedTokens: ev.cachedTokens,
+              costUsd: ev.costUsd ?? 0,
+            },
+          });
+          await appendStepCost({
+            sessionId,
+            threadId: sessionId,
+            step: ev.turnIndex,
+            role: ev.role,
+            provider: ev.provider,
+            model: ev.model,
+            inputTokens: ev.inputTokens,
+            outputTokens: ev.outputTokens,
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd,
+            pricing: ev.pricing,
+          });
+        }
+      } catch {
+        /* never let persistence I/O break the run */
+      }
+    });
+
     let result: AgentResult;
     try {
       result = await runAgentLoop({
@@ -444,6 +519,7 @@ export const askSubcommand: Subcommand = {
         provider: resolvedProvider,
         toolExecutor: executor,
         events,
+        session,
         ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
         ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
       });

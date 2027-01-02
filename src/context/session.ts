@@ -27,6 +27,7 @@ import {
   scanPersistedMemoryForRead,
 } from "./memory-content-guard.js";
 import { redactMemoryText } from "./memory-policy.js";
+import { normaliseStoredMessage } from "./session-import.js";
 import {
   filterMessagesForRead,
   messageReadText,
@@ -390,7 +391,8 @@ export function filterSessionEntriesForRead(
       continue;
     }
     if (entry.type === "message") {
-        const filtered = filterMessagesForRead([entry.message as Message]);
+      const message = normaliseStoredMessage(entry.message);
+        const filtered = filterMessagesForRead([message]);
       if (filtered.dropped > 0 || filtered.kept[0] === undefined) {
         record(filtered.rules.length > 0 ? filtered.rules : textGate.rules);
         continue;
@@ -1073,7 +1075,7 @@ class SessionImpl implements Session {
       for await (const entry of this.replayTrusted()) {
         if (entry.type !== 'message') continue;
         if (entry.ts <= snapshot.ts) continue;
-        tail.push(entry.message);
+        tail.push(normaliseStoredMessage(entry.message));
       }
       return [...snapshot.messages, ...tail];
     }
@@ -1103,7 +1105,7 @@ class SessionImpl implements Session {
             messageCountAtCompaction,
           )
         ) {
-          out.push(entry.message);
+          out.push(normaliseStoredMessage(entry.message));
         }
         messageIndex += 1;
       }

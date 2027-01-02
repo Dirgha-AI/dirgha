@@ -2060,6 +2060,7 @@ export const ZH_CN: Record<string, string> = {
   "handoff.redacted": "{{count}} 个类似凭据的值已替换为 [redacted]。",
   "handoff.save": "保存为 .json",
   "handoff.saved": "已保存 {{filename}}。",
+  "handoff.savedPath": "已保存到 {{path}}。",
   "handoff.send": "从此设备发送",
   "handoff.session": "会话",
   "handoff.size": "交接包大小",
