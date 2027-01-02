@@ -218,6 +218,7 @@ export type AgentEvent =
   | {
       type: "error";
       message: string;
+      code?: string;
       reason?: string;
       retryable?: boolean;
       failoverModel?: string;

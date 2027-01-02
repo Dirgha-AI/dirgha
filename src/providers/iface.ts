@@ -30,6 +30,7 @@ export class ProviderError extends Error {
     readonly provider: string,
     readonly status?: number,
     readonly retryable = false,
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'ProviderError';

@@ -717,6 +717,7 @@ async function runHeadlessWithStop(
   const events = createEventStream();
   let errorEmitted = false;
   let lastErrorMessage: string | undefined;
+  let providerTimeout: { code: string; message: string } | undefined;
   let lastStepModel = model;
   events.subscribe((ev) => {
     switch (ev.type) {
@@ -814,9 +815,13 @@ async function runHeadlessWithStop(
         break;
       case "error":
         errorEmitted = true;
+        if (ev.code === "PROVIDER_TIMEOUT" && providerTimeout === undefined) {
+          providerTimeout = { code: ev.code, message: ev.message };
+        }
         lastErrorMessage = ev.message;
         emitter.emit("error", {
           message: ev.message,
+          ...(ev.code !== undefined ? { code: ev.code } : {}),
           ...(ev.reason !== undefined ? { reason: ev.reason } : {}),
         });
         break;
@@ -970,7 +975,8 @@ async function runHeadlessWithStop(
   await cleanup.drainWrites().catch(() => {});
 
   if (format === "json") {
-    const errorMessage = emptyLoopStop
+    const timeoutFailure = status === "error" ? providerTimeout : undefined;
+    const errorMessage = timeoutFailure?.message ?? (emptyLoopStop
       ? "run stopped by the loop guard with no assistant text"
       : errorEmitted
         ? status === "hook_blocked"
@@ -981,7 +987,7 @@ async function runHeadlessWithStop(
               (finalResult.stopReason === "error"
                 ? "agent run ended with an error"
                 : undefined)
-        : undefined;
+        : undefined);
     const doc: RunResultDocument = {
       v: RUN_STREAM_VERSION,
       ok: exitCode === RUN_EXIT_OK,
@@ -996,15 +1002,17 @@ async function runHeadlessWithStop(
         ? {
             error: {
               code:
-                status === "interrupted"
-                  ? "RUN_STOPPED"
-                  : status === "hook_blocked"
-                    ? "HOOK_BLOCKED"
-                    : status === "max_turns"
-                      ? "MAX_TURNS"
-                      : emptyLoopStop
-                        ? "EMPTY_OUTPUT"
-                        : "RUN_FAILED",
+                timeoutFailure !== undefined
+                  ? timeoutFailure.code
+                  : status === "interrupted"
+                    ? "RUN_STOPPED"
+                    : status === "hook_blocked"
+                      ? "HOOK_BLOCKED"
+                      : status === "max_turns"
+                        ? "MAX_TURNS"
+                        : emptyLoopStop
+                          ? "EMPTY_OUTPUT"
+                          : "RUN_FAILED",
               message:
                 errorMessage ??
                 (status === "max_turns"
