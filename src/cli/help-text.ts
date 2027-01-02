@@ -19,7 +19,7 @@ Usage:
                                       Headless JSONL stream (schema-validated)
 
 Subcommands:
-Work:
+Run: coding and automation
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
   run "<prompt>" [--output-format text|json|stream-json]
                                       Headless agent with schema-validated JSON/JSONL
@@ -85,7 +85,7 @@ Work:
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
-Control:
+Govern: control, approvals and policy
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   tools [list] [--json]               Built-in tools and their descriptions
   spend <status|authorize|commit|release|verify|...>
@@ -139,7 +139,7 @@ Automation:
                                       Offline RedTeam self-audit and campaign tooling
   stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
 
-Connect:
+Train & serve: server, models and service integrations
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
   identity <show|list|create|import|export|verify|rotate|revoke|attest>
                                       Dirgha ID: did:key identity, trust store,
