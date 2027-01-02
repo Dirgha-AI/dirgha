@@ -5,6 +5,7 @@ import {
   attachmentsFromDroppedPaths,
   attachmentsFromDropTransfer,
   isInsideWorkspace,
+  transferHasFiles,
   withContextFiles,
 } from "./droppedAttachments";
 
@@ -19,13 +20,14 @@ describe("dropped file attachments", () => {
     expect(mapped).toEqual({
       accepted: ["/repo/dropped.txt"],
       rejected: [],
+      ignored: [],
     });
     expect(withContextFiles("summarize", mapped.accepted, WORKSPACE)).toBe(
       "summarize\n\nAttached workspace context:\n- dropped.txt",
     );
   });
 
-  it("accepts dropped text/plain files from the transfer and rejects text-only drops", () => {
+  it("accepts dropped text/plain files from the transfer and ignores text-only payloads", () => {
     const file = { name: "dropped.txt", type: "text/plain" };
     const withFile = attachmentsFromDropTransfer(
       {
@@ -42,13 +44,14 @@ describe("dropped file attachments", () => {
     expect(withFile).toEqual({
       accepted: ["/repo/dropped.txt"],
       rejected: [],
+      ignored: [],
     });
 
     const textOnly = attachmentsFromDropTransfer(
       { items: [{ kind: "string", type: "text/plain" }] },
       WORKSPACE,
     );
-    expect(textOnly).toEqual({ accepted: [], rejected: ["text/plain"] });
+    expect(textOnly).toEqual({ accepted: [], rejected: [], ignored: ["text/plain"] });
   });
 
   it("maps dropped host paths from the Tauri drag-drop payload", () => {
@@ -59,6 +62,7 @@ describe("dropped file attachments", () => {
     expect(mapped).toEqual({
       accepted: ["/repo/notes.txt", "/repo/src/app.ts"],
       rejected: [],
+      ignored: [],
     });
   });
 
@@ -75,7 +79,19 @@ describe("dropped file attachments", () => {
     expect(mapped.rejected).toEqual([]);
   });
 
-  it("rejects outside-workspace paths, nameless files and non-file payloads", () => {
+  it("maps thousands of unique dropped files without dropping or duplicating any", () => {
+    const files = Array.from({ length: 3000 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      type: "text/plain",
+    }));
+    const mapped = attachmentsFromDroppedFiles(files, WORKSPACE);
+    expect(mapped.accepted).toHaveLength(3000);
+    expect(mapped.accepted[0]).toBe("/repo/file-0.txt");
+    expect(mapped.accepted[2999]).toBe("/repo/file-2999.txt");
+    expect(mapped.rejected).toEqual([]);
+  });
+
+  it("rejects outside-workspace paths, nameless files and missing file entries", () => {
     expect(
       attachmentsFromDroppedPaths(
         ["/repo/ok.txt", "/etc/passwd", "/repo/../secrets.txt"],
@@ -84,6 +100,7 @@ describe("dropped file attachments", () => {
     ).toEqual({
       accepted: ["/repo/ok.txt"],
       rejected: ["/etc/passwd", "/repo/../secrets.txt"],
+      ignored: [],
     });
 
     expect(
@@ -94,16 +111,33 @@ describe("dropped file attachments", () => {
     ).toEqual({
       accepted: ["/repo/host.txt"],
       rejected: ["(unnamed file)", "../escape.txt"],
+      ignored: [],
     });
 
     expect(
       attachmentsFromDropTransfer(
-        { items: [{ kind: "string", type: "text/uri-list" }, { kind: "file", type: "image/png", getAsFile: () => null }] },
+        {
+          items: [
+            { kind: "string", type: "text/uri-list" },
+            { kind: "file", type: "image/png", getAsFile: () => null },
+          ],
+        },
         WORKSPACE,
       ),
-    ).toEqual({ accepted: [], rejected: ["text/uri-list", "image/png"] });
+    ).toEqual({ accepted: [], rejected: ["image/png"], ignored: ["text/uri-list"] });
 
     expect(isInsideWorkspace("/repo", "/repo")).toBe(true);
     expect(isInsideWorkspace("/repo-two/a.txt", "/repo")).toBe(false);
+  });
+
+  it("recognises file-carrying transfers and leaves text drags alone", () => {
+    const file = { name: "a.txt", type: "text/plain" };
+    expect(
+      transferHasFiles({ items: [{ kind: "file", type: "text/plain", getAsFile: () => file }] }),
+    ).toBe(true);
+    expect(transferHasFiles({ files: [file] })).toBe(true);
+    expect(transferHasFiles({ items: [{ kind: "string", type: "text/plain" }] })).toBe(false);
+    expect(transferHasFiles({ items: [], files: [] })).toBe(false);
+    expect(transferHasFiles(null)).toBe(false);
   });
 });
