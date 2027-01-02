@@ -9,13 +9,13 @@ Last reviewed against the repository: 26 December 2026.
 
 ## Desktop RPC surface
 
-All 95 methods the desktop calls are implemented by the app server. The
+All 96 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
 [`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-27:
 
 - 138 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
-- 95 detected called methods in non-test desktop sources,
+- 96 detected called methods in non-test desktop sources,
 - 108 implemented app-server methods,
 - 0 detected called methods delegated to the pinned upstream app-server
   dispatcher,

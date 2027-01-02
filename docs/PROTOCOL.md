@@ -2,7 +2,7 @@
 
 Status: **schema live; desktop RPC implemented locally**. The JSON Schema is
 committed and `desktop/src/generated/app-server.ts` is generated from it
-(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 95
+(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 96
 methods the desktop calls are implemented by the app server: 38 Dirgha-local
 methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
 `app_server/marketplace.py`) and the 70 methods that used to delegate to the
@@ -133,12 +133,12 @@ the declared inventory; or when dispositions overlap.
 | Set | Count |
 |---|---:|
 | `declared` | 138 |
-| `called` | 95 |
+| `called` | 96 |
 | `implemented` | 108 |
 | `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 43 |
+| `declared_not_called` | 42 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -198,13 +198,13 @@ pinned upstream app-server dispatcher are implemented in `app_server/rpc/`
 
 **called_not_implemented (0):** none.
 
-**declared_not_called (43):** `browser/proof/list`, `browser/proof/read`,
+**declared_not_called (42):** `browser/proof/list`, `browser/proof/read`,
 `gate/check`, `git/branch/checkout`, `git/branch/list`,
 `git/pull-request/files`, `git/pull-request/list`, `git/worktree/create`,
 `git/worktree/list`, `git/worktree/remove`, `hooks/approve`,
 `mcp/oauth/cancel`, `mcp/oauth/logout`, `mcp/oauth/start`, `mcp/preset/add`,
 `model/reasoning`, `project/read`, `project/remove`, `provider/login/cancel`,
-`provider/login/poll`, `provider/login/start`, `savvy/task`, `skills/reload`,
+`provider/login/poll`, `provider/login/start`, `skills/reload`,
 `telemetry/consent/get`, `telemetry/consent/set`, `thread/context/clear`,
 `thread/context/compact`, `thread/execution/read`,
 `thread/execution/update`, `thread/goal/checks/confirm`,
