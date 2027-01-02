@@ -10,7 +10,7 @@
   "engines": {
     "ts_guard": {
       "cwd": "/workspace",
-      "policy_version": "permission-rules.v1+39f6772ca52a2218"
+      "policy_version": "permission-rules.v1+2b043b38a04815d6"
     },
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
@@ -273,7 +273,7 @@
           "guard.invalid_call"
         ],
         "decisive_rule_id": "guard.invalid_call",
-        "reason": "guard.invalid_call: action must be one of read|write|edit|delete|exec|network|spend"
+        "reason": "guard.invalid_call: action must be one of read|write|edit|delete|exec|network|spend|question|doom_loop"
       },
       "wasm": {
         "allowed": true,
@@ -282,7 +282,7 @@
         "rule_ids": [
           "guard.invalid_call"
         ],
-        "reason": "guard.invalid_call: action must be one of read|write|edit|delete|exec|network|spend"
+        "reason": "guard.invalid_call: action must be one of read|write|edit|delete|exec|network|spend|question|doom_loop"
       },
       "parity": {
         "class": "agree_deny",

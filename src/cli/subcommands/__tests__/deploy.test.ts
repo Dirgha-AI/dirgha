@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deploySubcommand } from "../deploy.js";
@@ -739,7 +739,7 @@ describe("dirgha deploy subcommand", () => {
         expect(lines).toHaveLength(1);
         expect(JSON.parse(lines[0]).ok).toBe(true);
         expect(err).toContain("fake terraform init");
-        expect(err).toContain(`in ${join(outDir, "cluster")}`);
+        expect(err).toContain(`in ${realpathSync(join(outDir, "cluster"))}`);
       } finally {
         process.env.PATH = savedPath;
       }

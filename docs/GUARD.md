@@ -32,7 +32,7 @@ const decision = guard.check({
 | --- | --- |
 | `id?` | Optional call id; copied to the log record's `callId`. Excluded from the trace inputs so equivalent calls hash identically. |
 | `tool` | Tool or action name (non-empty string). |
-| `action` | One of `read`, `write`, `edit`, `delete`, `exec`, `network`, `spend`. Unknown values fail closed. |
+| `action` | One of `read`, `write`, `edit`, `delete`, `exec`, `network`, `spend`, `question` (`ask_user`), `doom_loop` (a repeated identical action, ask by default). Unknown values fail closed. |
 | `target` | Security-relevant target: canonical path, command, URL/domain, spend target or tool target (non-empty string). |
 | `inputs?` | Original tool arguments. Masked before entering a trace or log. |
 | `actor?` | Optional principal. Masked in traces and logs. |
@@ -81,6 +81,7 @@ Built-in rule ids (see `BUILTIN_PERMISSION_RULES` in
 - `delete`
 - `exec-danger-force`, `exec-default`
 - `network-default`
+- `question-default` (allow), `doom-loop-default` (ask)
 
 Synthetic fail-closed ids emitted by Guard:
 

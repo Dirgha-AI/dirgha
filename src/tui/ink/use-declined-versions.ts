@@ -27,8 +27,8 @@ async function readState(): Promise<StateFile> {
 
 async function writeState(state: StateFile): Promise<void> {
   try {
-    await mkdir(join(homedir(), ".dirgha"), { recursive: true });
-    await writeFile(STATE_PATH, JSON.stringify(state, null, 2), "utf8");
+    await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
+    await writeFile(STATE_PATH, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
   } catch {
     /* best-effort */
   }

@@ -232,7 +232,7 @@ async function writeJson(
   data: unknown,
   mode?: number,
 ): Promise<void> {
-  await mkdir(dirghaHome(), { recursive: true });
+  await mkdir(dirghaHome(), { recursive: true, mode: 0o700 });
   await writeFile(path, `${JSON.stringify(data, null, 2)}\n`, "utf8");
   if (mode !== undefined) {
     try {

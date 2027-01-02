@@ -43,6 +43,23 @@ export type AgentMode = "primary" | "subagent" | "all";
 export type PermissionDecision = "allow" | "ask" | "deny";
 
 /**
+ * Rule-model actions that may be given a per-agent decision even though they
+ * are not tool names (`question: deny` stops the agent asking the user;
+ * `doom_loop: ask` makes a repeated identical action wait for approval).
+ */
+const AGENT_PERMISSION_ACTIONS = [
+  "read",
+  "write",
+  "edit",
+  "delete",
+  "exec",
+  "network",
+  "spend",
+  "question",
+  "doom_loop",
+] as const;
+
+/**
  * Per-agent permission decisions applied after the global rules.
  *
  * Keys are tool names (`shell: deny`) or actions. The `subagent` action
@@ -287,7 +304,8 @@ function parsePermissions(
       );
     }
     const isSubagentAction = action === "subagent" || action.startsWith("subagent.");
-    if (known && !isSubagentAction && !known.has(action)) {
+    const isRuleAction = (AGENT_PERMISSION_ACTIONS as readonly string[]).includes(action);
+    if (known && !isSubagentAction && !isRuleAction && !known.has(action)) {
       throw new AgentDefinitionError(
         path,
         `unknown tool ${JSON.stringify(action)} in permissions; known tools: ${[...known].sort().join(", ")}`,
@@ -547,11 +565,17 @@ export async function loadAgentDefinitions(
   const errors: AgentDefinitionIssue[] = [];
   const byName = new Map<string, CustomAgentDefinition>();
 
-  const roots: Array<[string, AgentDefinitionSource]> = [
-    [join(home, ".dirgha", "agents"), "user"],
-    [join(cwd, ".dirgha", "agents"), "project"],
+  // `.opencode/agents` and `~/.config/opencode/agents` are compatibility
+  // roots: Dirgha's own directories win on a name clash, and a compat file
+  // shadowed by a native one is not reported as a duplicate.
+  const roots: Array<[string, AgentDefinitionSource, boolean]> = [
+    [join(home, ".config", "opencode", "agents"), "user", true],
+    [join(home, ".dirgha", "agents"), "user", false],
+    [join(cwd, ".opencode", "agents"), "project", true],
+    [join(cwd, ".dirgha", "agents"), "project", false],
   ];
-  for (const [root, source] of roots) {
+  const nativeNames = new Set<string>();
+  for (const [root, source, compat] of roots) {
     const files = await listFiles(root, (name) => name.toLowerCase().endsWith(".md"));
     for (const file of files) {
       let text: string;
@@ -568,12 +592,13 @@ export async function loadAgentDefinitions(
         const definition = parseAgentDefinition(text, file, source, opts.knownTools);
         const key = definition.name.toLowerCase();
         const existing = byName.get(key);
-        if (existing && existing.source === source) {
+        if (existing && existing.source === source && !compat && nativeNames.has(key)) {
           errors.push({
             path: file,
             message: `duplicate agent name ${JSON.stringify(definition.name)} (already defined at ${existing.path}); keeping ${file}`,
           });
         }
+        if (!compat) nativeNames.add(key);
         byName.set(key, definition);
       } catch (error) {
         errors.push({

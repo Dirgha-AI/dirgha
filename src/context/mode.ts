@@ -130,7 +130,7 @@ async function withConfigLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function writeStoredConfig(patch: StoredConfig): Promise<void> {
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
   await withConfigLock(async () => {
     const current = await readStoredConfig();
     const merged = { ...current, ...patch };

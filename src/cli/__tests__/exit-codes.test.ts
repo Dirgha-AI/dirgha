@@ -97,7 +97,20 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     const { status, stdout, stderr } = run(["--help"]);
     expect(status).toBe(0);
     expect(stdout).toContain("Usage:");
+    expect(stdout).toMatch(/--log-level <level>\s+.*DEBUG \| INFO \| WARN \| ERROR/);
+    expect(stdout).toMatch(/--print-logs\s+.*stderr/);
     expect(stderr).toBe("");
+  });
+
+  it("doctor help lists the global diagnostics options on both help paths", () => {
+    for (const args of [["doctor", "--help"], ["doctor", "--v1", "--help"]]) {
+      const { status, stdout } = run(args);
+      expect(status).toBe(0);
+      expect(stdout).toContain("--log-level <level>");
+      expect(stdout).toContain("DEBUG | INFO | WARN | ERROR");
+      expect(stdout).toContain("--print-logs");
+      expect(stdout).toContain("stderr");
+    }
   });
 
   it("--version exits 0 and prints the package version", () => {
@@ -264,5 +277,17 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
       error: { code: "RUN_FAILED" },
     });
     expect(doc.error.message.length).toBeGreaterThan(0);
+  });
+
+  it("--log-level rejects an unknown level with exit 2", () => {
+    const { status, stdout, stderr } = run(["--log-level", "TRACE", "status"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain('invalid --log-level value "TRACE"');
+  });
+
+  it("--log-level DEBUG --print-logs writes a log line to stderr", () => {
+    const { stderr } = run(["--log-level", "DEBUG", "--print-logs", "doctor", "--json"]);
+    expect(stderr).toContain("[INFO] dirgha doctor log-level=DEBUG");
   });
 });

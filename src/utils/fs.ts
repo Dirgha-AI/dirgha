@@ -16,6 +16,7 @@ import {
   rmSync,
 } from "node:fs";
 import {
+  appendFile,
   chmod as chmodAsync,
   lstat,
   stat as statAsync,
@@ -850,6 +851,49 @@ export async function writePrivateFile(filePath: string, contents: string): Prom
     await rename(tmp, filePath);
   } finally {
     if (created) await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export const PRIVATE_DIR_MODE = 0o700;
+export const PRIVATE_FILE_MODE = 0o600;
+
+/**
+ * Create a directory tree with 0700 on every segment this call creates.
+ * An existing directory is left exactly as it is (never chmod-ed).
+ */
+export async function ensurePrivateDir(dir: string): Promise<void> {
+  const info = await statAsync(dir).catch(() => undefined);
+  if (info) return;
+  await mkdir(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+}
+
+export function ensurePrivateDirSync(dir: string): void {
+  let exists = true;
+  try {
+    statSync(dir);
+  } catch {
+    exists = false;
+  }
+  if (exists) return;
+  mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+}
+
+/**
+ * Append to a private store file: a new file is created 0600 regardless of
+ * the umask, and an existing file is tightened to 0600 on POSIX.
+ */
+export async function appendPrivateFile(filePath: string, contents: string): Promise<void> {
+  await appendFile(filePath, contents, { encoding: "utf8", mode: PRIVATE_FILE_MODE });
+  if (process.platform !== "win32") {
+    await chmodAsync(filePath, PRIVATE_FILE_MODE).catch(() => {});
+  }
+}
+
+/** Write a private store file in place, creating it 0600 and tightening an existing one. */
+export async function writePrivateTextFile(filePath: string, contents: string): Promise<void> {
+  await writeFileAsync(filePath, contents, { encoding: "utf8", mode: PRIVATE_FILE_MODE });
+  if (process.platform !== "win32") {
+    await chmodAsync(filePath, PRIVATE_FILE_MODE).catch(() => {});
   }
 }
 

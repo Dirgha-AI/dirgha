@@ -43,6 +43,7 @@ import { ProviderRegistry } from "../providers/index.js";
 import type { DirghaConfig } from "./config.js";
 import type { LoopGuardConfig } from "../subagents/loop-guard.js";
 import { loadHeadlessMcpTools } from "./headless-mcp.js";
+import { formatMcpInstructionsSection } from "../context/primer.js";
 import { mergeLoopGuardConfig } from "./headless-options.js";
 import { effectiveAgentTools, type AgentProfile } from "../agents/definitions.js";
 import { appendAudit } from "../audit/writer.js";
@@ -116,6 +117,8 @@ export interface HeadlessRunOptions {
   title?: string;
   /** Reasoning effort for thinking models (`--reasoning`). */
   thinking?: "off" | "low" | "medium" | "high";
+  /** Emit the model's thinking blocks (`--thinking`). */
+  showThinking?: boolean;
   /** Require the final assistant text to be JSON matching this schema. */
   jsonSchema?: Record<string, unknown>;
   /** Named agent profile (`--agent`): tool policy and system prompt. */
@@ -156,6 +159,8 @@ class RunStreamEmitter {
     } else if (this.format === "text") {
       if (checked.value.type === "text_delta") {
         this.out(checked.value.data.delta);
+      } else if (checked.value.type === "thinking_delta") {
+        this.err(checked.value.data.delta);
       } else if (checked.value.type === "error") {
         this.err(`error: ${checked.value.data.message}\n`);
       }
@@ -622,6 +627,7 @@ async function runHeadlessWithStop(
   // call still passes through the headless permission engine and the Guard
   // decision log.
   const mcpToolNames: string[] = [];
+  let mcpInstructions: Record<string, string> = {};
   if (mcpEnabled) {
     try {
       const loading = loadHeadlessMcpTools({
@@ -635,6 +641,7 @@ async function runHeadlessWithStop(
         return closing;
       };
       const mcp = await loading;
+      mcpInstructions = mcp.instructions ?? {};
       for (const tool of mcp.tools) {
         try {
           registry.register(tool);
@@ -674,7 +681,11 @@ async function runHeadlessWithStop(
   });
 
   const messages: Message[] = [];
-  const systemPrompt = [opts.system, opts.agent?.prompt].filter(
+  const systemPrompt = [
+    opts.system,
+    opts.agent?.prompt,
+    formatMcpInstructionsSection(mcpInstructions),
+  ].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0,
   );
   if (systemPrompt.length > 0) messages.push({ role: "system", content: systemPrompt.join("\n\n") });
@@ -728,6 +739,11 @@ async function runHeadlessWithStop(
         break;
       case "text_end":
         emitter.emit("text_end", {});
+        break;
+      case "thinking_delta":
+        if (opts.showThinking === true && ev.delta.length > 0) {
+          emitter.emit("thinking_delta", { delta: ev.delta });
+        }
         break;
       case "tool_exec_start":
         emitter.emit("tool_start", {

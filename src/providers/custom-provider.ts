@@ -30,6 +30,15 @@ export class CustomProvider implements Provider {
     this.id = entry.id;
   }
 
+  /**
+   * Apply a registry-level default timeout when the entry itself does not
+   * set one, so `--provider-timeout-ms` reaches user-defined providers too.
+   */
+  withDefaultTimeout(timeoutMs: number | undefined): CustomProvider {
+    if (timeoutMs === undefined || this.entry.timeoutMs !== undefined) return this;
+    return new CustomProvider({ ...this.entry, timeoutMs });
+  }
+
   supportsTools(): boolean {
     return this.entry.supportsTools ?? true;
   }

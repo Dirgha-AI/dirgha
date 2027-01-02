@@ -57,6 +57,21 @@ const PKG_VERSION: string = (() => {
   }
 })();
 
+// Global `--log-level` threshold (X-15). The same table lives in
+// src/cli/log-level.ts; it is inlined here so `main.ts` keeps its static
+// imports to builtins plus the four modules the startup-laziness guard
+// allows (flags, help text, error boundary, manifest barrel).
+const LOG_LEVEL_NAMES = ["DEBUG", "INFO", "WARN", "ERROR"] as const;
+type CliLogLevel = (typeof LOG_LEVEL_NAMES)[number];
+
+function parseCliLogLevel(value: unknown): CliLogLevel | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  return (LOG_LEVEL_NAMES as readonly string[]).includes(upper)
+    ? (upper as CliLogLevel)
+    : null;
+}
+
 async function main(): Promise<void> {
   // First-run wizard: when the user runs `dirgha` with no arguments and
   // no provider API keys are configured at all, show the welcome wizard.
@@ -264,6 +279,30 @@ if (flags.otel === true) {
   }
   if (flags["debug-timing"] === true) {
     process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
+  // Global diagnostics switches (X-15): --log-level DEBUG|INFO|WARN|ERROR and
+  // --print-logs. The level is validated here and exported through the env so
+  // subcommands and child processes inherit the same threshold.
+  if (flags["log-level"] !== undefined) {
+    const level = parseCliLogLevel(flags["log-level"]);
+    if (!level) {
+      process.stderr.write(
+        `dirgha: invalid --log-level value ${JSON.stringify(flags["log-level"])}. Valid: DEBUG | INFO | WARN | ERROR\n`,
+      );
+      exit(2);
+    }
+    process.env["DIRGHA_LOG_LEVEL"] = level;
+  }
+  if (flags["print-logs"] === true) {
+    process.env["DIRGHA_PRINT_LOGS"] = "1";
+  }
+  if (process.env["DIRGHA_PRINT_LOGS"] === "1") {
+    const threshold = parseCliLogLevel(process.env["DIRGHA_LOG_LEVEL"]) ?? "INFO";
+    if (LOG_LEVEL_NAMES.indexOf("INFO") >= LOG_LEVEL_NAMES.indexOf(threshold)) {
+      process.stderr.write(
+        `[INFO] dirgha ${positionals[0] ?? "(interactive)"} log-level=${threshold}\n`,
+      );
+    }
   }
 
   // Accessibility flags: propagate through the environment so subcommand
@@ -961,6 +1000,37 @@ if (flags.otel === true) {
   let prompt = positionals.join(" ").trim();
   if (!prompt && !stdin.isTTY) prompt = (await readAllStdin()).trim();
 
+  // Top-level session continuity: `--continue` picks the most recently
+  // updated session, `--session <id>` names one (alias of `--resume <id>`).
+  const resumeFlag =
+    typeof flags["session"] === "string"
+      ? flags["session"]
+      : typeof flags["resume"] === "string"
+        ? flags["resume"]
+        : null;
+  const continueFlag = flags["continue"] === true;
+  let resumeId: string | null = resumeFlag;
+  let resumeMessages: Message[] | undefined;
+  if (continueFlag && resumeFlag) {
+    process.stderr.write("dirgha: use either --continue or --session <id>, not both\n");
+    exit(2);
+  }
+  if (continueFlag || resumeFlag) {
+    const { resolveContinuity } = await import("./session-continuity.js");
+    const resolved = await resolveContinuity(
+      continueFlag ? { continue: true } : { session: resumeFlag! },
+      sessions,
+    );
+    if (!resolved.ok) {
+      process.stderr.write(`dirgha: ${resolved.error}\n`);
+      exit(2);
+    }
+    resumeId = resolved.sessionId;
+    resumeMessages = resolved.history.filter(
+      (message) => message.role === "user" || message.role === "assistant",
+    );
+  }
+
   if (!prompt) {
     if (print || json) {
       printHelp();
@@ -1052,6 +1122,9 @@ if (flags.otel === true) {
         config,
         cwd: cwd(),
         systemPrompt: system,
+        ...(resumeMessages && resumeMessages.length > 0
+          ? { initialMessages: resumeMessages }
+          : {}),
         slashCommands,
         ledgerContext: inkLedgerPromise,
         lspContext: inkLspPromise,
@@ -1077,6 +1150,9 @@ if (flags.otel === true) {
         config,
         cwd: cwd(),
         systemPrompt: system,
+        ...(resumeMessages && resumeMessages.length > 0
+          ? { initialMessages: resumeMessages }
+          : {}),
         taskDelegatorRef,
         guardLog,
         writableRoots: toolWritableRoots,
@@ -1090,7 +1166,6 @@ if (flags.otel === true) {
     return;
   }
 
-  const resumeId = typeof flags["resume"] === "string" ? flags["resume"] : null;
   const sessionId = resumeId ?? randomUUID();
   const events = createEventStream();
   if (json) {

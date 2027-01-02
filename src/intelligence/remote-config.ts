@@ -54,7 +54,7 @@ export async function fetchRemoteConfig(): Promise<RemoteConfig | null> {
     });
     if (!res.ok) return null;
     const data = (await res.json()) as RemoteConfig;
-    await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+    await mkdir(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
     await writeFile(CACHE_PATH, JSON.stringify(data, null, 2), "utf8");
     return data;
   } catch {

@@ -72,11 +72,18 @@ function makeScope(
   });
 }
 
+let nonceSeq = 0;
+
+// Every signed scope gets its own nonce: a ledger rejects a duplicate nonce
+// (replay_detected), and each fixture scope is a distinct receipt.
 function sign(
   scope: RedTeamScope = makeScope(),
   key: CryptoKeyInput = privateKey,
 ): SignedRedTeamScope {
-  return signRedTeamScope(scope, key, { keyId: KEY_ID, nonce: NONCE, issuedAt: ISSUED_AT });
+  nonceSeq += 1;
+  const suffix = String(nonceSeq).padStart(4, "0");
+  const nonce = `${NONCE.slice(0, NONCE.length - suffix.length)}${suffix}`;
+  return signRedTeamScope(scope, key, { keyId: KEY_ID, nonce, issuedAt: ISSUED_AT });
 }
 
 describe("scope targets", () => {
