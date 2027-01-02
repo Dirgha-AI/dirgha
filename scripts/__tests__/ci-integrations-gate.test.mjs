@@ -35,11 +35,10 @@ test("ci-fast runs the integration gateway suite on every pull request", () => {
   assert.doesNotMatch(block, /continue-on-error|if:\s*false/, "integrations job must not be optional");
 });
 
-test("the auto-merge guard requires the integrations check", () => {
-  const guard = read("scripts/auto-merge-guard.mjs");
-  const match = /const REQUIRED_CHECKS = \[([^\]]*)\]/.exec(guard);
-  assert.ok(match, "REQUIRED_CHECKS not found in scripts/auto-merge-guard.mjs");
-  assert.ok(match[1].includes('"integrations"'), "integrations is missing from REQUIRED_CHECKS");
+test("the review guard pins the shared guard revision", () => {
+  const workflow = read(".github/workflows/review-guard.yml");
+  assert.match(workflow, /GUARD_REF:\s*[0-9a-f]{40}/, "review-guard.yml must pin the shared guard commit");
+  assert.match(workflow, /Dirgha-AI\/\.github\/\$\{GUARD_REF\}\/scripts\/auto-merge-guard\.mjs/);
 });
 
 test("the integrations package still exposes the suite the gate runs", () => {

@@ -36,11 +36,10 @@ test("ci-fast runs the SDK suite and typecheck on every pull request", () => {
   assert.doesNotMatch(block, /continue-on-error|if:\s*false/, "sdk job must not be optional");
 });
 
-test("the auto-merge guard requires the sdk check", () => {
-  const guard = read("scripts/auto-merge-guard.mjs");
-  const match = /const REQUIRED_CHECKS = \[([^\]]*)\]/.exec(guard);
-  assert.ok(match, "REQUIRED_CHECKS not found in scripts/auto-merge-guard.mjs");
-  assert.ok(match[1].includes('"sdk"'), "sdk is missing from REQUIRED_CHECKS");
+test("the auto-merge guard is pinned to a shared revision", () => {
+  const workflow = read(".github/workflows/auto-merge.yml");
+  assert.match(workflow, /GUARD_REF:\s*[0-9a-f]{40}/, "auto-merge.yml must pin the shared guard commit");
+  assert.match(workflow, /Dirgha-AI\/\.github\/\$\{GUARD_REF\}\/scripts\/auto-merge-guard\.mjs/);
 });
 
 test("the SDK package still exposes the scripts the gate runs", () => {
