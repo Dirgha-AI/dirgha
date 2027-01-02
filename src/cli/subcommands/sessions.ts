@@ -20,7 +20,7 @@
  * owner-gated infrastructure and is not performed by this command.
  */
 
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import { createSessionStore, parseSessionEntries, type SessionEntry } from "../../context/session.js";
@@ -603,9 +603,17 @@ export const sessionsSubcommand: Subcommand = {
         return 1;
       }
       const path = resolve(ctx.cwd, target);
-      const result = path.endsWith(".json")
-        ? await readShareBundle(path)
-        : await verifySessionBundle(path);
+      const isDirectory = await stat(path)
+        .then((info) => info.isDirectory())
+        .catch(() => undefined);
+      const result =
+        isDirectory === true
+          ? await verifySessionBundle(path)
+          : isDirectory === false
+            ? await readShareBundle(path)
+            : path.endsWith(".json")
+              ? await readShareBundle(path)
+              : await verifySessionBundle(path);
       if (!result.ok) {
         stderr.write(`✗ verification failed for ${path}\n`);
         for (const error of result.errors) stderr.write(`  ${error}\n`);
