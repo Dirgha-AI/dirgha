@@ -145,6 +145,7 @@ function fakeRuntime(
 async function renderDialog(
   initialSection?: SettingsSectionId,
   onClose: () => void = vi.fn(),
+  dialogName = "Settings",
 ) {
   render(
     <SettingsDialog
@@ -158,7 +159,7 @@ async function renderDialog(
       initialSection={initialSection}
     />,
   );
-  return screen.findByRole("dialog", { name: "Settings" }, { timeout: 5_000 });
+  return screen.findByRole("dialog", { name: dialogName }, { timeout: 5_000 });
 }
 
 function nav(dialog: HTMLElement) {
@@ -187,8 +188,8 @@ beforeAll(() => {
   }
 });
 
-beforeEach(() => {
-  __setLocaleForTests("en");
+beforeEach(async () => {
+  await __setLocaleForTests("en");
   window.history.replaceState(
     null,
     "",
@@ -199,6 +200,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("settings section registry (T-238 IA)", () => {
+  it("localizes the rendered Settings groups in zh-CN", async () => {
+    await __setLocaleForTests("zh-CN");
+    const dialog = await renderDialog(undefined, vi.fn(), "设置");
+    for (const label of ["运行", "训练与服务", "治理"]) {
+      expect(within(dialog).getByText(label, { selector: "p" })).toBeTruthy();
+    }
+  });
+
   it("puts Models & providers first under Agent, not Review", () => {
     const meta = SETTINGS_SECTION_META.find(
       (section) => section.id === "agent-config",
@@ -208,11 +217,11 @@ describe("settings section registry (T-238 IA)", () => {
     expect(settingsSectionsForGroup("agent")[0]?.id).toBe("agent-config");
   });
 
-  it("groups sections exactly as Agent / Review / Organization", () => {
+  it("groups sections exactly as Run / Train & serve / Govern", () => {
     expect(SETTINGS_GROUPS.map((group) => group.label)).toEqual([
-      "Agent",
-      "Review",
-      "Organization",
+      "Run",
+      "Train & serve",
+      "Govern",
     ]);
     expect(
       settingsSectionsForGroup("agent").map((section) => section.label),
@@ -349,7 +358,7 @@ describe("Settings dialog navigation", () => {
   it("renders the three groups and every section in the rail", async () => {
     const dialog = await renderDialog();
     const rail = nav(dialog);
-    for (const group of ["Agent", "Review", "Organization"]) {
+    for (const group of ["Run", "Train & serve", "Govern"]) {
       expect(within(rail).getByText(group)).toBeTruthy();
     }
     expect(
@@ -641,7 +650,7 @@ describe("Settings search and navigation (D2)", () => {
     const breadcrumbs = within(dialog).getByRole("navigation", {
       name: "Breadcrumbs",
     });
-    expect(within(breadcrumbs).getByText("Organization")).toBeTruthy();
+    expect(within(breadcrumbs).getByText("Govern")).toBeTruthy();
     expect(within(breadcrumbs).getByText("Dirgha Computer Use (Savvy)").getAttribute("aria-current")).toBe(
       "page",
     );

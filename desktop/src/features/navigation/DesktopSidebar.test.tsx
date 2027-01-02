@@ -147,12 +147,12 @@ describe("DesktopSidebar keyboard routing", () => {
     const { onDestination, onOpenSettings } = renderSidebar({ destination: "evidence" });
     const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
     expect(within(navigation).getAllByRole("button")).toHaveLength(17);
-    for (const label of ["Work", "Build", "Knowledge", "Workspace"]) {
+    for (const label of ["Run", "Train & serve", "Govern"]) {
       expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
     }
 
     const evidence = within(
-      within(navigation).getByRole("region", { name: "Knowledge" }),
+      within(navigation).getByRole("region", { name: "Govern" }),
     ).getByRole("button", { name: "Evidence" });
     expect(evidence.getAttribute("aria-current")).toBe("page");
     fireEvent.click(evidence);
@@ -225,7 +225,7 @@ describe("DesktopSidebar keyboard routing", () => {
     await __setLocaleForTests("zh-CN");
     renderSidebar();
     const navigation = screen.getByRole("navigation", { name: "Dirgha 导航" });
-    for (const label of ["工作", "开发", "知识", "工作区"]) {
+    for (const label of ["运行", "训练与服务", "治理"]) {
       expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
     }
   });

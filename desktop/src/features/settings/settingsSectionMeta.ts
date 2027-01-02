@@ -53,12 +53,12 @@ export interface SettingsGroup {
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
-  { id: "agent", labelKey: "settings.group.agent", label: "Agent" },
-  { id: "review", labelKey: "settings.group.review", label: "Review" },
+  { id: "agent", labelKey: "settings.group.agent", label: "Run" },
+  { id: "review", labelKey: "settings.group.review", label: "Train & serve" },
   {
     id: "organization",
     labelKey: "settings.group.organization",
-    label: "Organization",
+    label: "Govern",
   },
 ];
 
