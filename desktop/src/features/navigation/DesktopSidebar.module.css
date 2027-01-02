@@ -73,6 +73,10 @@
   scroll-padding-block: 32px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: var(--text-tertiary) transparent;
+  scrollbar-gutter: stable;
+  /* Focus and wheel scrolling settle on whole labels rather than half a row. */
+  scroll-snap-type: y proximity;
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 76%, transparent);
 }
 
@@ -219,6 +223,11 @@
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   line-height: 1.6;
+}
+
+.destinations button,
+.destinationHeading {
+  scroll-snap-align: start;
 }
 
 .destinations button:focus-visible {
@@ -539,4 +548,52 @@
   background: var(--signal-soft);
   color: var(--signal-strong);
   font-weight: var(--weight-medium);
+}
+
+.destinationScroller {
+  display: flex;
+  min-height: 104px;
+  max-height: min(455px, calc(100vh - 496px));
+  flex: 0 1 auto;
+  flex-direction: column;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 76%, transparent);
+}
+
+.destinationScroller .destinations {
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 auto;
+  border-bottom: 0;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+
+.destinationScroller .destinations[data-at-end="true"] {
+  mask-image: none;
+}
+
+.destinationOverflow {
+  display: flex;
+  min-height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-sidebar);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.destinationOverflow[hidden] {
+  display: none;
+}
+
+.destinationOverflow:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.destinationOverflow svg {
+  transform: rotate(90deg);
 }

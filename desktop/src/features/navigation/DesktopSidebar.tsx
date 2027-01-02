@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   isRecoveredHistoryProject,
@@ -228,6 +228,7 @@ export function DesktopSidebar({
   const { t } = useTranslation();
   const searchRef = useRef<HTMLInputElement | null>(null);
   const destinationsRef = useRef<HTMLElement | null>(null);
+  const [hasMoreDestinations, setHasMoreDestinations] = useState(true);
   const newThreadShortcut = ariaShortcutFor("action.new-thread");
   const paletteShortcut = ariaShortcutFor("nav.command-palette");
   const settingsShortcut = ariaShortcutFor("nav.settings");
@@ -420,7 +421,17 @@ export function DesktopSidebar({
         onSelectProject={onSelectProject}
       />
 
-      <nav ref={destinationsRef} className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
+      <div className={styles.destinationScroller}>
+        <nav
+        ref={destinationsRef}
+        className={styles.destinations}
+        aria-label={t("sidebar.destinations", "Dirgha destinations")}
+        data-at-end={!hasMoreDestinations}
+        onScroll={(event) => {
+          const target = event.currentTarget;
+          setHasMoreDestinations(target.scrollTop + target.clientHeight < target.scrollHeight - 2);
+        }}
+      >
         {DESTINATION_GROUPS.map((group) => {
           const headingId = `destination-group-${group.id}`;
           return (
@@ -488,7 +499,20 @@ export function DesktopSidebar({
             </section>
           );
         })}
-      </nav>
+        </nav>
+        <button
+          className={styles.destinationOverflow}
+          type="button"
+          hidden={!hasMoreDestinations}
+          onClick={() => {
+            const target = destinationsRef.current;
+            target?.scrollBy({ top: Math.max(60, target.clientHeight - 32) });
+          }}
+        >
+          {t("sidebar.moreDestinations", "More destinations")}
+          <ChevronRight size={12} aria-hidden="true" />
+        </button>
+      </div>
 
       <div className={styles.sectionHeading}>
         <span>{t("sidebar.projects", "Projects")}</span>

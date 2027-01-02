@@ -215,6 +215,25 @@ describe("DesktopSidebar keyboard routing", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("reveals more destinations without truncating the scrollport or stealing focus", () => {
+    renderSidebar();
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const scrollBy = vi.fn();
+    Object.defineProperties(navigation, {
+      clientHeight: { configurable: true, value: 240 },
+      scrollHeight: { configurable: true, value: 700 },
+      scrollBy: { configurable: true, value: scrollBy },
+    });
+    const more = screen.getByRole("button", { name: "More destinations" });
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(more);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 208 });
+    Object.defineProperty(navigation, "scrollTop", { configurable: true, value: 460 });
+    fireEvent.scroll(navigation);
+    expect(screen.queryByRole("button", { name: "More destinations" })).toBeNull();
+    expect(navigation.getAttribute("data-at-end")).toBe("true");
+  });
+
   it("omits the command action when its owner is absent", () => {
     renderSidebar({ includePalette: false });
     expect(screen.queryByRole("button", { name: /Command palette/ })).toBeNull();

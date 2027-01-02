@@ -67,7 +67,7 @@ export function OnboardingLaunchpad({
   );
 
   return (
-    <div className={styles.launchpad}>
+    <div className={styles.launchpad} data-onboarding-launchpad>
       <span className={styles.mark} aria-hidden="true">D</span>
       <p className={styles.eyebrow}>{t("app.start.eyebrow", "Local coding agent")}</p>
       <h2>
