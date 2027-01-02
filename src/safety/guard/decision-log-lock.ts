@@ -25,7 +25,6 @@
 import { randomBytes } from "node:crypto";
 import {
   link,
-  mkdir,
   readFile,
   rename,
   rm,
@@ -34,6 +33,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { ensurePrivateDir } from "../../utils/fs.js";
 
 export const GUARD_DECISION_LOG_LOCK_SCHEMA =
   "dirgha.guard.decision-log.lock.v1" as const;
@@ -326,7 +326,7 @@ export async function acquireGuardDecisionLogLock(
 ): Promise<GuardDecisionLogLockHandle> {
   const cfg = resolveLockOptions(opts);
   const lockPath = guardDecisionLogLockPath(logPath);
-  await mkdir(dirname(lockPath), { recursive: true });
+  await ensurePrivateDir(dirname(lockPath));
 
   const startedAt = cfg.nowMs();
   const deadline = startedAt + cfg.timeoutMs;

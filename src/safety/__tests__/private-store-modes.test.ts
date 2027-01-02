@@ -5,13 +5,19 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardSubcommand } from "../../cli/subcommands/guard.js";
 import { writeTelemetryConfig } from "../../cli/subcommands/telemetry.js";
 import { appendAudit } from "../../audit/writer.js";
 import { SessionStore } from "../../context/session.js";
+import { writeLspEnabled } from "../../cli/subcommands/lsp.js";
+import { writeSavvyConfig } from "../../cli/subcommands/savvy.js";
+import { createAuditLog } from "../audit-log.js";
+import { acquireGuardDecisionLogLock } from "../guard/decision-log-lock.js";
+import { defaultAgentTaskSink } from "../../state/agent-tasks.js";
+import { auditMailboxSink } from "../../state/mailbox.js";
 
 const homes: string[] = [];
 const savedHome = process.env.HOME;
@@ -119,6 +125,66 @@ describe("F-6 private store modes", () => {
       expect(mode(dir)).toBe(0o700);
       expect(mode(join(dir, "audit"))).toBe(0o700);
       expect(mode(join(dir, "audit", "events.jsonl"))).toBe(0o600);
+    });
+  });
+
+  it("F-6: lsp and savvy config writers create 0700 ~/.dirgha and 0600 config.json", async () => {
+    await withPermissiveUmask(() => {
+      const homeA = freshHome();
+      writeLspEnabled(true);
+      expect(mode(join(homeA, ".dirgha"))).toBe(0o700);
+      expect(mode(join(homeA, ".dirgha", "config.json"))).toBe(0o600);
+
+      const homeB = freshHome();
+      writeSavvyConfig({ enabled: true }, join(homeB, ".dirgha", "config.json"));
+      expect(mode(join(homeB, ".dirgha"))).toBe(0o700);
+      expect(mode(join(homeB, ".dirgha", "config.json"))).toBe(0o600);
+    });
+  });
+
+  it("F-6: audit-log, guard lock dir, agent-tasks sink and mailbox sink enforce 0700/0600", async () => {
+    await withPermissiveUmask(async () => {
+      const home = freshHome();
+      const auditDir = join(home, ".dirgha", "audit-custom");
+      const auditLog = createAuditLog({ directory: auditDir });
+      await auditLog.record("policy_decision", { ok: true }, "s1");
+      expect(mode(join(home, ".dirgha"))).toBe(0o700);
+      expect(mode(auditDir)).toBe(0o700);
+      const files = readdirSync(auditDir);
+      expect(files.length).toBe(1);
+      expect(mode(join(auditDir, files[0]!))).toBe(0o600);
+
+      const lockTarget = join(home, ".dirgha", "locks", "decision.jsonl");
+      const lock = await acquireGuardDecisionLogLock(lockTarget);
+      try {
+        expect(mode(join(home, ".dirgha", "locks"))).toBe(0o700);
+      } finally {
+        await lock.release();
+      }
+
+      defaultAgentTaskSink({
+        kind: "agent_task.created",
+        at: new Date().toISOString(),
+        taskId: "t1",
+        from: "a",
+        to: "b",
+      } as Parameters<typeof defaultAgentTaskSink>[0]);
+      expect(mode(join(home, ".dirgha", "audit"))).toBe(0o700);
+      expect(mode(join(home, ".dirgha", "audit", "events.jsonl"))).toBe(0o600);
+
+      const homeMail = freshHome();
+      auditMailboxSink({
+        kind: "mailbox.sent",
+        at: new Date().toISOString(),
+        messageId: "m1",
+        from: "a",
+        to: "b",
+        bytes: 4,
+        attempt: 1,
+      } as Parameters<typeof auditMailboxSink>[0]);
+      expect(mode(join(homeMail, ".dirgha"))).toBe(0o700);
+      expect(mode(join(homeMail, ".dirgha", "audit"))).toBe(0o700);
+      expect(mode(join(homeMail, ".dirgha", "audit", "events.jsonl"))).toBe(0o600);
     });
   });
 });

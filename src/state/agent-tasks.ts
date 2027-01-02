@@ -27,7 +27,8 @@
  */
 
 import { createPrivateKey, createPublicKey, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync } from "node:fs";
+import { ensurePrivateDirSync, PRIVATE_FILE_MODE, restrictFilePermissionsSync } from "../utils/fs.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "better-sqlite3";
@@ -621,12 +622,14 @@ export function ensureAgentTaskSchema(db: Database): void {
 export function defaultAgentTaskSink(event: AgentTaskLogEvent): void {
   try {
     const dir = join(homedir(), ".dirgha", "audit");
-    mkdirSync(dir, { recursive: true });
+    ensurePrivateDirSync(dir);
+    const file = join(dir, "events.jsonl");
     appendFileSync(
-      join(dir, "events.jsonl"),
+      file,
       JSON.stringify({ ts: event.at, ...event }) + "\n",
-      "utf8",
+      { encoding: "utf8", mode: PRIVATE_FILE_MODE },
     );
+    restrictFilePermissionsSync(file);
   } catch {
     /* best effort, as in the mailbox sink */
   }
