@@ -606,14 +606,22 @@ if (flags.otel === true) {
       }
       // Same for -m/--model: `dirgha -m <model> chat "..."` parses -m at the top
       // level, so without this the subcommand silently falls back to the stored
-      // default model (and that default's provider).
+      // default model (and that default's provider). Only forward to subcommands
+      // that accept --model via parseFlags so positional-op commands like
+      // `keys list`, `cost today`, `sessions list`, `compact`, and
+      // `import-session` never mistake `--model=...` for their first argument.
+      const MODEL_FLAG_SUBCOMMANDS = new Set(["chat", "ask", "run", "resume", "loop", "eval"]);
       const topLevelModel =
         typeof flags.model === "string"
           ? flags.model
           : typeof flags.m === "string"
             ? flags.m
             : undefined;
-      if (topLevelModel && !tail.some((a) => a === "-m" || a === "--model" || a.startsWith("--model") || a.startsWith("-m="))) {
+      if (
+        topLevelModel &&
+        MODEL_FLAG_SUBCOMMANDS.has(cmd.name) &&
+        !tail.some((a) => a === "-m" || a === "--model" || a.startsWith("--model=") || a.startsWith("-m="))
+      ) {
         tail = [`--model=${topLevelModel}`, ...tail];
       }
       let code = 1;

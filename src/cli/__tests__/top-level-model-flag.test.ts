@@ -8,6 +8,11 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { AgentEvent, Provider, StreamRequest } from "../../kernel/types.js";
 
@@ -82,4 +87,30 @@ describe("top-level -m", () => {
     const provider = await runMainOnce(["-m", MODEL, "chat", "hello"]);
     expect(provider.seen).toEqual([MODEL]);
   });
+
+  it("does not break positional subcommands like keys list, cost today, or sessions list", () => {
+    const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+    const bin = fileURLToPath(new URL("../../../bin/dirgha.mjs", import.meta.url));
+    const home = mkdtempSync(join(tmpdir(), "dirgha-model-flag-"));
+    try {
+      for (const args of [
+        ["-m", "some/model", "keys", "list"],
+        ["-m", "some/model", "cost", "today"],
+        ["-m", "some/model", "sessions", "list"],
+      ]) {
+        const res = spawnSync(process.execPath, [bin, ...args], {
+          cwd: repoRoot,
+          encoding: "utf8",
+          timeout: 20_000,
+          env: { ...process.env, HOME: home, DIRGHA_NO_UPDATE_CHECK: "1" },
+        });
+        expect(res.error).toBeUndefined();
+        expect(res.status, `args=${args.join(" ")} stderr=${res.stderr}`).toBe(0);
+        expect(res.stderr).not.toContain("unknown subcommand");
+        expect(res.stderr).not.toContain("unknown sessions op");
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 45_000);
 });
