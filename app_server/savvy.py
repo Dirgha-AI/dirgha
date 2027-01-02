@@ -269,7 +269,12 @@ def resolve_dirgha_cli(
     which_fn = shutil.which if which is None else which
     explicit = (env.get("DIRGHA_CLI_PATH") or "").strip()
     if explicit and Path(explicit).is_file():
-        return [explicit]
+        if explicit.lower().endswith((".mjs", ".js", ".cjs")):
+            node = which_fn("node")
+            if node:
+                return [node, explicit]
+        elif os.name == "nt" or os.access(explicit, os.X_OK):
+            return [explicit]
     names = ("dirgha.exe", "dirgha.cmd", "dirgha") if os.name == "nt" else ("dirgha",)
     is_frozen = getattr(sys, "frozen", False) if frozen is None else frozen
     if is_frozen:

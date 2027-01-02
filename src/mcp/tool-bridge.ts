@@ -12,6 +12,15 @@ export interface McpBridgeOptions {
   prefix?: string;
 }
 
+/**
+ * Bridge name for one MCP tool: `<prefix><toolName>`, without duplicating a
+ * prefix the server already puts on its own tool names (`savvy_policy_check`
+ * from server `savvy` stays `savvy_policy_check`, not `savvy_savvy_policy_check`).
+ */
+export function bridgedMcpToolName(toolName: string, prefix: string): string {
+  return prefix.length > 0 && toolName.startsWith(prefix) ? toolName : `${prefix}${toolName}`;
+}
+
 export async function bridgeMcpTools(client: McpClient, opts: McpBridgeOptions): Promise<Tool[]> {
   const tools = await client.listTools();
   const prefix = opts.prefix ?? `${opts.serverName}_`;
@@ -20,7 +29,7 @@ export async function bridgeMcpTools(client: McpClient, opts: McpBridgeOptions):
 
 function toolFromMcp(client: McpClient, mcp: McpTool, prefix: string): Tool {
   return {
-    name: `${prefix}${mcp.name}`,
+    name: bridgedMcpToolName(mcp.name, prefix),
     description: mcp.description ?? `MCP tool: ${mcp.name}`,
     inputSchema: mcp.inputSchema as Tool['inputSchema'],
     async execute(input: unknown, _ctx: ToolContext): Promise<ToolResult> {
