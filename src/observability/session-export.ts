@@ -59,6 +59,13 @@ const SECRET_PATTERNS: RegExp[] = [
   /((?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization)\s*[:=]\s*["']?)[^\s"',;]{8,}/gi,
 ];
 
+export const SECRET_PATTERN_SOURCES: ReadonlyArray<{ source: string; flags: string }> = SECRET_PATTERNS.map((pattern) => ({
+  source: pattern.source,
+  flags: pattern.flags,
+}));
+
+export const EXPORT_ENVELOPE_SCHEMA = "dirgha.export-envelope/v1" as const;
+
 const SECRET_KEY =
   /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|authorization|auth|cookie|set-cookie|private[_-]?key|session[_-]?token|bearer)$/i;
 
