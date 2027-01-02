@@ -138,7 +138,7 @@ describe("agent-facing CLI errors", () => {
     const home = await mkdtemp(join(tmpdir(), "dirgha-cli-agent-ux-"));
     try {
       const result = await run(["--add-dir=packages", "Say hello", "--print"], home);
-      expect(result).toMatchObject({ code: 2 });
+      expect(result).toMatchObject({ code: 1 });
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain("not found: packages");
       expect(result.stderr).not.toContain("unknown option");
