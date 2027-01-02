@@ -7,7 +7,7 @@ methods the desktop calls are implemented by the app server: 37 Dirgha-local
 methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
 `app_server/marketplace.py`) and the 70 methods that used to delegate to the
 pinned upstream app-server dispatcher now live in `app_server/rpc/` over the
-vendored core services (the server implements 107 methods in total, including
+vendored core services (the server implements 108 methods in total, including
 uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
 No called method is delegated or explicitly unsupported.
 
@@ -134,7 +134,7 @@ the declared inventory; or when dispositions overlap.
 |---|---:|
 | `declared` | 138 |
 | `called` | 95 |
-| `implemented` | 107 |
+| `implemented` | 108 |
 | `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |

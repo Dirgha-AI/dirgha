@@ -16,7 +16,7 @@ executable inventory (`python app_server/inventory_methods.py`, see
 - 138 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
 - 95 detected called methods in non-test desktop sources,
-- 107 implemented app-server methods,
+- 108 implemented app-server methods,
 - 0 detected called methods delegated to the pinned upstream app-server
   dispatcher,
 - 0 detected called methods explicitly unsupported,

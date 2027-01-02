@@ -14,7 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import marketplace, savvy, telemetry_consent, worktree_list
+from . import marketplace, savvy, savvy_tasks, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -712,6 +712,8 @@ class AppServer:
             return savvy.set_savvy_enabled(enabled)
         if method == "savvy/setup":
             return savvy.run_savvy_setup(params)
+        if method == "savvy/task":
+            return savvy_tasks.handle_savvy_task(params)
         if method == "marketplace/status":
             return self._marketplace_service().status(params)
         if method == "marketplace/wallet":
