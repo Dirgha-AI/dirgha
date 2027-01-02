@@ -21,6 +21,8 @@ node --test harness/desktop-capture/tests/*.test.mjs                # unit tests
 
 Options: `--repo=`, `--out=`, `--display=:99`, `--width=1440`, `--height=900`, `--only=cold-start,diff-view`, `--chromium=`. Exits 1 when any workflow fails.
 
+Each run uses a private Vite cache dir and, when no live Xvfb owns `--display`, starts Xvfb and stops it on exit (a stale `/tmp/.X11-unix/X<N>` socket is replaced). On a shared host give each concurrent run its own `--display`.
+
 ## Output
 
 `result.json` (`schema: dirgha.desktop-capture/v1`) with `environment`, `capture.video` (fps, frames, expectedFrames, droppedFrames, real/simulated), `fakeModel.calls`, `workflows[]`, `summary`; one `workflows/<id>.json` per workflow; `desktop-capture.mp4`; `screenshots/<workflow>/NN-step.png`; `downloads/`. Each workflow result carries `assertions`, `latency` (count/p50/p95/max/overThreshold), `frameDrops`, `consoleErrors`, `unhandledRejections`, `videoOffsetMs`, `screenshots`.
