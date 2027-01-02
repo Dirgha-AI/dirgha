@@ -33,6 +33,7 @@ import { createRequire } from "node:module";
 // precisely because the barrel holds no static subcommand imports.
 import {
   findSubcommandManifest,
+  isKnownVerb,
   loadSubcommand,
   suggestCommand,
 } from "./subcommands/index.js";
@@ -189,7 +190,7 @@ async function main(): Promise<void> {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
       const knownVerb =
-        verb === "config" || findSubcommandManifest(verb) !== undefined;
+        verb === "config" || isKnownVerb(verb);
       const suggestion = knownVerb ? undefined : suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
@@ -208,6 +209,18 @@ async function main(): Promise<void> {
             `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
+      }
+      if (
+        !knownVerb &&
+        !suggestion &&
+        positionals.length === 1 &&
+        !/\s/.test(verb)
+      ) {
+        process.stderr.write(
+          `dirgha: unknown command "${verb}"\n\n` +
+            `Run dirgha --help for the command list. To send it as a prompt instead: dirgha ask "${verb}"\n\n`
+        );
+        exit(2);
       }
     }
   }

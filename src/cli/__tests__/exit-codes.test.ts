@@ -129,6 +129,15 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(stderr).toContain('dirgha ask "logi"');
   });
 
+  it("an unknown verb with no close match exits 2 with an unknown-command hint", () => {
+    const { status, stdout, stderr } = run(["does-not-exist"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain('unknown command "does-not-exist"');
+    expect(stderr).toContain('dirgha ask "does-not-exist"');
+    expect(stderr).not.toContain("DEEPSEEK_API_KEY");
+  });
+
   it("a value option with no value is refused (exit 2) instead of falling back", () => {
     const { status, stdout, stderr } = run(["ask", "--model"]);
     expect(status).toBe(2);
