@@ -3,11 +3,11 @@
 Status: **schema live; desktop RPC implemented locally**. The JSON Schema is
 committed and `desktop/src/generated/app-server.ts` is generated from it
 (2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 95
-methods the desktop calls are implemented by the app server: 37 Dirgha-local
+methods the desktop calls are implemented by the app server: 38 Dirgha-local
 methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
 `app_server/marketplace.py`) and the 70 methods that used to delegate to the
 pinned upstream app-server dispatcher now live in `app_server/rpc/` over the
-vendored core services (the server implements 107 methods in total, including
+vendored core services (the server implements 108 methods in total, including
 uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
 No called method is delegated or explicitly unsupported.
 
@@ -19,7 +19,7 @@ No called method is delegated or explicitly unsupported.
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
-| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 37 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by `app_server/marketplace.py`) and routes the 70 `RUNTIME_METHODS` to `app_server/rpc/`; `initialize`/`shutdown` delegate to the pinned runtime when upstream is enabled |
+| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 38 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by `app_server/marketplace.py` and `savvy/task` via `app_server/savvy_tasks.py`) and routes the 70 `RUNTIME_METHODS` to `app_server/rpc/`; `initialize`/`shutdown` delegate to the pinned runtime when upstream is enabled |
 | Marketplace bridge | `app_server/marketplace.py` | **In-tree.** Typed HTTP bridge to the Abundance service contract (`/api/v1/jobs`, `/api/v1/workers`, `/api/v1/disputes`, `/api/v1/wallet`, `/api/v1/receipts`, `/api/v1/reputation`). Never keeps a second ledger; unconfigured or unreachable service returns a typed error so the screens show an honest offline state |
 | Local RPC handlers | `app_server/rpc/` | **In-tree.** `RpcHandlers` implements the 70 previously delegated methods (parameter validation, error mapping, view rendering) over the vendored core services; parity-tested against the pinned upstream dispatcher in `app_server/test_rpc_parity.py` |
 | Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json`. Its core services remain the state/execution engine; its app-server dispatcher no longer serves any called desktop method |
@@ -134,7 +134,7 @@ the declared inventory; or when dispositions overlap.
 |---|---:|
 | `declared` | 138 |
 | `called` | 95 |
-| `implemented` | 107 |
+| `implemented` | 108 |
 | `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
@@ -160,7 +160,7 @@ guard scope and therefore reports those two lifecycle methods in
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (107):** `approval/respond`, `artifact/list`, `artifact/read`,
+**implemented (108):** `approval/respond`, `artifact/list`, `artifact/read`,
 `automation/create`, `automation/list`, `automation/remove`, `automation/run`,
 `automation/runs`, `automation/update`, `browser/proof/list`,
 `browser/proof/read`, `checkpoint/delete`, `checkpoint/list`,
@@ -179,7 +179,7 @@ undeclared-disposition gate.
 `project/add`, `project/list`, `project/update`, `provider/discover`,
 `provider/list`, `provider/logout`, `provider/remove`, `provider/test`,
 `provider/upsert`, `savvy/set-enabled`, `savvy/setup`, `savvy/status`,
-`settings/read`,
+`savvy/task`, `settings/read`,
 `settings/update`, `shutdown`, `skill/read`, `skills/delete`, `skills/import`,
 `skills/list`, `skills/set-enabled`, `telemetry/consent/get`,
 `telemetry/consent/set`, `terminal/close`, `terminal/create`, `terminal/list`,
