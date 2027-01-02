@@ -1,0 +1,78 @@
+/**
+ * dirgha.approval-record/v1 — the cross-product approval record contract.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildApprovalRecord } from "../model.js";
+import {
+  APPROVAL_RECORD_SCHEMA_FILE,
+  APPROVAL_RECORD_SCHEMA_ID,
+  approvalRecordViolations,
+} from "../approval-record-schema.js";
+
+const NOW = new Date("2027-01-02T00:00:00.000Z");
+
+const RECORD = buildApprovalRecord(
+  {
+    id: "apr_1",
+    workspaceId: "wsp_test",
+    kind: "tool_action",
+    requester: { id: "agent-1", kind: "agent", label: "Build agent" },
+    action: { tool: "shell", action: "exec", target: "prod-host", input: { command: "deploy" } },
+    resource: { summary: "Deploy release", diffRef: null, contextRef: null },
+    riskLevel: "high",
+    ttlSeconds: 45,
+  },
+  NOW,
+);
+
+describe("dirgha.approval-record/v1", () => {
+  it("keeps the schema file and the validator on the same required fields", () => {
+    const schema = JSON.parse(readFileSync(join(process.cwd(), APPROVAL_RECORD_SCHEMA_FILE), "utf8"));
+    expect(APPROVAL_RECORD_SCHEMA_ID).toBe("dirgha.approval-record/v1");
+    expect(schema.properties.schema.const).toBe("dirgha.approval/v1");
+    expect(schema.required).toEqual([
+      "schema", "id", "workspaceId", "kind", "requester", "action", "resource",
+      "riskLevel", "stepUp", "ttlSeconds", "createdAt", "expiresAt", "status",
+      "decision", "cancelled", "auditRef", "receiptRef",
+    ]);
+  });
+
+  it("accepts a real record built by the store model", () => {
+    expect(approvalRecordViolations(RECORD)).toEqual([]);
+    expect(RECORD.status).toBe("pending");
+    expect(RECORD.decision).toBeNull();
+    expect(RECORD.expiresAt > RECORD.createdAt).toBe(true);
+  });
+
+  it("accepts a quorum record and rejects an impossible quorum", () => {
+    expect(approvalRecordViolations({ ...RECORD, quorum: { m: 2, n: 3 }, votes: [] })).toEqual([]);
+    expect(approvalRecordViolations({ ...RECORD, quorum: { m: 3, n: 2 } })).toContain("invalid_quorum:n_must_be_integer>=m");
+    expect(approvalRecordViolations({ ...RECORD, quorum: { m: 0, n: 1 } })).toContain("invalid_quorum:m_must_be_integer>=1");
+  });
+
+  it("rejects a record with an unknown kind, a bad status or a missing action field", () => {
+    expect(approvalRecordViolations({ ...RECORD, kind: "teleport" })).toContain("kind is not a known approval kind");
+    expect(approvalRecordViolations({ ...RECORD, status: "maybe" })).toContain("status is invalid");
+    expect(approvalRecordViolations({ ...RECORD, action: { tool: "shell" } })).toContain(
+      "action must be {tool, action, target, inputDigest}",
+    );
+    expect(approvalRecordViolations({ ...RECORD, ttlSeconds: 0 })).toContain("ttlSeconds must be an integer >= 1");
+  });
+
+  it("rejects a partially filled decision", () => {
+    expect(
+      approvalRecordViolations({
+        ...RECORD,
+        decision: { outcome: "approve", decidedBy: "human-1", decidedAt: NOW.toISOString(), idempotencyKey: "k" },
+      }),
+    ).toEqual([]);
+    expect(approvalRecordViolations({ ...RECORD, decision: { outcome: "approve" } })).toContain(
+      "decision must be null or {outcome: approve|deny, ...}",
+    );
+  });
+});
